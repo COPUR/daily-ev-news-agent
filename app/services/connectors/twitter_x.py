@@ -10,10 +10,16 @@ settings = get_settings()
 
 
 
-def fetch_x(source_config: dict[str, Any], *, source_name: str) -> ConnectorResult:
+def fetch_x(
+    source_config: dict[str, Any],
+    *,
+    source_name: str,
+    auth_config: dict[str, Any] | None = None,
+) -> ConnectorResult:
     result = ConnectorResult()
 
-    if not settings.twitter_bearer_token:
+    bearer_token = (auth_config or {}).get("bearer_token") or settings.twitter_bearer_token
+    if not bearer_token:
         result.warnings.append("X connector unconfigured: missing TWITTER_BEARER_TOKEN")
         return result
 
@@ -28,7 +34,7 @@ def fetch_x(source_config: dict[str, Any], *, source_name: str) -> ConnectorResu
     try:
         import tweepy
 
-        client = tweepy.Client(bearer_token=settings.twitter_bearer_token)
+        client = tweepy.Client(bearer_token=bearer_token)
         user = client.get_user(username=handle)
         if not user or not user.data:
             result.errors.append(f"Could not resolve X user: {handle}")

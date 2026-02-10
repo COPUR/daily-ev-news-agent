@@ -10,6 +10,7 @@ import requests
 import trafilatura
 
 from app.core.config import get_settings
+from app.core.enums import Topic
 from app.services.url_utils import canonical_domain
 
 settings = get_settings()
@@ -48,19 +49,39 @@ COMPANY_HINTS = [
     "Anadolu Isuzu",
 ]
 
-SDV_KEYWORDS = {
-    "software-defined",
-    "sdv",
-    "ota",
-    "autonomy",
-    "adas",
+AV_KEYWORDS = {
+    "autonomous vehicle",
+    "autonomous vehicles",
+    "autonomous driving",
+    "self-driving",
+    "self driving",
+    "robotaxi",
+    "driverless",
+    "otonom surus",
+    "otonom sürüş",
+    "otonom arac",
+    "otonom araç",
+}
+VEHICLE_SOFTWARE_KEYWORDS = {
+    "vehicle software",
+    "software platform",
     "vehicle os",
+    "automotive software",
+    "automotive os",
+    "ota",
     "middleware",
-    "yazilim tanimli",
-    "yazılım tanımlı",
-    "otonom",
-    "surus yardim",
-    "sürüş yardım",
+    "infotainment software",
+    "telematics software",
+    "ecu software",
+}
+BMS_KEYWORDS = {
+    "bms",
+    "battery management system",
+    "battery management",
+    "batarya yonetim sistemi",
+    "batarya yönetim sistemi",
+    "batarya yonetimi",
+    "batarya yönetimi",
 }
 BATTERY_KEYWORDS = {
     "battery",
@@ -80,6 +101,14 @@ BATTERY_KEYWORDS = {
     "kati hal",
     "katı hal",
 }
+SDV_KEYWORDS = {
+    "software-defined vehicle",
+    "software defined vehicle",
+    "software-defined",
+    "sdv",
+    "yazilim tanimli arac",
+    "yazılım tanımlı araç",
+}
 EV_KEYWORDS = {
     "electric vehicle",
     "ev",
@@ -94,6 +123,12 @@ EV_KEYWORDS = {
     "şarj",
     "menzil",
 }
+
+
+def _contains_keyword(text: str, keyword: str) -> bool:
+    if " " in keyword or "-" in keyword:
+        return keyword in text
+    return re.search(rf"\b{re.escape(keyword)}\b", text) is not None
 
 
 @dataclass
@@ -165,17 +200,23 @@ def extract_numbers(text: str) -> list[dict[str, str]]:
 
 
 
-def classify_topic(title: str, summary: str | None, full_text: str | None):
+def classify_topic(title: str, summary: str | None, full_text: str | None) -> Topic:
     haystack = " ".join(filter(None, [title, summary or "", full_text or ""]))
     low = haystack.lower()
 
-    if any(keyword in low for keyword in SDV_KEYWORDS):
-        return "SDV"
-    if any(keyword in low for keyword in BATTERY_KEYWORDS):
-        return "Battery"
-    if any(keyword in low for keyword in EV_KEYWORDS):
-        return "EV"
-    return "Other"
+    if any(_contains_keyword(low, keyword) for keyword in AV_KEYWORDS):
+        return Topic.AV
+    if any(_contains_keyword(low, keyword) for keyword in VEHICLE_SOFTWARE_KEYWORDS):
+        return Topic.VEHICLE_SOFTWARE
+    if any(_contains_keyword(low, keyword) for keyword in BMS_KEYWORDS):
+        return Topic.BMS
+    if any(_contains_keyword(low, keyword) for keyword in BATTERY_KEYWORDS):
+        return Topic.BATTERY
+    if any(_contains_keyword(low, keyword) for keyword in SDV_KEYWORDS):
+        return Topic.SDV
+    if any(_contains_keyword(low, keyword) for keyword in EV_KEYWORDS):
+        return Topic.EV
+    return Topic.OTHER
 
 
 

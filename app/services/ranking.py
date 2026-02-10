@@ -7,10 +7,13 @@ from app.core.enums import Topic
 from app.db.models import Article
 
 TOPIC_WEIGHTS = {
-    Topic.BATTERY: 1.35,
-    Topic.SDV: 1.3,
+    Topic.AV: 1.6,
+    Topic.VEHICLE_SOFTWARE: 1.5,
+    Topic.BMS: 1.4,
+    Topic.BATTERY: 1.3,
+    Topic.SDV: 1.2,
     Topic.EV: 1.1,
-    Topic.OTHER: 0.8,
+    Topic.OTHER: 0.7,
 }
 
 
@@ -38,7 +41,7 @@ def _recency_score(published_at: datetime | None, now: datetime) -> float:
 def score_article(article: Article, *, cluster_size: int, now: datetime | None = None) -> float:
     now = now or datetime.now(timezone.utc)
 
-    topic_score = TOPIC_WEIGHTS.get(article.topic, 0.8)
+    topic_score = TOPIC_WEIGHTS.get(article.topic, 0.7)
     recency = _recency_score(article.published_at, now)
     facts = _facts_richness(article)
     impact = min(1.0, log1p(max(1, cluster_size)) / 1.2)
@@ -63,10 +66,11 @@ def select_top_articles(
     horizon = now - timedelta(hours=24)
 
     eligible: list[Article] = []
+    supported_topics = set(TOPIC_WEIGHTS.keys())
     for article in articles:
         if article.status.value not in {"new", "selected"}:
             continue
-        if article.topic not in {Topic.EV, Topic.SDV, Topic.BATTERY}:
+        if article.topic not in supported_topics:
             continue
         if article.published_at and article.published_at.tzinfo is None:
             article.published_at = article.published_at.replace(tzinfo=timezone.utc)

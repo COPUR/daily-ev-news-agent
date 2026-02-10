@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal
 from app.services.connectors.base import ConnectorResult
+from app.services.connectors.grok import fetch_grok
 from app.services.connectors.rss import fetch_rss
 from app.services.connectors.scrape import fetch_scrape
 from app.services.connectors.twitter_x import fetch_x
@@ -31,6 +32,7 @@ from app.services.embeddings import EmbeddingProvider, serialize_embedding
 from app.services.enrichment import enrich_article
 from app.services.post_generation import generate_daily_post
 from app.services.ranking import select_top_articles
+from app.services.retry import RetryPolicy
 from app.services.url_utils import canonical_domain, normalize_url
 from app.core.config import get_settings
 
@@ -208,25 +210,151 @@ class PipelineService:
     def _elapsed_ms(start_time: float) -> int:
         return int((time.perf_counter() - start_time) * 1000)
 
+    @staticmethod
+    def _source_is_due(source: Source, now: datetime) -> tuple[bool, datetime | None]:
+        if source.polling_minutes <= 0:
+            return True, None
+        if source.last_fetched_at is None:
+            return True, None
+
+        last_fetched = source.last_fetched_at
+        if last_fetched.tzinfo is None:
+            last_fetched = last_fetched.replace(tzinfo=timezone.utc)
+
+        next_due = last_fetched + timedelta(minutes=source.polling_minutes)
+        return now >= next_due, next_due
+
+    @staticmethod
+    def _should_retry_source_result(result: ConnectorResult) -> bool:
+        # Retry only when connector failed and produced nothing new.
+        return bool(result.errors) and not result.records
+
+    def _retry_policy_for_source(self, source: Source) -> RetryPolicy:
+        source_max_retries = int(source.config_json.get("max_retries", settings.connector_max_retries))
+        source_initial_delay = float(
+            source.config_json.get("retry_initial_delay_seconds", settings.connector_retry_initial_delay_seconds)
+        )
+        source_backoff = float(
+            source.config_json.get("retry_backoff_multiplier", settings.connector_retry_backoff_multiplier)
+        )
+        source_max_delay = float(
+            source.config_json.get("retry_max_delay_seconds", settings.connector_retry_max_delay_seconds)
+        )
+        return RetryPolicy(
+            max_retries=max(1, source_max_retries),
+            initial_delay_seconds=max(0.1, source_initial_delay),
+            backoff_multiplier=max(1.0, source_backoff),
+            max_delay_seconds=max(0.1, source_max_delay),
+        )
+
     def _ingest_sources(self, *, session: Session, run_id: str) -> dict[str, Any]:
         sources = session.scalars(select(Source).where(Source.enabled.is_(True))).all()
 
         ingested_count = 0
         errors_count = 0
         source_summaries = []
+        now = datetime.now(timezone.utc)
 
         for source in sources:
             step_start = time.perf_counter()
-            connector_result: ConnectorResult
+            due, next_due = self._source_is_due(source, now)
+            if not due:
+                payload = {
+                    "polling_minutes": source.polling_minutes,
+                    "last_fetched_at": source.last_fetched_at.isoformat() if source.last_fetched_at else None,
+                    "next_due_at": next_due.isoformat() if next_due else None,
+                }
+                source_summaries.append(
+                    {
+                        "source_id": source.id,
+                        "source_name": source.name,
+                        "ingested": 0,
+                        "warnings": [],
+                        "errors": [],
+                        "attempts": 0,
+                        "retry_history": [],
+                        "skipped": True,
+                        "skip_reason": "polling_window_not_due",
+                        "next_due_at": payload["next_due_at"],
+                    }
+                )
+                self._log_step(
+                    session,
+                    run_id,
+                    level="info",
+                    step="ingestion",
+                    source_id=source.id,
+                    message=f"Source skipped: {source.name}",
+                    payload=payload,
+                    duration_ms=self._elapsed_ms(step_start),
+                )
+                continue
 
-            if source.source_type == SourceType.RSS:
-                connector_result = fetch_rss(source.config_json, source_name=source.name)
-            elif source.source_type == SourceType.SCRAPE:
-                connector_result = fetch_scrape(source.config_json, source_name=source.name)
-            elif source.source_type == SourceType.X:
-                connector_result = fetch_x(source.config_json, source_name=source.name)
-            else:
-                connector_result = ConnectorResult(errors=[f"Unknown source type: {source.source_type}"])
+            connector_result = ConnectorResult()
+            retry_policy = self._retry_policy_for_source(source)
+            retry_history: list[dict[str, Any]] = []
+            attempts = 0
+
+            for attempt in range(1, retry_policy.max_retries + 1):
+                attempts = attempt
+                if source.source_type == SourceType.RSS:
+                    connector_result = fetch_rss(
+                        source.config_json,
+                        source_name=source.name,
+                        auth_config=source.auth_json,
+                    )
+                elif source.source_type == SourceType.SCRAPE:
+                    connector_result = fetch_scrape(
+                        source.config_json,
+                        source_name=source.name,
+                        auth_config=source.auth_json,
+                    )
+                elif source.source_type == SourceType.X:
+                    connector_result = fetch_x(
+                        source.config_json,
+                        source_name=source.name,
+                        auth_config=source.auth_json,
+                    )
+                elif source.source_type == SourceType.GROK:
+                    connector_result = fetch_grok(
+                        source.config_json,
+                        source_name=source.name,
+                        auth_config=source.auth_json,
+                    )
+                else:
+                    connector_result = ConnectorResult(errors=[f"Unknown source type: {source.source_type}"])
+
+                retry_history.append(
+                    {
+                        "attempt": attempt,
+                        "records": len(connector_result.records),
+                        "warnings": connector_result.warnings,
+                        "errors": connector_result.errors,
+                    }
+                )
+
+                if not self._should_retry_source_result(connector_result):
+                    break
+
+                if attempt >= retry_policy.max_retries:
+                    break
+
+                delay_seconds = retry_policy.delay_for_attempt(attempt)
+                self._log_step(
+                    session,
+                    run_id,
+                    level="warning",
+                    step="ingestion",
+                    source_id=source.id,
+                    message=f"Retrying source after connector error: {source.name}",
+                    payload={
+                        "attempt": attempt,
+                        "max_retries": retry_policy.max_retries,
+                        "retry_delay_seconds": delay_seconds,
+                        "errors": connector_result.errors,
+                    },
+                )
+                time.sleep(delay_seconds)
 
             for record in connector_result.records:
                 raw_item = RawItem(
@@ -259,6 +387,9 @@ class PipelineService:
                     "ingested": len(connector_result.records),
                     "warnings": connector_result.warnings,
                     "errors": connector_result.errors,
+                    "attempts": attempts,
+                    "retry_history": retry_history,
+                    "skipped": False,
                 }
             )
 
@@ -288,7 +419,13 @@ class PipelineService:
                 step="ingestion",
                 source_id=source.id,
                 message=f"Source ingested: {source.name}",
-                payload={"records": len(connector_result.records)},
+                payload={
+                    "records": len(connector_result.records),
+                    "attempts": attempts,
+                    "warnings_count": len(connector_result.warnings),
+                    "errors_count": len(connector_result.errors),
+                    "retry_history": retry_history,
+                },
                 duration_ms=self._elapsed_ms(step_start),
             )
 
@@ -339,10 +476,45 @@ class PipelineService:
     @staticmethod
     def _topic_from_tags(tags: list[str]) -> Topic:
         tag_set = {t.lower() for t in tags}
-        if "sdv" in tag_set:
-            return Topic.SDV
+        if tag_set.intersection(
+            {
+                "av",
+                "autonomous",
+                "autonomous vehicle",
+                "autonomous vehicles",
+                "self-driving",
+                "self driving",
+                "adas",
+                "otonom",
+            }
+        ):
+            return Topic.AV
+        if tag_set.intersection(
+            {
+                "vehicle software",
+                "vehicle_software",
+                "software-defined vehicle",
+                "software defined vehicle",
+                "vehicle os",
+                "automotive software",
+                "ota",
+            }
+        ):
+            return Topic.VEHICLE_SOFTWARE
+        if tag_set.intersection(
+            {
+                "bms",
+                "battery management system",
+                "battery management",
+                "batarya yonetim sistemi",
+                "batarya yönetim sistemi",
+            }
+        ):
+            return Topic.BMS
         if "battery" in tag_set or "batteries" in tag_set:
             return Topic.BATTERY
+        if "sdv" in tag_set:
+            return Topic.SDV
         if "ev" in tag_set or "electric" in tag_set:
             return Topic.EV
         return Topic.OTHER

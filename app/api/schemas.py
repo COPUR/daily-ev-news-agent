@@ -65,6 +65,14 @@ class ArticleRead(BaseModel):
         from_attributes = True
 
 
+class PaginatedArticleRead(BaseModel):
+    items: list[ArticleRead]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
 class ArticleStatusUpdate(BaseModel):
     status: ArticleStatus
 
@@ -91,6 +99,14 @@ class PipelineRunRead(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class PaginatedPipelineRunRead(BaseModel):
+    items: list[PipelineRunRead]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
 
 
 class PipelineRunRequest(BaseModel):
@@ -124,6 +140,14 @@ class PipelineLogRead(BaseModel):
         from_attributes = True
 
 
+class PaginatedPipelineLogRead(BaseModel):
+    items: list[PipelineLogRead]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
 class DailyPostItemRead(BaseModel):
     article_id: int
     position: int
@@ -146,3 +170,17 @@ class HealthRead(BaseModel):
     status: str
     app: str
     utc_time: datetime
+
+
+class SourceHealthRead(BaseModel):
+    source_id: int
+    source_name: str
+    enabled: bool
+    last_fetched_at: datetime | None
+    polling_minutes: int
+    success_count: int
+    skipped_count: int
+    warning_count: int
+    error_count: int
+    success_rate: float | None
+    last_error: str | None

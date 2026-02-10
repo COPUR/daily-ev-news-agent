@@ -6,19 +6,23 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.api.schemas import (
     ArticleRead,
+    PaginatedArticleRead,
     ArticleStatusUpdate,
     ClusterRead,
     DailyPostItemRead,
     DailyPostRead,
     HealthRead,
     PipelineLogRead,
+    PaginatedPipelineLogRead,
     PipelineRunRead,
+    PaginatedPipelineRunRead,
     PipelineRunRequest,
     PipelineRunResponse,
+    SourceHealthRead,
     SourceCreate,
     SourceRead,
     SourceUpdate,
@@ -58,6 +62,11 @@ app.add_middleware(
 
 @app.get("/health", response_model=HealthRead)
 def health() -> HealthRead:
+    with SessionLocal() as session:
+        try:
+            session.execute(text("SELECT 1"))
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"DB unavailable: {exc}") from exc
     return HealthRead(status="ok", app=settings.app_name, utc_time=datetime.now(timezone.utc))
 
 
@@ -66,6 +75,61 @@ def list_sources() -> list[SourceRead]:
     with SessionLocal() as session:
         rows = session.scalars(select(Source).order_by(Source.id.asc())).all()
         return [SourceRead.model_validate(row) for row in rows]
+
+
+@app.get("/sources/health", response_model=list[SourceHealthRead])
+def source_health(window: int = Query(default=50, ge=5, le=500)) -> list[SourceHealthRead]:
+    with SessionLocal() as session:
+        sources = session.scalars(select(Source).order_by(Source.id.asc())).all()
+        rows: list[SourceHealthRead] = []
+
+        for source in sources:
+            logs = session.scalars(
+                select(PipelineLog)
+                .where(PipelineLog.source_id == source.id)
+                .where(PipelineLog.step == "ingestion")
+                .order_by(PipelineLog.ts.desc())
+                .limit(window)
+            ).all()
+
+            success_count = 0
+            skipped_count = 0
+            warning_count = 0
+            error_count = 0
+            last_error: str | None = None
+
+            for log in logs:
+                if log.level == "info" and log.message.startswith("Source ingested"):
+                    success_count += 1
+                elif log.level == "info" and log.message.startswith("Source skipped"):
+                    skipped_count += 1
+                elif log.level == "warning":
+                    warning_count += 1
+                elif log.level == "error":
+                    error_count += 1
+                    if last_error is None:
+                        last_error = log.message
+
+            denominator = success_count + error_count
+            success_rate = (success_count / denominator) if denominator > 0 else None
+
+            rows.append(
+                SourceHealthRead(
+                    source_id=source.id,
+                    source_name=source.name,
+                    enabled=source.enabled,
+                    last_fetched_at=source.last_fetched_at,
+                    polling_minutes=source.polling_minutes,
+                    success_count=success_count,
+                    skipped_count=skipped_count,
+                    warning_count=warning_count,
+                    error_count=error_count,
+                    success_rate=round(success_rate, 4) if success_rate is not None else None,
+                    last_error=last_error,
+                )
+            )
+
+        return rows
 
 
 @app.post("/sources", response_model=SourceRead)
@@ -131,26 +195,37 @@ def list_articles(
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[ArticleRead]:
     with SessionLocal() as session:
-        stmt = select(Article).order_by(Article.created_at.desc()).limit(limit)
-
-        if topic:
-            try:
-                stmt = stmt.where(Article.topic == Topic(topic))
-            except ValueError:
-                raise HTTPException(status_code=400, detail=f"Invalid topic: {topic}") from None
-        if status:
-            try:
-                stmt = stmt.where(Article.status == ArticleStatus(status))
-            except ValueError:
-                raise HTTPException(status_code=400, detail=f"Invalid status: {status}") from None
-        if source_id:
-            stmt = stmt.where(Article.source_id == source_id)
-        if search:
-            like = f"%{search}%"
-            stmt = stmt.where((Article.title.ilike(like)) | (Article.url.ilike(like)))
-
+        stmt = _article_filtered_stmt(topic=topic, status=status, search=search, source_id=source_id)
+        stmt = stmt.order_by(Article.created_at.desc()).limit(limit)
         rows = session.scalars(stmt).all()
         return [ArticleRead.model_validate(row) for row in rows]
+
+
+@app.get("/articles/page", response_model=PaginatedArticleRead)
+def list_articles_page(
+    topic: str | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    source_id: int | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> PaginatedArticleRead:
+    with SessionLocal() as session:
+        filtered_stmt = _article_filtered_stmt(topic=topic, status=status, search=search, source_id=source_id)
+        count_stmt = select(func.count()).select_from(filtered_stmt.subquery())
+        total = session.scalar(count_stmt) or 0
+
+        paged_stmt = filtered_stmt.order_by(Article.created_at.desc()).limit(limit).offset(offset)
+        rows = session.scalars(paged_stmt).all()
+        items = [ArticleRead.model_validate(row) for row in rows]
+
+        return PaginatedArticleRead(
+            items=items,
+            total=total,
+            limit=limit,
+            offset=offset,
+            has_more=(offset + len(items)) < total,
+        )
 
 
 @app.patch("/articles/{article_id}/status", response_model=ArticleRead)
@@ -199,11 +274,56 @@ def list_pipeline_runs(limit: int = Query(default=100, ge=1, le=500)) -> list[Pi
         return [PipelineRunRead.model_validate(row) for row in rows]
 
 
+@app.get("/pipeline/runs/page", response_model=PaginatedPipelineRunRead)
+def list_pipeline_runs_page(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> PaginatedPipelineRunRead:
+    with SessionLocal() as session:
+        total = session.scalar(select(func.count()).select_from(PipelineRun)) or 0
+        rows = session.scalars(
+            select(PipelineRun).order_by(PipelineRun.started_at.desc()).limit(limit).offset(offset)
+        ).all()
+        items = [PipelineRunRead.model_validate(row) for row in rows]
+        return PaginatedPipelineRunRead(
+            items=items,
+            total=total,
+            limit=limit,
+            offset=offset,
+            has_more=(offset + len(items)) < total,
+        )
+
+
 @app.get("/pipeline/runs/{run_id}/logs", response_model=list[PipelineLogRead])
 def list_pipeline_logs(run_id: str) -> list[PipelineLogRead]:
     with SessionLocal() as session:
         rows = session.scalars(select(PipelineLog).where(PipelineLog.run_id == run_id).order_by(PipelineLog.ts.asc())).all()
         return [PipelineLogRead.model_validate(row) for row in rows]
+
+
+@app.get("/pipeline/runs/{run_id}/logs/page", response_model=PaginatedPipelineLogRead)
+def list_pipeline_logs_page(
+    run_id: str,
+    level: str | None = Query(default=None, pattern="^(info|warning|error)$"),
+    limit: int = Query(default=200, ge=1, le=2000),
+    offset: int = Query(default=0, ge=0),
+) -> PaginatedPipelineLogRead:
+    with SessionLocal() as session:
+        filtered_stmt = select(PipelineLog).where(PipelineLog.run_id == run_id)
+        if level:
+            filtered_stmt = filtered_stmt.where(PipelineLog.level == level)
+
+        total = session.scalar(select(func.count()).select_from(filtered_stmt.subquery())) or 0
+        rows = session.scalars(filtered_stmt.order_by(PipelineLog.ts.asc()).limit(limit).offset(offset)).all()
+        items = [PipelineLogRead.model_validate(row) for row in rows]
+
+        return PaginatedPipelineLogRead(
+            items=items,
+            total=total,
+            limit=limit,
+            offset=offset,
+            has_more=(offset + len(items)) < total,
+        )
 
 
 @app.get("/posts/latest", response_model=DailyPostRead | None)
@@ -264,3 +384,30 @@ def _build_post_response(session, post: DailyPost) -> DailyPostRead:
             for item in items
         ],
     )
+
+
+def _article_filtered_stmt(
+    *,
+    topic: str | None,
+    status: str | None,
+    search: str | None,
+    source_id: int | None,
+):
+    stmt = select(Article)
+
+    if topic:
+        try:
+            stmt = stmt.where(Article.topic == Topic(topic))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid topic: {topic}") from None
+    if status:
+        try:
+            stmt = stmt.where(Article.status == ArticleStatus(status))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {status}") from None
+    if source_id:
+        stmt = stmt.where(Article.source_id == source_id)
+    if search:
+        like = f"%{search}%"
+        stmt = stmt.where((Article.title.ilike(like)) | (Article.url.ilike(like)))
+    return stmt

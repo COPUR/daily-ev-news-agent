@@ -66,8 +66,8 @@ with overview_tab:
                 st.error(str(exc))
 
         try:
-            run_rows = api_client.list_runs(limit=20)
-            st.dataframe(_safe_df(run_rows), use_container_width=True, hide_index=True)
+            run_page = api_client.list_runs_page(limit=20, offset=0)
+            st.dataframe(_safe_df(run_page.get("items", [])), use_container_width=True, hide_index=True)
         except Exception as exc:
             st.error(f"Failed to fetch runs: {exc}")
 
@@ -106,9 +106,21 @@ with sources_tab:
     source_df = _safe_df(source_rows)
     st.dataframe(source_df, use_container_width=True, hide_index=True)
 
+    st.markdown("#### Source Health")
+    try:
+        health_rows = api_client.list_source_health(window=100)
+        health_df = _safe_df(health_rows)
+        if not health_df.empty and "success_rate" in health_df.columns:
+            health_df["success_rate_pct"] = health_df["success_rate"].apply(
+                lambda x: f"{x * 100:.1f}%" if pd.notna(x) else "n/a"
+            )
+        st.dataframe(health_df, use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.warning(f"Source health unavailable: {exc}")
+
     st.markdown("#### Add Source")
     with st.form("add_source"):
-        source_type = st.selectbox("Type", ["rss", "scrape", "x"])
+        source_type = st.selectbox("Type", ["rss", "scrape", "x", "grok"])
         name = st.text_input("Name")
         enabled = st.checkbox("Enabled", value=True)
         polling_minutes = st.number_input("Polling Frequency (minutes)", min_value=5, value=1440)
@@ -169,7 +181,8 @@ with sources_tab:
 
         with st.form("edit_source"):
             edit_name = st.text_input("Name", value=source["name"])
-            edit_type = st.selectbox("Type", ["rss", "scrape", "x"], index=["rss", "scrape", "x"].index(source["source_type"]))
+            source_types = ["rss", "scrape", "x", "grok"]
+            edit_type = st.selectbox("Type", source_types, index=source_types.index(source["source_type"]))
             edit_enabled = st.checkbox("Enabled", value=source["enabled"])
             edit_polling = st.number_input("Polling minutes", min_value=5, value=int(source["polling_minutes"]))
             edit_tags = st.text_input("Tags", value=", ".join(source.get("tags_json") or []))
@@ -197,17 +210,24 @@ with sources_tab:
 with news_tab:
     st.subheader("News Item History")
 
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3, col4, col5 = st.columns(5)
     with col1:
-        f_topic = st.selectbox("Topic", ["", "EV", "SDV", "Battery", "Other"])
+        f_topic = st.selectbox(
+            "Topic",
+            ["", "AV", "Vehicle Software", "BMS", "Battery", "SDV", "EV", "Other"],
+        )
     with col2:
         f_status = st.selectbox("Status", ["", "new", "duplicate", "ignored", "selected"])
     with col3:
         f_source = st.text_input("Source ID")
     with col4:
         f_search = st.text_input("Search")
+    with col5:
+        page_size = st.selectbox("Page size", [50, 100, 200], index=1)
 
-    params = {"limit": 500}
+    page_number = st.number_input("Page", min_value=1, value=1, step=1)
+
+    params = {"limit": int(page_size), "offset": int((page_number - 1) * page_size)}
     if f_topic:
         params["topic"] = f_topic
     if f_status:
@@ -218,7 +238,12 @@ with news_tab:
         params["search"] = f_search.strip()
 
     try:
-        article_rows = api_client.list_articles(params=params)
+        article_page = api_client.list_articles_page(params=params)
+        article_rows = article_page.get("items", [])
+        total_articles = article_page.get("total", len(article_rows))
+        st.caption(
+            f"Showing {len(article_rows)} items (offset={article_page.get('offset', 0)}, total={total_articles})"
+        )
     except Exception as exc:
         st.error(str(exc))
         article_rows = []
@@ -273,8 +298,20 @@ with news_tab:
 with logs_tab:
     st.subheader("Run Logs & Audit")
 
+    runs_col1, runs_col2 = st.columns(2)
+    with runs_col1:
+        runs_page_size = st.selectbox("Runs page size", [20, 50, 100], index=1)
+    with runs_col2:
+        runs_page_num = st.number_input("Runs page", min_value=1, value=1, step=1)
+
+    runs_offset = int((runs_page_num - 1) * runs_page_size)
+
     try:
-        runs = api_client.list_runs(limit=100)
+        runs_page = api_client.list_runs_page(limit=int(runs_page_size), offset=runs_offset)
+        runs = runs_page.get("items", [])
+        st.caption(
+            f"Runs shown: {len(runs)} (offset={runs_page.get('offset', 0)}, total={runs_page.get('total', len(runs))})"
+        )
     except Exception as exc:
         st.error(str(exc))
         runs = []
@@ -285,14 +322,29 @@ with logs_tab:
     run_ids = [row["id"] for row in runs]
     if run_ids:
         selected_run = st.selectbox("Run ID", run_ids)
-        try:
-            logs = api_client.list_run_logs(selected_run)
-            logs_df = _safe_df(logs)
 
+        log_col1, log_col2, log_col3 = st.columns(3)
+        with log_col1:
             level_filter = st.selectbox("Level", ["all", "info", "warning", "error"])
-            if level_filter != "all" and not logs_df.empty:
-                logs_df = logs_df[logs_df["level"] == level_filter]
+        with log_col2:
+            logs_page_size = st.selectbox("Logs page size", [100, 200, 500], index=1)
+        with log_col3:
+            logs_page_num = st.number_input("Logs page", min_value=1, value=1, step=1)
 
+        logs_offset = int((logs_page_num - 1) * logs_page_size)
+
+        try:
+            logs_page = api_client.list_run_logs_page(
+                selected_run,
+                limit=int(logs_page_size),
+                offset=logs_offset,
+                level=None if level_filter == "all" else level_filter,
+            )
+            logs = logs_page.get("items", [])
+            logs_df = _safe_df(logs)
+            st.caption(
+                f"Logs shown: {len(logs)} (offset={logs_page.get('offset', 0)}, total={logs_page.get('total', len(logs))})"
+            )
             st.dataframe(logs_df, use_container_width=True, hide_index=True)
             if st.button("Download Logs as CSV") and not logs_df.empty:
                 csv = logs_df.to_csv(index=False).encode("utf-8")

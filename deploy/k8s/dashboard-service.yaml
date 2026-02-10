@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: daily-ev-news-dashboard
+  namespace: daily-ev-news
+spec:
+  selector:
+    app: daily-ev-news-dashboard
+  ports:
+    - name: http
+      port: 8501
+      targetPort: 8501

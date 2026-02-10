@@ -25,7 +25,7 @@ SYSTEM_PROMPT_TR = (
 )
 
 USER_PROMPT_TEMPLATE_EN = """
-Generate one daily post focused on EV news with emphasis on SDV and batteries.
+Generate one daily post focused on EV news with emphasis on AV, vehicle software, BMS, batteries, and SDV.
 
 Use ONLY this structured evidence:
 {evidence_json}
@@ -33,7 +33,7 @@ Use ONLY this structured evidence:
 Requirements:
 1) One headline.
 2) 4-8 bullet insights.
-3) One short section: Why it matters for EV/SDV/Battery.
+3) One short section: Why it matters for AV/Vehicle Software/BMS/Battery/SDV/EV.
 4) Source links by bullet.
 5) No hallucinations. If details are uncertain, label them as reported.
 
@@ -44,7 +44,7 @@ Output JSON with keys:
 """.strip()
 
 USER_PROMPT_TEMPLATE_TR = """
-SDV ve batarya odakli, tek bir gunluk EV ozet yazisi uret.
+AV, arac yazilimi, BMS, batarya ve SDV odakli, tek bir gunluk EV ozet yazisi uret.
 
 Sadece asagidaki yapilandirilmis kaniti kullan:
 {evidence_json}
@@ -52,7 +52,7 @@ Sadece asagidaki yapilandirilmis kaniti kullan:
 Kosullar:
 1) Tek bir baslik.
 2) 4-8 madde icgoru.
-3) Kisa bir bolum: EV/SDV/Batarya icin neden onemli.
+3) Kisa bir bolum: AV/Arac Yazilimi/BMS/Batarya/SDV/EV icin neden onemli.
 4) Her maddede kaynak baglantisi.
 5) Halusinasyon yok. Emin degilsen 'rapor edildi' ifadesini kullan.
 

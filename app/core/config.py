@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     huggingface_model_id: str = "ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1"
     huggingface_max_new_tokens: int = 700
     huggingface_temperature: float = 0.25
+    xai_api_key: str | None = None
+    xai_base_url: str = "https://api.x.ai/v1"
+    xai_model: str = "grok-4-0709"
 
     twitter_bearer_token: str | None = None
 
@@ -50,6 +53,14 @@ class Settings(BaseSettings):
     max_scrape_list_pages: int = 3
     max_scrape_links_per_page: int = 25
     max_enrich_items_per_run: int = 30
+
+    connector_max_retries: int = 3
+    connector_retry_initial_delay_seconds: float = 1.0
+    connector_retry_backoff_multiplier: float = 2.0
+    connector_retry_max_delay_seconds: float = 10.0
+
+    db_init_max_retries: int = 20
+    db_init_retry_delay_seconds: float = 2.0
 
     @property
     def daily_items(self) -> int:

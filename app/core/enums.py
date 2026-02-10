@@ -5,12 +5,16 @@ class SourceType(str, Enum):
     RSS = "rss"
     SCRAPE = "scrape"
     X = "x"
+    GROK = "grok"
 
 
 class Topic(str, Enum):
-    EV = "EV"
-    SDV = "SDV"
+    AV = "AV"
+    VEHICLE_SOFTWARE = "Vehicle Software"
+    BMS = "BMS"
     BATTERY = "Battery"
+    SDV = "SDV"
+    EV = "EV"
     OTHER = "Other"
 
 

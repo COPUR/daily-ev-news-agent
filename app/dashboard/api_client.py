@@ -14,7 +14,13 @@ class ApiError(RuntimeError):
 
 
 
-def _request(method: str, path: str, *, params: dict[str, Any] | None = None, json_payload: dict[str, Any] | None = None):
+def _request(
+    method: str,
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json_payload: dict[str, Any] | None = None,
+):
     url = f"{API_BASE_URL}{path}"
     response = requests.request(method, url, params=params, json=json_payload, timeout=TIMEOUT_SECONDS)
     if response.status_code >= 400:
@@ -44,6 +50,11 @@ def list_sources() -> list[dict[str, Any]]:
 
 
 
+def list_source_health(window: int = 50) -> list[dict[str, Any]]:
+    return _request("GET", "/sources/health", params={"window": window})
+
+
+
 def create_source(payload: dict[str, Any]) -> dict[str, Any]:
     return _request("POST", "/sources", json_payload=payload)
 
@@ -66,6 +77,11 @@ def delete_source(source_id: int) -> dict[str, Any]:
 
 def list_articles(params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     return _request("GET", "/articles", params=params)
+
+
+
+def list_articles_page(params: dict[str, Any] | None = None) -> dict[str, Any]:
+    return _request("GET", "/articles/page", params=params)
 
 
 
@@ -92,8 +108,27 @@ def list_runs(limit: int = 100) -> list[dict[str, Any]]:
 
 
 
+def list_runs_page(limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    return _request("GET", "/pipeline/runs/page", params={"limit": limit, "offset": offset})
+
+
+
 def list_run_logs(run_id: str) -> list[dict[str, Any]]:
     return _request("GET", f"/pipeline/runs/{run_id}/logs")
+
+
+
+def list_run_logs_page(
+    run_id: str,
+    *,
+    limit: int = 200,
+    offset: int = 0,
+    level: str | None = None,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if level:
+        params["level"] = level
+    return _request("GET", f"/pipeline/runs/{run_id}/logs/page", params=params)
 
 
 

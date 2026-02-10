@@ -53,6 +53,17 @@ DEFAULT_SOURCES = [
             "last_seen_id": None,
         },
     },
+    {
+        "source_type": SourceType.GROK,
+        "name": "Grok EV Search",
+        "enabled": False,
+        "polling_minutes": 240,
+        "tags_json": ["AV", "Vehicle Software", "BMS", "Battery", "SDV", "EV"],
+        "config_json": {
+            "query": "latest AV, vehicle software, BMS, battery, SDV, and EV industry news",
+            "max_items": 8,
+        },
+    },
 ]
 
 
