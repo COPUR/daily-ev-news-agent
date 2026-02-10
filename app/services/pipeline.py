@@ -4,7 +4,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -52,6 +52,14 @@ class PipelineOutcome:
     generated_post_id: int | None
 
 
+class StepRecoveryExhaustedError(RuntimeError):
+    def __init__(self, *, step: str, attempts: int, last_error: Exception):
+        self.step = step
+        self.attempts = attempts
+        self.last_error = last_error
+        super().__init__(f"Step '{step}' failed after {attempts} attempt(s): {last_error}")
+
+
 class PipelineService:
     def __init__(self) -> None:
         self.embedder = EmbeddingProvider(
@@ -85,10 +93,20 @@ class PipelineService:
         dedup_count = 0
         selected: list[Article] = []
         run_error: str | None = None
+        recovery_events: list[dict[str, Any]] = []
+        recovery_retry_attempts = 0
 
         try:
             ingest_started = time.perf_counter()
-            ingest_result = self._ingest_sources(session=session, run_id=run_id)
+            ingest_result, ingest_attempts = self._run_step_with_recovery(
+                session=session,
+                run_id=run_id,
+                step="ingestion",
+                fn=lambda: self._ingest_sources(session=session, run_id=run_id),
+            )
+            if ingest_attempts > 1:
+                recovery_retry_attempts += ingest_attempts - 1
+                recovery_events.append({"step": "ingestion", "attempts": ingest_attempts, "status": "recovered"})
             self._log_step(
                 session,
                 run_id,
@@ -97,61 +115,130 @@ class PipelineService:
                 message="Ingestion completed",
                 payload={
                     "counts": ingest_result,
+                    "attempts": ingest_attempts,
+                    "recovered": ingest_attempts > 1,
                 },
                 duration_ms=self._elapsed_ms(ingest_started),
             )
 
             norm_started = time.perf_counter()
-            normalized_count = self._normalize_raw_items(session=session, run_id=run_id)
+            normalized_count, norm_attempts = self._run_step_with_recovery(
+                session=session,
+                run_id=run_id,
+                step="normalization",
+                fn=lambda: self._normalize_raw_items(session=session, run_id=run_id),
+            )
+            if norm_attempts > 1:
+                recovery_retry_attempts += norm_attempts - 1
+                recovery_events.append({"step": "normalization", "attempts": norm_attempts, "status": "recovered"})
             self._log_step(
                 session,
                 run_id,
                 level="info",
                 step="normalization",
                 message="Normalization completed",
-                payload={"normalized_count": normalized_count},
+                payload={
+                    "normalized_count": normalized_count,
+                    "attempts": norm_attempts,
+                    "recovered": norm_attempts > 1,
+                },
                 duration_ms=self._elapsed_ms(norm_started),
             )
 
             enrich_started = time.perf_counter()
-            self._enrich_articles(session=session, run_id=run_id)
+            _, enrich_attempts = self._run_step_with_recovery(
+                session=session,
+                run_id=run_id,
+                step="enrichment",
+                fn=lambda: self._enrich_articles(session=session, run_id=run_id),
+            )
+            if enrich_attempts > 1:
+                recovery_retry_attempts += enrich_attempts - 1
+                recovery_events.append({"step": "enrichment", "attempts": enrich_attempts, "status": "recovered"})
             self._log_step(
                 session,
                 run_id,
                 level="info",
                 step="enrichment",
                 message="Enrichment completed",
-                payload={"run_id": run_id},
+                payload={
+                    "run_id": run_id,
+                    "attempts": enrich_attempts,
+                    "recovered": enrich_attempts > 1,
+                },
                 duration_ms=self._elapsed_ms(enrich_started),
             )
 
             dedup_started = time.perf_counter()
-            dedup_count = self._deduplicate(session=session)
+            dedup_count, dedup_attempts = self._run_step_with_recovery(
+                session=session,
+                run_id=run_id,
+                step="dedup",
+                fn=lambda: self._deduplicate(session=session),
+            )
+            if dedup_attempts > 1:
+                recovery_retry_attempts += dedup_attempts - 1
+                recovery_events.append({"step": "dedup", "attempts": dedup_attempts, "status": "recovered"})
             self._log_step(
                 session,
                 run_id,
                 level="info",
                 step="dedup",
                 message="Dedup completed",
-                payload={"duplicates": dedup_count},
+                payload={
+                    "duplicates": dedup_count,
+                    "attempts": dedup_attempts,
+                    "recovered": dedup_attempts > 1,
+                },
                 duration_ms=self._elapsed_ms(dedup_started),
             )
 
             ranking_started = time.perf_counter()
-            selected, generated_post_id = self._rank_and_generate_post(
+            (selected, generated_post_id), ranking_attempts = self._run_step_with_recovery(
                 session=session,
                 run_id=run_id,
-                force_post=force_post,
-                output_language=output_language,
+                step="post_generation",
+                fn=lambda: self._rank_and_generate_post(
+                    session=session,
+                    run_id=run_id,
+                    force_post=force_post,
+                    output_language=output_language,
+                ),
             )
+            if ranking_attempts > 1:
+                recovery_retry_attempts += ranking_attempts - 1
+                recovery_events.append({"step": "post_generation", "attempts": ranking_attempts, "status": "recovered"})
             self._log_step(
                 session,
                 run_id,
                 level="info",
                 step="post_generation",
                 message="Post generation stage completed",
-                payload={"selected_count": len(selected), "generated_post_id": generated_post_id},
+                payload={
+                    "selected_count": len(selected),
+                    "generated_post_id": generated_post_id,
+                    "attempts": ranking_attempts,
+                    "recovered": ranking_attempts > 1,
+                },
                 duration_ms=self._elapsed_ms(ranking_started),
+            )
+        except StepRecoveryExhaustedError as exc:
+            session.rollback()
+            run_error = str(exc)
+            recovery_retry_attempts += max(0, exc.attempts - 1)
+            recovery_events.append(
+                {
+                    "step": exc.step,
+                    "attempts": exc.attempts,
+                    "status": "failed",
+                    "error": str(exc.last_error),
+                }
+            )
+            logger.exception(
+                "pipeline_run_failed",
+                run_id=run_id,
+                failed_step=exc.step,
+                attempts=exc.attempts,
             )
         except Exception as exc:
             session.rollback()
@@ -174,6 +261,12 @@ class PipelineService:
                 "generated_post_id": generated_post_id,
                 "error": run_error,
                 "output_language": (output_language or settings.daily_post_language),
+                "recovery": {
+                    "events": recovery_events,
+                    "total_retry_attempts": recovery_retry_attempts,
+                    "recovered_steps": sum(1 for event in recovery_events if event.get("status") == "recovered"),
+                    "failed_steps": sum(1 for event in recovery_events if event.get("status") == "failed"),
+                },
             }
 
             if run_error:
@@ -246,6 +339,83 @@ class PipelineService:
             backoff_multiplier=max(1.0, source_backoff),
             max_delay_seconds=max(0.1, source_max_delay),
         )
+
+    def _pipeline_step_retry_policy(self) -> RetryPolicy:
+        return RetryPolicy(
+            max_retries=max(1, settings.pipeline_step_max_retries),
+            initial_delay_seconds=max(0.1, settings.pipeline_step_retry_initial_delay_seconds),
+            backoff_multiplier=max(1.0, settings.pipeline_step_retry_backoff_multiplier),
+            max_delay_seconds=max(0.1, settings.pipeline_step_retry_max_delay_seconds),
+        )
+
+    def _run_step_with_recovery(
+        self,
+        *,
+        session: Session,
+        run_id: str,
+        step: str,
+        fn: Callable[[], Any],
+    ) -> tuple[Any, int]:
+        policy = self._pipeline_step_retry_policy()
+
+        for attempt in range(1, policy.max_retries + 1):
+            try:
+                result = fn()
+                if attempt > 1:
+                    self._log_step(
+                        session,
+                        run_id,
+                        level="info",
+                        step=step,
+                        message=f"Step recovered after retry: {step}",
+                        payload={
+                            "recovery": True,
+                            "attempt": attempt,
+                            "max_retries": policy.max_retries,
+                        },
+                    )
+                    session.commit()
+                return result, attempt
+            except Exception as exc:
+                session.rollback()
+                will_retry = attempt < policy.max_retries
+                self._log_step(
+                    session,
+                    run_id,
+                    level="warning" if will_retry else "error",
+                    step=step,
+                    message=f"Step attempt failed: {step}",
+                    payload={
+                        "recovery": True,
+                        "attempt": attempt,
+                        "max_retries": policy.max_retries,
+                        "error": str(exc),
+                        "will_retry": will_retry,
+                    },
+                )
+                session.commit()
+
+                if not will_retry:
+                    raise StepRecoveryExhaustedError(step=step, attempts=attempt, last_error=exc) from exc
+
+                delay_seconds = policy.delay_for_attempt(attempt)
+                self._log_step(
+                    session,
+                    run_id,
+                    level="info",
+                    step=step,
+                    message=f"Step retry scheduled: {step}",
+                    payload={
+                        "recovery": True,
+                        "attempt": attempt,
+                        "max_retries": policy.max_retries,
+                        "retry_delay_seconds": delay_seconds,
+                    },
+                )
+                session.commit()
+                time.sleep(delay_seconds)
+
+        raise RuntimeError(f"unreachable recovery branch for step: {step}")
 
     def _ingest_sources(self, *, session: Session, run_id: str) -> dict[str, Any]:
         sources = session.scalars(select(Source).where(Source.enabled.is_(True))).all()

@@ -67,6 +67,25 @@ CONFIG_SPECS: tuple[ConfigSpec, ...] = (
         "float",
         "Connector retry max delay seconds",
     ),
+    ConfigSpec("PIPELINE_STEP_MAX_RETRIES", "pipeline_step_max_retries", "int", "Pipeline step max retries"),
+    ConfigSpec(
+        "PIPELINE_STEP_RETRY_INITIAL_DELAY_SECONDS",
+        "pipeline_step_retry_initial_delay_seconds",
+        "float",
+        "Pipeline step retry initial delay seconds",
+    ),
+    ConfigSpec(
+        "PIPELINE_STEP_RETRY_BACKOFF_MULTIPLIER",
+        "pipeline_step_retry_backoff_multiplier",
+        "float",
+        "Pipeline step retry backoff multiplier",
+    ),
+    ConfigSpec(
+        "PIPELINE_STEP_RETRY_MAX_DELAY_SECONDS",
+        "pipeline_step_retry_max_delay_seconds",
+        "float",
+        "Pipeline step retry max delay seconds",
+    ),
 )
 
 SECRET_KEYS: tuple[str, ...] = (

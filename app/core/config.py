@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     connector_retry_backoff_multiplier: float = 2.0
     connector_retry_max_delay_seconds: float = 10.0
 
+    pipeline_step_max_retries: int = 2
+    pipeline_step_retry_initial_delay_seconds: float = 0.5
+    pipeline_step_retry_backoff_multiplier: float = 2.0
+    pipeline_step_retry_max_delay_seconds: float = 5.0
+
     db_init_max_retries: int = 20
     db_init_retry_delay_seconds: float = 2.0
 

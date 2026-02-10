@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: install test seed run-api run-dashboard run-pipeline docker-dev docker-prod
+.PHONY: install test verify-principles compile seed run-api run-dashboard run-pipeline ci-local compose-smoke docker-dev docker-prod
 
 install:
 	$(PYTHON) -m venv .venv
@@ -8,6 +8,14 @@ install:
 
 test:
 	. .venv/bin/activate && pytest -q
+
+verify-principles:
+	. .venv/bin/activate && python scripts/verify_principles.py
+
+compile:
+	. .venv/bin/activate && python -m compileall app tests
+
+ci-local: verify-principles compile test
 
 seed:
 	. .venv/bin/activate && python scripts/seed_sources.py
@@ -20,6 +28,20 @@ run-dashboard:
 
 run-pipeline:
 	. .venv/bin/activate && python scripts/run_pipeline_once.py
+
+compose-smoke:
+	cp .env.example .env
+	docker compose up -d --build
+	@echo "Waiting for API health..."
+	@for i in $$(seq 1 45); do \
+		if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then \
+			echo "API is healthy"; \
+			break; \
+		fi; \
+		sleep 2; \
+	done
+	curl -fsS http://127.0.0.1:8501/ >/dev/null
+	docker compose down -v
 
 docker-dev:
 	docker compose up --build

@@ -2,10 +2,22 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 
-API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+_DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
+
+
+def _normalized_api_base_url(raw: str | None) -> str:
+    candidate = (raw or _DEFAULT_API_BASE_URL).rstrip("/")
+    parsed = urlparse(candidate)
+    if (parsed.hostname or "").lower() == "localhost":
+        return candidate.replace("://localhost", "://127.0.0.1", 1)
+    return candidate
+
+
+API_BASE_URL = _normalized_api_base_url(os.getenv("API_BASE_URL"))
 TIMEOUT_SECONDS = 30
 
 
@@ -21,7 +33,25 @@ def _request(
     json_payload: dict[str, Any] | None = None,
 ):
     url = f"{API_BASE_URL}{path}"
-    response = requests.request(method, url, params=params, json=json_payload, timeout=TIMEOUT_SECONDS)
+    try:
+        response = requests.request(method, url, params=params, json=json_payload, timeout=TIMEOUT_SECONDS)
+    except requests.exceptions.ConnectionError as exc:
+        parsed = urlparse(API_BASE_URL)
+        if (parsed.hostname or "").lower() == "localhost":
+            fallback_base = API_BASE_URL.replace("://localhost", "://127.0.0.1", 1)
+            fallback_url = f"{fallback_base}{path}"
+            try:
+                response = requests.request(
+                    method,
+                    fallback_url,
+                    params=params,
+                    json=json_payload,
+                    timeout=TIMEOUT_SECONDS,
+                )
+            except requests.exceptions.ConnectionError as fallback_exc:
+                raise ApiError(f"Connection error {fallback_url}: {fallback_exc}") from fallback_exc
+        else:
+            raise ApiError(f"Connection error {url}: {exc}") from exc
     if response.status_code >= 400:
         try:
             detail = response.json()
@@ -59,6 +89,10 @@ def clear_system_secret(key: str) -> dict[str, Any]:
 
 def system_metrics(days: int = 14) -> dict[str, Any]:
     return _request("GET", "/system/metrics", params={"days": days})
+
+
+def system_recovery(days: int = 14) -> dict[str, Any]:
+    return _request("GET", "/system/recovery", params={"days": days})
 
 
 def system_recent_logs(level: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
@@ -117,6 +151,10 @@ def run_pipeline(force_post: bool = False, output_language: str | None = None) -
     if output_language:
         payload["output_language"] = output_language
     return _request("POST", "/pipeline/run", json_payload=payload)
+
+
+def recover_pipeline_run(run_id: str) -> dict[str, Any]:
+    return _request("POST", f"/pipeline/runs/{run_id}/recover")
 
 
 def list_runs(limit: int = 100) -> list[dict[str, Any]]:

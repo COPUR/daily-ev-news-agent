@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+
+concurrency:
+  group: release-images-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -14,6 +19,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Normalize image owner
+        run: echo "IMAGE_OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -29,34 +40,42 @@ jobs:
         id: meta_api
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/daily-ev-news-agent-api
+          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-api
           tags: |
             type=ref,event=tag
             type=sha
+            type=raw,value=latest
 
       - name: Build and push API image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.api
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta_api.outputs.tags }}
           labels: ${{ steps.meta_api.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: Extract metadata (dashboard)
         id: meta_dashboard
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/daily-ev-news-agent-dashboard
+          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-dashboard
           tags: |
             type=ref,event=tag
             type=sha
+            type=raw,value=latest
 
-      - name: Build and push Dashboard image
+      - name: Build and push dashboard image
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.dashboard
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta_dashboard.outputs.tags }}
           labels: ${{ steps.meta_dashboard.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

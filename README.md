@@ -6,6 +6,11 @@ Planning docs:
 - `BACKLOG.md`
 - `ROADMAP.md`
 
+Operational docs:
+- `docs/PRINCIPLES.md`
+- `docs/RUNBOOK.md`
+- `docs/CI_CD.md`
+
 ## Why this stack
 - **Backend**: FastAPI (API + scheduler + pipeline orchestration)
 - **Dashboard**: Streamlit (fast local CRUD/audit workflows)
@@ -30,6 +35,7 @@ Additional source support:
 Reliability behavior:
 - Source-level polling window is enforced (`polling_minutes`)
 - Source-level connector retries with exponential backoff
+- Pipeline step-level recovery retries are applied for ingestion/normalization/enrichment/dedup/post-generation
 - Retry history is persisted in run logs for audit
 
 ## Compliance defaults
@@ -109,6 +115,7 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 - `PUT /system/secrets/{key}`
 - `DELETE /system/secrets/{key}`
 - `GET /system/metrics?days=`
+- `GET /system/recovery?days=`
 - `GET /system/logs/recent?level=&limit=`
 - `GET/POST /sources`
 - `GET /sources/health?window=`
@@ -120,6 +127,7 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 - `PATCH /articles/{id}/status`
 - `GET /clusters/{id}`
 - `POST /pipeline/run` (manual run, optional `output_language=en|tr`)
+- `POST /pipeline/runs/{run_id}/recover` (manual recovery rerun using prior run context)
 - `GET /pipeline/runs`
 - `GET /pipeline/runs/page?limit=&offset=`
 - `GET /pipeline/runs/{run_id}/logs`
@@ -132,15 +140,51 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 - **Overview**: run-now button, run history, stats, latest daily post, language selector (`en`/`tr`)
 - **Sources**: add/edit/enable/disable/delete source records
 - **News History**: paginated filter/search, inspect facts, mark ignored, inspect cluster
-- **Observability**: throughput charts, distribution charts, recent system log observer with live tail mode
+- **Observability**: throughput charts, distribution charts, recovery metrics, recent system log observer with live tail mode
 - **Config & Secrets**: edit runtime parameters and API keys from the UI
-- **Logs & Audit**: paginated runs/logs, level filter, CSV export
+- **Logs & Audit**: paginated runs/logs, level filter, CSV export, and manual recovery action for selected run id
 
 ## Runtime config and secrets editing
 - Config changes in **Config & Secrets** are persisted to `.env` through API endpoints.
 - Schedule key updates (`DAILY_POST_HOUR_UTC`, `DAILY_POST_MINUTE_UTC`) trigger scheduler reload automatically.
 - Secret values are masked in UI and never returned in full by the API.
 - For non-scheduler runtime settings, restart API/dashboard to guarantee all modules pick up new values.
+- If backend is down, sidebar shows **Start Local API** for local URLs.
+
+## Troubleshooting: backend unavailable / connection refused
+Symptoms:
+- Dashboard shows `Backend unavailable` in sidebar.
+- API calls fail with `HTTPConnectionPool(... localhost:8000 ...) connection refused`.
+
+Checks:
+1. Verify API endpoint in `.env`:
+   - `API_BASE_URL=http://127.0.0.1:8000`
+2. Start API first:
+   - `make run-api`
+3. Start dashboard in a second terminal:
+   - `make run-dashboard`
+4. Open health endpoint:
+   - `http://127.0.0.1:8000/health`
+
+Dashboard behavior:
+- If API is unreachable, dashboard now shows a single **Backend Required** state and stops API-dependent tabs.
+- For local URLs (`localhost`/`127.0.0.1`), sidebar can auto-attempt startup and provides **Start Local API**.
+- Local API startup logs are tailed from `.runtime/api.log` in the dashboard.
+
+## Quick start (recommended)
+```bash
+make install
+cp .env.example .env
+make seed
+make run-api
+```
+In a second terminal:
+```bash
+make run-dashboard
+```
+Then open:
+- API docs: http://localhost:8000/docs
+- Dashboard: http://localhost:8501
 
 ## Local run (without Docker)
 ```bash
@@ -248,6 +292,7 @@ Examples:
 
 ## One-off vs scheduled run
 - One-off: click **Run Pipeline Now** in dashboard or `POST /pipeline/run`
+- Recovery rerun: `POST /pipeline/runs/{run_id}/recover` or use **Recover Selected Run** in Logs & Audit
 - Scheduled: APScheduler job runs daily at `DAILY_POST_HOUR_UTC:DAILY_POST_MINUTE_UTC` while API process is running
 
 ## Tests
@@ -266,8 +311,11 @@ make docker-prod
 ```
 
 ## CI/CD
-- `.github/workflows/ci.yml`: runs tests and container builds on push/PR.
-- `.github/workflows/release-images.yml`: publishes API and dashboard images to GHCR on `v*` tags.
+- `.github/workflows/ci.yml`: python matrix quality checks, principles verification, compile checks, tests, docker builds, and compose smoke test.
+- `.github/workflows/release-images.yml`: publishes multi-arch API and dashboard images to GHCR on `v*` tags (and manual dispatch).
+- Local equivalents:
+  - `make ci-local`
+  - `make compose-smoke`
 
 ## Notes
 - `sentence-transformers` is optional at runtime; if loading fails, the system falls back to a deterministic local embedding backend.

@@ -26,6 +26,8 @@ from app.api.schemas import (
     PipelineRunRead,
     PipelineRunRequest,
     PipelineRunResponse,
+    RecoveryMetricsRead,
+    RecoveryStepMetricsRead,
     RunMetricsPoint,
     SecretRead,
     SecretUpdate,
@@ -35,7 +37,7 @@ from app.api.schemas import (
     SourceUpdate,
     SystemMetricsRead,
 )
-from app.core.enums import ArticleStatus, Topic
+from app.core.enums import ArticleStatus, RunTrigger, Topic
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.init_db import init_db
@@ -324,6 +326,23 @@ def trigger_pipeline(payload: PipelineRunRequest) -> PipelineRunResponse:
     return PipelineRunResponse(**outcome.__dict__)
 
 
+@app.post("/pipeline/runs/{run_id}/recover", response_model=PipelineRunResponse)
+def recover_pipeline_run(run_id: str) -> PipelineRunResponse:
+    with SessionLocal() as session:
+        prior_run = session.get(PipelineRun, run_id)
+        if not prior_run:
+            raise HTTPException(status_code=404, detail="Run not found")
+        prior_summary = prior_run.summary_json or {}
+        output_language = prior_summary.get("output_language")
+
+    outcome = get_pipeline_service().run(
+        trigger=RunTrigger.API,
+        force_post=False,
+        output_language=output_language,
+    )
+    return PipelineRunResponse(**outcome.__dict__)
+
+
 @app.get("/pipeline/runs", response_model=list[PipelineRunRead])
 def list_pipeline_runs(limit: int = Query(default=100, ge=1, le=500)) -> list[PipelineRunRead]:
     with SessionLocal() as session:
@@ -467,6 +486,17 @@ def system_metrics(days: int = Query(default=14, ge=1, le=90)) -> SystemMetricsR
     )
 
 
+@app.get("/system/recovery", response_model=RecoveryMetricsRead)
+def system_recovery(days: int = Query(default=14, ge=1, le=90)) -> RecoveryMetricsRead:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days - 1)
+    with SessionLocal() as session:
+        summary_rows = session.execute(
+            select(PipelineRun.summary_json).where(PipelineRun.started_at >= cutoff)
+        ).all()
+    summaries = [summary for (summary,) in summary_rows]
+    return _aggregate_recovery_metrics(summaries=summaries, days=days)
+
+
 @app.get("/posts/latest", response_model=DailyPostRead | None)
 def latest_post() -> DailyPostRead | None:
     with SessionLocal() as session:
@@ -505,6 +535,61 @@ def stats() -> dict[str, Any]:
             "duplicates": duplicate_count,
         }
 
+
+
+def _aggregate_recovery_metrics(*, summaries: list[dict[str, Any] | None], days: int) -> RecoveryMetricsRead:
+    recovered_steps = 0
+    failed_steps = 0
+    total_retry_attempts = 0
+    by_step: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"recovered_count": 0, "failed_count": 0, "retry_attempts": 0}
+    )
+
+    for summary in summaries:
+        if not summary:
+            continue
+
+        recovery = (summary or {}).get("recovery") or {}
+        total_retry_attempts += int(recovery.get("total_retry_attempts", 0) or 0)
+        recovered_steps += int(recovery.get("recovered_steps", 0) or 0)
+        failed_steps += int(recovery.get("failed_steps", 0) or 0)
+
+        events = recovery.get("events") or []
+        if not isinstance(events, list):
+            continue
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            step = str(event.get("step") or "unknown")
+            attempts = int(event.get("attempts", 1) or 1)
+            retry_attempts = max(0, attempts - 1)
+            status = str(event.get("status") or "").lower()
+
+            by_step[step]["retry_attempts"] += retry_attempts
+            if status == "recovered":
+                by_step[step]["recovered_count"] += 1
+            elif status == "failed":
+                by_step[step]["failed_count"] += 1
+
+    return RecoveryMetricsRead(
+        days=days,
+        recovered_steps=recovered_steps,
+        failed_steps=failed_steps,
+        total_retry_attempts=total_retry_attempts,
+        by_step=[
+            RecoveryStepMetricsRead(
+                step=step,
+                recovered_count=counts["recovered_count"],
+                failed_count=counts["failed_count"],
+                retry_attempts=counts["retry_attempts"],
+            )
+            for step, counts in sorted(
+                by_step.items(),
+                key=lambda item: (item[1]["recovered_count"] + item[1]["failed_count"], item[0]),
+                reverse=True,
+            )
+        ],
+    )
 
 
 def _build_post_response(session, post: DailyPost) -> DailyPostRead:

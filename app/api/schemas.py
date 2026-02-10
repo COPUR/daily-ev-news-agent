@@ -226,3 +226,18 @@ class SystemMetricsRead(BaseModel):
     topic_distribution: list[MetricsPoint]
     status_distribution: list[MetricsPoint]
     log_level_distribution: list[MetricsPoint]
+
+
+class RecoveryStepMetricsRead(BaseModel):
+    step: str
+    recovered_count: int
+    failed_count: int
+    retry_attempts: int
+
+
+class RecoveryMetricsRead(BaseModel):
+    days: int
+    recovered_steps: int
+    failed_steps: int
+    total_retry_attempts: int
+    by_step: list[RecoveryStepMetricsRead]

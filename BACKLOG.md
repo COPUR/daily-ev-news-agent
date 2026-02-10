@@ -47,6 +47,12 @@ Last updated: 2026-02-10
 | DONE-011 | 2026-02-10 | Added system admin API endpoints (`/system/config`, `/system/secrets`, `/system/metrics`, `/system/logs/recent`) and scheduler reload on schedule config updates |
 | DONE-012 | 2026-02-10 | Updated ranking priority to `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other` with tests |
 | DONE-013 | 2026-02-10 | Added dashboard live log-tail mode with pause/resume and configurable refresh interval in Observability tab |
+| DONE-014 | 2026-02-10 | Added pipeline step-level error recovery retries with persisted recovery events in run summary/logs |
+| DONE-015 | 2026-02-10 | Added recovery observability endpoint (`/system/recovery`) and dashboard recovery metrics/cards/charts |
+| DONE-016 | 2026-02-10 | Added recovery-focused test coverage for step retry behavior and recovery metrics aggregation |
+| DONE-017 | 2026-02-10 | Added manual run recovery endpoint (`POST /pipeline/runs/{run_id}/recover`) and dashboard recover action |
+| DONE-018 | 2026-02-10 | Upgraded CI/CD (python matrix quality + principles verification + compose smoke + multi-arch release images) and added operations docs (`PRINCIPLES`, `RUNBOOK`, `CI_CD`) |
+| DONE-019 | 2026-02-10 | Hardened dashboard backend recovery flow: localhost normalization/fallback, local API start helper with diagnostics, graceful `Backend Required` state, and startup troubleshooting docs |
 
 ## Suggested execution order
 1. BL-001, BL-002, BL-003, BL-004, BL-005

@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+import time
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
 
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
+
+# Ensure imports work even when Streamlit is launched outside repository root.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.dashboard import api_client
 
@@ -23,6 +34,104 @@ def _json_input(value):
         return json.loads(value) if value else {}
     except Exception as exc:
         raise ValueError(f"Invalid JSON: {exc}") from exc
+
+
+def _is_local_api_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return (parsed.hostname or "").lower() in {"localhost", "127.0.0.1"}
+
+
+def _tail_file(path: Path, lines: int = 30) -> str:
+    if not path.exists():
+        return ""
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return "\n".join(content[-lines:])
+    except Exception:
+        return ""
+
+
+def _python_candidates() -> list[str]:
+    candidates: list[str] = [sys.executable]
+    venv_python = PROJECT_ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if venv_python.exists():
+        candidates.append(str(venv_python))
+    candidates.extend(["python3", "python"])
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for item in candidates:
+        if item and item not in seen:
+            deduped.append(item)
+            seen.add(item)
+    return deduped
+
+
+def _start_local_api() -> tuple[bool, str]:
+    parsed = urlparse(api_client.API_BASE_URL)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8000
+
+    try:
+        api_client.health()
+        return True, f"Local API already running on {host}:{port}"
+    except Exception:
+        pass
+
+    runtime_dir = PROJECT_ROOT / ".runtime"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    log_file = runtime_dir / "api.log"
+
+    failures: list[str] = []
+
+    for python_cmd in _python_candidates():
+        cmd = [
+            python_cmd,
+            "-m",
+            "uvicorn",
+            "app.api.main:app",
+            "--host",
+            host,
+            "--port",
+            str(port),
+        ]
+
+        try:
+            with log_file.open("ab") as log_handle:
+                process = subprocess.Popen(
+                    cmd,
+                    cwd=str(PROJECT_ROOT),
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        except Exception as exc:
+            failures.append(f"{python_cmd}: spawn failed ({exc})")
+            continue
+
+        for _ in range(20):
+            try:
+                api_client.health()
+                return True, f"Local API started on {host}:{port}"
+            except Exception:
+                if process.poll() is not None:
+                    break
+                time.sleep(0.5)
+
+        return_code = process.poll()
+        if return_code is None:
+            try:
+                process.terminate()
+                process.wait(timeout=1.0)
+            except Exception:
+                process.kill()
+        failures.append(f"{python_cmd}: exited with code {return_code}")
+
+    tail = _tail_file(log_file)
+    details = " | ".join(failures) if failures else "no launch attempts succeeded"
+    if tail:
+        return False, f"API start failed ({details}). Last log lines:\n{tail}"
+    return False, f"API start failed ({details}). Check log: {log_file}"
 
 
 def _render_metrics_charts(metrics: dict):
@@ -74,11 +183,44 @@ with st.sidebar:
     if st.button("Refresh", use_container_width=True, key="sidebar_refresh"):
         st.rerun()
 
+    backend_available = False
+    backend_error = None
     try:
         health = api_client.health()
+        backend_available = True
+        st.session_state["auto_start_api_attempted"] = False
         st.success(f"{health['status']} | {health['utc_time']}")
     except Exception as exc:
+        backend_error = str(exc)
         st.error(f"Backend unavailable: {exc}")
+        if _is_local_api_url(api_client.API_BASE_URL):
+            attempted = bool(st.session_state.get("auto_start_api_attempted", False))
+            if not attempted:
+                st.session_state["auto_start_api_attempted"] = True
+                with st.spinner("Starting local API..."):
+                    ok, message = _start_local_api()
+                if ok:
+                    st.success(message)
+                    st.rerun()
+                st.warning(message)
+            st.caption("Detected local API URL. You can start backend from here.")
+            if st.button("Start Local API", use_container_width=True, key="sidebar_start_local_api"):
+                ok, message = _start_local_api()
+                if ok:
+                    st.success(message)
+                    st.rerun()
+                else:
+                    st.error(message)
+
+if not backend_available:
+    st.subheader("Backend Required")
+    st.error(f"Dashboard API is unreachable: {backend_error}")
+    st.caption("Start the API in another terminal with: `make run-api`")
+    local_log = PROJECT_ROOT / ".runtime" / "api.log"
+    if local_log.exists():
+        with st.expander("Local API log tail"):
+            st.code(_tail_file(local_log, lines=40) or "(no log output yet)")
+    st.stop()
 
 
 overview_tab, sources_tab, news_tab, observability_tab, runtime_tab, logs_tab = st.tabs(
@@ -381,6 +523,28 @@ with observability_tab:
     except Exception as exc:
         st.error(f"Could not fetch metrics: {exc}")
 
+    st.markdown("#### Error Recovery")
+    try:
+        recovery_payload = api_client.system_recovery(days=int(days))
+        rec_col1, rec_col2, rec_col3 = st.columns(3)
+        with rec_col1:
+            st.metric("Recovered Steps", recovery_payload.get("recovered_steps", 0))
+        with rec_col2:
+            st.metric("Failed Steps", recovery_payload.get("failed_steps", 0))
+        with rec_col3:
+            st.metric("Retry Attempts", recovery_payload.get("total_retry_attempts", 0))
+
+        by_step_df = _safe_df(recovery_payload.get("by_step", []))
+        if not by_step_df.empty:
+            st.dataframe(by_step_df, use_container_width=True, hide_index=True)
+            chart_df = by_step_df[["step", "recovered_count", "failed_count"]].copy()
+            st.caption("Recovery outcomes by pipeline step")
+            st.bar_chart(chart_df.set_index("step")[["recovered_count", "failed_count"]], use_container_width=True)
+        else:
+            st.info("No recovery events in selected window.")
+    except Exception as exc:
+        st.error(f"Could not fetch recovery metrics: {exc}")
+
     st.markdown("#### Recent System Logs")
     log_col1, log_col2, log_col3, log_col4 = st.columns(4)
     with log_col1:
@@ -537,6 +701,14 @@ with logs_tab:
     run_ids = [row["id"] for row in runs]
     if run_ids:
         selected_run = st.selectbox("Run ID", run_ids, key="log_selected_run")
+
+        if st.button("Recover Selected Run", key="log_recover_run_btn", use_container_width=True):
+            try:
+                recovered = api_client.recover_pipeline_run(selected_run)
+                st.success(f"Recovery run started/completed: {recovered['run_id']} status={recovered['status']}")
+                st.rerun()
+            except Exception as exc:
+                st.error(str(exc))
 
         log_col1, log_col2, log_col3 = st.columns(3)
         with log_col1:
