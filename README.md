@@ -94,7 +94,7 @@ for article in candidates_sorted_by_time:
 
 ## Ranking strategy
 Score per primary article (last 24h only):
-- `topic_weight` (AV > Vehicle Software > BMS > Battery > SDV > EV > Other)
+- `topic_weight` (Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other)
 - `recency_score`
 - `facts_richness` (numbers/entities extracted)
 - `cluster_impact` (`log1p(cluster_size)`)
@@ -103,6 +103,13 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 
 ## API endpoints
 - `GET /health`
+- `GET /system/config`
+- `PUT /system/config/{key}`
+- `GET /system/secrets`
+- `PUT /system/secrets/{key}`
+- `DELETE /system/secrets/{key}`
+- `GET /system/metrics?days=`
+- `GET /system/logs/recent?level=&limit=`
 - `GET/POST /sources`
 - `GET /sources/health?window=`
 - `PUT /sources/{id}`
@@ -125,7 +132,15 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 - **Overview**: run-now button, run history, stats, latest daily post, language selector (`en`/`tr`)
 - **Sources**: add/edit/enable/disable/delete source records
 - **News History**: paginated filter/search, inspect facts, mark ignored, inspect cluster
+- **Observability**: throughput charts, distribution charts, recent system log observer
+- **Config & Secrets**: edit runtime parameters and API keys from the UI
 - **Logs & Audit**: paginated runs/logs, level filter, CSV export
+
+## Runtime config and secrets editing
+- Config changes in **Config & Secrets** are persisted to `.env` through API endpoints.
+- Schedule key updates (`DAILY_POST_HOUR_UTC`, `DAILY_POST_MINUTE_UTC`) trigger scheduler reload automatically.
+- Secret values are masked in UI and never returned in full by the API.
+- For non-scheduler runtime settings, restart API/dashboard to guarantee all modules pick up new values.
 
 ## Local run (without Docker)
 ```bash

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
@@ -10,22 +11,29 @@ from sqlalchemy import func, select, text
 
 from app.api.schemas import (
     ArticleRead,
-    PaginatedArticleRead,
     ArticleStatusUpdate,
     ClusterRead,
+    ConfigParamRead,
+    ConfigParamUpdate,
     DailyPostItemRead,
     DailyPostRead,
     HealthRead,
-    PipelineLogRead,
+    MetricsPoint,
+    PaginatedArticleRead,
     PaginatedPipelineLogRead,
-    PipelineRunRead,
     PaginatedPipelineRunRead,
+    PipelineLogRead,
+    PipelineRunRead,
     PipelineRunRequest,
     PipelineRunResponse,
+    RunMetricsPoint,
+    SecretRead,
+    SecretUpdate,
     SourceHealthRead,
     SourceCreate,
     SourceRead,
     SourceUpdate,
+    SystemMetricsRead,
 )
 from app.core.enums import ArticleStatus, Topic
 from app.core.config import get_settings
@@ -34,6 +42,7 @@ from app.db.init_db import init_db
 from app.db.models import Article, DailyPost, DailyPostItem, DedupCluster, PipelineLog, PipelineRun, Source
 from app.db.session import SessionLocal
 from app.services.pipeline import get_pipeline_service
+from app.services.runtime_admin import clear_secret, list_config_items, list_secrets, update_config_item, set_secret
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 settings = get_settings()
@@ -68,6 +77,54 @@ def health() -> HealthRead:
         except Exception as exc:
             raise HTTPException(status_code=503, detail=f"DB unavailable: {exc}") from exc
     return HealthRead(status="ok", app=settings.app_name, utc_time=datetime.now(timezone.utc))
+
+
+@app.get("/system/config", response_model=list[ConfigParamRead])
+def system_config() -> list[ConfigParamRead]:
+    rows = list_config_items()
+    return [ConfigParamRead(**row) for row in rows]
+
+
+@app.put("/system/config/{key}", response_model=ConfigParamRead)
+def update_system_config(key: str, payload: ConfigParamUpdate) -> ConfigParamRead:
+    try:
+        row = update_config_item(key, payload.value)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if key in {"DAILY_POST_HOUR_UTC", "DAILY_POST_MINUTE_UTC"}:
+        stop_scheduler()
+        start_scheduler()
+
+    return ConfigParamRead(**row)
+
+
+@app.get("/system/secrets", response_model=list[SecretRead])
+def system_secrets() -> list[SecretRead]:
+    rows = list_secrets()
+    return [SecretRead(**row) for row in rows]
+
+
+@app.put("/system/secrets/{key}", response_model=SecretRead)
+def update_system_secret(key: str, payload: SecretUpdate) -> SecretRead:
+    try:
+        row = set_secret(key, payload.value)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SecretRead(**row)
+
+
+@app.delete("/system/secrets/{key}", response_model=SecretRead)
+def delete_system_secret(key: str) -> SecretRead:
+    try:
+        row = clear_secret(key)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return SecretRead(**row)
 
 
 @app.get("/sources", response_model=list[SourceRead])
@@ -324,6 +381,90 @@ def list_pipeline_logs_page(
             offset=offset,
             has_more=(offset + len(items)) < total,
         )
+
+
+@app.get("/system/logs/recent", response_model=list[PipelineLogRead])
+def system_recent_logs(
+    level: str | None = Query(default=None, pattern="^(info|warning|error)$"),
+    limit: int = Query(default=200, ge=1, le=2000),
+) -> list[PipelineLogRead]:
+    with SessionLocal() as session:
+        stmt = select(PipelineLog)
+        if level:
+            stmt = stmt.where(PipelineLog.level == level)
+        stmt = stmt.order_by(PipelineLog.ts.desc()).limit(limit)
+        rows = session.scalars(stmt).all()
+        return [PipelineLogRead.model_validate(row) for row in rows]
+
+
+@app.get("/system/metrics", response_model=SystemMetricsRead)
+def system_metrics(days: int = Query(default=14, ge=1, le=90)) -> SystemMetricsRead:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days - 1)
+    with SessionLocal() as session:
+        article_rows = session.execute(
+            select(Article.created_at, Article.topic, Article.status).where(Article.created_at >= cutoff)
+        ).all()
+        run_rows = session.execute(
+            select(PipelineRun.started_at, PipelineRun.status).where(PipelineRun.started_at >= cutoff)
+        ).all()
+        log_rows = session.execute(select(PipelineLog.level).where(PipelineLog.ts >= cutoff)).all()
+
+    article_day_counts: dict[str, int] = defaultdict(int)
+    run_day_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"success": 0, "failed": 0})
+    topic_counts: dict[str, int] = defaultdict(int)
+    status_counts: dict[str, int] = defaultdict(int)
+    level_counts: dict[str, int] = defaultdict(int)
+
+    for created_at, topic, status in article_rows:
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        day = created_at.date().isoformat()
+        article_day_counts[day] += 1
+        topic_counts[topic.value if hasattr(topic, "value") else str(topic)] += 1
+        status_counts[status.value if hasattr(status, "value") else str(status)] += 1
+
+    for started_at, status in run_rows:
+        if started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        day = started_at.date().isoformat()
+        status_value = status.value if hasattr(status, "value") else str(status)
+        if status_value == "success":
+            run_day_counts[day]["success"] += 1
+        else:
+            run_day_counts[day]["failed"] += 1
+
+    for (level,) in log_rows:
+        level_counts[level] += 1
+
+    ordered_days = [
+        (cutoff + timedelta(days=i)).date().isoformat()
+        for i in range(days)
+    ]
+
+    return SystemMetricsRead(
+        days=days,
+        articles_by_day=[MetricsPoint(label=day, value=article_day_counts.get(day, 0)) for day in ordered_days],
+        runs_by_day=[
+            RunMetricsPoint(
+                label=day,
+                success=run_day_counts.get(day, {}).get("success", 0),
+                failed=run_day_counts.get(day, {}).get("failed", 0),
+            )
+            for day in ordered_days
+        ],
+        topic_distribution=[
+            MetricsPoint(label=topic, value=count)
+            for topic, count in sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)
+        ],
+        status_distribution=[
+            MetricsPoint(label=status, value=count)
+            for status, count in sorted(status_counts.items(), key=lambda x: x[1], reverse=True)
+        ],
+        log_level_distribution=[
+            MetricsPoint(label=level, value=count)
+            for level, count in sorted(level_counts.items(), key=lambda x: x[1], reverse=True)
+        ],
+    )
 
 
 @app.get("/posts/latest", response_model=DailyPostRead | None)

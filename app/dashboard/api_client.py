@@ -13,7 +13,6 @@ class ApiError(RuntimeError):
     pass
 
 
-
 def _request(
     method: str,
     path: str,
@@ -34,65 +33,83 @@ def _request(
     return response.json()
 
 
-
 def health() -> dict[str, Any]:
     return _request("GET", "/health")
 
+
+def list_system_config() -> list[dict[str, Any]]:
+    return _request("GET", "/system/config")
+
+
+def update_system_config(key: str, value: str) -> dict[str, Any]:
+    return _request("PUT", f"/system/config/{key}", json_payload={"value": value})
+
+
+def list_system_secrets() -> list[dict[str, Any]]:
+    return _request("GET", "/system/secrets")
+
+
+def set_system_secret(key: str, value: str) -> dict[str, Any]:
+    return _request("PUT", f"/system/secrets/{key}", json_payload={"value": value})
+
+
+def clear_system_secret(key: str) -> dict[str, Any]:
+    return _request("DELETE", f"/system/secrets/{key}")
+
+
+def system_metrics(days: int = 14) -> dict[str, Any]:
+    return _request("GET", "/system/metrics", params={"days": days})
+
+
+def system_recent_logs(level: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    params: dict[str, Any] = {"limit": limit}
+    if level:
+        params["level"] = level
+    return _request("GET", "/system/logs/recent", params=params)
 
 
 def stats() -> dict[str, Any]:
     return _request("GET", "/stats")
 
 
-
 def list_sources() -> list[dict[str, Any]]:
     return _request("GET", "/sources")
-
 
 
 def list_source_health(window: int = 50) -> list[dict[str, Any]]:
     return _request("GET", "/sources/health", params={"window": window})
 
 
-
 def create_source(payload: dict[str, Any]) -> dict[str, Any]:
     return _request("POST", "/sources", json_payload=payload)
-
 
 
 def update_source(source_id: int, payload: dict[str, Any]) -> dict[str, Any]:
     return _request("PUT", f"/sources/{source_id}", json_payload=payload)
 
 
-
 def toggle_source(source_id: int, enabled: bool) -> dict[str, Any]:
     return _request("POST", f"/sources/{source_id}/toggle", params={"enabled": enabled})
-
 
 
 def delete_source(source_id: int) -> dict[str, Any]:
     return _request("DELETE", f"/sources/{source_id}")
 
 
-
 def list_articles(params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     return _request("GET", "/articles", params=params)
-
 
 
 def list_articles_page(params: dict[str, Any] | None = None) -> dict[str, Any]:
     return _request("GET", "/articles/page", params=params)
 
 
-
 def update_article_status(article_id: int, status: str) -> dict[str, Any]:
     return _request("PATCH", f"/articles/{article_id}/status", json_payload={"status": status})
 
 
-
 def get_cluster(cluster_id: int) -> dict[str, Any]:
     return _request("GET", f"/clusters/{cluster_id}")
-
 
 
 def run_pipeline(force_post: bool = False, output_language: str | None = None) -> dict[str, Any]:
@@ -102,20 +119,16 @@ def run_pipeline(force_post: bool = False, output_language: str | None = None) -
     return _request("POST", "/pipeline/run", json_payload=payload)
 
 
-
 def list_runs(limit: int = 100) -> list[dict[str, Any]]:
     return _request("GET", "/pipeline/runs", params={"limit": limit})
-
 
 
 def list_runs_page(limit: int = 50, offset: int = 0) -> dict[str, Any]:
     return _request("GET", "/pipeline/runs/page", params={"limit": limit, "offset": offset})
 
 
-
 def list_run_logs(run_id: str) -> list[dict[str, Any]]:
     return _request("GET", f"/pipeline/runs/{run_id}/logs")
-
 
 
 def list_run_logs_page(
@@ -129,7 +142,6 @@ def list_run_logs_page(
     if level:
         params["level"] = level
     return _request("GET", f"/pipeline/runs/{run_id}/logs/page", params=params)
-
 
 
 def latest_post() -> dict[str, Any] | None:

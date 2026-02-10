@@ -23,13 +23,13 @@ Last updated: 2026-02-10
 | BL-009 | P1 | Post quality | Add citation coverage guard before saving daily post | Each bullet references at least one selected source URL |
 | BL-010 | P1 | UI | Add cluster review actions (set primary, mark false duplicate) | User can adjust cluster from dashboard and pipeline respects manual overrides |
 | BL-011 | P2 | Data model | Add Alembic migrations and baseline revision | `alembic upgrade head` creates schema end-to-end |
-| BL-012 | P2 | API | Add pagination/cursor APIs for `articles` and `pipeline_logs` | API and Streamlit consume paginated responses without full table loads |
 | BL-013 | P2 | Observability | Add metrics endpoint (`/metrics`) for run durations and error rates | Prometheus-style metrics available and documented |
 | BL-014 | P2 | Operations | Add backup/restore scripts for SQLite and Postgres | Scripts verified in CI smoke jobs |
 | BL-015 | P2 | Testing | Add end-to-end pipeline tests with mocked connectors | CI includes deterministic E2E test covering full pipeline path |
 | BL-016 | P3 | Delivery | Add outbound publishing targets (Slack/email/webhook) | Daily post can be sent to at least one target with retry/audit |
-| BL-017 | P3 | UX | Add source health dashboard (success rate, latency, stale sources) | Dashboard highlights unhealthy sources and stale fetch windows |
+| BL-017 | P2 | Security | Move secret storage from `.env` to encrypted/local keychain option | UI/API supports secure secret backend with migration path from `.env` |
 | BL-018 | P3 | Content | Add optional bilingual output mode (`tr` + `en`) | Single run can generate two language variants from same selected items |
+| BL-019 | P2 | Observability | Add auto-refresh log tail mode in dashboard | Near-real-time log tail supports level filter and pause/resume |
 
 ## Completed recently
 
@@ -44,6 +44,9 @@ Last updated: 2026-02-10
 | DONE-007 | 2026-02-10 | Added paginated APIs for articles/runs/logs and dashboard pagination support |
 | DONE-008 | 2026-02-10 | Added source health API/dashboard view and improved scrape metadata extraction (author/published date selectors) |
 | DONE-009 | 2026-02-10 | Added optional Grok web-search source connector (`source_type=grok`) for AV/Vehicle Software/BMS/Battery/SDV/EV discovery |
+| DONE-010 | 2026-02-10 | Added System Observability + Config & Secrets interface (charts, recent system logs, config editing, masked secret management) |
+| DONE-011 | 2026-02-10 | Added system admin API endpoints (`/system/config`, `/system/secrets`, `/system/metrics`, `/system/logs/recent`) and scheduler reload on schedule config updates |
+| DONE-012 | 2026-02-10 | Updated ranking priority to `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other` with tests |
 
 ## Suggested execution order
 1. BL-001, BL-002, BL-003, BL-004, BL-005

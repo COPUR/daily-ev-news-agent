@@ -184,3 +184,45 @@ class SourceHealthRead(BaseModel):
     error_count: int
     success_rate: float | None
     last_error: str | None
+
+
+class ConfigParamRead(BaseModel):
+    key: str
+    value: str
+    value_type: str
+    description: str
+    choices: list[str] | None = None
+
+
+class ConfigParamUpdate(BaseModel):
+    value: str
+
+
+class SecretRead(BaseModel):
+    key: str
+    configured: bool
+    masked_preview: str | None = None
+
+
+class SecretUpdate(BaseModel):
+    value: str = Field(min_length=1)
+
+
+class MetricsPoint(BaseModel):
+    label: str
+    value: int
+
+
+class RunMetricsPoint(BaseModel):
+    label: str
+    success: int
+    failed: int
+
+
+class SystemMetricsRead(BaseModel):
+    days: int
+    articles_by_day: list[MetricsPoint]
+    runs_by_day: list[RunMetricsPoint]
+    topic_distribution: list[MetricsPoint]
+    status_distribution: list[MetricsPoint]
+    log_level_distribution: list[MetricsPoint]

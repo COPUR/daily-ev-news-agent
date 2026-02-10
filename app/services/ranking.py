@@ -1,20 +1,62 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from math import log1p
 
 from app.core.enums import Topic
 from app.db.models import Article
 
-TOPIC_WEIGHTS = {
-    Topic.AV: 1.6,
-    Topic.VEHICLE_SOFTWARE: 1.5,
-    Topic.BMS: 1.4,
-    Topic.BATTERY: 1.3,
-    Topic.SDV: 1.2,
-    Topic.EV: 1.1,
-    Topic.OTHER: 0.7,
+ENTITY_PRIORITY_ORDER: tuple[tuple[str, str], ...] = (
+    ("tesla", r"\btesla\b"),
+    ("hypercars", r"\bhypercars?\b"),
+    ("nvidia", r"\bnvidia\b"),
+    ("openpilot", r"\bopen\s?pilot\b"),
+    ("byd", r"\bbyd\b"),
+)
+
+ENTITY_PRIORITY_WEIGHTS = {
+    "tesla": 30.0,
+    "hypercars": 27.0,
+    "nvidia": 24.0,
+    "openpilot": 21.0,
+    "byd": 18.0,
 }
+
+TOPIC_PRIORITY_WEIGHTS = {
+    Topic.AV: 15.0,
+    Topic.VEHICLE_SOFTWARE: 13.0,
+    Topic.BMS: 11.0,
+    Topic.BATTERY: 9.0,
+    Topic.SDV: 7.0,
+    Topic.EV: 5.0,
+    Topic.OTHER: 3.0,
+}
+
+
+def _article_text(article: Article) -> str:
+    parts = [
+        article.title or "",
+        article.summary or "",
+        article.full_text or "",
+    ]
+    facts = article.extracted_facts_json or {}
+    entities = article.entities_json or {}
+
+    if isinstance(facts.get("who"), list):
+        parts.extend(str(item) for item in facts["who"])
+    if isinstance(entities.get("companies"), list):
+        parts.extend(str(item) for item in entities["companies"])
+
+    return " ".join(parts).lower()
+
+
+def _priority_score(article: Article) -> float:
+    haystack = _article_text(article)
+    for key, pattern in ENTITY_PRIORITY_ORDER:
+        if re.search(pattern, haystack, flags=re.IGNORECASE):
+            return ENTITY_PRIORITY_WEIGHTS[key]
+    return TOPIC_PRIORITY_WEIGHTS.get(article.topic, TOPIC_PRIORITY_WEIGHTS[Topic.OTHER])
 
 
 
@@ -41,12 +83,12 @@ def _recency_score(published_at: datetime | None, now: datetime) -> float:
 def score_article(article: Article, *, cluster_size: int, now: datetime | None = None) -> float:
     now = now or datetime.now(timezone.utc)
 
-    topic_score = TOPIC_WEIGHTS.get(article.topic, 0.7)
+    priority_score = _priority_score(article)
     recency = _recency_score(article.published_at, now)
     facts = _facts_richness(article)
     impact = min(1.0, log1p(max(1, cluster_size)) / 1.2)
 
-    score = (topic_score * 0.45) + (recency * 0.25) + (facts * 0.2) + (impact * 0.1)
+    score = priority_score + (recency * 0.5) + (facts * 0.3) + (impact * 0.2)
     if article.status.value == "ignored":
         score -= 1.0
     return round(score, 6)
@@ -66,7 +108,7 @@ def select_top_articles(
     horizon = now - timedelta(hours=24)
 
     eligible: list[Article] = []
-    supported_topics = set(TOPIC_WEIGHTS.keys())
+    supported_topics = set(TOPIC_PRIORITY_WEIGHTS.keys())
     for article in articles:
         if article.status.value not in {"new", "selected"}:
             continue

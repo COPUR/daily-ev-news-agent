@@ -7,7 +7,6 @@ from app.core.enums import RunTrigger
 from app.core.logging import get_logger
 from app.services.pipeline import get_pipeline_service
 
-settings = get_settings()
 logger = get_logger(__name__)
 
 scheduler = BackgroundScheduler(timezone="UTC")
@@ -22,6 +21,7 @@ def scheduled_pipeline_job() -> None:
 
 
 def start_scheduler() -> None:
+    settings = get_settings()
     if scheduler.running:
         return
 

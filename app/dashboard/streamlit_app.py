@@ -10,13 +10,11 @@ from app.dashboard import api_client
 
 st.set_page_config(page_title="Daily EV News Agent", page_icon="🚗", layout="wide")
 st.title("Daily EV News Agent")
-st.caption("Local-first dashboard for sources, pipeline runs, dedup clusters, and daily post output")
-
+st.caption("Local-first dashboard with source management, charts, log observation, and runtime configuration")
 
 
 def _safe_df(rows):
     return pd.DataFrame(rows) if rows else pd.DataFrame()
-
 
 
 def _json_input(value):
@@ -26,10 +24,53 @@ def _json_input(value):
         raise ValueError(f"Invalid JSON: {exc}") from exc
 
 
+def _render_metrics_charts(metrics: dict):
+    st.markdown("#### Throughput")
+    article_df = _safe_df(metrics.get("articles_by_day", []))
+    run_df = _safe_df(metrics.get("runs_by_day", []))
+    topic_df = _safe_df(metrics.get("topic_distribution", []))
+    status_df = _safe_df(metrics.get("status_distribution", []))
+    log_level_df = _safe_df(metrics.get("log_level_distribution", []))
+
+    col_a, col_b = st.columns(2)
+    with col_a:
+        if not article_df.empty:
+            st.caption("Articles captured by day")
+            st.line_chart(article_df.set_index("label")[["value"]], use_container_width=True)
+        else:
+            st.info("No article metrics available")
+    with col_b:
+        if not run_df.empty:
+            st.caption("Pipeline runs by day")
+            st.line_chart(run_df.set_index("label")[["success", "failed"]], use_container_width=True)
+        else:
+            st.info("No run metrics available")
+
+    col_c, col_d, col_e = st.columns(3)
+    with col_c:
+        st.caption("Topic distribution")
+        if not topic_df.empty:
+            st.bar_chart(topic_df.set_index("label")[["value"]], use_container_width=True)
+        else:
+            st.info("No topic distribution data")
+    with col_d:
+        st.caption("Article status distribution")
+        if not status_df.empty:
+            st.bar_chart(status_df.set_index("label")[["value"]], use_container_width=True)
+        else:
+            st.info("No status distribution data")
+    with col_e:
+        st.caption("Log level distribution")
+        if not log_level_df.empty:
+            st.bar_chart(log_level_df.set_index("label")[["value"]], use_container_width=True)
+        else:
+            st.info("No log level distribution data")
+
+
 with st.sidebar:
     st.subheader("Backend")
     st.write(f"API: `{api_client.API_BASE_URL}`")
-    if st.button("Refresh", use_container_width=True):
+    if st.button("Refresh", use_container_width=True, key="sidebar_refresh"):
         st.rerun()
 
     try:
@@ -39,25 +80,30 @@ with st.sidebar:
         st.error(f"Backend unavailable: {exc}")
 
 
-overview_tab, sources_tab, news_tab, logs_tab = st.tabs([
-    "Overview",
-    "Sources",
-    "News History",
-    "Logs & Audit",
-])
+overview_tab, sources_tab, news_tab, observability_tab, runtime_tab, logs_tab = st.tabs(
+    [
+        "Overview",
+        "Sources",
+        "News History",
+        "Observability",
+        "Config & Secrets",
+        "Logs & Audit",
+    ]
+)
 
 with overview_tab:
     col1, col2 = st.columns([2, 1])
     with col1:
         st.subheader("Pipeline")
-        force_post = st.checkbox("Force regenerate daily post for today", value=False)
+        force_post = st.checkbox("Force regenerate daily post for today", value=False, key="ov_force_post")
         output_language = st.selectbox(
             "Output language",
             options=["en", "tr"],
             index=0,
             help="Select 'tr' for Turkish daily post generation.",
+            key="ov_output_language",
         )
-        if st.button("Run Pipeline Now", type="primary"):
+        if st.button("Run Pipeline Now", type="primary", key="ov_run_now"):
             try:
                 outcome = api_client.run_pipeline(force_post=force_post, output_language=output_language)
                 st.success(f"Run completed: {outcome['run_id']} | status={outcome['status']}")
@@ -115,22 +161,28 @@ with sources_tab:
                 lambda x: f"{x * 100:.1f}%" if pd.notna(x) else "n/a"
             )
         st.dataframe(health_df, use_container_width=True, hide_index=True)
+        if not health_df.empty and {"source_name", "success_rate"}.issubset(health_df.columns):
+            chart_df = health_df[["source_name", "success_rate"]].copy()
+            chart_df["success_rate"] = chart_df["success_rate"].fillna(0.0)
+            st.caption("Source success rate")
+            st.bar_chart(chart_df.set_index("source_name")[["success_rate"]], use_container_width=True)
     except Exception as exc:
         st.warning(f"Source health unavailable: {exc}")
 
     st.markdown("#### Add Source")
     with st.form("add_source"):
-        source_type = st.selectbox("Type", ["rss", "scrape", "x", "grok"])
-        name = st.text_input("Name")
-        enabled = st.checkbox("Enabled", value=True)
-        polling_minutes = st.number_input("Polling Frequency (minutes)", min_value=5, value=1440)
-        tags = st.text_input("Tags (comma-separated)", value="EV")
+        source_type = st.selectbox("Type", ["rss", "scrape", "x", "grok"], key="src_add_type")
+        name = st.text_input("Name", key="src_add_name")
+        enabled = st.checkbox("Enabled", value=True, key="src_add_enabled")
+        polling_minutes = st.number_input("Polling Frequency (minutes)", min_value=5, value=1440, key="src_add_poll")
+        tags = st.text_input("Tags (comma-separated)", value="EV", key="src_add_tags")
         config_raw = st.text_area(
             "Config JSON",
             value='{"url": "https://electrek.co/feed/"}' if source_type == "rss" else "{}",
             height=160,
+            key="src_add_cfg",
         )
-        auth_raw = st.text_area("Auth JSON (optional)", value="{}", height=80)
+        auth_raw = st.text_area("Auth JSON (optional)", value="{}", height=80, key="src_add_auth")
         submit_add = st.form_submit_button("Create Source")
 
     if submit_add:
@@ -153,26 +205,26 @@ with sources_tab:
     st.markdown("#### Edit / Toggle / Delete")
     source_ids = [row["id"] for row in source_rows]
     if source_ids:
-        selected_id = st.selectbox("Source ID", source_ids)
+        selected_id = st.selectbox("Source ID", source_ids, key="src_edit_id")
         source = next(row for row in source_rows if row["id"] == selected_id)
 
         col_a, col_b, col_c = st.columns(3)
         with col_a:
-            if st.button("Enable", use_container_width=True):
+            if st.button("Enable", use_container_width=True, key="src_enable"):
                 try:
                     api_client.toggle_source(selected_id, True)
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
         with col_b:
-            if st.button("Disable", use_container_width=True):
+            if st.button("Disable", use_container_width=True, key="src_disable"):
                 try:
                     api_client.toggle_source(selected_id, False)
                     st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
         with col_c:
-            if st.button("Delete", use_container_width=True, type="secondary"):
+            if st.button("Delete", use_container_width=True, type="secondary", key="src_delete"):
                 try:
                     api_client.delete_source(selected_id)
                     st.rerun()
@@ -180,14 +232,34 @@ with sources_tab:
                     st.error(str(exc))
 
         with st.form("edit_source"):
-            edit_name = st.text_input("Name", value=source["name"])
+            edit_name = st.text_input("Name", value=source["name"], key="src_edit_name")
             source_types = ["rss", "scrape", "x", "grok"]
-            edit_type = st.selectbox("Type", source_types, index=source_types.index(source["source_type"]))
-            edit_enabled = st.checkbox("Enabled", value=source["enabled"])
-            edit_polling = st.number_input("Polling minutes", min_value=5, value=int(source["polling_minutes"]))
-            edit_tags = st.text_input("Tags", value=", ".join(source.get("tags_json") or []))
-            edit_config = st.text_area("Config JSON", value=json.dumps(source.get("config_json", {}), indent=2), height=160)
-            edit_auth = st.text_area("Auth JSON", value=json.dumps(source.get("auth_json", {}) if source.get("auth_json") else {}, indent=2), height=80)
+            edit_type = st.selectbox(
+                "Type",
+                source_types,
+                index=source_types.index(source["source_type"]),
+                key="src_edit_type",
+            )
+            edit_enabled = st.checkbox("Enabled", value=source["enabled"], key="src_edit_enabled")
+            edit_polling = st.number_input(
+                "Polling minutes",
+                min_value=5,
+                value=int(source["polling_minutes"]),
+                key="src_edit_poll",
+            )
+            edit_tags = st.text_input("Tags", value=", ".join(source.get("tags_json") or []), key="src_edit_tags")
+            edit_config = st.text_area(
+                "Config JSON",
+                value=json.dumps(source.get("config_json", {}), indent=2),
+                height=160,
+                key="src_edit_cfg",
+            )
+            edit_auth = st.text_area(
+                "Auth JSON",
+                value=json.dumps(source.get("auth_json", {}) if source.get("auth_json") else {}, indent=2),
+                height=80,
+                key="src_edit_auth",
+            )
             submit_edit = st.form_submit_button("Save Changes")
 
         if submit_edit:
@@ -215,17 +287,18 @@ with news_tab:
         f_topic = st.selectbox(
             "Topic",
             ["", "AV", "Vehicle Software", "BMS", "Battery", "SDV", "EV", "Other"],
+            key="news_topic",
         )
     with col2:
-        f_status = st.selectbox("Status", ["", "new", "duplicate", "ignored", "selected"])
+        f_status = st.selectbox("Status", ["", "new", "duplicate", "ignored", "selected"], key="news_status")
     with col3:
-        f_source = st.text_input("Source ID")
+        f_source = st.text_input("Source ID", key="news_source_id")
     with col4:
-        f_search = st.text_input("Search")
+        f_search = st.text_input("Search", key="news_search")
     with col5:
-        page_size = st.selectbox("Page size", [50, 100, 200], index=1)
+        page_size = st.selectbox("Page size", [50, 100, 200], index=1, key="news_page_size")
 
-    page_number = st.number_input("Page", min_value=1, value=1, step=1)
+    page_number = st.number_input("Page", min_value=1, value=1, step=1, key="news_page_number")
 
     params = {"limit": int(page_size), "offset": int((page_number - 1) * page_size)}
     if f_topic:
@@ -267,7 +340,7 @@ with news_tab:
 
     article_ids = [row["id"] for row in article_rows]
     if article_ids:
-        selected_article_id = st.selectbox("Inspect Article ID", article_ids)
+        selected_article_id = st.selectbox("Inspect Article ID", article_ids, key="news_inspect_id")
         article = next(row for row in article_rows if row["id"] == selected_article_id)
 
         st.markdown(f"### {article['title']}")
@@ -279,7 +352,7 @@ with news_tab:
 
         col_a, col_b = st.columns(2)
         with col_a:
-            if st.button("Mark Ignored", use_container_width=True):
+            if st.button("Mark Ignored", use_container_width=True, key="news_ignore"):
                 try:
                     api_client.update_article_status(selected_article_id, "ignored")
                     st.success("Article marked as ignored")
@@ -287,11 +360,135 @@ with news_tab:
                 except Exception as exc:
                     st.error(str(exc))
         with col_b:
-            if article.get("cluster_id") and st.button("View Cluster", use_container_width=True):
+            if article.get("cluster_id") and st.button("View Cluster", use_container_width=True, key="news_cluster"):
                 try:
                     cluster = api_client.get_cluster(article["cluster_id"])
                     st.info(f"Cluster {cluster['cluster_id']} primary={cluster['primary_article_id']}")
                     st.write("Members:", cluster["article_ids"])
+                except Exception as exc:
+                    st.error(str(exc))
+
+with observability_tab:
+    st.subheader("System Observability")
+    days = st.selectbox("Metrics window (days)", [1, 3, 7, 14, 30], index=3, key="obs_days")
+    if st.button("Refresh Metrics", key="obs_refresh_metrics"):
+        st.rerun()
+
+    try:
+        metrics_payload = api_client.system_metrics(days=int(days))
+        _render_metrics_charts(metrics_payload)
+    except Exception as exc:
+        st.error(f"Could not fetch metrics: {exc}")
+
+    st.markdown("#### Recent System Logs")
+    log_col1, log_col2 = st.columns(2)
+    with log_col1:
+        recent_level = st.selectbox(
+            "Level",
+            ["all", "info", "warning", "error"],
+            key="obs_recent_log_level",
+        )
+    with log_col2:
+        recent_limit = st.selectbox("Row count", [50, 100, 200, 500], index=1, key="obs_recent_log_limit")
+
+    if st.button("Refresh Recent Logs", key="obs_refresh_logs"):
+        st.rerun()
+
+    try:
+        recent_logs = api_client.system_recent_logs(
+            level=None if recent_level == "all" else recent_level,
+            limit=int(recent_limit),
+        )
+        recent_df = _safe_df(recent_logs)
+        st.dataframe(recent_df, use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.error(f"Could not fetch recent logs: {exc}")
+
+with runtime_tab:
+    st.subheader("Runtime Config Parameters")
+    st.info("Changes are written to `.env`. Restart API/dashboard to ensure all long-lived modules pick up updates.")
+
+    try:
+        config_rows = api_client.list_system_config()
+        config_df = _safe_df(config_rows)
+        st.dataframe(config_df, use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.error(f"Could not fetch config parameters: {exc}")
+        config_rows = []
+
+    if config_rows:
+        st.markdown("#### Update Parameter")
+        config_key = st.selectbox(
+            "Config key",
+            [row["key"] for row in config_rows],
+            key="cfg_update_key",
+        )
+        selected_cfg = next(row for row in config_rows if row["key"] == config_key)
+
+        choices = selected_cfg.get("choices")
+        if choices:
+            try:
+                default_index = choices.index(selected_cfg["value"])
+            except ValueError:
+                default_index = 0
+            cfg_value = st.selectbox(
+                "Value",
+                choices,
+                index=default_index,
+                key="cfg_update_choice",
+            )
+        else:
+            cfg_value = st.text_input(
+                "Value",
+                value=str(selected_cfg["value"]),
+                key="cfg_update_text",
+            )
+
+        if st.button("Save Config Parameter", key="cfg_update_btn"):
+            try:
+                updated = api_client.update_system_config(config_key, str(cfg_value))
+                st.success(f"Updated {updated['key']} = {updated['value']}")
+            except Exception as exc:
+                st.error(str(exc))
+
+    st.markdown("---")
+    st.subheader("Secrets")
+    st.caption("Secret values are masked when listed.")
+
+    try:
+        secret_rows = api_client.list_system_secrets()
+        secret_df = _safe_df(secret_rows)
+        st.dataframe(secret_df, use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.error(f"Could not fetch secrets: {exc}")
+        secret_rows = []
+
+    if secret_rows:
+        secret_key = st.selectbox(
+            "Secret key",
+            [row["key"] for row in secret_rows],
+            key="secret_key_select",
+        )
+        secret_value = st.text_input("Secret value", type="password", key="secret_value_input")
+
+        col_secret_a, col_secret_b = st.columns(2)
+        with col_secret_a:
+            if st.button("Set Secret", use_container_width=True, key="secret_set_btn"):
+                if not secret_value.strip():
+                    st.error("Secret value cannot be empty")
+                else:
+                    try:
+                        api_client.set_system_secret(secret_key, secret_value.strip())
+                        st.success(f"Updated secret {secret_key}")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
+        with col_secret_b:
+            if st.button("Clear Secret", use_container_width=True, key="secret_clear_btn"):
+                try:
+                    api_client.clear_system_secret(secret_key)
+                    st.success(f"Cleared secret {secret_key}")
+                    st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
 
@@ -300,9 +497,9 @@ with logs_tab:
 
     runs_col1, runs_col2 = st.columns(2)
     with runs_col1:
-        runs_page_size = st.selectbox("Runs page size", [20, 50, 100], index=1)
+        runs_page_size = st.selectbox("Runs page size", [20, 50, 100], index=1, key="run_page_size")
     with runs_col2:
-        runs_page_num = st.number_input("Runs page", min_value=1, value=1, step=1)
+        runs_page_num = st.number_input("Runs page", min_value=1, value=1, step=1, key="run_page_num")
 
     runs_offset = int((runs_page_num - 1) * runs_page_size)
 
@@ -321,15 +518,15 @@ with logs_tab:
 
     run_ids = [row["id"] for row in runs]
     if run_ids:
-        selected_run = st.selectbox("Run ID", run_ids)
+        selected_run = st.selectbox("Run ID", run_ids, key="log_selected_run")
 
         log_col1, log_col2, log_col3 = st.columns(3)
         with log_col1:
-            level_filter = st.selectbox("Level", ["all", "info", "warning", "error"])
+            level_filter = st.selectbox("Level", ["all", "info", "warning", "error"], key="log_level_filter")
         with log_col2:
-            logs_page_size = st.selectbox("Logs page size", [100, 200, 500], index=1)
+            logs_page_size = st.selectbox("Logs page size", [100, 200, 500], index=1, key="log_page_size")
         with log_col3:
-            logs_page_num = st.number_input("Logs page", min_value=1, value=1, step=1)
+            logs_page_num = st.number_input("Logs page", min_value=1, value=1, step=1, key="log_page_num")
 
         logs_offset = int((logs_page_num - 1) * logs_page_size)
 
@@ -346,13 +543,14 @@ with logs_tab:
                 f"Logs shown: {len(logs)} (offset={logs_page.get('offset', 0)}, total={logs_page.get('total', len(logs))})"
             )
             st.dataframe(logs_df, use_container_width=True, hide_index=True)
-            if st.button("Download Logs as CSV") and not logs_df.empty:
+            if not logs_df.empty:
                 csv = logs_df.to_csv(index=False).encode("utf-8")
                 st.download_button(
-                    label="Save CSV",
+                    label="Download Logs as CSV",
                     data=csv,
                     file_name=f"pipeline_logs_{selected_run}_{datetime.utcnow().date()}.csv",
                     mime="text/csv",
+                    key="log_download_csv",
                 )
         except Exception as exc:
             st.error(str(exc))
