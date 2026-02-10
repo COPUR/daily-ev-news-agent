@@ -132,7 +132,7 @@ Top `N` selected where `N` is clamped to `3..7` (default `5`).
 - **Overview**: run-now button, run history, stats, latest daily post, language selector (`en`/`tr`)
 - **Sources**: add/edit/enable/disable/delete source records
 - **News History**: paginated filter/search, inspect facts, mark ignored, inspect cluster
-- **Observability**: throughput charts, distribution charts, recent system log observer
+- **Observability**: throughput charts, distribution charts, recent system log observer with live tail mode
 - **Config & Secrets**: edit runtime parameters and API keys from the UI
 - **Logs & Audit**: paginated runs/logs, level filter, CSV export
 

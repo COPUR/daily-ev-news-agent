@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from app.dashboard import api_client
 
@@ -381,7 +382,7 @@ with observability_tab:
         st.error(f"Could not fetch metrics: {exc}")
 
     st.markdown("#### Recent System Logs")
-    log_col1, log_col2 = st.columns(2)
+    log_col1, log_col2, log_col3, log_col4 = st.columns(4)
     with log_col1:
         recent_level = st.selectbox(
             "Level",
@@ -390,6 +391,10 @@ with observability_tab:
         )
     with log_col2:
         recent_limit = st.selectbox("Row count", [50, 100, 200, 500], index=1, key="obs_recent_log_limit")
+    with log_col3:
+        live_tail_enabled = st.checkbox("Live tail", value=False, key="obs_recent_log_live_tail")
+    with log_col4:
+        live_tail_interval = st.selectbox("Interval (sec)", [2, 3, 5, 10, 15, 30], index=2, key="obs_recent_log_interval")
 
     if st.button("Refresh Recent Logs", key="obs_refresh_logs"):
         st.rerun()
@@ -401,6 +406,19 @@ with observability_tab:
         )
         recent_df = _safe_df(recent_logs)
         st.dataframe(recent_df, use_container_width=True, hide_index=True)
+
+        if live_tail_enabled:
+            st.caption(f"Live tail active: refreshing every {live_tail_interval}s")
+            components.html(
+                f"""
+                <script>
+                    setTimeout(function() {{
+                        window.parent.location.reload();
+                    }}, {int(live_tail_interval) * 1000});
+                </script>
+                """,
+                height=0,
+            )
     except Exception as exc:
         st.error(f"Could not fetch recent logs: {exc}")
 

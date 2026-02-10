@@ -29,7 +29,6 @@ Last updated: 2026-02-10
 | BL-016 | P3 | Delivery | Add outbound publishing targets (Slack/email/webhook) | Daily post can be sent to at least one target with retry/audit |
 | BL-017 | P2 | Security | Move secret storage from `.env` to encrypted/local keychain option | UI/API supports secure secret backend with migration path from `.env` |
 | BL-018 | P3 | Content | Add optional bilingual output mode (`tr` + `en`) | Single run can generate two language variants from same selected items |
-| BL-019 | P2 | Observability | Add auto-refresh log tail mode in dashboard | Near-real-time log tail supports level filter and pause/resume |
 
 ## Completed recently
 
@@ -47,9 +46,10 @@ Last updated: 2026-02-10
 | DONE-010 | 2026-02-10 | Added System Observability + Config & Secrets interface (charts, recent system logs, config editing, masked secret management) |
 | DONE-011 | 2026-02-10 | Added system admin API endpoints (`/system/config`, `/system/secrets`, `/system/metrics`, `/system/logs/recent`) and scheduler reload on schedule config updates |
 | DONE-012 | 2026-02-10 | Updated ranking priority to `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other` with tests |
+| DONE-013 | 2026-02-10 | Added dashboard live log-tail mode with pause/resume and configurable refresh interval in Observability tab |
 
 ## Suggested execution order
 1. BL-001, BL-002, BL-003, BL-004, BL-005
 2. BL-006, BL-007, BL-008, BL-009, BL-010
-3. BL-011, BL-012, BL-013, BL-014, BL-015
-4. BL-016, BL-017, BL-018
+3. BL-011, BL-013, BL-014, BL-015, BL-017
+4. BL-016, BL-018
