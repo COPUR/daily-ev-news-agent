@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import requests
+
+API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+TIMEOUT_SECONDS = 30
+
+
+class ApiError(RuntimeError):
+    pass
+
+
+
+def _request(method: str, path: str, *, params: dict[str, Any] | None = None, json_payload: dict[str, Any] | None = None):
+    url = f"{API_BASE_URL}{path}"
+    response = requests.request(method, url, params=params, json=json_payload, timeout=TIMEOUT_SECONDS)
+    if response.status_code >= 400:
+        try:
+            detail = response.json()
+        except Exception:
+            detail = response.text
+        raise ApiError(f"{response.status_code} {url}: {detail}")
+    if not response.content:
+        return None
+    return response.json()
+
+
+
+def health() -> dict[str, Any]:
+    return _request("GET", "/health")
+
+
+
+def stats() -> dict[str, Any]:
+    return _request("GET", "/stats")
+
+
+
+def list_sources() -> list[dict[str, Any]]:
+    return _request("GET", "/sources")
+
+
+
+def create_source(payload: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", "/sources", json_payload=payload)
+
+
+
+def update_source(source_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    return _request("PUT", f"/sources/{source_id}", json_payload=payload)
+
+
+
+def toggle_source(source_id: int, enabled: bool) -> dict[str, Any]:
+    return _request("POST", f"/sources/{source_id}/toggle", params={"enabled": enabled})
+
+
+
+def delete_source(source_id: int) -> dict[str, Any]:
+    return _request("DELETE", f"/sources/{source_id}")
+
+
+
+def list_articles(params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    return _request("GET", "/articles", params=params)
+
+
+
+def update_article_status(article_id: int, status: str) -> dict[str, Any]:
+    return _request("PATCH", f"/articles/{article_id}/status", json_payload={"status": status})
+
+
+
+def get_cluster(cluster_id: int) -> dict[str, Any]:
+    return _request("GET", f"/clusters/{cluster_id}")
+
+
+
+def run_pipeline(force_post: bool = False, output_language: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"force_post": force_post}
+    if output_language:
+        payload["output_language"] = output_language
+    return _request("POST", "/pipeline/run", json_payload=payload)
+
+
+
+def list_runs(limit: int = 100) -> list[dict[str, Any]]:
+    return _request("GET", "/pipeline/runs", params={"limit": limit})
+
+
+
+def list_run_logs(run_id: str) -> list[dict[str, Any]]:
+    return _request("GET", f"/pipeline/runs/{run_id}/logs")
+
+
+
+def latest_post() -> dict[str, Any] | None:
+    return _request("GET", "/posts/latest")

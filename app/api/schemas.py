@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.core.enums import ArticleStatus, RunStatus, RunTrigger, SourceType, Topic
+
+
+class SourceBase(BaseModel):
+    source_type: SourceType
+    name: str = Field(min_length=2, max_length=255)
+    enabled: bool = True
+    polling_minutes: int = Field(default=1440, ge=5)
+    tags_json: list[str] = Field(default_factory=list)
+    config_json: dict[str, Any] = Field(default_factory=dict)
+    auth_json: dict[str, Any] | None = None
+
+
+class SourceCreate(SourceBase):
+    pass
+
+
+class SourceUpdate(BaseModel):
+    source_type: SourceType | None = None
+    name: str | None = None
+    enabled: bool | None = None
+    polling_minutes: int | None = Field(default=None, ge=5)
+    tags_json: list[str] | None = None
+    config_json: dict[str, Any] | None = None
+    auth_json: dict[str, Any] | None = None
+
+
+class SourceRead(SourceBase):
+    id: int
+    last_fetched_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ArticleRead(BaseModel):
+    id: int
+    source_id: int
+    raw_item_id: int | None
+    title: str
+    url: str
+    normalized_url: str
+    canonical_domain: str | None
+    published_at: datetime | None
+    author: str | None
+    summary: str | None
+    language: str
+    topic: Topic
+    status: ArticleStatus
+    cluster_id: int | None
+    relevance_score: float | None
+    extracted_facts_json: dict[str, Any] | None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ArticleStatusUpdate(BaseModel):
+    status: ArticleStatus
+
+
+class ClusterRead(BaseModel):
+    cluster_id: int
+    primary_article_id: int | None
+    article_ids: list[int]
+
+
+class PipelineRunRead(BaseModel):
+    id: str
+    trigger: RunTrigger
+    status: RunStatus
+    started_at: datetime
+    finished_at: datetime | None
+    duration_ms: int | None
+    items_ingested: int
+    items_normalized: int
+    duplicates_count: int
+    errors_count: int
+    selected_count: int
+    summary_json: dict[str, Any] | None
+
+    class Config:
+        from_attributes = True
+
+
+class PipelineRunRequest(BaseModel):
+    force_post: bool = False
+    output_language: str | None = Field(default=None, pattern="^(en|tr)$")
+
+
+class PipelineRunResponse(BaseModel):
+    run_id: str
+    status: str
+    items_ingested: int
+    items_normalized: int
+    duplicates_count: int
+    selected_count: int
+    errors_count: int
+    generated_post_id: int | None
+
+
+class PipelineLogRead(BaseModel):
+    id: int
+    run_id: str
+    ts: datetime
+    level: str
+    step: str
+    source_id: int | None
+    message: str
+    payload_json: dict[str, Any] | None
+    duration_ms: int | None
+
+    class Config:
+        from_attributes = True
+
+
+class DailyPostItemRead(BaseModel):
+    article_id: int
+    position: int
+    rationale: str | None
+
+
+class DailyPostRead(BaseModel):
+    id: int
+    post_date: date
+    headline: str
+    content_markdown: str
+    content_text: str
+    generated_by: str
+    metadata_json: dict[str, Any] | None
+    created_at: datetime
+    items: list[DailyPostItemRead] = Field(default_factory=list)
+
+
+class HealthRead(BaseModel):
+    status: str
+    app: str
+    utc_time: datetime

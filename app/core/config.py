@@ -1,0 +1,61 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "Daily EV News Agent"
+    app_env: str = "local"
+    app_host: str = "0.0.0.0"
+    app_port: int = 8000
+
+    database_url: str = "sqlite:///./ev_news.db"
+    log_level: str = "INFO"
+
+    user_agent: str = "DailyEVNewsAgent/1.0 (+local-first; contact: local-admin)"
+    request_timeout_seconds: int = 25
+    request_rate_limit_seconds: float = 1.5
+
+    daily_post_hour_utc: int = 0
+    daily_post_minute_utc: int = 5
+    daily_items_min: int = 3
+    daily_items_max: int = 7
+    daily_items_default: int = 5
+
+    llm_provider: Literal["none", "openai", "ollama", "huggingface"] = "none"
+    daily_post_language: Literal["en", "tr"] = "en"
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.1:8b"
+    huggingface_model_id: str = "ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1"
+    huggingface_max_new_tokens: int = 700
+    huggingface_temperature: float = 0.25
+
+    twitter_bearer_token: str | None = None
+
+    serper_api_key: str | None = None
+    serper_endpoint: str = "https://google.serper.dev/search"
+
+    embedding_backend: Literal["sentence-transformers", "local"] = "sentence-transformers"
+    embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+
+    default_language: str = "en"
+    default_schedule_timezone: str = "UTC"
+
+    max_scrape_list_pages: int = 3
+    max_scrape_links_per_page: int = 25
+    max_enrich_items_per_run: int = 30
+
+    @property
+    def daily_items(self) -> int:
+        return max(self.daily_items_min, min(self.daily_items_default, self.daily_items_max))
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()

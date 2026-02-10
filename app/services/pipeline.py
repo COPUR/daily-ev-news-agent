@@ -1,0 +1,591 @@
+from __future__ import annotations
+
+import time
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.enums import ArticleStatus, RunStatus, RunTrigger, SourceType, Topic
+from app.core.logging import get_logger
+from app.db.models import (
+    Article,
+    DailyPost,
+    DailyPostItem,
+    DedupCluster,
+    PipelineLog,
+    PipelineRun,
+    RawItem,
+    Source,
+)
+from app.db.session import SessionLocal
+from app.services.connectors.base import ConnectorResult
+from app.services.connectors.rss import fetch_rss
+from app.services.connectors.scrape import fetch_scrape
+from app.services.connectors.twitter_x import fetch_x
+from app.services.dedup import DedupCandidate, cluster_candidates
+from app.services.embeddings import EmbeddingProvider, serialize_embedding
+from app.services.enrichment import enrich_article
+from app.services.post_generation import generate_daily_post
+from app.services.ranking import select_top_articles
+from app.services.url_utils import canonical_domain, normalize_url
+from app.core.config import get_settings
+
+settings = get_settings()
+logger = get_logger(__name__)
+
+
+@dataclass
+class PipelineOutcome:
+    run_id: str
+    status: str
+    items_ingested: int
+    items_normalized: int
+    duplicates_count: int
+    selected_count: int
+    errors_count: int
+    generated_post_id: int | None
+
+
+class PipelineService:
+    def __init__(self) -> None:
+        self.embedder = EmbeddingProvider(
+            backend=settings.embedding_backend,
+            model_name=settings.embedding_model_name,
+        )
+
+    def run(
+        self,
+        *,
+        trigger: RunTrigger = RunTrigger.MANUAL,
+        force_post: bool = False,
+        output_language: str | None = None,
+    ) -> PipelineOutcome:
+        run_id = str(uuid.uuid4())
+        session = SessionLocal()
+        started_at = datetime.now(timezone.utc)
+
+        run = PipelineRun(
+            id=run_id,
+            trigger=trigger,
+            status=RunStatus.RUNNING,
+            started_at=started_at,
+        )
+        session.add(run)
+        session.commit()
+
+        generated_post_id: int | None = None
+        ingest_result: dict[str, Any] = {"items_ingested": 0, "errors_count": 0, "sources": []}
+        normalized_count = 0
+        dedup_count = 0
+        selected: list[Article] = []
+        run_error: str | None = None
+
+        try:
+            ingest_started = time.perf_counter()
+            ingest_result = self._ingest_sources(session=session, run_id=run_id)
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="ingestion",
+                message="Ingestion completed",
+                payload={
+                    "counts": ingest_result,
+                },
+                duration_ms=self._elapsed_ms(ingest_started),
+            )
+
+            norm_started = time.perf_counter()
+            normalized_count = self._normalize_raw_items(session=session, run_id=run_id)
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="normalization",
+                message="Normalization completed",
+                payload={"normalized_count": normalized_count},
+                duration_ms=self._elapsed_ms(norm_started),
+            )
+
+            enrich_started = time.perf_counter()
+            self._enrich_articles(session=session, run_id=run_id)
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="enrichment",
+                message="Enrichment completed",
+                payload={"run_id": run_id},
+                duration_ms=self._elapsed_ms(enrich_started),
+            )
+
+            dedup_started = time.perf_counter()
+            dedup_count = self._deduplicate(session=session)
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="dedup",
+                message="Dedup completed",
+                payload={"duplicates": dedup_count},
+                duration_ms=self._elapsed_ms(dedup_started),
+            )
+
+            ranking_started = time.perf_counter()
+            selected, generated_post_id = self._rank_and_generate_post(
+                session=session,
+                run_id=run_id,
+                force_post=force_post,
+                output_language=output_language,
+            )
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="post_generation",
+                message="Post generation stage completed",
+                payload={"selected_count": len(selected), "generated_post_id": generated_post_id},
+                duration_ms=self._elapsed_ms(ranking_started),
+            )
+        except Exception as exc:
+            session.rollback()
+            run_error = str(exc)
+            logger.exception("pipeline_run_failed", run_id=run_id)
+        finally:
+            finished_at = datetime.now(timezone.utc)
+            run_db = session.get(PipelineRun, run_id) or run
+
+            run_db.finished_at = finished_at
+            run_db.duration_ms = int((finished_at - started_at).total_seconds() * 1000)
+            run_db.items_ingested = ingest_result["items_ingested"]
+            run_db.items_normalized = normalized_count
+            run_db.duplicates_count = dedup_count
+            run_db.selected_count = len(selected)
+            run_db.errors_count = ingest_result["errors_count"] + (1 if run_error else 0)
+            run_db.status = RunStatus.FAILED if run_error else RunStatus.SUCCESS
+            run_db.summary_json = {
+                "sources": ingest_result["sources"],
+                "generated_post_id": generated_post_id,
+                "error": run_error,
+                "output_language": (output_language or settings.daily_post_language),
+            }
+
+            if run_error:
+                session.add(
+                    PipelineLog(
+                        run_id=run_id,
+                        level="error",
+                        step="run",
+                        source_id=None,
+                        message="Pipeline failed",
+                        payload_json={"error": run_error},
+                        duration_ms=None,
+                    )
+                )
+
+            session.add(run_db)
+            session.commit()
+            session.refresh(run_db)
+            run = run_db
+            session.close()
+
+        return PipelineOutcome(
+            run_id=run_id,
+            status=run.status.value,
+            items_ingested=run.items_ingested,
+            items_normalized=run.items_normalized,
+            duplicates_count=run.duplicates_count,
+            selected_count=run.selected_count,
+            errors_count=run.errors_count,
+            generated_post_id=generated_post_id,
+        )
+
+    @staticmethod
+    def _elapsed_ms(start_time: float) -> int:
+        return int((time.perf_counter() - start_time) * 1000)
+
+    def _ingest_sources(self, *, session: Session, run_id: str) -> dict[str, Any]:
+        sources = session.scalars(select(Source).where(Source.enabled.is_(True))).all()
+
+        ingested_count = 0
+        errors_count = 0
+        source_summaries = []
+
+        for source in sources:
+            step_start = time.perf_counter()
+            connector_result: ConnectorResult
+
+            if source.source_type == SourceType.RSS:
+                connector_result = fetch_rss(source.config_json, source_name=source.name)
+            elif source.source_type == SourceType.SCRAPE:
+                connector_result = fetch_scrape(source.config_json, source_name=source.name)
+            elif source.source_type == SourceType.X:
+                connector_result = fetch_x(source.config_json, source_name=source.name)
+            else:
+                connector_result = ConnectorResult(errors=[f"Unknown source type: {source.source_type}"])
+
+            for record in connector_result.records:
+                raw_item = RawItem(
+                    source_id=source.id,
+                    run_id=run_id,
+                    external_id=record.external_id,
+                    title=record.title,
+                    url=record.url,
+                    normalized_url=normalize_url(record.url),
+                    published_at=record.published_at,
+                    author=record.author,
+                    summary=record.summary,
+                    raw_payload=record.payload,
+                )
+                session.add(raw_item)
+                ingested_count += 1
+
+            if connector_result.source_config_updates:
+                config = dict(source.config_json)
+                config.update(connector_result.source_config_updates)
+                source.config_json = config
+
+            source.last_fetched_at = datetime.now(timezone.utc)
+            errors_count += len(connector_result.errors)
+
+            source_summaries.append(
+                {
+                    "source_id": source.id,
+                    "source_name": source.name,
+                    "ingested": len(connector_result.records),
+                    "warnings": connector_result.warnings,
+                    "errors": connector_result.errors,
+                }
+            )
+
+            for warning in connector_result.warnings:
+                self._log_step(
+                    session,
+                    run_id,
+                    level="warning",
+                    step="ingestion",
+                    source_id=source.id,
+                    message=warning,
+                )
+            for err in connector_result.errors:
+                self._log_step(
+                    session,
+                    run_id,
+                    level="error",
+                    step="ingestion",
+                    source_id=source.id,
+                    message=err,
+                )
+
+            self._log_step(
+                session,
+                run_id,
+                level="info",
+                step="ingestion",
+                source_id=source.id,
+                message=f"Source ingested: {source.name}",
+                payload={"records": len(connector_result.records)},
+                duration_ms=self._elapsed_ms(step_start),
+            )
+
+        session.commit()
+        return {
+            "items_ingested": ingested_count,
+            "errors_count": errors_count,
+            "sources": source_summaries,
+        }
+
+    def _normalize_raw_items(self, *, session: Session, run_id: str) -> int:
+        raw_items = session.scalars(select(RawItem).where(RawItem.run_id == run_id)).all()
+        sources_by_id = {
+            s.id: s
+            for s in session.scalars(select(Source).where(Source.id.in_({item.source_id for item in raw_items}))).all()
+        }
+
+        created = 0
+        for raw in raw_items:
+            source = sources_by_id.get(raw.source_id)
+            source_tags = (source.tags_json or []) if source else []
+            topic_hint = self._topic_from_tags(source_tags)
+
+            article = Article(
+                source_id=raw.source_id,
+                raw_item_id=raw.id,
+                title=raw.title,
+                url=raw.url,
+                normalized_url=raw.normalized_url,
+                canonical_domain=canonical_domain(raw.normalized_url),
+                published_at=raw.published_at,
+                author=raw.author,
+                summary=raw.summary,
+                full_text=None,
+                language=settings.default_language,
+                tags_json=source_tags,
+                entities_json=None,
+                topic=topic_hint,
+                sentiment=None,
+                status=ArticleStatus.NEW,
+            )
+            session.add(article)
+            created += 1
+
+        session.commit()
+        return created
+
+    @staticmethod
+    def _topic_from_tags(tags: list[str]) -> Topic:
+        tag_set = {t.lower() for t in tags}
+        if "sdv" in tag_set:
+            return Topic.SDV
+        if "battery" in tag_set or "batteries" in tag_set:
+            return Topic.BATTERY
+        if "ev" in tag_set or "electric" in tag_set:
+            return Topic.EV
+        return Topic.OTHER
+
+    def _enrich_articles(self, *, session: Session, run_id: str) -> None:
+        articles = session.scalars(
+            select(Article)
+            .join(RawItem, Article.raw_item_id == RawItem.id)
+            .where(RawItem.run_id == run_id)
+            .order_by(Article.id.asc())
+            .limit(settings.max_enrich_items_per_run)
+        ).all()
+
+        for article in articles:
+            enrich_article(session, article)
+            session.add(article)
+
+        session.commit()
+
+    def _deduplicate(self, *, session: Session) -> int:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+        articles = session.scalars(
+            select(Article)
+            .where(Article.created_at >= cutoff)
+            .where(Article.status != ArticleStatus.IGNORED)
+            .order_by(Article.published_at.asc().nulls_last(), Article.id.asc())
+        ).all()
+
+        if not articles:
+            return 0
+
+        for article in articles:
+            article.cluster_id = None
+            if article.status != ArticleStatus.IGNORED:
+                article.status = ArticleStatus.NEW
+
+        session.flush()
+
+        candidates = [
+            DedupCandidate(
+                article_id=article.id,
+                normalized_url=article.normalized_url,
+                title=article.title,
+                content=(article.full_text or article.summary or article.title),
+                published_at=article.published_at,
+            )
+            for article in articles
+        ]
+
+        clusters, feature_map = cluster_candidates(candidates, embedder=self.embedder)
+        article_by_id = {article.id: article for article in articles}
+
+        existing_clusters = session.scalars(
+            select(DedupCluster).where(DedupCluster.created_at >= cutoff)
+        ).all()
+        for cluster in existing_clusters:
+            session.delete(cluster)
+        session.flush()
+
+        duplicates = 0
+        for cluster_result in clusters:
+            reasons_text = []
+            for reasons in cluster_result.reasons.values():
+                reasons_text.extend(reasons)
+            method_summary = ", ".join(sorted(set(reasons_text))) or "single"
+
+            cluster = DedupCluster(
+                primary_article_id=cluster_result.primary_article_id,
+                method_summary=method_summary,
+            )
+            session.add(cluster)
+            session.flush()
+
+            for article_id in cluster_result.member_ids:
+                article = article_by_id[article_id]
+                feature = feature_map[article_id]
+                article.cluster_id = cluster.id
+                article.simhash_value = f"{feature.simhash_value:016x}"
+                article.content_fingerprint = feature.content_fingerprint
+                article.embedding = serialize_embedding(feature.embedding)
+                if article_id == cluster_result.primary_article_id:
+                    if article.status != ArticleStatus.IGNORED:
+                        article.status = ArticleStatus.NEW
+                else:
+                    article.status = ArticleStatus.DUPLICATE
+                    duplicates += 1
+
+            cluster.primary_article_id = cluster_result.primary_article_id
+            session.add(cluster)
+
+        session.commit()
+        return duplicates
+
+    def _rank_and_generate_post(
+        self,
+        *,
+        session: Session,
+        run_id: str,
+        force_post: bool,
+        output_language: str | None,
+    ) -> tuple[list[Article], int | None]:
+        now = datetime.now(timezone.utc)
+        today = now.date()
+
+        existing_post = session.scalar(select(DailyPost).where(DailyPost.post_date == today))
+        if existing_post and not force_post:
+            return [], existing_post.id
+
+        horizon = now - timedelta(hours=24)
+
+        articles = session.scalars(
+            select(Article)
+            .where(Article.status != ArticleStatus.IGNORED)
+            .where(Article.published_at.is_(None) | (Article.published_at >= horizon))
+            .order_by(Article.published_at.desc().nullslast())
+        ).all()
+
+        cluster_rows = session.scalars(select(DedupCluster)).all()
+        cluster_primary = {cluster.id: cluster.primary_article_id for cluster in cluster_rows}
+        cluster_sizes: dict[int, int] = {}
+        for article in articles:
+            if article.cluster_id is None:
+                cluster_sizes[article.id] = 1
+            else:
+                cluster_sizes[article.cluster_id] = cluster_sizes.get(article.cluster_id, 0) + 1
+
+        primary_articles: list[Article] = []
+        article_cluster_sizes: dict[int, int] = {}
+        for article in articles:
+            if article.cluster_id is None:
+                primary_articles.append(article)
+                article_cluster_sizes[article.id] = 1
+                continue
+
+            primary_id = cluster_primary.get(article.cluster_id)
+            if primary_id == article.id:
+                primary_articles.append(article)
+                article_cluster_sizes[article.id] = cluster_sizes.get(article.cluster_id, 1)
+
+        selected = select_top_articles(
+            primary_articles,
+            cluster_sizes=article_cluster_sizes,
+            now=now,
+            min_items=settings.daily_items_min,
+            max_items=settings.daily_items_max,
+            desired_items=settings.daily_items,
+        )
+
+        if not selected:
+            self._log_step(
+                session,
+                run_id,
+                level="warning",
+                step="ranking",
+                message="No eligible primary articles found in the last 24h",
+            )
+            return [], None
+
+        if existing_post and force_post:
+            session.delete(existing_post)
+            session.flush()
+
+        selected_language = (output_language or settings.daily_post_language).lower()
+        generated = generate_daily_post(selected, language=selected_language)
+        daily_post = DailyPost(
+            post_date=today,
+            headline=generated.headline,
+            content_markdown=generated.markdown,
+            content_text=generated.text,
+            generated_by=generated.provider,
+            metadata_json={
+                "run_id": run_id,
+                "selected_article_ids": [article.id for article in selected],
+                "prompt_snapshot": generated.prompt_snapshot,
+                "output_language": selected_language,
+            },
+        )
+        session.add(daily_post)
+        session.flush()
+
+        for idx, article in enumerate(selected, start=1):
+            article.status = ArticleStatus.SELECTED
+            session.add(
+                DailyPostItem(
+                    post_id=daily_post.id,
+                    article_id=article.id,
+                    position=idx,
+                    rationale=f"rank={article.relevance_score}",
+                )
+            )
+
+        session.commit()
+        return selected, daily_post.id
+
+    def _log_step(
+        self,
+        session: Session,
+        run_id: str,
+        *,
+        level: str,
+        step: str,
+        message: str,
+        payload: dict[str, Any] | None = None,
+        source_id: int | None = None,
+        duration_ms: int | None = None,
+    ) -> None:
+        event = {
+            "run_id": run_id,
+            "level": level,
+            "step": step,
+            "source_id": source_id,
+            "message": message,
+            "payload": payload,
+            "duration_ms": duration_ms,
+        }
+
+        if level.lower() == "error":
+            logger.error("pipeline_step", **event)
+        elif level.lower() == "warning":
+            logger.warning("pipeline_step", **event)
+        else:
+            logger.info("pipeline_step", **event)
+
+        session.add(
+            PipelineLog(
+                run_id=run_id,
+                level=level,
+                step=step,
+                source_id=source_id,
+                message=message,
+                payload_json=payload,
+                duration_ms=duration_ms,
+            )
+        )
+        session.flush()
+
+
+_pipeline_service: PipelineService | None = None
+
+
+
+def get_pipeline_service() -> PipelineService:
+    global _pipeline_service
+    if _pipeline_service is None:
+        _pipeline_service = PipelineService()
+    return _pipeline_service
