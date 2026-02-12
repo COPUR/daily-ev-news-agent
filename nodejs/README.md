@@ -94,6 +94,9 @@ docker compose up --build
 ## Roadmap and migration docs
 - `docs/README.md`
 - `docs/ARCHITECTURE_UML.md`
+- `docs/INTEGRATION_MAP.md`
+- `docs/DEPENDENCY_MAP.md`
+- `docs/IMPLEMENTATION_DOCUMENTATION.md`
 - `docs/DATA_JOURNEY.md`
 - `docs/RUNTIME_OPERATIONS.md`
 - `docs/DEPLOYMENT_GUIDE.md`

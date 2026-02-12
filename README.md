@@ -45,6 +45,9 @@ docker compose up --build
 ## Migration documents
 - Node docs index: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/README.md`
 - Node architecture and UML: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/ARCHITECTURE_UML.md`
+- Node integration map: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/INTEGRATION_MAP.md`
+- Node dependency map: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPENDENCY_MAP.md`
+- Node implementation documentation: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`
 - Node data journey: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DATA_JOURNEY.md`
 - Node runtime operations: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/RUNTIME_OPERATIONS.md`
 - Node deployment guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPLOYMENT_GUIDE.md`

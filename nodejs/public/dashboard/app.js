@@ -9,10 +9,44 @@ const state = {
   selectedSourceIndex: 0,
   newsletterDocs: [],
   runLogsCache: {},
+  versionStudioLayout: "stacked",
 };
 
 const tabs = document.querySelectorAll("nav button[data-tab]");
 const tabSections = document.querySelectorAll(".tab");
+
+function loadVersionStudioLayout() {
+  try {
+    const stored = window.localStorage.getItem("versionStudioLayout");
+    if (stored === "split" || stored === "stacked") {
+      return stored;
+    }
+  } catch {
+    // ignore storage errors in privacy-restricted environments
+  }
+  return "stacked";
+}
+
+function applyVersionStudioLayout(layout) {
+  const nextLayout = layout === "split" ? "split" : "stacked";
+  state.versionStudioLayout = nextLayout;
+
+  const versionsTab = document.getElementById("tab-versions");
+  const switchButton = document.getElementById("versionLayoutSwitch");
+  versionsTab?.classList.remove("vs-layout-stacked", "vs-layout-split");
+  versionsTab?.classList.add(nextLayout === "split" ? "vs-layout-split" : "vs-layout-stacked");
+
+  if (switchButton) {
+    switchButton.textContent = `Layout: ${nextLayout === "split" ? "Split" : "Stacked"}`;
+    switchButton.setAttribute("aria-label", `Version Studio layout is ${nextLayout}. Click to switch.`);
+  }
+
+  try {
+    window.localStorage.setItem("versionStudioLayout", nextLayout);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function activateTab(tabName) {
   tabs.forEach((item) => item.classList.toggle("active", item.dataset.tab === tabName));
@@ -1232,6 +1266,9 @@ function bindVersionStudioActions() {
   const docSelect = document.getElementById("versionDocSelect");
   const collectionSelect = document.getElementById("versionCollectionSelect");
   const languageSelect = document.getElementById("versionLanguageSelect");
+  const layoutSwitch = document.getElementById("versionLayoutSwitch");
+
+  applyVersionStudioLayout(loadVersionStudioLayout());
 
   refreshBtn?.addEventListener("click", async () => {
     await refreshVersionStudio();
@@ -1254,6 +1291,11 @@ function bindVersionStudioActions() {
     state.selectedLanguage = event.target.value;
     state.selectedVersionId = null;
     await refreshVersionStudio();
+  });
+
+  layoutSwitch?.addEventListener("click", () => {
+    const next = state.versionStudioLayout === "stacked" ? "split" : "stacked";
+    applyVersionStudioLayout(next);
   });
 }
 

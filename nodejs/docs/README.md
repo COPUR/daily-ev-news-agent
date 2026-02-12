@@ -11,6 +11,24 @@ This folder contains the active, implementation-level documentation for the Node
   - UML diagrams (class, state, sequence)
   - API surface map
 
+- `INTEGRATION_MAP.md`
+  - Inbound/outbound integration boundaries
+  - Provider and connector mapping
+  - Health probe and observability coverage
+  - Error/recovery paths
+
+- `DEPENDENCY_MAP.md`
+  - Runtime package dependency layers
+  - Internal module dependency graph
+  - Critical-path dependency chains
+  - Upgrade and risk notes
+
+- `IMPLEMENTATION_DOCUMENTATION.md`
+  - Module-by-module implementation details
+  - Pipeline and newsletter runtime behavior
+  - Dashboard and persistence implementation
+  - Extension and customization guide
+
 - `DATA_JOURNEY.md`
   - End-to-end data lineage from source ingestion to posting
   - Stage-by-stage transformations and persistence boundaries
