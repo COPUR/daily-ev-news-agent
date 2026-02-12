@@ -19,5 +19,9 @@ __pycache__/
 # Streamlit
 .streamlit/
 
+# Node.js
+node_modules/
+dist/
+
 # OS
 .DS_Store

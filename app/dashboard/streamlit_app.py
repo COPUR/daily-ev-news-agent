@@ -223,9 +223,10 @@ if not backend_available:
     st.stop()
 
 
-overview_tab, sources_tab, news_tab, observability_tab, runtime_tab, logs_tab = st.tabs(
+overview_tab, preview_tab, sources_tab, news_tab, observability_tab, runtime_tab, logs_tab = st.tabs(
     [
         "Overview",
+        "Newsletter Preview",
         "Sources",
         "News History",
         "Observability",
@@ -248,8 +249,9 @@ with overview_tab:
         )
         if st.button("Run Pipeline Now", type="primary", key="ov_run_now"):
             try:
-                outcome = api_client.run_pipeline(force_post=force_post, output_language=output_language)
-                st.success(f"Run completed: {outcome['run_id']} | status={outcome['status']}")
+                outcome = api_client.run_pipeline_async(force_post=force_post, output_language=output_language)
+                st.success(f"Run queued: {outcome['run_id']} | status={outcome['status']}")
+                st.info("Refresh run history below to track completion.")
                 st.json(outcome)
             except Exception as exc:
                 st.error(str(exc))
@@ -283,6 +285,296 @@ with overview_tab:
             st.info("No daily post found yet.")
     except Exception as exc:
         st.error(str(exc))
+
+with preview_tab:
+    st.subheader("Newsletter Drafts")
+    st.caption(
+        "Workflow: `draft -> authorized -> posted` (X verified). "
+        "Alternative states: `manual_posted` and `deleted`."
+    )
+
+    list_col1, list_col2, list_col3 = st.columns(3)
+    with list_col1:
+        status_filter = st.selectbox(
+            "Status filter",
+            options=["", "draft", "authorized", "posted", "manual_posted", "deleted"],
+            key="newsletter_status_filter",
+        )
+    with list_col2:
+        docs_page_size = st.selectbox("Page size", [10, 20, 50], index=1, key="newsletter_page_size")
+    with list_col3:
+        docs_page_number = st.number_input("Page", min_value=1, value=1, step=1, key="newsletter_page_number")
+
+    docs_offset = int((docs_page_number - 1) * docs_page_size)
+    try:
+        docs_page = api_client.list_newsletter_documents_page(
+            status=status_filter or None,
+            limit=int(docs_page_size),
+            offset=docs_offset,
+        )
+        doc_rows = docs_page.get("items", [])
+        st.caption(
+            f"Documents shown: {len(doc_rows)} "
+            f"(offset={docs_page.get('offset', 0)}, total={docs_page.get('total', len(doc_rows))})"
+        )
+        st.dataframe(_safe_df(doc_rows), use_container_width=True, hide_index=True)
+    except Exception as exc:
+        st.error(f"Could not fetch newsletter documents: {exc}")
+        doc_rows = []
+
+    if doc_rows:
+        selected_doc_id = st.selectbox(
+            "Newsletter Document ID",
+            [row["id"] for row in doc_rows],
+            key="newsletter_selected_doc",
+        )
+        try:
+            doc = api_client.get_newsletter_document(selected_doc_id)
+        except Exception as exc:
+            st.error(str(exc))
+            doc = None
+
+        if doc:
+            st.markdown(f"### Document `{doc['id']}`")
+            st.write(
+                f"Status: `{doc['status']}` | Post date: `{doc['post_date']}` | "
+                f"Daily post id: `{doc['daily_post_id']}`"
+            )
+
+            collections = (doc.get("newsletter") or {}).get("news_collections", [])
+            if not collections:
+                st.warning("No news collections available for this document.")
+            else:
+                selected_collection = st.selectbox(
+                    "Collection",
+                    [c.get("collection_id") for c in collections],
+                    key="newsletter_collection",
+                )
+                collection = next((c for c in collections if c.get("collection_id") == selected_collection), collections[0])
+                variants = collection.get("language_variants") or []
+                variant_languages = sorted({(v.get("language") or "en") for v in variants})
+                selected_language = st.selectbox(
+                    "Language Variant",
+                    options=variant_languages or ["en"],
+                    key="newsletter_language",
+                )
+                variant = next(
+                    (v for v in variants if (v.get("language") or "").lower() == selected_language.lower()),
+                    {
+                        "language": selected_language,
+                        "headline": "",
+                        "content_markdown": "",
+                        "content_text": "",
+                        "tone": "neutral",
+                        "context_level": "standard",
+                    },
+                )
+
+                st.markdown("#### News Collection")
+                st.dataframe(_safe_df(collection.get("news", [])), use_container_width=True, hide_index=True)
+
+                st.markdown("#### Editor")
+                edit_tone = st.selectbox(
+                    "Tone",
+                    options=["neutral", "analytical", "executive", "technical"],
+                    index=0
+                    if (variant.get("tone") or "neutral") not in ["neutral", "analytical", "executive", "technical"]
+                    else ["neutral", "analytical", "executive", "technical"].index(variant.get("tone") or "neutral"),
+                    key="newsletter_tone",
+                )
+                edit_context = st.selectbox(
+                    "Context Level",
+                    options=["brief", "standard", "deep"],
+                    index=0
+                    if (variant.get("context_level") or "standard") not in ["brief", "standard", "deep"]
+                    else ["brief", "standard", "deep"].index(variant.get("context_level") or "standard"),
+                    key="newsletter_context",
+                )
+                edit_headline = st.text_input(
+                    "Headline",
+                    value=variant.get("headline") or "",
+                    key="newsletter_edit_headline",
+                )
+                edit_markdown = st.text_area(
+                    "Markdown Content",
+                    value=variant.get("content_markdown") or "",
+                    height=260,
+                    key="newsletter_edit_markdown",
+                )
+                edit_text = st.text_area(
+                    "Plain Text Content",
+                    value=variant.get("content_text") or "",
+                    height=180,
+                    key="newsletter_edit_text",
+                )
+                action_note = st.text_input("Action note (optional)", key="newsletter_action_note")
+
+                action_col1, action_col2, action_col3 = st.columns(3)
+                with action_col1:
+                    if st.button("Save Draft", use_container_width=True, key="newsletter_save_draft"):
+                        try:
+                            api_client.save_newsletter_draft(
+                                selected_doc_id,
+                                {
+                                    "collection_id": selected_collection,
+                                    "language": selected_language,
+                                    "headline": edit_headline,
+                                    "content_markdown": edit_markdown,
+                                    "content_text": edit_text,
+                                    "tone": edit_tone,
+                                    "context_level": edit_context,
+                                    "note": action_note or None,
+                                },
+                            )
+                            st.success("Draft saved.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+                with action_col2:
+                    if st.button("Authorize", use_container_width=True, key="newsletter_authorize"):
+                        try:
+                            api_client.authorize_newsletter_document(selected_doc_id, note=action_note or None)
+                            st.success("Status updated to authorized.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+                with action_col3:
+                    if st.button("Post Manually", use_container_width=True, key="newsletter_manual_posted"):
+                        try:
+                            api_client.mark_newsletter_manual_posted(selected_doc_id, note=action_note or None)
+                            st.success("Status updated to manual_posted.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+
+                action_col4, action_col5 = st.columns(2)
+                with action_col4:
+                    if st.button("Post to X", use_container_width=True, type="primary", key="newsletter_post_to_x"):
+                        try:
+                            api_client.post_newsletter_to_x(
+                                selected_doc_id,
+                                {
+                                    "collection_id": selected_collection,
+                                    "language": selected_language,
+                                    "note": action_note or None,
+                                },
+                            )
+                            st.success("Posted to X and status updated to posted.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+                with action_col5:
+                    if st.button("Delete Document", use_container_width=True, key="newsletter_delete_doc"):
+                        try:
+                            api_client.delete_newsletter_document(selected_doc_id, note=action_note or None)
+                            st.warning("Document marked as deleted.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(str(exc))
+
+                st.markdown("#### Chatbot Fine-Tune / Convert")
+                refine_col1, refine_col2, refine_col3 = st.columns(3)
+                with refine_col1:
+                    refine_source_lang = st.selectbox(
+                        "Source language",
+                        options=["en", "tr"],
+                        index=0 if selected_language == "en" else 1,
+                        key="newsletter_refine_source_lang",
+                    )
+                with refine_col2:
+                    refine_target_lang = st.selectbox(
+                        "Target language",
+                        options=["en", "tr"],
+                        index=1 if selected_language == "en" else 0,
+                        key="newsletter_refine_target_lang",
+                    )
+                with refine_col3:
+                    refine_tone = st.selectbox(
+                        "Target tone",
+                        options=["neutral", "analytical", "executive", "technical"],
+                        index=1,
+                        key="newsletter_refine_tone",
+                    )
+                refine_context = st.selectbox(
+                    "Target context level",
+                    options=["brief", "standard", "deep"],
+                    index=1,
+                    key="newsletter_refine_context",
+                )
+                refine_instruction = st.text_area(
+                    "Refine instruction",
+                    value="Improve clarity, keep factual links, and adapt style for newsletter readers.",
+                    height=90,
+                    key="newsletter_refine_instruction",
+                )
+                if st.button("Run Chatbot Fine-Tune", use_container_width=True, key="newsletter_refine_btn"):
+                    try:
+                        api_client.refine_newsletter_document(
+                            selected_doc_id,
+                            {
+                                "collection_id": selected_collection,
+                                "source_language": refine_source_lang,
+                                "target_language": refine_target_lang,
+                                "tone": refine_tone,
+                                "context_level": refine_context,
+                                "user_instruction": refine_instruction,
+                            },
+                        )
+                        st.success("Chatbot refinement completed. Saved as draft.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(str(exc))
+
+                st.markdown("#### Version History")
+                try:
+                    versions_page = api_client.list_newsletter_versions(
+                        selected_doc_id,
+                        collection_id=selected_collection,
+                        language=selected_language,
+                        limit=50,
+                        offset=0,
+                    )
+                    version_rows = versions_page.get("items", [])
+                    if version_rows:
+                        version_df = _safe_df(version_rows)
+                        display_cols = [
+                            "version_id",
+                            "at",
+                            "action",
+                            "actor",
+                            "tone",
+                            "context_level",
+                            "note",
+                        ]
+                        st.dataframe(version_df[display_cols], use_container_width=True, hide_index=True)
+
+                        selected_version_id = st.selectbox(
+                            "Rollback target version",
+                            options=[row.get("version_id", "") for row in version_rows],
+                            key="newsletter_version_select",
+                        )
+                        if st.button(
+                            "Rollback to Selected Version",
+                            use_container_width=True,
+                            key="newsletter_rollback_version",
+                        ):
+                            try:
+                                api_client.rollback_newsletter_document(
+                                    selected_doc_id,
+                                    selected_version_id,
+                                    note=action_note or None,
+                                )
+                                st.success("Rollback applied. Document set to draft.")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(str(exc))
+                    else:
+                        st.info("No versions found for this collection/language yet.")
+                except Exception as exc:
+                    st.error(f"Could not fetch version history: {exc}")
+
+                st.markdown("#### Preview")
+                st.markdown(edit_markdown or "_No markdown content_")
 
 with sources_tab:
     st.subheader("Configured Sources")

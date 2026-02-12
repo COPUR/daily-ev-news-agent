@@ -6,12 +6,22 @@ from dataclasses import dataclass
 
 import numpy as np
 
-TOKEN_PATTERN = re.compile(r"[a-z0-9]{2,}")
+TOKEN_PATTERN = re.compile(r"[^\W_]{2,}", re.UNICODE)
+CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
 
 def _local_embedding(text: str, dim: int = 384) -> np.ndarray:
     vector = np.zeros(dim, dtype=np.float32)
-    for token in TOKEN_PATTERN.findall(text.lower()):
+    payload = (text or "").lower()
+    tokens = TOKEN_PATTERN.findall(payload)
+    if not tokens:
+        cjk_chars = [char for char in payload if CJK_PATTERN.match(char)]
+        if len(cjk_chars) >= 2:
+            tokens = ["".join(cjk_chars[idx : idx + 2]) for idx in range(len(cjk_chars) - 1)]
+        else:
+            tokens = cjk_chars
+
+    for token in tokens:
         idx = hash(token) % dim
         vector[idx] += 1.0
     norm = float(np.linalg.norm(vector))
@@ -24,6 +34,7 @@ def _local_embedding(text: str, dim: int = 384) -> np.ndarray:
 class EmbeddingProvider:
     backend: str = "sentence-transformers"
     model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    local_files_only: bool = True
 
     def __post_init__(self) -> None:
         self._model = None
@@ -32,7 +43,10 @@ class EmbeddingProvider:
             try:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self.model_name)
+                self._model = SentenceTransformer(
+                    self.model_name,
+                    local_files_only=self.local_files_only,
+                )
             except Exception as exc:  # pragma: no cover - depends on runtime downloads
                 self._model = None
                 self._fallback_reason = str(exc)

@@ -33,6 +33,7 @@ from app.services.enrichment import enrich_article
 from app.services.post_generation import generate_daily_post
 from app.services.ranking import select_top_articles
 from app.services.retry import RetryPolicy
+from app.services.newsletter_documents import get_newsletter_store
 from app.services.url_utils import canonical_domain, normalize_url
 from app.core.config import get_settings
 
@@ -62,10 +63,16 @@ class StepRecoveryExhaustedError(RuntimeError):
 
 class PipelineService:
     def __init__(self) -> None:
-        self.embedder = EmbeddingProvider(
-            backend=settings.embedding_backend,
-            model_name=settings.embedding_model_name,
-        )
+        self._embedder: EmbeddingProvider | None = None
+
+    def _get_embedder(self) -> EmbeddingProvider:
+        if self._embedder is None:
+            self._embedder = EmbeddingProvider(
+                backend=settings.embedding_backend,
+                model_name=settings.embedding_model_name,
+                local_files_only=settings.embedding_local_files_only,
+            )
+        return self._embedder
 
     def run(
         self,
@@ -73,8 +80,9 @@ class PipelineService:
         trigger: RunTrigger = RunTrigger.MANUAL,
         force_post: bool = False,
         output_language: str | None = None,
+        run_id: str | None = None,
     ) -> PipelineOutcome:
-        run_id = str(uuid.uuid4())
+        run_id = run_id or str(uuid.uuid4())
         session = SessionLocal()
         started_at = datetime.now(timezone.utc)
 
@@ -302,6 +310,23 @@ class PipelineService:
     @staticmethod
     def _elapsed_ms(start_time: float) -> int:
         return int((time.perf_counter() - start_time) * 1000)
+
+    @staticmethod
+    def _serialize_selected_news(articles: list[Article]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for article in articles:
+            rows.append(
+                {
+                    "article_id": article.id,
+                    "title": article.title,
+                    "url": article.url,
+                    "summary": article.summary or article.full_text or "",
+                    "topic": article.topic.value if hasattr(article.topic, "value") else str(article.topic),
+                    "language": article.language,
+                    "published_at": article.published_at.isoformat() if article.published_at else None,
+                }
+            )
+        return rows
 
     @staticmethod
     def _source_is_due(source: Source, now: datetime) -> tuple[bool, datetime | None]:
@@ -734,7 +759,7 @@ class PipelineService:
             for article in articles
         ]
 
-        clusters, feature_map = cluster_candidates(candidates, embedder=self.embedder)
+        clusters, feature_map = cluster_candidates(candidates, embedder=self._get_embedder())
         article_by_id = {article.id: article for article in articles}
 
         existing_clusters = session.scalars(
@@ -791,6 +816,35 @@ class PipelineService:
 
         existing_post = session.scalar(select(DailyPost).where(DailyPost.post_date == today))
         if existing_post and not force_post:
+            existing_items = session.scalars(
+                select(DailyPostItem)
+                .where(DailyPostItem.post_id == existing_post.id)
+                .order_by(DailyPostItem.position.asc())
+            ).all()
+            selected_existing = []
+            for item in existing_items:
+                article = session.get(Article, item.article_id)
+                if article:
+                    selected_existing.append(article)
+            selected_language = (output_language or settings.daily_post_language).lower()
+            try:
+                get_newsletter_store().upsert_pipeline_draft(
+                    run_id=run_id,
+                    post_date=existing_post.post_date,
+                    daily_post_id=existing_post.id,
+                    output_language=selected_language,
+                    headline=existing_post.headline,
+                    content_markdown=existing_post.content_markdown,
+                    content_text=existing_post.content_text,
+                    selected_news=self._serialize_selected_news(selected_existing),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "newsletter_draft_persist_failed",
+                    run_id=run_id,
+                    daily_post_id=existing_post.id,
+                    error=str(exc),
+                )
             return [], existing_post.id
 
         horizon = now - timedelta(hours=24)
@@ -877,6 +931,24 @@ class PipelineService:
             )
 
         session.commit()
+        try:
+            get_newsletter_store().upsert_pipeline_draft(
+                run_id=run_id,
+                post_date=daily_post.post_date,
+                daily_post_id=daily_post.id,
+                output_language=selected_language,
+                headline=daily_post.headline,
+                content_markdown=daily_post.content_markdown,
+                content_text=daily_post.content_text,
+                selected_news=self._serialize_selected_news(selected),
+            )
+        except Exception as exc:
+            logger.warning(
+                "newsletter_draft_persist_failed",
+                run_id=run_id,
+                daily_post_id=daily_post.id,
+                error=str(exc),
+            )
         return selected, daily_post.id
 
     def _log_step(

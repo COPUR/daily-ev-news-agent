@@ -19,6 +19,7 @@ def _normalized_api_base_url(raw: str | None) -> str:
 
 API_BASE_URL = _normalized_api_base_url(os.getenv("API_BASE_URL"))
 TIMEOUT_SECONDS = 30
+PIPELINE_TIMEOUT_SECONDS = int(os.getenv("PIPELINE_TIMEOUT_SECONDS", "600"))
 
 
 class ApiError(RuntimeError):
@@ -31,10 +32,14 @@ def _request(
     *,
     params: dict[str, Any] | None = None,
     json_payload: dict[str, Any] | None = None,
+    timeout_seconds: int | float | None = None,
 ):
     url = f"{API_BASE_URL}{path}"
+    timeout = timeout_seconds if timeout_seconds is not None else TIMEOUT_SECONDS
     try:
-        response = requests.request(method, url, params=params, json=json_payload, timeout=TIMEOUT_SECONDS)
+        response = requests.request(method, url, params=params, json=json_payload, timeout=timeout)
+    except requests.exceptions.Timeout as exc:
+        raise ApiError(f"Timeout for {url} after {timeout}s: {exc}") from exc
     except requests.exceptions.ConnectionError as exc:
         parsed = urlparse(API_BASE_URL)
         if (parsed.hostname or "").lower() == "localhost":
@@ -46,8 +51,10 @@ def _request(
                     fallback_url,
                     params=params,
                     json=json_payload,
-                    timeout=TIMEOUT_SECONDS,
+                    timeout=timeout,
                 )
+            except requests.exceptions.Timeout as timeout_exc:
+                raise ApiError(f"Timeout for {fallback_url} after {timeout}s: {timeout_exc}") from timeout_exc
             except requests.exceptions.ConnectionError as fallback_exc:
                 raise ApiError(f"Connection error {fallback_url}: {fallback_exc}") from fallback_exc
         else:
@@ -150,7 +157,19 @@ def run_pipeline(force_post: bool = False, output_language: str | None = None) -
     payload: dict[str, Any] = {"force_post": force_post}
     if output_language:
         payload["output_language"] = output_language
-    return _request("POST", "/pipeline/run", json_payload=payload)
+    return _request(
+        "POST",
+        "/pipeline/run",
+        json_payload=payload,
+        timeout_seconds=PIPELINE_TIMEOUT_SECONDS,
+    )
+
+
+def run_pipeline_async(force_post: bool = False, output_language: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"force_post": force_post}
+    if output_language:
+        payload["output_language"] = output_language
+    return _request("POST", "/pipeline/run/async", json_payload=payload)
 
 
 def recover_pipeline_run(run_id: str) -> dict[str, Any]:
@@ -184,3 +203,83 @@ def list_run_logs_page(
 
 def latest_post() -> dict[str, Any] | None:
     return _request("GET", "/posts/latest")
+
+
+def latest_newsletter_document() -> dict[str, Any] | None:
+    return _request("GET", "/newsletter/documents/latest")
+
+
+def get_newsletter_document(document_id: str) -> dict[str, Any]:
+    return _request("GET", f"/newsletter/documents/{document_id}")
+
+
+def list_newsletter_versions(
+    document_id: str,
+    *,
+    collection_id: str | None = None,
+    language: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if collection_id:
+        params["collection_id"] = collection_id
+    if language:
+        params["language"] = language
+    return _request("GET", f"/newsletter/documents/{document_id}/versions", params=params)
+
+
+def list_newsletter_documents_page(
+    *,
+    status: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if status:
+        params["status"] = status
+    return _request("GET", "/newsletter/documents/page", params=params)
+
+
+def save_newsletter_draft(document_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", f"/newsletter/documents/{document_id}/save-draft", json_payload=payload)
+
+
+def refine_newsletter_document(document_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", f"/newsletter/documents/{document_id}/refine", json_payload=payload)
+
+
+def authorize_newsletter_document(document_id: str, note: str | None = None) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/newsletter/documents/{document_id}/authorize",
+        json_payload={"note": note},
+    )
+
+
+def post_newsletter_to_x(document_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return _request("POST", f"/newsletter/documents/{document_id}/post-to-x", json_payload=payload)
+
+
+def mark_newsletter_manual_posted(document_id: str, note: str | None = None) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/newsletter/documents/{document_id}/manual-posted",
+        json_payload={"note": note},
+    )
+
+
+def delete_newsletter_document(document_id: str, note: str | None = None) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/newsletter/documents/{document_id}/delete",
+        json_payload={"note": note},
+    )
+
+
+def rollback_newsletter_document(document_id: str, version_id: str, note: str | None = None) -> dict[str, Any]:
+    return _request(
+        "POST",
+        f"/newsletter/documents/{document_id}/rollback",
+        json_payload={"version_id": version_id, "note": note},
+    )

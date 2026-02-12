@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.core.enums import ArticleStatus, RunStatus, RunTrigger, SourceType, Topic
+from app.core.enums import ArticleStatus, NewsletterStatus, RunStatus, RunTrigger, SourceType, Topic
 
 
 class SourceBase(BaseModel):
@@ -241,3 +241,124 @@ class RecoveryMetricsRead(BaseModel):
     failed_steps: int
     total_retry_attempts: int
     by_step: list[RecoveryStepMetricsRead]
+
+
+class NewsletterNewsItemRead(BaseModel):
+    article_id: int
+    title: str
+    url: str
+    summary: str
+    topic: str
+    language: str
+    published_at: str | None = None
+
+
+class NewsletterLanguageVariantRead(BaseModel):
+    language: str
+    headline: str
+    content_markdown: str
+    content_text: str
+    tone: str
+    context_level: str
+    updated_at: str
+
+
+class NewsletterCollectionRead(BaseModel):
+    collection_id: str
+    news: list[NewsletterNewsItemRead]
+    language_variants: list[NewsletterLanguageVariantRead]
+
+
+class NewsletterXPublishRead(BaseModel):
+    posted: bool
+    tweet_id: str | None = None
+    url: str | None = None
+    posted_at: str | None = None
+    dedupe_key: str | None = None
+    correlation_id: str | None = None
+
+
+class NewsletterAuditEventRead(BaseModel):
+    at: str
+    action: str
+    actor: str
+    note: str | None = None
+
+
+class NewsletterDocumentRead(BaseModel):
+    id: str
+    post_date: str
+    daily_post_id: int
+    pipeline_run_id: str
+    status: NewsletterStatus
+    created_at: str
+    updated_at: str
+    newsletter: dict[str, Any]
+    x_publish: NewsletterXPublishRead
+    audit: list[NewsletterAuditEventRead] = Field(default_factory=list)
+
+
+class PaginatedNewsletterDocumentRead(BaseModel):
+    items: list[NewsletterDocumentRead]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class NewsletterVersionRead(BaseModel):
+    version_id: str
+    at: str
+    collection_id: str
+    language: str
+    headline: str
+    content_markdown: str
+    content_text: str
+    tone: str
+    context_level: str
+    action: str
+    actor: str
+    note: str | None = None
+
+
+class PaginatedNewsletterVersionRead(BaseModel):
+    items: list[NewsletterVersionRead]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class NewsletterSaveDraftRequest(BaseModel):
+    collection_id: str
+    language: str = Field(pattern="^(en|tr)$")
+    headline: str
+    content_markdown: str
+    content_text: str
+    tone: str = "neutral"
+    context_level: str = "standard"
+    note: str | None = None
+
+
+class NewsletterRefineRequest(BaseModel):
+    collection_id: str
+    source_language: str = Field(pattern="^(en|tr)$")
+    target_language: str = Field(pattern="^(en|tr)$")
+    tone: str = "neutral"
+    context_level: str = "standard"
+    user_instruction: str | None = None
+
+
+class NewsletterStatusUpdateRequest(BaseModel):
+    note: str | None = None
+
+
+class NewsletterPostToXRequest(BaseModel):
+    collection_id: str
+    language: str = Field(pattern="^(en|tr)$")
+    note: str | None = None
+
+
+class NewsletterRollbackRequest(BaseModel):
+    version_id: str
+    note: str | None = None

@@ -42,9 +42,16 @@ CONFIG_SPECS: tuple[ConfigSpec, ...] = (
     ConfigSpec("HUGGINGFACE_TEMPERATURE", "huggingface_temperature", "float", "HF generation temperature"),
     ConfigSpec("XAI_BASE_URL", "xai_base_url", "str", "xAI API base URL"),
     ConfigSpec("XAI_MODEL", "xai_model", "str", "xAI model name"),
+    ConfigSpec("TWITTER_POST_HANDLE", "twitter_post_handle", "str", "Target X account handle for posting"),
     ConfigSpec("SERPER_ENDPOINT", "serper_endpoint", "str", "Serper API endpoint"),
     ConfigSpec("EMBEDDING_BACKEND", "embedding_backend", "str", "Embedding backend", ("sentence-transformers", "local")),
     ConfigSpec("EMBEDDING_MODEL_NAME", "embedding_model_name", "str", "Embedding model name"),
+    ConfigSpec(
+        "EMBEDDING_LOCAL_FILES_ONLY",
+        "embedding_local_files_only",
+        "bool",
+        "Use only locally cached embedding model files (no network download)",
+    ),
     ConfigSpec("MAX_SCRAPE_LIST_PAGES", "max_scrape_list_pages", "int", "Max scrape list pages per source"),
     ConfigSpec("MAX_SCRAPE_LINKS_PER_PAGE", "max_scrape_links_per_page", "int", "Max scrape links per list page"),
     ConfigSpec("MAX_ENRICH_ITEMS_PER_RUN", "max_enrich_items_per_run", "int", "Max enrich operations per pipeline run"),
@@ -86,11 +93,22 @@ CONFIG_SPECS: tuple[ConfigSpec, ...] = (
         "float",
         "Pipeline step retry max delay seconds",
     ),
+    ConfigSpec("NEWSLETTER_NOSQL_PATH", "newsletter_nosql_path", "str", "NoSQL newsletter document store path"),
+    ConfigSpec(
+        "SUPPORTED_SCRAPE_LANGUAGES_CSV",
+        "supported_scrape_languages_csv",
+        "str",
+        "Comma-separated language codes accepted by multilingual scraping",
+    ),
 )
 
 SECRET_KEYS: tuple[str, ...] = (
     "OPENAI_API_KEY",
     "TWITTER_BEARER_TOKEN",
+    "TWITTER_API_KEY",
+    "TWITTER_API_SECRET",
+    "TWITTER_ACCESS_TOKEN",
+    "TWITTER_ACCESS_TOKEN_SECRET",
     "SERPER_API_KEY",
     "XAI_API_KEY",
 )

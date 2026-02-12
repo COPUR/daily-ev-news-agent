@@ -10,7 +10,8 @@ import numpy as np
 
 from app.services.embeddings import EmbeddingProvider, cosine_similarity
 
-TOKEN_PATTERN = re.compile(r"[a-z0-9]{2,}")
+TOKEN_PATTERN = re.compile(r"[^\W_]{2,}", re.UNICODE)
+CJK_PATTERN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
 
 @dataclass
@@ -47,7 +48,15 @@ class ClusterResult:
 
 
 def _tokens(text: str) -> list[str]:
-    return TOKEN_PATTERN.findall((text or "").lower())
+    payload = (text or "").lower()
+    tokens = TOKEN_PATTERN.findall(payload)
+    if tokens:
+        return tokens
+
+    cjk_chars = [char for char in payload if CJK_PATTERN.match(char)]
+    if len(cjk_chars) >= 2:
+        return ["".join(cjk_chars[idx : idx + 2]) for idx in range(len(cjk_chars) - 1)]
+    return cjk_chars
 
 
 

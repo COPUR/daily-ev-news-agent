@@ -1,6 +1,7 @@
 PYTHON ?= python3
 
-.PHONY: install test verify-principles compile seed run-api run-dashboard run-pipeline ci-local compose-smoke docker-dev docker-prod
+.PHONY: install test verify-principles compile seed run-api run-dashboard run-pipeline ci-local compose-smoke docker-dev docker-prod \
+	node-install node-build node-seed node-dev node-run-pipeline node-test node-docker
 
 install:
 	$(PYTHON) -m venv .venv
@@ -48,3 +49,24 @@ docker-dev:
 
 docker-prod:
 	docker compose -f docker-compose.prod.yml up --build -d
+
+node-install:
+	cd nodejs && npm install
+
+node-build:
+	cd nodejs && npm run build
+
+node-seed:
+	cd nodejs && npm run prisma:generate && npm run prisma:push && npm run seed
+
+node-dev:
+	cd nodejs && npm run dev
+
+node-run-pipeline:
+	cd nodejs && npm run run:pipeline
+
+node-test:
+	cd nodejs && npm test
+
+node-docker:
+	cd nodejs && docker compose up --build

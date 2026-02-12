@@ -35,3 +35,11 @@ class RunTrigger(str, Enum):
     SCHEDULED = "scheduled"
     MANUAL = "manual"
     API = "api"
+
+
+class NewsletterStatus(str, Enum):
+    DRAFT = "draft"
+    AUTHORIZED = "authorized"
+    POSTED = "posted"
+    MANUAL_POSTED = "manual_posted"
+    DELETED = "deleted"

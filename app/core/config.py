@@ -40,12 +40,18 @@ class Settings(BaseSettings):
     xai_model: str = "grok-4-0709"
 
     twitter_bearer_token: str | None = None
+    twitter_api_key: str | None = None
+    twitter_api_secret: str | None = None
+    twitter_access_token: str | None = None
+    twitter_access_token_secret: str | None = None
+    twitter_post_handle: str | None = None
 
     serper_api_key: str | None = None
     serper_endpoint: str = "https://google.serper.dev/search"
 
     embedding_backend: Literal["sentence-transformers", "local"] = "sentence-transformers"
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_local_files_only: bool = True
 
     default_language: str = "en"
     default_schedule_timezone: str = "UTC"
@@ -67,9 +73,19 @@ class Settings(BaseSettings):
     db_init_max_retries: int = 20
     db_init_retry_delay_seconds: float = 2.0
 
+    newsletter_nosql_path: str = "./.runtime/newsletter_documents.json"
+    supported_scrape_languages_csv: str = (
+        "en,tr,zh,ru,uk,fr,de,es,it,pt,nl,pl,sv,no,fi,da,cs,ro,hu,el,bg,sr,hr,sk,sl,et,lv,lt"
+    )
+
     @property
     def daily_items(self) -> int:
         return max(self.daily_items_min, min(self.daily_items_default, self.daily_items_max))
+
+    @property
+    def supported_scrape_languages(self) -> list[str]:
+        values = [item.strip().lower() for item in self.supported_scrape_languages_csv.split(",") if item.strip()]
+        return sorted(set(values))
 
 
 @lru_cache(maxsize=1)

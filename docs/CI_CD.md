@@ -1,5 +1,7 @@
 # CI/CD
 
+> Python CI is still present. Node CI workflow is available at `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/.github/workflows/ci-node.yml` and tracked for hardening in `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/BACKLOG.md` (`N-009`).
+
 ## CI workflow
 File: `.github/workflows/ci.yml`
 
@@ -44,3 +46,6 @@ Images:
 ## Local equivalents
 - `make ci-local`
 - `make compose-smoke`
+- `make node-install`
+- `make node-build`
+- `make node-test`

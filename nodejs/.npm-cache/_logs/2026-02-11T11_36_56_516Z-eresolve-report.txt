@@ -1,0 +1,24 @@
+'Log files:
+/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/.npm-cache/_logs/2026-02-11T11_36_56_516Z-debug-0.log
+
+# npm resolution error report
+
+While resolving: openai@5.23.2
+Found: zod@4.3.6
+node_modules/zod
+  zod@"^4.1.5" from the root project
+
+Could not resolve dependency:
+peerOptional zod@"^3.23.8" from openai@5.23.2
+node_modules/openai
+  openai@"^5.12.0" from the root project
+
+Conflicting peer dependency: zod@3.25.76
+node_modules/zod
+  peerOptional zod@"^3.23.8" from openai@5.23.2
+  node_modules/openai
+    openai@"^5.12.0" from the root project
+
+Fix the upstream dependency conflict, or retry
+this command with --force or --legacy-peer-deps
+to accept an incorrect (and potentially broken) dependency resolution.

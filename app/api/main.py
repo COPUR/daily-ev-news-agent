@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from threading import Thread
 from typing import Any
+import uuid
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +28,15 @@ from app.api.schemas import (
     PipelineRunRead,
     PipelineRunRequest,
     PipelineRunResponse,
+    NewsletterDocumentRead,
+    NewsletterPostToXRequest,
+    NewsletterRefineRequest,
+    NewsletterRollbackRequest,
+    NewsletterSaveDraftRequest,
+    NewsletterStatusUpdateRequest,
+    NewsletterVersionRead,
+    PaginatedNewsletterDocumentRead,
+    PaginatedNewsletterVersionRead,
     RecoveryMetricsRead,
     RecoveryStepMetricsRead,
     RunMetricsPoint,
@@ -37,23 +48,42 @@ from app.api.schemas import (
     SourceUpdate,
     SystemMetricsRead,
 )
-from app.core.enums import ArticleStatus, RunTrigger, Topic
+from app.core.enums import ArticleStatus, NewsletterStatus, RunStatus, RunTrigger, Topic
 from app.core.config import get_settings
-from app.core.logging import configure_logging
+from app.core.logging import configure_logging, get_logger
 from app.db.init_db import init_db
 from app.db.models import Article, DailyPost, DailyPostItem, DedupCluster, PipelineLog, PipelineRun, Source
 from app.db.session import SessionLocal
 from app.services.pipeline import get_pipeline_service
+from app.services.newsletter_documents import NewsletterDocumentError, get_newsletter_store
 from app.services.runtime_admin import clear_secret, list_config_items, list_secrets, update_config_item, set_secret
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 settings = get_settings()
 configure_logging(settings.log_level)
+logger = get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with SessionLocal() as session:
+        stale_runs = session.scalars(select(PipelineRun).where(PipelineRun.status == RunStatus.RUNNING)).all()
+        for run in stale_runs:
+            finished_at = datetime.now(timezone.utc)
+            if run.started_at and run.started_at.tzinfo is None:
+                finished_at = finished_at.replace(tzinfo=None)
+
+            run.status = RunStatus.FAILED
+            run.finished_at = finished_at
+            if run.started_at:
+                run.duration_ms = int((run.finished_at - run.started_at).total_seconds() * 1000)
+            summary = dict(run.summary_json or {})
+            summary["error"] = "Run interrupted by API restart"
+            run.summary_json = summary
+            session.add(run)
+        if stale_runs:
+            session.commit()
     start_scheduler()
     try:
         yield
@@ -326,6 +356,47 @@ def trigger_pipeline(payload: PipelineRunRequest) -> PipelineRunResponse:
     return PipelineRunResponse(**outcome.__dict__)
 
 
+def _run_pipeline_background(*, run_id: str, force_post: bool, output_language: str | None) -> None:
+    try:
+        get_pipeline_service().run(
+            trigger=RunTrigger.API,
+            force_post=force_post,
+            output_language=output_language,
+            run_id=run_id,
+        )
+    except Exception as exc:  # pragma: no cover - defensive background safety
+        logger.exception(
+            "pipeline_background_run_failed",
+            run_id=run_id,
+            error=str(exc),
+        )
+
+
+@app.post("/pipeline/run/async", response_model=PipelineRunResponse, status_code=202)
+def trigger_pipeline_async(payload: PipelineRunRequest) -> PipelineRunResponse:
+    run_id = str(uuid.uuid4())
+    thread = Thread(
+        target=_run_pipeline_background,
+        kwargs={
+            "run_id": run_id,
+            "force_post": payload.force_post,
+            "output_language": payload.output_language,
+        },
+        daemon=True,
+    )
+    thread.start()
+    return PipelineRunResponse(
+        run_id=run_id,
+        status="running",
+        items_ingested=0,
+        items_normalized=0,
+        duplicates_count=0,
+        selected_count=0,
+        errors_count=0,
+        generated_post_id=None,
+    )
+
+
 @app.post("/pipeline/runs/{run_id}/recover", response_model=PipelineRunResponse)
 def recover_pipeline_run(run_id: str) -> PipelineRunResponse:
     with SessionLocal() as session:
@@ -515,6 +586,181 @@ def post_by_date(post_date: str) -> DailyPostRead:
         return _build_post_response(session, post)
 
 
+@app.get("/newsletter/documents/latest", response_model=NewsletterDocumentRead | None)
+def latest_newsletter_document() -> NewsletterDocumentRead | None:
+    doc = get_newsletter_store().latest_document()
+    if not doc:
+        return None
+    return NewsletterDocumentRead(**doc)
+
+
+@app.get("/newsletter/documents/page", response_model=PaginatedNewsletterDocumentRead)
+def list_newsletter_documents_page(
+    status: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> PaginatedNewsletterDocumentRead:
+    normalized_status = None
+    if status:
+        try:
+            normalized_status = NewsletterStatus(status).value
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid newsletter status: {status}") from exc
+
+    items, total = get_newsletter_store().list_documents(
+        status=normalized_status,
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedNewsletterDocumentRead(
+        items=[NewsletterDocumentRead(**row) for row in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(items)) < total,
+    )
+
+
+@app.get("/newsletter/documents/{document_id}", response_model=NewsletterDocumentRead)
+def get_newsletter_document(document_id: str) -> NewsletterDocumentRead:
+    doc = get_newsletter_store().get_document(document_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Newsletter document not found")
+    return NewsletterDocumentRead(**doc)
+
+
+@app.get("/newsletter/documents/{document_id}/versions", response_model=PaginatedNewsletterVersionRead)
+def list_newsletter_document_versions(
+    document_id: str,
+    collection_id: str | None = Query(default=None),
+    language: str | None = Query(default=None, pattern="^(en|tr)$"),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> PaginatedNewsletterVersionRead:
+    try:
+        items, total = get_newsletter_store().list_versions(
+            document_id=document_id,
+            collection_id=collection_id,
+            language=language,
+            limit=limit,
+            offset=offset,
+        )
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return PaginatedNewsletterVersionRead(
+        items=[NewsletterVersionRead(**row) for row in items],
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_more=(offset + len(items)) < total,
+    )
+
+
+@app.post("/newsletter/documents/{document_id}/save-draft", response_model=NewsletterDocumentRead)
+def save_newsletter_draft(document_id: str, payload: NewsletterSaveDraftRequest) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().save_draft(
+            document_id=document_id,
+            collection_id=payload.collection_id,
+            language=payload.language,
+            headline=payload.headline,
+            content_markdown=payload.content_markdown,
+            content_text=payload.content_text,
+            tone=payload.tone,
+            context_level=payload.context_level,
+            note=payload.note,
+        )
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/refine", response_model=NewsletterDocumentRead)
+def refine_newsletter_document(document_id: str, payload: NewsletterRefineRequest) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().refine_with_chatbot(
+            document_id=document_id,
+            collection_id=payload.collection_id,
+            source_language=payload.source_language,
+            target_language=payload.target_language,
+            tone=payload.tone,
+            context_level=payload.context_level,
+            user_instruction=payload.user_instruction,
+        )
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/authorize", response_model=NewsletterDocumentRead)
+def authorize_newsletter_document(
+    document_id: str,
+    payload: NewsletterStatusUpdateRequest,
+) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().authorize(document_id=document_id, note=payload.note)
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/post-to-x", response_model=NewsletterDocumentRead)
+def post_newsletter_document_to_x(
+    document_id: str,
+    payload: NewsletterPostToXRequest,
+) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().post_document_to_x(
+            document_id=document_id,
+            collection_id=payload.collection_id,
+            language=payload.language,
+            note=payload.note,
+        )
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/manual-posted", response_model=NewsletterDocumentRead)
+def mark_newsletter_document_manual_posted(
+    document_id: str,
+    payload: NewsletterStatusUpdateRequest,
+) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().mark_manual_posted(document_id=document_id, note=payload.note)
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/delete", response_model=NewsletterDocumentRead)
+def delete_newsletter_document(
+    document_id: str,
+    payload: NewsletterStatusUpdateRequest,
+) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().mark_deleted(document_id=document_id, note=payload.note)
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
+@app.post("/newsletter/documents/{document_id}/rollback", response_model=NewsletterDocumentRead)
+def rollback_newsletter_document(
+    document_id: str,
+    payload: NewsletterRollbackRequest,
+) -> NewsletterDocumentRead:
+    try:
+        doc = get_newsletter_store().rollback_to_version(
+            document_id=document_id,
+            version_id=payload.version_id,
+            note=payload.note,
+        )
+    except NewsletterDocumentError as exc:
+        raise _newsletter_http_error(exc) from exc
+    return NewsletterDocumentRead(**doc)
+
+
 @app.get("/stats")
 def stats() -> dict[str, Any]:
     with SessionLocal() as session:
@@ -534,6 +780,13 @@ def stats() -> dict[str, Any]:
             "runs": run_count,
             "duplicates": duplicate_count,
         }
+
+
+def _newsletter_http_error(exc: NewsletterDocumentError) -> HTTPException:
+    message = str(exc)
+    lower = message.lower()
+    status_code = 404 if "not found" in lower else 400
+    return HTTPException(status_code=status_code, detail=message)
 
 
 
