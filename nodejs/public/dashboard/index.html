@@ -13,20 +13,27 @@
       <p>Node.js dashboard for sources, pipeline, observability, newsletter workflow, and revision governance.</p>
       <div class="row top-actions">
         <button id="runPipelineBtn">Run Pipeline</button>
-        <label>
-          Language
-          <select id="outputLanguage">
-            <option value="en">en</option>
-            <option value="tr">tr</option>
-          </select>
-        </label>
         <span id="healthBadge">checking...</span>
       </div>
+      <section id="pipelineRunPanel" class="pipeline-run-panel hidden" aria-live="polite">
+        <div class="row pipeline-run-header">
+          <div class="pipeline-progress-wrap">
+            <div class="row pipeline-progress-meta">
+              <strong id="pipelineProgressLabel">Pipeline idle</strong>
+              <span id="pipelineProgressMeta" class="muted"></span>
+            </div>
+            <progress id="pipelineProgress" value="0" max="100"></progress>
+          </div>
+          <button id="pipelineHideBtn" type="button">Hide</button>
+        </div>
+        <textarea id="pipelineLogStream" class="pipeline-log-stream" rows="9" readonly></textarea>
+      </section>
     </header>
 
     <nav class="tab-nav">
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="sources">Sources</button>
+      <button data-tab="xusers">X Users</button>
       <button data-tab="news">News</button>
       <button data-tab="observability">Observability</button>
       <button data-tab="newsletter">Newsletter</button>
@@ -55,6 +62,7 @@
             <option value="x">x</option>
             <option value="grok">grok</option>
           </select>
+          <input id="sourcePriorityInput" placeholder="Priority (lower=higher)" value="100" />
           <input id="sourceNameInput" placeholder="Source name" />
           <input id="sourcePollingInput" placeholder="Polling minutes" value="1440" />
           <select id="sourceEnabledInput">
@@ -64,7 +72,11 @@
         </div>
         <label>Tags JSON <textarea id="sourceTagsInput" rows="2">[]</textarea></label>
         <label>Config JSON <textarea id="sourceConfigInput" rows="4">{}</textarea></label>
-        <label>Auth JSON (optional) <textarea id="sourceAuthInput" rows="2">null</textarea></label>
+        <div class="row">
+          <label><input type="checkbox" id="sourceAuthUpdateInput" /> Update authJson (advanced)</label>
+          <span class="muted">Auth payloads are never displayed back; prefer Config & Secrets for tokens.</span>
+        </div>
+        <label>Auth JSON (optional) <textarea id="sourceAuthInput" rows="2" placeholder="null">null</textarea></label>
         <div class="row">
           <button id="sourceSaveBtn">Create / Update Source</button>
           <input id="sourceToggleIdInput" placeholder="Toggle source ID" />
@@ -77,6 +89,37 @@
           <button id="sourceDeleteBtn">Delete</button>
         </div>
         <div id="sourcesTable"></div>
+      </section>
+
+      <section id="tab-xusers" class="tab">
+        <h2>X Users</h2>
+        <p class="muted">Manage X/Twitter handles as sources. Preview fetches the most recent posts and runs dedup clustering across the combined set.</p>
+        <div class="row">
+          <input id="xSourceIdInput" placeholder="Source ID (empty=create)" />
+          <input id="xSourcePriorityInput" placeholder="Priority (lower=higher)" value="50" />
+          <select id="xSourceEnabledInput">
+            <option value="true">enabled</option>
+            <option value="false">disabled</option>
+          </select>
+          <input id="xSourceNameInput" placeholder="Source name (unique)" />
+          <input id="xHandleInput" placeholder="Handle (e.g. tesla)" />
+          <input id="xLimitInput" placeholder="Per-user limit" value="10" />
+          <input id="xPollingInput" placeholder="Polling minutes" value="60" />
+        </div>
+        <label>Tags JSON <textarea id="xTagsInput" rows="2">[]</textarea></label>
+        <div class="row">
+          <button id="xUserSaveBtn">Create / Update X User</button>
+          <input id="xUserDeleteIdInput" placeholder="Delete source ID" />
+          <button id="xUserDeleteBtn">Delete</button>
+        </div>
+
+        <div class="row">
+          <input id="xPreviewLimitInput" placeholder="Total preview limit" value="10" />
+          <input id="xPreviewPerUserInput" placeholder="Per-user fetch" value="10" />
+          <button id="xPreviewBtn">Preview & Dedup</button>
+        </div>
+        <div id="xPreviewOutput"></div>
+        <div id="xUsersTable"></div>
       </section>
 
       <section id="tab-news" class="tab">
@@ -183,5 +226,23 @@
     </main>
 
     <script type="module" src="/dashboard/app.js"></script>
+
+    <div id="pipelineSummaryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pipelineSummaryTitle">
+      <div class="modal-backdrop" data-close-modal="true"></div>
+      <div class="modal-card">
+        <div class="row modal-header">
+          <div>
+            <h3 id="pipelineSummaryTitle">Pipeline Summary</h3>
+            <p id="pipelineSummarySubtitle" class="muted"></p>
+          </div>
+          <button id="pipelineModalClose" type="button">Close</button>
+        </div>
+        <div id="pipelineSummaryBody"></div>
+        <div class="row modal-actions">
+          <button id="pipelineApproveConvertBtn" type="button">Approve & Convert to TR</button>
+          <button id="pipelineOpenNewsletterBtn" type="button">Open Newsletter</button>
+        </div>
+      </div>
+    </div>
   </body>
 </html>

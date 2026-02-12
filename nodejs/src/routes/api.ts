@@ -14,7 +14,13 @@ import {
 import { env } from "../config/env.js";
 import { prisma } from "../db/client.js";
 import { runPipeline } from "../services/pipeline.js";
+import { fetchX } from "../services/connectors/x.js";
+import { clusterCandidates } from "../services/dedup.js";
 import { parseJson, stringifyJson } from "../utils/json.js";
+import { computeSimhash, localEmbedding } from "../utils/text.js";
+import { normalizeUrl } from "../utils/url.js";
+import { normalizeXHandle } from "../utils/x.js";
+import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { newsletterStore } from "../services/newsletterStore.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
 import { schedulerStatus } from "../services/scheduler.js";
@@ -29,17 +35,23 @@ function parseArticle(article: any) {
 }
 
 function parseSource(source: any) {
+  const authRaw = String(source.authJson ?? "").trim();
+  const authConfigured = Boolean(authRaw && authRaw !== "null" && authRaw !== "{}");
+  const config = parseJson(source.configJson, {});
   return {
     ...source,
     sourceType: source.sourceType,
     tagsJson: parseJson(source.tagsJson, []),
-    configJson: parseJson(source.configJson, {}),
-    authJson: parseJson(source.authJson, null),
+    // If user mistakenly pastes secrets into configJson, never echo them back.
+    configJson: redactSensitive(config),
+    // Never return auth payloads to the dashboard/API. Secrets belong in runtime secrets (.env) panel.
+    authJson: null,
+    authConfigured,
   };
 }
 
 function httpError(error: unknown) {
-  const message = String(error instanceof Error ? error.message : error);
+  const message = String(redactSensitive(String(error instanceof Error ? error.message : error)));
   const lower = message.toLowerCase();
   const code = lower.includes("not found") ? 404 : 400;
   return { code, message };
@@ -48,6 +60,17 @@ function httpError(error: unknown) {
 function sendError(reply: Response, error: unknown) {
   const e = httpError(error);
   return reply.status(e.code).json({ detail: e.message });
+}
+
+function assertNoSecretsInJson(value: unknown, label: string) {
+  const hits = findSensitivePaths(value);
+  if (hits.length > 0) {
+    const preview = hits.slice(0, 5).join(", ");
+    throw new Error(
+      `${label} appears to contain secrets (paths: ${preview}${hits.length > 5 ? ", ..." : ""}). ` +
+      "Do not store secrets in source config/auth. Use Config & Secrets (.env) instead.",
+    );
+  }
 }
 
 type HealthStatus = "ok" | "warn" | "fail" | "skip";
@@ -156,7 +179,7 @@ export function createApiRouter() {
     const sourceDistribution = await timedProbe(async () => {
       const sources = await prisma.source.findMany({
         select: { sourceType: true, enabled: true, lastFetchedAt: true, pollingMinutes: true, name: true },
-        orderBy: { id: "asc" },
+        orderBy: [{ priority: "asc" }, { id: "asc" }],
       });
       const byType: Record<string, { total: number; enabled: number }> = {};
       for (const source of sources) {
@@ -322,15 +345,16 @@ export function createApiRouter() {
 
     const xReadConfigured = Boolean(env.TWITTER_BEARER_TOKEN);
     if (xReadConfigured && probe) {
+      const probeHandle = (env.TWITTER_POST_HANDLE || "").replace(/^@/, "").trim() || "XDevelopers";
       const xReadProbe = await timedProbe(async () => {
-        const response = await axios.get("https://api.twitter.com/2/users/me", {
+        const response = await axios.get(`https://api.x.com/2/users/by/username/${probeHandle}`, {
           timeout: timeoutMs,
           headers: { Authorization: `Bearer ${env.TWITTER_BEARER_TOKEN}` },
         });
         return {
           reachable: true,
           userId: response.data?.data?.id ?? null,
-          username: response.data?.data?.username ?? null,
+          username: response.data?.data?.username ?? probeHandle,
         };
       });
       addCheck({
@@ -357,7 +381,6 @@ export function createApiRouter() {
       && env.TWITTER_API_SECRET
       && env.TWITTER_ACCESS_TOKEN
       && env.TWITTER_ACCESS_TOKEN_SECRET
-      && env.TWITTER_BEARER_TOKEN,
     );
     addCheck({
       id: "integration.x.post",
@@ -366,7 +389,7 @@ export function createApiRouter() {
       configured: xPostConfigured,
       message: xPostConfigured
         ? "X posting credentials configured"
-        : "X posting credentials missing (API key/secret, access token/secret, bearer token)",
+        : "X posting credentials missing (API key/secret, access token/secret)",
       details: { postHandle: env.TWITTER_POST_HANDLE || null },
     });
 
@@ -440,14 +463,21 @@ export function createApiRouter() {
     }
   });
 
-  router.get("/sources", async (_, reply) => {
-    const rows = await prisma.source.findMany({ orderBy: { id: "asc" } });
+  router.get("/sources", async (request, reply) => {
+    const sourceType = request.query.sourceType ? String(request.query.sourceType) : "";
+
+    const where: Prisma.SourceWhereInput = {};
+    if (sourceType) {
+      where.sourceType = sourceType as SourceType;
+    }
+
+    const rows = await prisma.source.findMany({ where, orderBy: [{ priority: "asc" }, { id: "asc" }] });
     reply.json(rows.map(parseSource));
   });
 
   router.get("/sources/health", async (request, reply) => {
     const window = Math.max(5, Math.min(Number(request.query.window ?? 50), 500));
-    const sources = await prisma.source.findMany({ orderBy: { id: "asc" } });
+    const sources = await prisma.source.findMany({ orderBy: [{ priority: "asc" }, { id: "asc" }] });
 
     const output = [];
     for (const source of sources) {
@@ -488,11 +518,16 @@ export function createApiRouter() {
       return reply.status(409).json({ detail: "Source name already exists" });
     }
 
+    const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
+    if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
+    if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+
     const created = await prisma.source.create({
       data: {
         sourceType: payload.sourceType as SourceType,
         name: payload.name,
         enabled: Boolean(payload.enabled ?? true),
+        priority,
         pollingMinutes: Number(payload.pollingMinutes ?? 1440),
         tagsJson: stringifyJson(payload.tagsJson ?? []),
         configJson: stringifyJson(payload.configJson ?? {}),
@@ -510,12 +545,21 @@ export function createApiRouter() {
     }
 
     const payload = request.body as any;
+    if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
+    if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+    const priority =
+      payload.priority !== undefined
+        ? Number.isFinite(Number(payload.priority))
+          ? Number(payload.priority)
+          : source.priority
+        : source.priority;
     const updated = await prisma.source.update({
       where: { id: sourceId },
       data: {
         sourceType: payload.sourceType ?? source.sourceType,
         name: payload.name ?? source.name,
         enabled: payload.enabled ?? source.enabled,
+        priority,
         pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
         tagsJson: payload.tagsJson ? stringifyJson(payload.tagsJson) : source.tagsJson,
         configJson: payload.configJson ? stringifyJson(payload.configJson) : source.configJson,
@@ -523,6 +567,135 @@ export function createApiRouter() {
       },
     });
     reply.json(parseSource(updated));
+  });
+
+  router.get("/x/preview", async (request, reply) => {
+    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 10), 100));
+    const perUser = Math.max(1, Math.min(Number(request.query.perUser ?? 10), 100));
+
+    const sources = await prisma.source.findMany({
+      where: { enabled: true, sourceType: SourceType.x },
+      orderBy: [{ priority: "asc" }, { id: "asc" }],
+    });
+
+    const warnings: string[] = [];
+    const errors: string[] = [];
+
+    const allItems: Array<{
+      sourceId: number;
+      sourceName: string;
+      handle: string;
+      externalId: string | null;
+      url: string;
+      title: string;
+      summary: string;
+      publishedAt: Date | null;
+      payload: unknown;
+    }> = [];
+
+    for (const source of sources) {
+      const config = parseJson<Record<string, unknown>>(source.configJson, {});
+      const handle = normalizeXHandle(String(config.handle ?? ""));
+      const configuredLimit = Number(config.limit ?? perUser);
+      const userLimit = Number.isFinite(configuredLimit) ? Math.max(1, Math.min(configuredLimit, perUser)) : perUser;
+
+      const result = await fetchX({ ...config, handle, limit: userLimit }, source.name);
+      for (const warning of result.warnings) {
+        warnings.push(`${source.name}: ${warning}`);
+      }
+      for (const error of result.errors) {
+        errors.push(`${source.name}: ${error}`);
+      }
+
+      for (const record of result.records) {
+        allItems.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          handle,
+          externalId: record.externalId ?? null,
+          url: record.url,
+          title: record.title,
+          summary: record.summary ?? "",
+          publishedAt: record.publishedAt ?? null,
+          payload: record.payload ?? null,
+        });
+      }
+    }
+
+    allItems.sort((a, b) => {
+      const aTs = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
+      const bTs = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
+      return bTs - aTs;
+    });
+
+    const items = allItems.slice(0, limit);
+
+    const candidates = items.map((item, index) => {
+      const content = (item.summary || item.title || "").trim();
+      return {
+        id: index + 1,
+        normalizedUrl: normalizeUrl(item.url),
+        title: item.title || "",
+        content,
+        publishedAt: item.publishedAt,
+        simhash: computeSimhash(content),
+        embedding: localEmbedding(content),
+      };
+    });
+
+    const clusters = clusterCandidates(candidates);
+    const clusterOutput = clusters.map((cluster, idx) => ({
+      clusterId: `C${idx + 1}`,
+      primaryIndex: cluster.primaryId - 1,
+      memberIndexes: cluster.members.map((member) => member - 1),
+      reasons: [...new Set(cluster.reasons)],
+    }));
+
+    const itemCluster = new Array(items.length).fill(null).map(() => ({ clusterId: "", isPrimary: false }));
+    for (const cluster of clusterOutput) {
+      for (const memberIndex of cluster.memberIndexes) {
+        itemCluster[memberIndex] = {
+          clusterId: cluster.clusterId,
+          isPrimary: memberIndex === cluster.primaryIndex,
+        };
+      }
+    }
+
+    let duplicatesCount = 0;
+    for (const cluster of clusterOutput) {
+      if (cluster.memberIndexes.length > 1) {
+        duplicatesCount += cluster.memberIndexes.length - 1;
+      }
+    }
+
+    reply.json({
+      configured: { twitterBearerToken: Boolean(env.TWITTER_BEARER_TOKEN) },
+      sources: sources.map((source) => {
+        const config = parseJson<Record<string, unknown>>(source.configJson, {});
+        return {
+          id: source.id,
+          name: source.name,
+          enabled: source.enabled,
+          priority: source.priority,
+          handle: normalizeXHandle(String(config.handle ?? "")),
+          limit: Number(config.limit ?? 10),
+        };
+      }),
+      fetchedCount: allItems.length,
+      returnedCount: items.length,
+      warnings,
+      errors,
+      dedup: {
+        clusters: clusterOutput,
+        duplicatesCount,
+        uniqueCount: clusterOutput.length,
+      },
+      items: items.map((item, index) => ({
+        ...item,
+        publishedAt: item.publishedAt ? new Date(item.publishedAt).toISOString() : null,
+        dedup: itemCluster[index],
+      })),
+    });
   });
 
   router.post("/sources/:sourceId/toggle", async (request, reply) => {
@@ -653,6 +826,69 @@ export function createApiRouter() {
       limit,
       offset,
       hasMore: offset + rows.length < total,
+    });
+  });
+
+  router.get("/pipeline/runs/:runId", async (request, reply) => {
+    const run = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+    if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
+    reply.json({ ...run, summaryJson: parseJson(run.summaryJson, {}) });
+  });
+
+  router.get("/pipeline/runs/:runId/output", async (request, reply) => {
+    const run = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+    if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
+
+    const summary = parseJson<any>(run.summaryJson, {});
+    const generatedPostId = Number(summary.generatedPostId ?? summary.generated_post_id ?? 0);
+
+    let post: any = null;
+    let selectedArticles: any[] = [];
+    let newsletter: { documentId: string; collectionId: string } | null = null;
+
+    if (generatedPostId) {
+      const dailyPost = await prisma.dailyPost.findUnique({ where: { id: generatedPostId } });
+      if (dailyPost) {
+        const items = await prisma.dailyPostItem.findMany({
+          where: { postId: dailyPost.id },
+          orderBy: { position: "asc" },
+        });
+
+        const articles = await Promise.all(
+          items.map(async (item) => prisma.article.findUnique({ where: { id: item.articleId } })),
+        );
+        selectedArticles = articles
+          .filter(Boolean)
+          .map((article) => ({
+            id: article!.id,
+            title: article!.title,
+            url: article!.url,
+            summary: article!.summary || "",
+            topic: article!.topic,
+            language: article!.language,
+            publishedAt: article!.publishedAt,
+          }));
+
+        post = {
+          ...dailyPost,
+          metadataJson: parseJson(dailyPost.metadataJson, {}),
+          items,
+        };
+
+        const doc = newsletterStore().findDocumentByDailyPostId(dailyPost.id);
+        if (doc) {
+          const collections = doc.newsletter?.news_collections || [];
+          const firstCollectionId = collections[0]?.collection_id || `collection-${doc.post_date}`;
+          newsletter = { documentId: doc.id, collectionId: firstCollectionId };
+        }
+      }
+    }
+
+    reply.json({
+      run: { ...run, summaryJson: summary },
+      post,
+      selectedArticles,
+      newsletter,
     });
   });
 

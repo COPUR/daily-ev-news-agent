@@ -1,13 +1,15 @@
 import axios from "axios";
 import { env } from "../../config/env.js";
 import type { ConnectorResult } from "../../types/domain.js";
+import { normalizeXHandle } from "../../utils/x.js";
+import { formatError } from "../../utils/errors.js";
 
 export async function fetchX(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
 ): Promise<ConnectorResult> {
   const bearer = env.TWITTER_BEARER_TOKEN;
-  const handle = String(sourceConfig.handle ?? "").trim().replace(/^@/, "");
+  const handle = normalizeXHandle(String(sourceConfig.handle ?? ""));
   const limit = Number(sourceConfig.limit ?? 10);
 
   if (!handle) {
@@ -19,7 +21,7 @@ export async function fetchX(
   }
 
   try {
-    const user = await axios.get("https://api.twitter.com/2/users/by/username/" + handle, {
+    const user = await axios.get("https://api.x.com/2/users/by/username/" + handle, {
       timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
       headers: { Authorization: `Bearer ${bearer}` },
     });
@@ -29,7 +31,7 @@ export async function fetchX(
       return { records: [], warnings: [], errors: ["Could not resolve X user id"] };
     }
 
-    const tweets = await axios.get(`https://api.twitter.com/2/users/${userId}/tweets`, {
+    const tweets = await axios.get(`https://api.x.com/2/users/${userId}/tweets`, {
       timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
       headers: { Authorization: `Bearer ${bearer}` },
       params: {
@@ -58,6 +60,6 @@ export async function fetchX(
       errors: [],
     };
   } catch (error) {
-    return { records: [], warnings: [], errors: [`X fetch failed for ${sourceName}: ${String(error)}`] };
+    return { records: [], warnings: [], errors: [`X fetch failed for ${sourceName}: ${formatError(error)}`] };
   }
 }

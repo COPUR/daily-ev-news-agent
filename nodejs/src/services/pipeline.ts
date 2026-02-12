@@ -23,6 +23,7 @@ import { selectTopArticles, scoreArticle } from "./ranking.js";
 import { generateDailyPost } from "./postGeneration.js";
 import { newsletterStore } from "./newsletterStore.js";
 import type { CitationReference, PipelineOutcome, JsonRecord } from "../types/domain.js";
+import { redactSensitive } from "../utils/redact.js";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,10 +58,12 @@ async function logStep(args: {
   durationMs?: number;
 }) {
   const { runId, level, step, message, sourceId, payload, durationMs } = args;
+  const safeMessage = String(redactSensitive(message));
+  const safePayload = payload ? (redactSensitive(payload) as JsonRecord) : undefined;
   if (level === "warning") {
-    logger.warn({ runId, step, sourceId, payload, durationMs, message }, "pipeline_step");
+    logger.warn({ runId, step, sourceId, payload: safePayload, durationMs, message: safeMessage }, "pipeline_step");
   } else {
-    logger[level]({ runId, step, sourceId, payload, durationMs, message }, "pipeline_step");
+    logger[level]({ runId, step, sourceId, payload: safePayload, durationMs, message: safeMessage }, "pipeline_step");
   }
 
   await prisma.pipelineLog.create({
@@ -69,15 +72,18 @@ async function logStep(args: {
       level,
       step,
       sourceId: sourceId ?? null,
-      message,
-      payloadJson: payload ? stringifyJson(payload) : null,
+      message: safeMessage,
+      payloadJson: safePayload ? stringifyJson(safePayload) : null,
       durationMs: durationMs ?? null,
     },
   });
 }
 
 async function ingestSources(runId: string) {
-  const sources = await prisma.source.findMany({ where: { enabled: true }, orderBy: { id: "asc" } });
+  const sources = await prisma.source.findMany({
+    where: { enabled: true },
+    orderBy: [{ priority: "asc" }, { id: "asc" }],
+  });
   let itemsIngested = 0;
   let errorsCount = 0;
   const sourceSummary: JsonRecord[] = [];
@@ -258,11 +264,17 @@ async function rankAndGeneratePost(args: {
 }) {
   const now = new Date();
   const postDate = now.toISOString().slice(0, 10);
-  const language = args.outputLanguage || env.DAILY_POST_LANGUAGE;
+  // Pipeline always produces an English draft. Turkish is created later via newsletter refine.
+  const language: "en" = "en";
 
   const existingPost = await prisma.dailyPost.findUnique({ where: { postDate } });
   if (existingPost && !args.forcePost) {
     const existingMetadata = parseJson<Record<string, unknown>>(existingPost.metadataJson, {});
+    const existingLanguage = String((existingMetadata as any)?.output_language || "").trim().toLowerCase();
+    if (existingLanguage && existingLanguage !== "en") {
+      // If prior runs generated a non-English post, regenerate to enforce English-only pipeline draft behavior.
+      await prisma.dailyPost.delete({ where: { id: existingPost.id } });
+    } else {
     const existingItems = await prisma.dailyPostItem.findMany({ where: { postId: existingPost.id }, orderBy: { position: "asc" } });
     const selected: Article[] = [];
     for (const item of existingItems) {
@@ -294,7 +306,8 @@ async function rankAndGeneratePost(args: {
       citationCatalog,
     });
 
-    return { selected: [], generatedPostId: existingPost.id };
+    return { selected, generatedPostId: existingPost.id };
+    }
   }
 
   const horizon = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -486,7 +499,7 @@ export async function runPipeline(options?: {
         sources: ingest.sources,
         generatedPostId,
         error: runError,
-        outputLanguage: options?.outputLanguage || env.DAILY_POST_LANGUAGE,
+        outputLanguage: "en",
       }),
     },
   });

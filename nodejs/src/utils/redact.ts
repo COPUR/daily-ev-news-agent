@@ -1,0 +1,82 @@
+const SENSITIVE_KEY_RE = /(api[_-]?key|token|secret|password|authorization|bearer)/i;
+
+// Known token prefixes and common high-signal formats. This is intentionally conservative:
+// false positives are acceptable for UI/log redaction, but we still avoid redacting URLs.
+const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
+const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const BASE64ISH_RE = /^[A-Za-z0-9%+/_=-]{32,}$/;
+
+function looksLikeUrl(value: string) {
+  return /^https?:\/\//i.test(value) || /^www\./i.test(value);
+}
+
+function looksLikeSecretValue(value: string) {
+  const v = value.trim();
+  if (!v) return false;
+  if (looksLikeUrl(v)) return false;
+  if (KNOWN_TOKEN_RE.test(v)) return true;
+  if (JWT_RE.test(v) && v.length >= 60) return true;
+  // Long, no-whitespace, base64-ish blobs (includes URL-encoded bearer tokens) are likely secrets.
+  if (BASE64ISH_RE.test(v) && !v.includes("{") && !v.includes("}") && !v.includes("[") && !v.includes("]")) return true;
+  return false;
+}
+
+export function redactSensitive(value: unknown): unknown {
+  if (value == null) return value;
+
+  if (typeof value === "string") {
+    if (looksLikeSecretValue(value)) {
+      return "[REDACTED]";
+    }
+    return value;
+  }
+
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitive(item));
+  }
+
+  if (typeof value === "object") {
+    const output: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_RE.test(key)) {
+        output[key] = "[REDACTED]";
+      } else {
+        output[key] = redactSensitive(val);
+      }
+    }
+    return output;
+  }
+
+  return value;
+}
+
+export function findSensitivePaths(value: unknown, path = "$"): string[] {
+  if (value == null) return [];
+
+  if (typeof value === "string") {
+    return looksLikeSecretValue(value) ? [path] : [];
+  }
+
+  if (Array.isArray(value)) {
+    const hits: string[] = [];
+    for (let idx = 0; idx < value.length; idx += 1) {
+      hits.push(...findSensitivePaths(value[idx], `${path}[${idx}]`));
+    }
+    return hits;
+  }
+
+  if (typeof value === "object") {
+    const hits: string[] = [];
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      const next = `${path}.${key}`;
+      if (SENSITIVE_KEY_RE.test(key)) {
+        hits.push(next);
+      } else {
+        hits.push(...findSensitivePaths(val, next));
+      }
+    }
+    return hits;
+  }
+
+  return [];
+}

@@ -1,6 +1,7 @@
 import axios from "axios";
 import { env } from "../../config/env.js";
 import type { ConnectorResult } from "../../types/domain.js";
+import { formatError } from "../../utils/errors.js";
 
 interface GrokItem {
   title: string;
@@ -66,7 +67,7 @@ export async function fetchGrok(
     return {
       records: [],
       warnings: [],
-      errors: [`Grok fetch failed for ${sourceName}: ${String(error)}`],
+      errors: [`Grok fetch failed for ${sourceName}: ${formatError(error)}`],
     };
   }
 }

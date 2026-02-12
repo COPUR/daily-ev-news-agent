@@ -22,6 +22,8 @@ __pycache__/
 # Node.js
 node_modules/
 dist/
+nodejs/.npm-cache/
+.npm-cache/
 
 # OS
 .DS_Store

@@ -64,6 +64,154 @@ body {
   gap: 0.65rem;
 }
 
+.pipeline-run-panel {
+  margin-top: 0.9rem;
+  border: 1px solid rgba(212, 221, 235, 0.88);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(245, 248, 255, 0.85));
+  box-shadow: var(--shadow-lg);
+  padding: 0.85rem;
+}
+
+.pipeline-run-panel.hidden {
+  display: none;
+}
+
+.pipeline-run-header {
+  align-items: flex-start;
+}
+
+.pipeline-progress-wrap {
+  flex: 1;
+  min-width: 260px;
+}
+
+.pipeline-progress-meta {
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.pipeline-progress-meta strong {
+  letter-spacing: -0.01em;
+}
+
+.pipeline-run-panel progress {
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pipeline-run-panel progress::-webkit-progress-bar {
+  background: rgba(15, 23, 40, 0.08);
+  border-radius: 999px;
+}
+
+.pipeline-run-panel progress::-webkit-progress-value {
+  background: linear-gradient(90deg, rgba(10, 132, 255, 0.85), rgba(52, 199, 89, 0.82));
+  border-radius: 999px;
+}
+
+.pipeline-log-stream {
+  margin-top: 0.65rem;
+  width: 100%;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(212, 221, 235, 0.9);
+  background: rgba(6, 10, 18, 0.92);
+  color: rgba(245, 248, 255, 0.92);
+  font-family: "IBM Plex Mono", "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  padding: 0.7rem 0.75rem;
+  resize: vertical;
+  min-height: 160px;
+  max-height: 520px;
+  overflow: auto;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 1000;
+}
+
+.modal.hidden {
+  display: none;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 18, 32, 0.55);
+  backdrop-filter: blur(8px) saturate(120%);
+}
+
+.modal-card {
+  position: relative;
+  width: min(980px, calc(100vw - 2.2rem));
+  max-height: calc(100vh - 2.2rem);
+  overflow: auto;
+  padding: 1rem;
+  border-radius: var(--radius-xl);
+  border: 1px solid rgba(216, 222, 234, 0.8);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(246, 250, 255, 0.95));
+  box-shadow: var(--shadow-xl);
+}
+
+.modal-header {
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 0.6rem;
+}
+
+.modal-header h3 {
+  margin: 0;
+}
+
+.modal-actions {
+  justify-content: flex-end;
+  margin-top: 0.85rem;
+}
+
+.pipeline-summary-grid {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: minmax(260px, 1fr) minmax(360px, 1.4fr);
+  align-items: start;
+}
+
+.pipeline-summary-list {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.pipeline-summary-item {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: #fff;
+  padding: 0.7rem;
+}
+
+.pipeline-summary-item h4 {
+  margin: 0.05rem 0 0.35rem;
+  font-size: 0.98rem;
+}
+
+.pipeline-summary-item p {
+  margin: 0.2rem 0 0.4rem;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 980px) {
+  .pipeline-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .tab-nav {
   position: sticky;
   top: 83px;
@@ -240,6 +388,10 @@ table {
   font-size: 0.9rem;
 }
 
+.mono {
+  font-family: "IBM Plex Mono", "SF Mono", Menlo, Monaco, monospace;
+}
+
 th,
 td {
   border-bottom: 1px solid #e6ebf4;
@@ -260,6 +412,57 @@ th {
 tbody tr:hover,
 tr:hover td {
   background: #f5f8ff;
+}
+
+.table-actions {
+  gap: 0.4rem;
+}
+
+.table-actions button {
+  padding: 0.28rem 0.55rem;
+  font-size: 0.8rem;
+  min-height: 1.9rem;
+}
+
+button.danger {
+  border-color: rgba(255, 59, 48, 0.45);
+  color: rgba(176, 20, 13, 0.95);
+  background: rgba(255, 59, 48, 0.07);
+}
+
+button.danger:hover {
+  border-color: rgba(255, 59, 48, 0.65);
+  background: rgba(255, 59, 48, 0.12);
+}
+
+.dupe-row td {
+  background: rgba(255, 159, 10, 0.08);
+}
+
+.x-preview-cards {
+  margin: 0.8rem 0;
+}
+
+.x-preview-alert {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: rgba(255, 255, 255, 0.9);
+  padding: 0.6rem 0.7rem;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 0.7rem;
+}
+
+.x-preview-alert summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.x-preview-alert.warn {
+  border-color: rgba(255, 159, 10, 0.35);
+}
+
+.x-preview-alert.error {
+  border-color: rgba(255, 59, 48, 0.35);
 }
 
 a {

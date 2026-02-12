@@ -68,7 +68,7 @@ Set provider and key before using newsletter refine:
 
 ```bash
 LLM_PROVIDER=huggingface
-HUGGINGFACE_API_KEY=hf_xxx
+HUGGINGFACE_API_KEY=YOUR_HF_TOKEN
 HUGGINGFACE_MODEL_ID=ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1
 ```
 

@@ -3,6 +3,7 @@ import { RunTrigger } from "@prisma/client";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
 import { runPipeline } from "./pipeline.js";
+import { formatError } from "../utils/errors.js";
 
 let task: ScheduledTask | null = null;
 let startedAtIso: string | null = null;
@@ -14,7 +15,7 @@ export function startScheduler() {
     try {
       await runPipeline({ trigger: RunTrigger.scheduled });
     } catch (error) {
-      logger.error({ error: String(error) }, "scheduled_pipeline_failed");
+      logger.error({ error: formatError(error) }, "scheduled_pipeline_failed");
     }
   }, {
     timezone: "UTC",

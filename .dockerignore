@@ -17,4 +17,9 @@ dist
 build
 coverage
 htmlcov
-
+.env
+.env.*
+.runtime
+nodejs/.env
+nodejs/.env.*
+nodejs/.runtime

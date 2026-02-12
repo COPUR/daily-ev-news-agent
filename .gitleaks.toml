@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist common false-positives and ignore vendored/cached assets."
+paths = [
+  '''^\.venv/''',
+  '''^nodejs/node_modules/''',
+  '''^nodejs/dist/''',
+  '''^nodejs/\.npm-cache/''',
+  '''^nodejs/data/''',
+  '''^\.runtime/''',
+  '''^ev_news\.db$''',
+  '''^ev_news_tr_smoke\.db$''',
+  '''^nodejs/public/''',
+]
+

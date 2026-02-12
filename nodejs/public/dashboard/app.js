@@ -10,6 +10,9 @@ const state = {
   newsletterDocs: [],
   runLogsCache: {},
   versionStudioLayout: "stacked",
+  activePipelineRun: null,
+  sourcesCache: [],
+  xUsersCache: [],
 };
 
 const tabs = document.querySelectorAll("nav button[data-tab]");
@@ -60,6 +63,9 @@ for (const tab of tabs) {
     if (tabName === "versions") {
       await refreshVersionStudio();
     }
+    if (tabName === "xusers") {
+      await refreshXUsers();
+    }
   });
 }
 
@@ -103,6 +109,38 @@ function formatDateTime(value) {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return String(value);
   return parsed.toLocaleString();
+}
+
+function clampNumber(value, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.max(min, Math.min(num, max));
+}
+
+function truncateText(value, max = 120) {
+  const text = String(value || "");
+  if (text.length <= max) return text;
+  return text.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+function extractXHandle(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  let handle = raw.replace(/^@/, "");
+
+  try {
+    if (handle.includes("x.com/") || handle.includes("twitter.com/")) {
+      const withProtocol = /^https?:\/\//i.test(handle) ? handle : `https://${handle}`;
+      const url = new URL(withProtocol);
+      const seg = url.pathname.split("/").filter(Boolean)[0] || "";
+      if (seg) handle = seg;
+    }
+  } catch {
+    // ignore parsing errors
+  }
+
+  handle = handle.replace(/[^A-Za-z0-9_]/g, "");
+  return handle.toLowerCase();
 }
 
 function normalizeText(value) {
@@ -437,6 +475,137 @@ async function refreshOverview() {
   renderTable("runsTable", runs.items || []);
 }
 
+function populateSourceForm(source) {
+  if (!source) return;
+  document.getElementById("sourceIdInput").value = String(source.id ?? "");
+  document.getElementById("sourceTypeInput").value = String(source.sourceType || "rss");
+  document.getElementById("sourcePriorityInput").value = String(source.priority ?? 100);
+  document.getElementById("sourceNameInput").value = String(source.name || "");
+  document.getElementById("sourcePollingInput").value = String(source.pollingMinutes ?? 1440);
+  document.getElementById("sourceEnabledInput").value = source.enabled ? "true" : "false";
+  document.getElementById("sourceTagsInput").value = JSON.stringify(source.tagsJson ?? [], null, 2);
+  document.getElementById("sourceConfigInput").value = JSON.stringify(source.configJson ?? {}, null, 2);
+  const authUpdate = document.getElementById("sourceAuthUpdateInput");
+  if (authUpdate) authUpdate.checked = false;
+  // Auth payloads are never returned by API; keep null unless user explicitly updates.
+  document.getElementById("sourceAuthInput").value = "null";
+}
+
+async function updateSourcePriority(sourceId, nextPriority) {
+  await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ priority: nextPriority }),
+  });
+  await refreshSources();
+}
+
+function renderSourcesTable(rows) {
+  const root = document.getElementById("sourcesTable");
+  if (!root) return;
+  if (!rows || !rows.length) {
+    root.innerHTML = "<p>No sources</p>";
+    return;
+  }
+
+  const head = `
+    <thead>
+      <tr>
+        <th>priority</th>
+        <th>id</th>
+        <th>type</th>
+        <th>enabled</th>
+        <th>name</th>
+        <th>polling</th>
+        <th>last fetched</th>
+        <th>success</th>
+        <th>warn</th>
+        <th>errors</th>
+        <th>actions</th>
+      </tr>
+    </thead>
+  `;
+
+  const body = rows
+    .map((source) => {
+      const priority = Number(source.priority ?? 100);
+      const enabledChip = `<span class="status-chip ${source.enabled ? "status-authorized" : "status-deleted"}">${source.enabled ? "enabled" : "disabled"}</span>`;
+      const successRate = source.successRate == null ? "" : `${Math.round(Number(source.successRate) * 100)}%`;
+      const lastFetched = source.lastFetchedAt ? formatDateTime(source.lastFetchedAt) : "";
+      const safeName = escapeHtml(source.name ?? "");
+      const safeType = escapeHtml(source.sourceType ?? "");
+      const authBadge = source.authConfigured ? `<span class="nl-badge">auth</span>` : "";
+      const lastError = source.lastError ? `<div class="muted">${escapeHtml(truncateText(source.lastError, 120))}</div>` : "";
+
+      return `
+        <tr>
+          <td class="mono">${priority}</td>
+          <td class="mono">${source.id}</td>
+          <td>${safeType}</td>
+          <td>${enabledChip}</td>
+          <td>
+            <strong>${safeName}</strong>
+            ${authBadge}
+            ${lastError}
+          </td>
+          <td class="mono">${escapeHtml(String(source.pollingMinutes ?? ""))}</td>
+          <td>${escapeHtml(lastFetched)}</td>
+          <td class="mono">${escapeHtml(successRate)}</td>
+          <td class="mono">${escapeHtml(String(source.warningCount ?? ""))}</td>
+          <td class="mono">${escapeHtml(String(source.errorCount ?? ""))}</td>
+          <td>
+            <div class="row table-actions">
+              <button type="button" data-source-action="prio-up" data-source-id="${source.id}" title="Increase priority">▲</button>
+              <button type="button" data-source-action="prio-down" data-source-id="${source.id}" title="Decrease priority">▼</button>
+              <button type="button" data-source-action="edit" data-source-id="${source.id}">Edit</button>
+              <button type="button" data-source-action="toggle" data-source-id="${source.id}">${source.enabled ? "Disable" : "Enable"}</button>
+              <button type="button" data-source-action="delete" data-source-id="${source.id}" class="danger">Delete</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  root.innerHTML = `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
+
+  const table = root.querySelector("table");
+  table.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-source-action]");
+    if (!button) return;
+    const action = button.dataset.sourceAction;
+    const sourceId = Number(button.dataset.sourceId);
+    const source = state.sourcesCache.find((row) => Number(row.id) === sourceId);
+    if (!source) return;
+
+    if (action === "edit") {
+      populateSourceForm(source);
+      return;
+    }
+
+    if (action === "prio-up" || action === "prio-down") {
+      const delta = action === "prio-up" ? -10 : 10;
+      const next = Math.max(0, Number(source.priority ?? 100) + delta);
+      await updateSourcePriority(sourceId, next);
+      return;
+    }
+
+    if (action === "toggle") {
+      const enabled = source.enabled ? "false" : "true";
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}/toggle?enabled=${encodeURIComponent(enabled)}`, {
+        method: "POST",
+      });
+      await refreshSources();
+      return;
+    }
+
+    if (action === "delete") {
+      if (!window.confirm(`Delete source ${source.name}?`)) return;
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
+      await refreshSources();
+    }
+  });
+}
+
 async function refreshSources() {
   const [sources, health] = await Promise.all([fetchJson("/sources"), fetchJson("/sources/health?window=100")]);
   const healthBySource = new Map((health || []).map((row) => [row.sourceId, row]));
@@ -451,7 +620,219 @@ async function refreshSources() {
       lastError: sourceHealth.lastError ?? null,
     };
   });
-  renderTable("sourcesTable", rows);
+  state.sourcesCache = rows;
+  renderSourcesTable(rows);
+}
+
+function populateXUserForm(source) {
+  if (!source) return;
+  const config = source.configJson ?? {};
+  const handle = extractXHandle(String(config.handle ?? ""));
+  const limit = clampNumber(config.limit ?? 10, 1, 100);
+
+  document.getElementById("xSourceIdInput").value = String(source.id ?? "");
+  document.getElementById("xSourcePriorityInput").value = String(source.priority ?? 50);
+  document.getElementById("xSourceEnabledInput").value = source.enabled ? "true" : "false";
+  document.getElementById("xSourceNameInput").value = String(source.name ?? "");
+  document.getElementById("xHandleInput").value = handle;
+  document.getElementById("xLimitInput").value = String(limit);
+  document.getElementById("xPollingInput").value = String(source.pollingMinutes ?? 60);
+  document.getElementById("xTagsInput").value = JSON.stringify(source.tagsJson ?? [], null, 2);
+}
+
+function renderXUsersTable(rows) {
+  const root = document.getElementById("xUsersTable");
+  if (!root) return;
+  if (!rows || !rows.length) {
+    root.innerHTML = "<p>No X users configured.</p>";
+    return;
+  }
+
+  const head = `
+    <thead>
+      <tr>
+        <th>priority</th>
+        <th>id</th>
+        <th>enabled</th>
+        <th>name</th>
+        <th>handle</th>
+        <th>limit</th>
+        <th>polling</th>
+        <th>last fetched</th>
+        <th>actions</th>
+      </tr>
+    </thead>
+  `;
+
+  const body = rows
+    .map((source) => {
+      const config = source.configJson ?? {};
+      const handle = escapeHtml(String(config.handle ?? "").trim().replace(/^@/, ""));
+      const limit = escapeHtml(String(config.limit ?? ""));
+      const lastFetched = source.lastFetchedAt ? escapeHtml(formatDateTime(source.lastFetchedAt)) : "";
+      const enabledChip = `<span class="status-chip ${source.enabled ? "status-authorized" : "status-deleted"}">${source.enabled ? "enabled" : "disabled"}</span>`;
+      return `
+        <tr>
+          <td class="mono">${escapeHtml(String(source.priority ?? 50))}</td>
+          <td class="mono">${escapeHtml(String(source.id))}</td>
+          <td>${enabledChip}</td>
+          <td><strong>${escapeHtml(source.name ?? "")}</strong></td>
+          <td class="mono">@${handle}</td>
+          <td class="mono">${limit}</td>
+          <td class="mono">${escapeHtml(String(source.pollingMinutes ?? ""))}</td>
+          <td>${lastFetched}</td>
+          <td>
+            <div class="row table-actions">
+              <button type="button" data-x-action="prio-up" data-x-id="${source.id}" title="Increase priority">▲</button>
+              <button type="button" data-x-action="prio-down" data-x-id="${source.id}" title="Decrease priority">▼</button>
+              <button type="button" data-x-action="edit" data-x-id="${source.id}">Edit</button>
+              <button type="button" data-x-action="toggle" data-x-id="${source.id}">${source.enabled ? "Disable" : "Enable"}</button>
+              <button type="button" data-x-action="delete" data-x-id="${source.id}" class="danger">Delete</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  root.innerHTML = `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
+
+  const table = root.querySelector("table");
+  table.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-x-action]");
+    if (!button) return;
+    const action = button.dataset.xAction;
+    const sourceId = Number(button.dataset.xId);
+    const source = state.xUsersCache.find((row) => Number(row.id) === sourceId);
+    if (!source) return;
+
+    if (action === "edit") {
+      populateXUserForm(source);
+      return;
+    }
+
+    if (action === "prio-up" || action === "prio-down") {
+      const delta = action === "prio-up" ? -10 : 10;
+      const next = Math.max(0, Number(source.priority ?? 50) + delta);
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ priority: next }),
+      });
+      await Promise.all([refreshXUsers(), refreshSources()]);
+      return;
+    }
+
+    if (action === "toggle") {
+      const enabled = source.enabled ? "false" : "true";
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}/toggle?enabled=${encodeURIComponent(enabled)}`, {
+        method: "POST",
+      });
+      await Promise.all([refreshXUsers(), refreshSources()]);
+      return;
+    }
+
+    if (action === "delete") {
+      if (!window.confirm(`Delete X user source ${source.name}?`)) return;
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
+      await Promise.all([refreshXUsers(), refreshSources()]);
+    }
+  });
+}
+
+async function refreshXUsers() {
+  const sources = await fetchJson("/sources?sourceType=x");
+  const rows = sources || [];
+  state.xUsersCache = rows;
+  renderXUsersTable(rows);
+}
+
+function renderXPreview(data) {
+  const root = document.getElementById("xPreviewOutput");
+  if (!root) return;
+  if (!data) {
+    root.innerHTML = "";
+    return;
+  }
+
+  const configured = data.configured?.twitterBearerToken ? "configured" : "unconfigured";
+  const warnings = (data.warnings || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  const errors = (data.errors || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+
+  const clusters = data.dedup?.clusters || [];
+  const clusterById = new Map(clusters.map((cluster) => [cluster.clusterId, cluster]));
+  const items = data.items || [];
+
+  const rows = items
+    .map((item, index) => {
+      const dedup = item.dedup || {};
+      const cluster = clusterById.get(dedup.clusterId);
+      const reasons = cluster ? cluster.reasons.join(", ") : "";
+      const publishedAt = item.publishedAt ? formatDateTime(item.publishedAt) : "";
+      const title = escapeHtml(truncateText(item.summary || item.title || "", 160));
+      const url = escapeHtml(item.url || "");
+      const handle = escapeHtml(item.handle || "");
+      const clusterId = escapeHtml(dedup.clusterId || "");
+      const primaryFlag = dedup.isPrimary ? "<span class=\"nl-badge\">primary</span>" : "<span class=\"nl-badge\">dup</span>";
+      const dupe = cluster && cluster.memberIndexes.length > 1 ? "dupe-row" : "";
+
+      return `
+        <tr class="${dupe}">
+          <td class="mono">${clusterId}</td>
+          <td>${primaryFlag}</td>
+          <td>${escapeHtml(publishedAt)}</td>
+          <td class="mono">@${handle}</td>
+          <td><a href="${url}" target="_blank" rel="noreferrer">${title}</a></td>
+          <td class="mono">${escapeHtml(reasons)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  const summary = `
+    <div class="cards x-preview-cards">
+      <div class="card">
+        <strong>X API</strong>
+        <div>${escapeHtml(configured)}</div>
+      </div>
+      <div class="card">
+        <strong>Sources</strong>
+        <div>${escapeHtml(String((data.sources || []).length))}</div>
+      </div>
+      <div class="card">
+        <strong>Fetched</strong>
+        <div>${escapeHtml(String(data.fetchedCount ?? 0))}</div>
+      </div>
+      <div class="card">
+        <strong>Returned</strong>
+        <div>${escapeHtml(String(data.returnedCount ?? 0))}</div>
+      </div>
+      <div class="card">
+        <strong>Duplicates</strong>
+        <div>${escapeHtml(String(data.dedup?.duplicatesCount ?? 0))}</div>
+      </div>
+    </div>
+  `;
+
+  const warningBlock = warnings ? `<details open class="x-preview-alert warn"><summary>Warnings</summary><ul>${warnings}</ul></details>` : "";
+  const errorBlock = errors ? `<details open class="x-preview-alert error"><summary>Errors</summary><ul>${errors}</ul></details>` : "";
+
+  const table = items.length
+    ? `<div class="table"><table>
+        <thead>
+          <tr>
+            <th>cluster</th>
+            <th>role</th>
+            <th>published</th>
+            <th>handle</th>
+            <th>post</th>
+            <th>dedup reasons</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table></div>`
+    : "<p>No posts fetched.</p>";
+
+  root.innerHTML = `${summary}${warningBlock}${errorBlock}${table}`;
 }
 
 async function refreshNews() {
@@ -560,12 +941,13 @@ function bindSourceActions() {
     const sourceId = document.getElementById("sourceIdInput").value.trim();
     const sourceType = document.getElementById("sourceTypeInput").value;
     const name = document.getElementById("sourceNameInput").value.trim();
+    const priority = clampNumber(document.getElementById("sourcePriorityInput").value || 100, 0, 100000);
     const pollingMinutes = Number(document.getElementById("sourcePollingInput").value || 1440);
     const enabled = document.getElementById("sourceEnabledInput").value === "true";
     const tagsJson = parseJsonInput(document.getElementById("sourceTagsInput").value, []);
     const configJson = parseJsonInput(document.getElementById("sourceConfigInput").value, {});
-    const authJsonRaw = parseJsonInput(document.getElementById("sourceAuthInput").value, null);
-    const authJson = authJsonRaw === null ? null : authJsonRaw;
+    const authUpdate = Boolean(document.getElementById("sourceAuthUpdateInput")?.checked);
+    const authJson = authUpdate ? parseJsonInput(document.getElementById("sourceAuthInput").value, null) : undefined;
 
     if (!name) return;
 
@@ -573,10 +955,11 @@ function bindSourceActions() {
       sourceType,
       name,
       enabled,
+      priority,
       pollingMinutes,
       tagsJson,
       configJson,
-      authJson,
+      ...(authJson === undefined ? {} : { authJson }),
     };
 
     if (sourceId) {
@@ -612,6 +995,71 @@ function bindSourceActions() {
       method: "DELETE",
     });
     await refreshSources();
+  });
+}
+
+function bindXUserActions() {
+  const saveBtn = document.getElementById("xUserSaveBtn");
+  const deleteBtn = document.getElementById("xUserDeleteBtn");
+  const previewBtn = document.getElementById("xPreviewBtn");
+
+  saveBtn?.addEventListener("click", async () => {
+    const sourceId = document.getElementById("xSourceIdInput").value.trim();
+    const priority = clampNumber(document.getElementById("xSourcePriorityInput").value || 50, 0, 100000);
+    const enabled = document.getElementById("xSourceEnabledInput").value === "true";
+    const name = document.getElementById("xSourceNameInput").value.trim();
+    const handle = extractXHandle(document.getElementById("xHandleInput").value);
+    const limit = clampNumber(document.getElementById("xLimitInput").value || 10, 1, 100);
+    const pollingMinutes = clampNumber(document.getElementById("xPollingInput").value || 60, 1, 43200);
+    const tagsJson = parseJsonInput(document.getElementById("xTagsInput").value, []);
+
+    if (!name) return;
+
+    const payload = {
+      sourceType: "x",
+      name,
+      enabled,
+      priority,
+      pollingMinutes,
+      tagsJson,
+      configJson: { handle, limit },
+      authJson: null,
+    };
+
+    if (sourceId) {
+      await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+    } else {
+      await fetchJson("/sources", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+
+    await Promise.all([refreshXUsers(), refreshSources()]);
+  });
+
+  deleteBtn?.addEventListener("click", async () => {
+    const sourceId = document.getElementById("xUserDeleteIdInput").value.trim();
+    if (!sourceId) return;
+    await fetchJson(`/sources/${encodeURIComponent(sourceId)}`, { method: "DELETE" });
+    await Promise.all([refreshXUsers(), refreshSources()]);
+  });
+
+  previewBtn?.addEventListener("click", async () => {
+    const limit = clampNumber(document.getElementById("xPreviewLimitInput").value || 10, 1, 100);
+    const perUser = clampNumber(document.getElementById("xPreviewPerUserInput").value || 10, 1, 100);
+
+    const root = document.getElementById("xPreviewOutput");
+    if (root) {
+      root.innerHTML = "<p class=\"muted\">Fetching X posts…</p>";
+    }
+
+    const query = new URLSearchParams({ limit: String(limit), perUser: String(perUser) });
+    const data = await fetchJson(`/x/preview?${query.toString()}`);
+    renderXPreview(data);
   });
 }
 
@@ -1343,13 +1791,288 @@ async function updateHealth() {
   }
 }
 
-document.getElementById("runPipelineBtn").addEventListener("click", async () => {
-  const outputLanguage = document.getElementById("outputLanguage").value;
-  await fetchJson("/pipeline/run/async", {
-    method: "POST",
-    body: JSON.stringify({ outputLanguage, forcePost: false }),
-  });
-  await refreshOverview();
+function setPipelinePanelVisible(visible) {
+  const panel = document.getElementById("pipelineRunPanel");
+  if (!panel) return;
+  panel.classList.toggle("hidden", !visible);
+}
+
+function resetPipelinePanel() {
+  const label = document.getElementById("pipelineProgressLabel");
+  const meta = document.getElementById("pipelineProgressMeta");
+  const progress = document.getElementById("pipelineProgress");
+  const logStream = document.getElementById("pipelineLogStream");
+  if (label) label.textContent = "Pipeline starting...";
+  if (meta) meta.textContent = "";
+  if (progress) progress.value = 1;
+  if (logStream) logStream.value = "";
+}
+
+function appendPipelineLog(lines) {
+  const logStream = document.getElementById("pipelineLogStream");
+  if (!logStream) return;
+  const payload = Array.isArray(lines) ? lines.join("\n") : String(lines || "");
+  if (!payload) return;
+  const next = `${logStream.value}${logStream.value ? "\n" : ""}${payload}`;
+  logStream.value = next.length > 120_000 ? next.slice(next.length - 120_000) : next;
+  logStream.scrollTop = logStream.scrollHeight;
+}
+
+function formatRunLogRow(row) {
+  const ts = formatDateTime(row.ts);
+  const level = String(row.level || "").toUpperCase().padEnd(7, " ");
+  const step = String(row.step || "").padEnd(14, " ");
+  const msg = String(row.message || "");
+  return `${ts}  ${level}  ${step}  ${msg}`;
+}
+
+function computeProgressFromLogs(logs) {
+  const steps = ["ingestion", "normalization", "enrichment", "dedup", "post_generation"];
+  const completed = new Set();
+  for (const row of logs) {
+    const step = String(row.step || "").toLowerCase();
+    const message = String(row.message || "").toLowerCase();
+    if (steps.includes(step) && message.includes("completed")) {
+      completed.add(step);
+    }
+  }
+  const ratio = completed.size / steps.length;
+  return {
+    completedCount: completed.size,
+    totalSteps: steps.length,
+    percent: Math.max(2, Math.min(95, Math.round(ratio * 100))),
+  };
+}
+
+function showPipelineModal(contentHtml, subtitle, actions) {
+  const modal = document.getElementById("pipelineSummaryModal");
+  const body = document.getElementById("pipelineSummaryBody");
+  const subtitleEl = document.getElementById("pipelineSummarySubtitle");
+  const approveBtn = document.getElementById("pipelineApproveConvertBtn");
+  const openBtn = document.getElementById("pipelineOpenNewsletterBtn");
+  if (!modal || !body) return;
+
+  body.innerHTML = contentHtml;
+  if (subtitleEl) subtitleEl.textContent = subtitle || "";
+
+  if (approveBtn) approveBtn.style.display = actions?.canApproveConvert ? "" : "none";
+  if (openBtn) openBtn.style.display = actions?.canOpenNewsletter ? "" : "none";
+
+  modal.classList.remove("hidden");
+}
+
+function hidePipelineModal() {
+  const modal = document.getElementById("pipelineSummaryModal");
+  modal?.classList.add("hidden");
+}
+
+async function fetchRunDetails(runId) {
+  return fetchJson(`/pipeline/runs/${encodeURIComponent(runId)}`);
+}
+
+async function fetchRunOutput(runId) {
+  return fetchJson(`/pipeline/runs/${encodeURIComponent(runId)}/output`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function followPipelineRun(runId) {
+  const progress = document.getElementById("pipelineProgress");
+  const label = document.getElementById("pipelineProgressLabel");
+  const meta = document.getElementById("pipelineProgressMeta");
+
+  const runState = { runId, logOffset: 0, logsSeen: [] };
+  state.activePipelineRun = runState;
+
+  const pollIntervalMs = 900;
+  let lastStatus = "running";
+
+  while (true) {
+    if (!state.activePipelineRun || state.activePipelineRun.runId !== runId) {
+      return;
+    }
+
+    try {
+      const page = await fetchJson(`/pipeline/runs/${encodeURIComponent(runId)}/logs/page?limit=200&offset=${runState.logOffset}`);
+      const rows = page.items || [];
+      if (rows.length) {
+        runState.logOffset += rows.length;
+        runState.logsSeen.push(...rows);
+        appendPipelineLog(rows.map(formatRunLogRow));
+      }
+
+      const derived = computeProgressFromLogs(runState.logsSeen);
+      if (progress) progress.value = derived.percent;
+      if (label) label.textContent = `Pipeline running (${derived.completedCount}/${derived.totalSteps} stages)`;
+
+      const details = await fetchRunDetails(runId);
+      lastStatus = String(details.status || "running");
+      const counts = `ingested=${details.itemsIngested} normalized=${details.itemsNormalized} dupes=${details.duplicatesCount} selected=${details.selectedCount} errors=${details.errorsCount}`;
+      if (meta) meta.textContent = `${counts} · status=${lastStatus}`;
+
+      if (lastStatus !== "running") {
+        if (progress) progress.value = 100;
+        if (label) label.textContent = lastStatus === "success" ? "Pipeline completed" : "Pipeline failed";
+        await refreshOverview();
+
+        let output = null;
+        try {
+          output = await fetchRunOutput(runId);
+        } catch (error) {
+          output = { error: String(error) };
+        }
+
+        const summary = output?.run || details;
+        const post = output?.post || null;
+        const selectedArticles = output?.selectedArticles || [];
+        const newsletter = output?.newsletter || null;
+
+        const summaryCard = `
+          <div class="nl-panel-soft">
+            <h5>Outcome</h5>
+            <div class="nl-kv">
+              <span>runId</span><code>${escapeHtml(runId)}</code>
+              <span>status</span><span>${escapeHtml(String(summary.status || lastStatus))}</span>
+              <span>duration</span><span>${escapeHtml(summary.durationMs ?? "-")}</span>
+              <span>ingested</span><span>${escapeHtml(summary.itemsIngested ?? 0)}</span>
+              <span>normalized</span><span>${escapeHtml(summary.itemsNormalized ?? 0)}</span>
+              <span>duplicates</span><span>${escapeHtml(summary.duplicatesCount ?? 0)}</span>
+              <span>selected</span><span>${escapeHtml(summary.selectedCount ?? 0)}</span>
+              <span>errors</span><span>${escapeHtml(summary.errorsCount ?? 0)}</span>
+              <span>post</span><span>${post ? escapeHtml(String(post.postDate || "")) : "-"}</span>
+            </div>
+          </div>
+        `;
+
+        const newsList = selectedArticles.length
+          ? `<div class="pipeline-summary-list">
+              ${selectedArticles.map((item) => `
+                <div class="pipeline-summary-item">
+                  <h4><a href="${escapeHtml(item.url || "#")}" target="_blank" rel="noreferrer">${escapeHtml(item.title || "Untitled")}</a></h4>
+                  <p>${escapeHtml(item.summary || "")}</p>
+                  <div class="nl-source-flags">
+                    <span class="nl-flag ok">${escapeHtml(String(item.topic || ""))}</span>
+                    <span class="nl-flag">${escapeHtml(String(item.language || "en"))}</span>
+                  </div>
+                </div>
+              `).join("")}
+            </div>`
+          : `<p class="muted">No new selected news items in this run.</p>`;
+
+        const postPreview = post
+          ? `<div class="nl-panel-soft">
+              <h5>Draft Post (English)</h5>
+              <div class="nl-rendered">${renderMarkdownLite(post.contentMarkdown || "")}</div>
+            </div>`
+          : `<div class="nl-panel-soft"><h5>Draft Post</h5><p class="muted">No post generated.</p></div>`;
+
+        const html = `
+          <div class="pipeline-summary-grid">
+            ${summaryCard}
+            <div class="nl-panel-soft">
+              <h5>Selected News (English)</h5>
+              ${newsList}
+            </div>
+          </div>
+          <div class="nl-version-detail">
+            ${postPreview}
+          </div>
+        `;
+
+        showPipelineModal(
+          html,
+          post ? `Post date: ${post.postDate || ""}` : "",
+          {
+            canApproveConvert: Boolean(newsletter?.documentId && newsletter?.collectionId),
+            canOpenNewsletter: Boolean(newsletter?.documentId),
+          },
+        );
+
+        const approveBtn = document.getElementById("pipelineApproveConvertBtn");
+        const openBtn = document.getElementById("pipelineOpenNewsletterBtn");
+        if (approveBtn) {
+          approveBtn.onclick = async () => {
+            if (!newsletter?.documentId || !newsletter?.collectionId) return;
+            approveBtn.disabled = true;
+            try {
+              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/authorize`, {
+                method: "POST",
+                body: JSON.stringify({ collectionId: newsletter.collectionId, language: "en", note: "approved_from_pipeline_modal" }),
+              });
+              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/refine`, {
+                method: "POST",
+                body: JSON.stringify({
+                  collectionId: newsletter.collectionId,
+                  sourceLanguage: "en",
+                  targetLanguage: "tr",
+                  tone: "neutral",
+                  contextLevel: "turkish,standard,automotive,ev",
+                  userInstruction: "",
+                }),
+              });
+              state.selectedNewsletterDocId = newsletter.documentId;
+              activateTab("newsletter");
+              await refreshNewsletter();
+              hidePipelineModal();
+            } catch (error) {
+              appendPipelineLog(`ERROR: ${String(error)}`);
+            } finally {
+              approveBtn.disabled = false;
+            }
+          };
+        }
+        if (openBtn) {
+          openBtn.onclick = async () => {
+            if (!newsletter?.documentId) return;
+            state.selectedNewsletterDocId = newsletter.documentId;
+            activateTab("newsletter");
+            await refreshNewsletter();
+            hidePipelineModal();
+          };
+        }
+
+        break;
+      }
+    } catch (error) {
+      appendPipelineLog(`WARN: ${String(error)}`);
+    }
+
+    await sleep(pollIntervalMs);
+  }
+}
+
+async function startPipelineRun() {
+  const runBtn = document.getElementById("runPipelineBtn");
+  if (runBtn) runBtn.disabled = true;
+  setPipelinePanelVisible(true);
+  resetPipelinePanel();
+
+  try {
+    const outcome = await fetchJson("/pipeline/run/async", {
+      method: "POST",
+      body: JSON.stringify({ forcePost: false }),
+    });
+    const runId = outcome.runId;
+    appendPipelineLog(`Started pipeline run: ${runId}`);
+    await followPipelineRun(runId);
+  } catch (error) {
+    appendPipelineLog(`ERROR: ${String(error)}`);
+  } finally {
+    if (runBtn) runBtn.disabled = false;
+  }
+}
+
+document.getElementById("runPipelineBtn").addEventListener("click", startPipelineRun);
+
+document.getElementById("pipelineHideBtn")?.addEventListener("click", () => {
+  setPipelinePanelVisible(false);
+});
+
+document.getElementById("pipelineModalClose")?.addEventListener("click", hidePipelineModal);
+document.querySelectorAll("[data-close-modal=\"true\"]").forEach((el) => {
+  el.addEventListener("click", hidePipelineModal);
 });
 
 document.getElementById("refreshNewsletter").addEventListener("click", refreshNewsletter);
@@ -1359,12 +2082,14 @@ document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs)
 async function bootstrap() {
   bindNewsActions();
   bindSourceActions();
+  bindXUserActions();
   bindAdminActions();
   bindVersionStudioActions();
   await updateHealth();
   await Promise.all([
     refreshOverview(),
     refreshSources(),
+    refreshXUsers(),
     refreshNews(),
     refreshObservability(),
     refreshConfig(),

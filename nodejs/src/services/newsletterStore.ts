@@ -318,6 +318,11 @@ export class NewsletterStore {
     return payload.documents.find((item) => item.id === documentId) || null;
   }
 
+  findDocumentByDailyPostId(dailyPostId: number): NewsletterDocument | null {
+    const payload = this.readPayload();
+    return payload.documents.find((item) => Number(item.daily_post_id) === Number(dailyPostId)) || null;
+  }
+
   upsertPipelineDraft(args: {
     runId: string;
     postDate: string;
@@ -365,6 +370,9 @@ export class NewsletterStore {
       };
       payload.documents.push(doc);
     }
+    // Keep identifiers consistent even when we matched by post_date.
+    doc.post_date = args.postDate;
+    doc.daily_post_id = args.dailyPostId;
 
     const collections = doc.newsletter.news_collections;
     let collection: NewsletterCollection | undefined = collections.find((item) => item.collection_id === collectionId);
@@ -496,12 +504,29 @@ export class NewsletterStore {
       throw new NewsletterDocumentError("Chat editor currently supports only en and tr");
     }
 
-    const sourceVariant = (collection.language_variants || []).find(
+    const variants = Array.isArray(collection.language_variants)
+      ? (collection.language_variants as unknown as JsonRecord[])
+      : [];
+    const hasContent = (variant: JsonRecord) =>
+      Boolean(
+        String(variant.content_markdown || "").trim()
+        || String(variant.content_text || "").trim()
+        || String(variant.headline || "").trim(),
+      );
+
+    const sourceVariant = variants.find(
       (item) => String(item.language || "").toLowerCase() === src,
-    );
+    )
+      || variants.find(
+        (item) => String(item.language || "").toLowerCase() === target && hasContent(item),
+      )
+      || variants.find((item) => hasContent(item))
+      || variants[0];
+
     if (!sourceVariant) {
       throw new NewsletterDocumentError(`Source language variant not found: ${src}`);
     }
+    const actualSourceLanguage = this.toLanguage(String(sourceVariant.language || src));
 
     const citationCatalog = this.ensureCitationCatalog(collection as unknown as JsonRecord);
     const sourceArticles = (Array.isArray(collection.news) ? collection.news : []).map((item, index) => ({
@@ -511,7 +536,7 @@ export class NewsletterStore {
       summary: String((item as JsonRecord).summary || ""),
     }));
     const refined = await refineNewsletterVariant({
-      sourceLanguage: src,
+      sourceLanguage: actualSourceLanguage,
       targetLanguage: target,
       tone: args.tone,
       contextLevel: args.contextLevel,
@@ -544,13 +569,19 @@ export class NewsletterStore {
       "chat_refine",
       "user",
       args.userInstruction
-        ? `provider=${refined.provider} | ${args.userInstruction}`
-        : `provider=${refined.provider}`,
+        ? `provider=${refined.provider} | source=${actualSourceLanguage}${actualSourceLanguage !== src ? ` | requested_source=${src}` : ""} | ${args.userInstruction}`
+        : `provider=${refined.provider} | source=${actualSourceLanguage}${actualSourceLanguage !== src ? ` | requested_source=${src}` : ""}`,
     );
 
     doc.status = "draft";
     doc.updated_at = this.nowIso();
-    doc.audit.push(this.audit("chat_refine", "user", `${src}->${target}; provider=${refined.provider}`));
+    doc.audit.push(
+      this.audit(
+        "chat_refine",
+        "user",
+        `${actualSourceLanguage}->${target}; provider=${refined.provider}${actualSourceLanguage !== src ? `; requested_source=${src}` : ""}`,
+      ),
+    );
     this.writePayload(payload);
     return doc;
   }

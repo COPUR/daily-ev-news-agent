@@ -7,6 +7,7 @@ import { logger } from "./utils/logger.js";
 import { createApiRouter } from "./routes/api.js";
 import { prisma } from "./db/client.js";
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
+import { formatError } from "./utils/errors.js";
 
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
@@ -40,7 +41,7 @@ async function bootstrap() {
     await listenAsync();
     logger.info({ host: env.APP_HOST, port: env.APP_PORT }, "server_started");
   } catch (error) {
-    logger.error({ error: String(error) }, "server_failed");
+    logger.error({ error: formatError(error) }, "server_failed");
     process.exit(1);
   }
 }

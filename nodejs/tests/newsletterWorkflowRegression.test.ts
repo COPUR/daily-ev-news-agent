@@ -139,6 +139,49 @@ describe("newsletter workflow regression", () => {
     }
   });
 
+  it("falls back to available source variant when requested source language is missing", async () => {
+    vi.mocked(refineNewsletterVariant).mockResolvedValue({
+      headline: "Gunluk EV Bulteni",
+      contentMarkdown: "# Gunluk EV Bulteni\n- [A1] Tesla guncellemesi\n- [A2] BYD yazilim guncellemesi",
+      contentText: "Gunluk EV Bulteni\n- [A1] Tesla guncellemesi\n- [A2] BYD yazilim guncellemesi",
+      provider: "huggingface",
+      promptSnapshot: { provider: "huggingface" },
+    });
+
+    const { store, cleanup } = createStore();
+    try {
+      const doc = store.upsertPipelineDraft({
+        runId: "run-reg-fallback-1",
+        postDate: "2026-02-13",
+        dailyPostId: 6101,
+        outputLanguage: "tr",
+        headline: "Gunluk EV Bulteni",
+        contentMarkdown: "# Gunluk EV Bulteni\n- [A1] Tesla guncellemesi\n- [A2] BYD yazilim guncellemesi",
+        contentText: "Gunluk EV Bulteni\n- [A1] Tesla guncellemesi\n- [A2] BYD yazilim guncellemesi",
+        selectedNews,
+        citationCatalog,
+      });
+
+      const refined = await store.refineWithChatbot({
+        documentId: doc.id,
+        collectionId: "collection-2026-02-13",
+        sourceLanguage: "en",
+        targetLanguage: "tr",
+        tone: "playful",
+        contextLevel: "turkish,standard,automotive,ev",
+      });
+
+      const trVariant = getVariant(refined, "collection-2026-02-13", "tr");
+      expect(trVariant).toBeTruthy();
+      expect(trVariant.post_status).toBe("preauth");
+      expect(vi.mocked(refineNewsletterVariant)).toHaveBeenCalledOnce();
+      expect(vi.mocked(refineNewsletterVariant).mock.calls[0][0].sourceLanguage).toBe("tr");
+      expect(vi.mocked(refineNewsletterVariant).mock.calls[0][0].targetLanguage).toBe("tr");
+    } finally {
+      cleanup();
+    }
+  });
+
   it("requires per-language authorization and keeps authorized draft on X publish error", async () => {
     vi.mocked(refineNewsletterVariant).mockResolvedValue({
       headline: "Gunluk EV Bulteni",

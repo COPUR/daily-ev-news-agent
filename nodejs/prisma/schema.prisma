@@ -48,6 +48,8 @@ model Source {
   sourceType     SourceType
   name           String   @unique
   enabled        Boolean  @default(true)
+  // Lower number = higher priority (ingested first; used for preview ordering).
+  priority       Int      @default(100)
   pollingMinutes Int      @default(1440)
   tagsJson       String?
   configJson     String
@@ -62,6 +64,7 @@ model Source {
 
   @@index([sourceType])
   @@index([enabled])
+  @@index([priority])
 }
 
 model RawItem {
