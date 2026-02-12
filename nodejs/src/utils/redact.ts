@@ -2,7 +2,8 @@ const SENSITIVE_KEY_RE = /(api[_-]?key|token|secret|password|authorization|beare
 
 // Known token prefixes and common high-signal formats. This is intentionally conservative:
 // false positives are acceptable for UI/log redaction, but we still avoid redacting URLs.
-const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
+// Note: OpenAI keys can be `sk-...`, `sk-proj-...`, `sk-svcacct-...` (hyphens/underscores).
+const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
 const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const BASE64ISH_RE = /^[A-Za-z0-9%+/_=-]{32,}$/;
 
