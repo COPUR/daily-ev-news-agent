@@ -13,6 +13,7 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "LOG_LEVEL", type: "string", description: "Application log level", choices: ["debug", "info", "warn", "error"] },
   { key: "REQUEST_TIMEOUT_SECONDS", type: "int", description: "HTTP request timeout seconds" },
   { key: "REQUEST_RATE_LIMIT_SECONDS", type: "float", description: "Polite request delay seconds" },
+  { key: "INGEST_LOOKBACK_DAYS", type: "int", description: "Effective date window for ingestion (days back, date-only; today inclusive)" },
   { key: "DAILY_POST_HOUR_UTC", type: "int", description: "Daily schedule hour UTC" },
   { key: "DAILY_POST_MINUTE_UTC", type: "int", description: "Daily schedule minute UTC" },
   { key: "DAILY_POST_LANGUAGE", type: "string", description: "Output language", choices: ["en", "tr"] },

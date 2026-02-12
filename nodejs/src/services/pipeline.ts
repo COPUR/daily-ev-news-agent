@@ -29,6 +29,21 @@ function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isoDateUtc(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
+function ingestionWindowUtc(now: Date, daysBack: number): { startDate: string; endDate: string } {
+  const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const start = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
+  return { startDate: isoDateUtc(start), endDate: isoDateUtc(midnightUtc) };
+}
+
+function isWithinIngestionWindow(publishedAt: Date, window: { startDate: string; endDate: string }): boolean {
+  const date = isoDateUtc(publishedAt);
+  return date >= window.startDate && date <= window.endDate;
+}
+
 function topicFromTags(tags: string[]): Topic {
   const set = new Set(tags.map((item) => item.toLowerCase()));
   if (["av", "autonomous", "self-driving", "otonom"].some((keyword) => set.has(keyword))) return Topic.AV;
@@ -84,6 +99,8 @@ async function ingestSources(runId: string) {
     where: { enabled: true },
     orderBy: [{ priority: "asc" }, { id: "asc" }],
   });
+  const now = new Date();
+  const window = ingestionWindowUtc(now, env.INGEST_LOOKBACK_DAYS);
   let itemsIngested = 0;
   let errorsCount = 0;
   const sourceSummary: JsonRecord[] = [];
@@ -130,7 +147,17 @@ async function ingestSources(runId: string) {
       result = { records: [], warnings: [], errors: [`Unknown source type: ${source.sourceType}`] };
     }
 
+    let storedRecords = 0;
+    let skippedOutOfRange = 0;
     for (const record of result.records) {
+      const publishedAt = record.publishedAt instanceof Date && Number.isFinite(record.publishedAt.getTime())
+        ? record.publishedAt
+        : now;
+      // Enforce effective date window (date-only; today inclusive).
+      if (!isWithinIngestionWindow(publishedAt, window)) {
+        skippedOutOfRange += 1;
+        continue;
+      }
       await prisma.rawItem.create({
         data: {
           sourceId: source.id,
@@ -139,20 +166,24 @@ async function ingestSources(runId: string) {
           title: record.title,
           url: record.url,
           normalizedUrl: normalizeUrl(record.url),
-          publishedAt: record.publishedAt ?? null,
+          publishedAt,
           author: record.author ?? null,
           summary: record.summary ?? null,
           rawPayload: stringifyJson(record.payload ?? {}),
         },
       });
       itemsIngested += 1;
+      storedRecords += 1;
     }
 
     errorsCount += result.errors.length;
     sourceSummary.push({
       sourceId: source.id,
       sourceName: source.name,
-      ingested: result.records.length,
+      fetched: result.records.length,
+      ingested: storedRecords,
+      skippedOutOfRange,
+      ingestionWindow: window,
       warnings: result.warnings,
       errors: result.errors,
       skipped: false,
@@ -179,7 +210,12 @@ async function ingestSources(runId: string) {
       step: "ingestion",
       sourceId: source.id,
       message: `Source ingested: ${source.name}`,
-      payload: { records: result.records.length },
+      payload: {
+        fetched: result.records.length,
+        ingested: storedRecords,
+        skippedOutOfRange,
+        ingestionWindow: window,
+      },
       durationMs: Date.now() - started,
     });
 

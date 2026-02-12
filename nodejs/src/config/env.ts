@@ -15,6 +15,8 @@ const schema = z.object({
   REQUEST_TIMEOUT_SECONDS: z.coerce.number().default(25),
   REQUEST_RATE_LIMIT_SECONDS: z.coerce.number().default(1.5),
 
+  INGEST_LOOKBACK_DAYS: z.coerce.number().default(3),
+
   DAILY_POST_HOUR_UTC: z.coerce.number().default(0),
   DAILY_POST_MINUTE_UTC: z.coerce.number().default(5),
   DAILY_ITEMS_MIN: z.coerce.number().default(3),
