@@ -2306,8 +2306,16 @@ function showPipelineModal(contentHtml, subtitle, actions) {
   body.innerHTML = contentHtml;
   if (subtitleEl) subtitleEl.textContent = subtitle || "";
 
-  if (approveBtn) approveBtn.style.display = actions?.canApproveConvert ? "" : "none";
-  if (openBtn) openBtn.style.display = actions?.canOpenNewsletter ? "" : "none";
+  if (approveBtn) {
+    approveBtn.style.display = actions?.canApproveConvert ? "" : "none";
+    // Always reset state between runs so stale disabled flags don't break UX.
+    approveBtn.disabled = false;
+    approveBtn.textContent = "Approve & Convert to TR";
+  }
+  if (openBtn) {
+    openBtn.style.display = actions?.canOpenNewsletter ? "" : "none";
+    openBtn.disabled = false;
+  }
 
   modal.classList.remove("hidden");
 }
@@ -2315,6 +2323,13 @@ function showPipelineModal(contentHtml, subtitle, actions) {
 function hidePipelineModal() {
   const modal = document.getElementById("pipelineSummaryModal");
   modal?.classList.add("hidden");
+  const approveBtn = document.getElementById("pipelineApproveConvertBtn");
+  if (approveBtn) {
+    approveBtn.disabled = false;
+    approveBtn.textContent = "Approve & Convert to TR";
+  }
+  const openBtn = document.getElementById("pipelineOpenNewsletterBtn");
+  if (openBtn) openBtn.disabled = false;
 }
 
 async function fetchRunDetails(runId) {
@@ -2447,8 +2462,10 @@ async function followPipelineRun(runId) {
           approveBtn.onclick = async () => {
             if (!newsletter?.documentId || !newsletter?.collectionId) return;
             approveBtn.disabled = true;
+            approveBtn.textContent = "Converting…";
+            appendPipelineLog("Approve & convert to Turkish: started");
             try {
-              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/approve-convert-tr`, {
+              const result = await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/approve-convert-tr`, {
                 method: "POST",
                 body: JSON.stringify({
                   collectionId: newsletter.collectionId,
@@ -2458,15 +2475,26 @@ async function followPipelineRun(runId) {
                   userInstruction: "",
                 }),
               });
+
+              const turkishNews = result?.turkishNews || {};
+              appendPipelineLog(
+                `Approve & convert to Turkish: completed (processed=${turkishNews.processed ?? "?"} upserted=${turkishNews.upserted ?? "?"} errors=${(turkishNews.errors || []).length})`,
+              );
+
+              // Refresh Turkish views so the user sees immediate results.
+              await refreshTurkishNews();
+              await refreshNewsletterTr();
+
+              // Default to opening the TR newsletter editor after conversion (as requested workflow).
               state.selectedNewsletterDocId = newsletter.documentId;
               state.selectedLanguage = "tr";
               activateTab("newsletter");
               await refreshNewsletter();
-              hidePipelineModal();
             } catch (error) {
               appendPipelineLog(`ERROR: ${String(error)}`);
             } finally {
               approveBtn.disabled = false;
+              approveBtn.textContent = "Approve & Convert to TR";
             }
           };
         }
