@@ -24,6 +24,7 @@ node_modules/
 dist/
 nodejs/.npm-cache/
 .npm-cache/
+.npmrc
 
 # OS
 .DS_Store

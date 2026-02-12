@@ -512,61 +512,69 @@ export function createApiRouter() {
   });
 
   router.post("/sources", async (request, reply) => {
-    const payload = request.body as any;
-    const existing = await prisma.source.findUnique({ where: { name: payload.name } });
-    if (existing) {
-      return reply.status(409).json({ detail: "Source name already exists" });
+    try {
+      const payload = request.body as any;
+      const existing = await prisma.source.findUnique({ where: { name: payload.name } });
+      if (existing) {
+        return reply.status(409).json({ detail: "Source name already exists" });
+      }
+
+      const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
+      if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
+      if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+
+      const created = await prisma.source.create({
+        data: {
+          sourceType: payload.sourceType as SourceType,
+          name: payload.name,
+          enabled: Boolean(payload.enabled ?? true),
+          priority,
+          pollingMinutes: Number(payload.pollingMinutes ?? 1440),
+          tagsJson: stringifyJson(payload.tagsJson ?? []),
+          configJson: stringifyJson(payload.configJson ?? {}),
+          authJson: payload.authJson ? stringifyJson(payload.authJson) : null,
+        },
+      });
+      reply.json(parseSource(created));
+    } catch (error) {
+      sendError(reply, error);
     }
-
-    const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
-    if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
-    if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
-
-    const created = await prisma.source.create({
-      data: {
-        sourceType: payload.sourceType as SourceType,
-        name: payload.name,
-        enabled: Boolean(payload.enabled ?? true),
-        priority,
-        pollingMinutes: Number(payload.pollingMinutes ?? 1440),
-        tagsJson: stringifyJson(payload.tagsJson ?? []),
-        configJson: stringifyJson(payload.configJson ?? {}),
-        authJson: payload.authJson ? stringifyJson(payload.authJson) : null,
-      },
-    });
-    reply.json(parseSource(created));
   });
 
   router.put("/sources/:sourceId", async (request, reply) => {
-    const sourceId = Number(request.params.sourceId);
-    const source = await prisma.source.findUnique({ where: { id: sourceId } });
-    if (!source) {
-      return reply.status(404).json({ detail: "Source not found" });
-    }
+    try {
+      const sourceId = Number(request.params.sourceId);
+      const source = await prisma.source.findUnique({ where: { id: sourceId } });
+      if (!source) {
+        return reply.status(404).json({ detail: "Source not found" });
+      }
 
-    const payload = request.body as any;
-    if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
-    if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
-    const priority =
-      payload.priority !== undefined
-        ? Number.isFinite(Number(payload.priority))
-          ? Number(payload.priority)
-          : source.priority
-        : source.priority;
-    const updated = await prisma.source.update({
-      where: { id: sourceId },
-      data: {
-        sourceType: payload.sourceType ?? source.sourceType,
-        name: payload.name ?? source.name,
-        enabled: payload.enabled ?? source.enabled,
-        priority,
-        pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
-        tagsJson: payload.tagsJson ? stringifyJson(payload.tagsJson) : source.tagsJson,
-        configJson: payload.configJson ? stringifyJson(payload.configJson) : source.configJson,
-        authJson: payload.authJson !== undefined ? stringifyJson(payload.authJson) : source.authJson,
-      },
-    });
-    reply.json(parseSource(updated));
+      const payload = request.body as any;
+      if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
+      if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+      const priority =
+        payload.priority !== undefined
+          ? Number.isFinite(Number(payload.priority))
+            ? Number(payload.priority)
+            : source.priority
+          : source.priority;
+      const updated = await prisma.source.update({
+        where: { id: sourceId },
+        data: {
+          sourceType: payload.sourceType ?? source.sourceType,
+          name: payload.name ?? source.name,
+          enabled: payload.enabled ?? source.enabled,
+          priority,
+          pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
+          tagsJson: payload.tagsJson ? stringifyJson(payload.tagsJson) : source.tagsJson,
+          configJson: payload.configJson ? stringifyJson(payload.configJson) : source.configJson,
+          authJson: payload.authJson !== undefined ? stringifyJson(payload.authJson) : source.authJson,
+        },
+      });
+      reply.json(parseSource(updated));
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.get("/x/preview", async (request, reply) => {
