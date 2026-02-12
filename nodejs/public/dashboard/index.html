@@ -35,8 +35,10 @@
       <button data-tab="sources">Sources</button>
       <button data-tab="xusers">X Users</button>
       <button data-tab="news">News</button>
+      <button data-tab="news-tr">TR News</button>
       <button data-tab="observability">Observability</button>
       <button data-tab="newsletter">Newsletter</button>
+      <button data-tab="newsletter-tr">TR Newsletter</button>
       <button data-tab="versions">Version Studio</button>
       <button data-tab="config">Config & Secrets</button>
       <button data-tab="logs">Logs</button>
@@ -137,7 +139,23 @@
           <button id="newsClusterBtn">View Cluster</button>
         </div>
         <div id="newsClusterDetails"></div>
-        <div id="newsTable"></div>
+        <div class="split-grid">
+          <div id="newsTable"></div>
+          <div id="newsDetail" class="panel sticky-panel"><p class="muted">Select an article to view full details.</p></div>
+        </div>
+      </section>
+
+      <section id="tab-news-tr" class="tab">
+        <h2>Turkish News</h2>
+        <p class="muted">Derived Turkish variants (playful daily tone) stored separately from original scraped news.</p>
+        <div class="row">
+          <input id="trNewsSearchInput" placeholder="Search Turkish variants..." />
+          <button id="trNewsRefreshBtn">Refresh</button>
+        </div>
+        <div class="split-grid">
+          <div id="trNewsTable"></div>
+          <div id="trNewsDetail" class="panel sticky-panel"><p class="muted">Select a variant UUID to inspect payload and response.</p></div>
+        </div>
       </section>
 
       <section id="tab-observability" class="tab">
@@ -157,6 +175,17 @@
         </div>
         <div id="newsletterDocs"></div>
         <div id="newsletterEditor"></div>
+      </section>
+
+      <section id="tab-newsletter-tr" class="tab">
+        <h2>Turkish Newsletters</h2>
+        <p class="muted">Newsletters are stored as (collection + language variants) documents in DB. This view focuses on Turkish variants.</p>
+        <div class="row">
+          <label>Status <select id="newsletterTrStatus"><option value="">all</option><option>draft</option><option>authorized</option><option>posted</option><option>manual_posted</option><option>deleted</option></select></label>
+          <button id="refreshNewsletterTr">Refresh</button>
+        </div>
+        <div id="newsletterTrDocs"></div>
+        <div id="newsletterTrPreview"></div>
       </section>
 
       <section id="tab-versions" class="tab">

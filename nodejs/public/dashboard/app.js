@@ -1,6 +1,7 @@
 const API = window.location.origin;
 
 const state = {
+  selectedArticleId: null,
   selectedNewsletterDoc: null,
   selectedNewsletterDocId: null,
   selectedCollection: null,
@@ -8,6 +9,9 @@ const state = {
   selectedVersionId: null,
   selectedSourceIndex: 0,
   newsletterDocs: [],
+  selectedTrVariantId: null,
+  selectedTrNewsletterDoc: null,
+  selectedTrNewsletterDocId: null,
   runLogsCache: {},
   versionStudioLayout: "stacked",
   activePipelineRun: null,
@@ -65,6 +69,15 @@ for (const tab of tabs) {
     }
     if (tabName === "xusers") {
       await refreshXUsers();
+    }
+    if (tabName === "news") {
+      await refreshNews();
+    }
+    if (tabName === "news-tr") {
+      await refreshTurkishNews();
+    }
+    if (tabName === "newsletter-tr") {
+      await refreshNewsletterTr();
     }
   });
 }
@@ -836,8 +849,446 @@ function renderXPreview(data) {
 }
 
 async function refreshNews() {
-  const rows = await fetchJson("/articles/page?limit=100&offset=0");
-  renderTable("newsTable", rows.items || []);
+  const page = await fetchJson("/articles/page?limit=150&offset=0");
+  renderArticlesTable(page.items || []);
+
+  const items = Array.isArray(page.items) ? page.items : [];
+  if (!items.length) {
+    const detail = document.getElementById("newsDetail");
+    if (detail) detail.innerHTML = "<p class=\"muted\">No articles yet.</p>";
+    state.selectedArticleId = null;
+    return;
+  }
+
+  const candidate = state.selectedArticleId && items.some((row) => Number(row.id) === Number(state.selectedArticleId))
+    ? Number(state.selectedArticleId)
+    : Number(items[0].id);
+  state.selectedArticleId = candidate;
+  document.getElementById("newsArticleIdInput").value = String(candidate);
+  await showArticleDetail(candidate);
+}
+
+function renderArticlesTable(items) {
+  const root = document.getElementById("newsTable");
+  if (!root) return;
+  const rows = Array.isArray(items) ? items : [];
+  if (!rows.length) {
+    root.innerHTML = "<p>No articles</p>";
+    return;
+  }
+
+  root.innerHTML = `
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>id</th>
+            <th>published</th>
+            <th>topic</th>
+            <th>status</th>
+            <th>title</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const selected = Number(row.id) === Number(state.selectedArticleId);
+            const publishedAt = row.publishedAt ? formatDateTime(row.publishedAt) : "";
+            const status = String(row.status || "");
+            const url = String(row.url || "");
+            const title = String(row.title || "Untitled");
+            const summary = String(row.summary || "");
+            return `
+              <tr class="${selected ? "selected" : ""}">
+                <td><button class="nl-link-btn" data-open-article="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id))}</button></td>
+                <td>${escapeHtml(publishedAt)}</td>
+                <td>${escapeHtml(String(row.topic || ""))}</td>
+                <td><span class="status-chip status-${escapeHtml(status)}">${escapeHtml(status)}</span></td>
+                <td>
+                  <div class="title-wrap">
+                    <a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
+                    <div class="muted small">${escapeHtml(truncateText(summary, 140))}</div>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("button[data-open-article]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const articleId = Number(button.getAttribute("data-open-article"));
+      if (!Number.isFinite(articleId)) return;
+      state.selectedArticleId = articleId;
+      document.getElementById("newsArticleIdInput").value = String(articleId);
+      await showArticleDetail(articleId);
+      renderArticlesTable(rows);
+    });
+  });
+}
+
+async function showArticleDetail(articleId) {
+  const root = document.getElementById("newsDetail");
+  if (!root) return;
+  root.innerHTML = "<p class=\"muted\">Loading article...</p>";
+
+  try {
+    const payload = await fetchJson(`/articles/${encodeURIComponent(articleId)}`);
+    const article = payload.article || {};
+    const source = payload.source || {};
+    const rawItem = payload.rawItem || null;
+    const relatedLinks = Array.isArray(payload.relatedLinks) ? payload.relatedLinks : [];
+    const variants = Array.isArray(payload.variants) ? payload.variants : [];
+
+    root.innerHTML = `
+      <div class="panel-header">
+        <h3>${escapeHtml(article.title || "Untitled")}</h3>
+        <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Open</a>
+      </div>
+      <div class="nl-kv">
+        <span>articleId</span><code>${escapeHtml(String(article.id || ""))}</code>
+        <span>topic</span><span>${escapeHtml(String(article.topic || ""))}</span>
+        <span>status</span><span>${escapeHtml(String(article.status || ""))}</span>
+        <span>published</span><span>${escapeHtml(formatDateTime(article.publishedAt))}</span>
+        <span>source</span><span>${escapeHtml(String(source.name || source.id || ""))}</span>
+        <span>sourceType</span><span>${escapeHtml(String(source.sourceType || ""))}</span>
+        <span>language</span><span>${escapeHtml(String(article.language || ""))}</span>
+      </div>
+
+      <div class="panel-section">
+        <h4>Summary</h4>
+        <p>${escapeHtml(article.summary || "")}</p>
+      </div>
+
+      <details class="panel-section">
+        <summary>Full Text</summary>
+        <pre>${escapeHtml(article.fullText || "")}</pre>
+      </details>
+
+      <details class="panel-section">
+        <summary>Extracted Facts</summary>
+        ${renderJsonPre(article.extractedFactsJson || null)}
+      </details>
+
+      <details class="panel-section">
+        <summary>Entities</summary>
+        ${renderJsonPre(article.entitiesJson || null)}
+      </details>
+
+      <details class="panel-section">
+        <summary>Related Links</summary>
+        ${relatedLinks.length ? `<ul>${relatedLinks.map((link) => `<li><a href="${escapeHtml(link.url)}" target="_blank" rel="noreferrer">${escapeHtml(link.title || link.url)}</a></li>`).join("")}</ul>` : "<p class=\"muted\">None</p>"}
+      </details>
+
+      <details class="panel-section">
+        <summary>Raw Ingested Payload</summary>
+        ${rawItem ? renderJsonPre(rawItem.rawPayload) : "<p class=\"muted\">No raw item linked.</p>"}
+      </details>
+
+      <details class="panel-section">
+        <summary>Variants</summary>
+        ${variants.length
+          ? `<div class="table"><table>
+              <tr><th>uuid</th><th>language</th><th>provider</th><th>updated</th></tr>
+              ${variants.map((v) => `<tr>
+                <td><button class="nl-link-btn" data-open-variant="${escapeHtml(String(v.id || ""))}">${escapeHtml(String(v.id || ""))}</button></td>
+                <td>${escapeHtml(String(v.language || ""))}</td>
+                <td>${escapeHtml(String(v.provider || ""))}</td>
+                <td>${escapeHtml(formatDateTime(v.updatedAt))}</td>
+              </tr>`).join("")}
+            </table></div>`
+          : "<p class=\"muted\">No variants.</p>"
+        }
+      </details>
+    `;
+
+    root.querySelectorAll("button[data-open-variant]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const variantId = button.getAttribute("data-open-variant");
+        if (!variantId) return;
+        state.selectedTrVariantId = variantId;
+        activateTab("news-tr");
+        await refreshTurkishNews({ autoSelect: true });
+      });
+    });
+  } catch (error) {
+    root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+async function refreshTurkishNews(options = {}) {
+  const root = document.getElementById("trNewsDetail");
+  const searchValue = document.getElementById("trNewsSearchInput")?.value?.trim?.() || "";
+  const search = searchValue ? `&search=${encodeURIComponent(searchValue)}` : "";
+  const page = await fetchJson(`/article-variants/page?language=tr&limit=200&offset=0${search}`);
+  renderTurkishNewsTable(page.items || []);
+
+  const items = Array.isArray(page.items) ? page.items : [];
+  if (!items.length) {
+    if (root) root.innerHTML = "<p class=\"muted\">No Turkish variants yet. Use Approve & Convert to TR from a pipeline run or newsletter editor.</p>";
+    state.selectedTrVariantId = null;
+    return;
+  }
+
+  const preferred = state.selectedTrVariantId && items.some((row) => String(row.id) === String(state.selectedTrVariantId))
+    ? String(state.selectedTrVariantId)
+    : String(items[0].id);
+  state.selectedTrVariantId = preferred;
+  await showTurkishVariantDetail(preferred);
+
+  if (options.autoSelect) {
+    renderTurkishNewsTable(items);
+  }
+}
+
+function renderTurkishNewsTable(items) {
+  const root = document.getElementById("trNewsTable");
+  if (!root) return;
+  const rows = Array.isArray(items) ? items : [];
+  if (!rows.length) {
+    root.innerHTML = "<p>No Turkish variants</p>";
+    return;
+  }
+
+  root.innerHTML = `
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>uuid</th>
+            <th>article</th>
+            <th>published</th>
+            <th>provider</th>
+            <th>title</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const selected = String(row.id) === String(state.selectedTrVariantId);
+            const article = row.article || {};
+            const publishedAt = article.publishedAt ? formatDateTime(article.publishedAt) : "";
+            const provider = String(row.provider || "");
+            const title = String(row.title || "Untitled");
+            const url = String(article.url || "");
+            return `
+              <tr class="${selected ? "selected" : ""}">
+                <td><button class="nl-link-btn" data-open-tr-variant="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id).slice(0, 12))}...</button></td>
+                <td class="mono">${escapeHtml(String(row.articleId || article.id || ""))}</td>
+                <td>${escapeHtml(publishedAt)}</td>
+                <td>${escapeHtml(provider)}</td>
+                <td>
+                  <div class="title-wrap">
+                    <a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
+                    <div class="muted small">${escapeHtml(truncateText(row.summary || "", 140))}</div>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("button[data-open-tr-variant]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const variantId = button.getAttribute("data-open-tr-variant");
+      if (!variantId) return;
+      state.selectedTrVariantId = variantId;
+      await showTurkishVariantDetail(variantId);
+      renderTurkishNewsTable(rows);
+    });
+  });
+}
+
+async function showTurkishVariantDetail(variantId) {
+  const root = document.getElementById("trNewsDetail");
+  if (!root) return;
+  root.innerHTML = "<p class=\"muted\">Loading Turkish variant...</p>";
+
+  try {
+    const payload = await fetchJson(`/article-variants/${encodeURIComponent(variantId)}`);
+    const variant = payload.variant || {};
+    const article = payload.article || {};
+    const source = payload.source || {};
+
+    root.innerHTML = `
+      <div class="panel-header">
+        <h3>${escapeHtml(variant.title || "Turkish variant")}</h3>
+        <div class="panel-actions">
+          <button class="pill-link" data-open-original="${escapeHtml(String(article.id || ""))}">Open Original</button>
+          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
+        </div>
+      </div>
+
+      <div class="nl-kv">
+        <span>variantId</span><code>${escapeHtml(String(variant.id || ""))}</code>
+        <span>articleId</span><span class="mono">${escapeHtml(String(variant.articleId || article.id || ""))}</span>
+        <span>provider</span><span>${escapeHtml(String(variant.provider || ""))}</span>
+        <span>tone</span><span>${escapeHtml(String(variant.tone || ""))}</span>
+        <span>context</span><span>${escapeHtml(String(variant.contextLevel || ""))}</span>
+        <span>updated</span><span>${escapeHtml(formatDateTime(variant.updatedAt))}</span>
+      </div>
+
+      <div class="panel-section">
+        <h4>Summary (TR)</h4>
+        <p>${escapeHtml(variant.summary || "")}</p>
+      </div>
+
+      <details class="panel-section">
+        <summary>Original Article (English)</summary>
+        <div class="nl-kv">
+          <span>title</span><span>${escapeHtml(article.title || "")}</span>
+          <span>topic</span><span>${escapeHtml(String(article.topic || ""))}</span>
+          <span>source</span><span>${escapeHtml(String(source.name || source.id || ""))}</span>
+        </div>
+        <p>${escapeHtml(article.summary || "")}</p>
+      </details>
+
+      <details class="panel-section">
+        <summary>Request Payload</summary>
+        ${renderJsonPre(variant.requestJson || null)}
+      </details>
+
+      <details class="panel-section">
+        <summary>Model Response</summary>
+        ${renderJsonPre(variant.responseJson || null)}
+      </details>
+    `;
+
+    root.querySelectorAll("button[data-open-original]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const articleId = Number(button.getAttribute("data-open-original"));
+        if (!Number.isFinite(articleId)) return;
+        state.selectedArticleId = articleId;
+        activateTab("news");
+        await refreshNews();
+      });
+    });
+  } catch (error) {
+    root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+async function refreshNewsletterTr() {
+  const status = document.getElementById("newsletterTrStatus")?.value ?? "";
+  const root = document.getElementById("newsletterTrDocs");
+  const previewRoot = document.getElementById("newsletterTrPreview");
+  if (!root || !previewRoot) return;
+
+  const statusParam = status ? `&status=${encodeURIComponent(status)}` : "";
+  const page = await fetchJson(`/newsletter/documents/page?limit=50&offset=0&language=tr${statusParam}`);
+  const docs = Array.isArray(page.items) ? page.items : [];
+
+  if (!docs.length) {
+    root.innerHTML = "<p>No Turkish newsletters yet.</p>";
+    previewRoot.innerHTML = "<p class=\"muted\">Run pipeline then Approve & Convert to TR.</p>";
+    state.selectedTrNewsletterDocId = null;
+    state.selectedTrNewsletterDoc = null;
+    return;
+  }
+
+  if (!docs.some((doc) => doc.id === state.selectedTrNewsletterDocId)) {
+    state.selectedTrNewsletterDocId = docs[0].id;
+  }
+
+  root.innerHTML = `
+    <div class="table newsletter-docs-table">
+      <table>
+        <tr><th></th><th>id</th><th>doc status</th><th>tr status</th><th>post date</th><th>updated</th></tr>
+        ${docs.map((doc) => {
+          const selected = doc.id === state.selectedTrNewsletterDocId;
+          const collections = doc.newsletter?.news_collections || [];
+          const collection = collections[0] || null;
+          const variants = collection?.language_variants || [];
+          const trVariant = variants.find((v) => String(v.language || "").toLowerCase() === "tr") || null;
+          const trStatus = trVariant?.post_status || "draft";
+          return `<tr class="${selected ? "selected" : ""}">
+            <td><button data-select-tr-doc="${escapeHtml(doc.id)}">${selected ? "Selected" : "Open"}</button></td>
+            <td title="${escapeHtml(doc.id)}"><code>${escapeHtml(doc.id.slice(0, 12))}...</code></td>
+            <td><span class="status-chip status-${escapeHtml(doc.status)}">${escapeHtml(doc.status)}</span></td>
+            <td><span class="status-chip status-${escapeHtml(trStatus)}">${escapeHtml(trStatus)}</span></td>
+            <td>${escapeHtml(doc.post_date)}</td>
+            <td>${escapeHtml(formatDateTime(doc.updated_at))}</td>
+          </tr>`;
+        }).join("")}
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("button[data-select-tr-doc]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const docId = button.getAttribute("data-select-tr-doc");
+      if (!docId) return;
+      state.selectedTrNewsletterDocId = docId;
+      const doc = await fetchJson(`/newsletter/documents/${encodeURIComponent(docId)}`);
+      state.selectedTrNewsletterDoc = doc;
+      await renderTurkishNewsletterPreview(doc);
+      await refreshNewsletterTr();
+    });
+  });
+
+  const selectedDocId = state.selectedTrNewsletterDocId || docs[0].id;
+  const doc = await fetchJson(`/newsletter/documents/${encodeURIComponent(selectedDocId)}`);
+  state.selectedTrNewsletterDoc = doc;
+  state.selectedTrNewsletterDocId = selectedDocId;
+  await renderTurkishNewsletterPreview(doc);
+}
+
+async function renderTurkishNewsletterPreview(doc) {
+  const previewRoot = document.getElementById("newsletterTrPreview");
+  if (!previewRoot) return;
+  if (!doc) {
+    previewRoot.innerHTML = "<p class=\"muted\">Select a Turkish newsletter document.</p>";
+    return;
+  }
+
+  const collections = doc.newsletter?.news_collections || [];
+  const collection = collections[0] || null;
+  const variants = collection?.language_variants || [];
+  const trVariant = variants.find((v) => String(v.language || "").toLowerCase() === "tr") || null;
+  const trMarkdown = trVariant?.content_markdown || "";
+
+  previewRoot.innerHTML = `
+    <div class="panel-header">
+      <h3>${escapeHtml(trVariant?.headline || "Turkish Newsletter")}</h3>
+      <div class="panel-actions">
+        <button class="pill-link" id="openTrInEditorBtn">Open in Editor</button>
+        <button class="pill-link" id="openTrVersionStudioBtn">Version Studio</button>
+      </div>
+    </div>
+
+    ${trVariant
+      ? `<div class="nl-kv">
+          <span>documentId</span><code>${escapeHtml(doc.id)}</code>
+          <span>post date</span><span>${escapeHtml(doc.post_date)}</span>
+          <span>tone</span><span>${escapeHtml(String(trVariant.tone || ""))}</span>
+          <span>context</span><span>${escapeHtml(String(trVariant.context_level || ""))}</span>
+          <span>post status</span><span>${escapeHtml(String(trVariant.post_status || ""))}</span>
+        </div>
+        <div class="nl-panel-soft">
+          <h5>Final Version Preview (TR)</h5>
+          <div class="nl-rendered">${renderMarkdownLite(trMarkdown)}</div>
+        </div>`
+      : `<p class="muted">No Turkish variant found in this document. Use Approve & Convert to TR.</p>`
+    }
+  `;
+
+  document.getElementById("openTrInEditorBtn")?.addEventListener("click", async () => {
+    state.selectedNewsletterDocId = doc.id;
+    state.selectedLanguage = "tr";
+    activateTab("newsletter");
+    await refreshNewsletter();
+  });
+
+  document.getElementById("openTrVersionStudioBtn")?.addEventListener("click", async () => {
+    state.selectedNewsletterDocId = doc.id;
+    state.selectedLanguage = "tr";
+    activateTab("versions");
+    await refreshVersionStudio();
+  });
 }
 
 function bindNewsActions() {
@@ -1997,22 +2448,18 @@ async function followPipelineRun(runId) {
             if (!newsletter?.documentId || !newsletter?.collectionId) return;
             approveBtn.disabled = true;
             try {
-              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/authorize`, {
-                method: "POST",
-                body: JSON.stringify({ collectionId: newsletter.collectionId, language: "en", note: "approved_from_pipeline_modal" }),
-              });
-              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/refine`, {
+              await fetchJson(`/newsletter/documents/${encodeURIComponent(newsletter.documentId)}/approve-convert-tr`, {
                 method: "POST",
                 body: JSON.stringify({
                   collectionId: newsletter.collectionId,
                   sourceLanguage: "en",
-                  targetLanguage: "tr",
-                  tone: "neutral",
-                  contextLevel: "turkish,standard,automotive,ev",
+                  tone: "playful",
+                  contextLevel: "turkish,daily,automotive,ev",
                   userInstruction: "",
                 }),
               });
               state.selectedNewsletterDocId = newsletter.documentId;
+              state.selectedLanguage = "tr";
               activateTab("newsletter");
               await refreshNewsletter();
               hidePipelineModal();
@@ -2077,6 +2524,14 @@ document.querySelectorAll("[data-close-modal=\"true\"]").forEach((el) => {
 
 document.getElementById("refreshNewsletter").addEventListener("click", refreshNewsletter);
 document.getElementById("newsletterStatus").addEventListener("change", refreshNewsletter);
+document.getElementById("refreshNewsletterTr")?.addEventListener("click", refreshNewsletterTr);
+document.getElementById("newsletterTrStatus")?.addEventListener("change", refreshNewsletterTr);
+document.getElementById("trNewsRefreshBtn")?.addEventListener("click", () => refreshTurkishNews());
+document.getElementById("trNewsSearchInput")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    refreshTurkishNews();
+  }
+});
 document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs);
 
 async function bootstrap() {
@@ -2091,10 +2546,12 @@ async function bootstrap() {
     refreshSources(),
     refreshXUsers(),
     refreshNews(),
+    refreshTurkishNews(),
     refreshObservability(),
     refreshConfig(),
     refreshLogs(),
     refreshNewsletter(),
+    refreshNewsletterTr(),
     refreshVersionStudio(),
   ]);
 }

@@ -68,10 +68,10 @@ afterEach(() => {
 });
 
 describe("newsletter workflow regression", () => {
-  it("persists draft collection with source details and preauth output status", () => {
+  it("persists draft collection with source details and preauth output status", async () => {
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-reg-1",
         postDate: "2026-02-12",
         dailyPostId: 6001,
@@ -106,7 +106,7 @@ describe("newsletter workflow regression", () => {
 
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-reg-2",
         postDate: "2026-02-12",
         dailyPostId: 6002,
@@ -150,7 +150,7 @@ describe("newsletter workflow regression", () => {
 
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-reg-fallback-1",
         postDate: "2026-02-13",
         dailyPostId: 6101,
@@ -193,7 +193,7 @@ describe("newsletter workflow regression", () => {
 
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-reg-3",
         postDate: "2026-02-12",
         dailyPostId: 6003,
@@ -215,7 +215,7 @@ describe("newsletter workflow regression", () => {
       });
 
       // Approve only EN first; TR remains preauth.
-      store.authorize(doc.id, "approve en", { collectionId: "collection-2026-02-12", language: "en" });
+      await store.authorize(doc.id, "approve en", { collectionId: "collection-2026-02-12", language: "en" });
 
       await expect(
         store.postDocumentToX({
@@ -225,7 +225,7 @@ describe("newsletter workflow regression", () => {
         }),
       ).rejects.toThrow(NewsletterDocumentError);
 
-      store.authorize(doc.id, "approve tr", { collectionId: "collection-2026-02-12", language: "tr" });
+      await store.authorize(doc.id, "approve tr", { collectionId: "collection-2026-02-12", language: "tr" });
       vi.mocked(postToX).mockRejectedValue(new XPublishError("x api unavailable"));
 
       await expect(
@@ -236,7 +236,7 @@ describe("newsletter workflow regression", () => {
         }),
       ).rejects.toThrow("x api unavailable");
 
-      const updated = store.getDocument(doc.id)!;
+      const updated = (await store.getDocument(doc.id))!;
       const trVariant = getVariant(updated, "collection-2026-02-12", "tr");
       expect(updated.status).toBe("authorized");
       expect(trVariant.post_status).toBe("authorized");
@@ -255,7 +255,7 @@ describe("newsletter workflow regression", () => {
 
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-reg-4",
         postDate: "2026-02-12",
         dailyPostId: 6004,
@@ -267,7 +267,7 @@ describe("newsletter workflow regression", () => {
         citationCatalog,
       });
 
-      store.authorize(doc.id, "approve en", { collectionId: "collection-2026-02-12", language: "en" });
+      await store.authorize(doc.id, "approve en", { collectionId: "collection-2026-02-12", language: "en" });
 
       const posted = await store.postDocumentToX({
         documentId: doc.id,

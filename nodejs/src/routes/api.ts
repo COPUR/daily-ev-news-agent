@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import axios from "axios";
 import { Router, type Request, type Response } from "express";
 import {
@@ -22,6 +20,7 @@ import { normalizeUrl } from "../utils/url.js";
 import { normalizeXHandle } from "../utils/x.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { newsletterStore } from "../services/newsletterStore.js";
+import { generateArticleVariant } from "../services/articleVariants.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
 import { schedulerStatus } from "../services/scheduler.js";
 
@@ -155,25 +154,26 @@ export function createApiRouter() {
       details: scheduler,
     });
 
-    const newsletterPath = path.resolve(env.NEWSLETTER_NOSQL_PATH);
     const newsletterHealth = await timedProbe(async () => {
-      const latest = newsletterStore().latestDocument();
-      const stat = fs.statSync(newsletterPath);
+      const [total, latest] = await Promise.all([
+        prisma.newsletterDocumentRecord.count(),
+        prisma.newsletterDocumentRecord.findFirst({ orderBy: { updatedAt: "desc" } }),
+      ]);
       return {
-        path: newsletterPath,
-        sizeBytes: stat.size,
+        store: "sqlite",
+        totalDocuments: total,
         latestDocumentId: latest?.id ?? null,
-        latestUpdatedAt: latest?.updated_at ?? null,
+        latestUpdatedAt: latest?.updatedAt?.toISOString?.() ?? null,
       };
     });
     addCheck({
-      id: "storage.newsletter_nosql",
+      id: "storage.newsletter_store",
       category: "storage",
       status: newsletterHealth.ok ? "ok" : "fail",
       configured: true,
       latencyMs: newsletterHealth.latencyMs,
-      message: newsletterHealth.ok ? "Newsletter store readable" : "Newsletter store unavailable",
-      details: newsletterHealth.ok ? newsletterHealth.data : { path: newsletterPath, error: newsletterHealth.error },
+      message: newsletterHealth.ok ? "Newsletter store reachable (SQLite)" : "Newsletter store unavailable",
+      details: newsletterHealth.ok ? newsletterHealth.data : { error: newsletterHealth.error },
     });
 
     const sourceDistribution = await timedProbe(async () => {
@@ -778,6 +778,45 @@ export function createApiRouter() {
     });
   });
 
+  router.get("/articles/:articleId", async (request, reply) => {
+    const articleId = Number(request.params.articleId);
+    const row = await prisma.article.findUnique({
+      where: { id: articleId },
+      include: {
+        source: true,
+        rawItem: true,
+        relatedLinks: true,
+        variants: { orderBy: { updatedAt: "desc" } },
+        cluster: true,
+      },
+    });
+    if (!row) return reply.status(404).json({ detail: "Article not found" });
+
+    const parsed = parseArticle(row);
+    const { embedding, ...article } = parsed as any;
+
+    reply.json({
+      article: {
+        ...article,
+        embeddingSize: embedding ? Number(embedding.length ?? 0) : 0,
+      },
+      source: parseSource(row.source),
+      rawItem: row.rawItem
+        ? {
+          ...row.rawItem,
+          rawPayload: parseJson(row.rawItem.rawPayload, null),
+        }
+        : null,
+      relatedLinks: row.relatedLinks,
+      variants: (row.variants || []).map((variant) => ({
+        ...variant,
+        requestJson: redactSensitive(parseJson(variant.requestJson, null)),
+        responseJson: redactSensitive(parseJson(variant.responseJson, null)),
+      })),
+      cluster: row.cluster ? { id: row.cluster.id, primaryArticleId: row.cluster.primaryArticleId } : null,
+    });
+  });
+
   router.patch("/articles/:articleId/status", async (request, reply) => {
     const articleId = Number(request.params.articleId);
     const row = await prisma.article.findUnique({ where: { id: articleId } });
@@ -786,6 +825,77 @@ export function createApiRouter() {
     const status = (request.body as any)?.status as ArticleStatus;
     const updated = await prisma.article.update({ where: { id: articleId }, data: { status } });
     reply.json(parseArticle(updated));
+  });
+
+  router.get("/article-variants/page", async (request, reply) => {
+    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 100), 500));
+    const offset = Math.max(0, Number(request.query.offset ?? 0));
+    const language = request.query.language ? String(request.query.language).trim().toLowerCase() : undefined;
+    const search = request.query.search ? String(request.query.search) : undefined;
+    const articleId = request.query.articleId ? Number(request.query.articleId) : undefined;
+
+    const where: Prisma.ArticleVariantWhereInput = {};
+    if (language) where.language = language;
+    if (Number.isFinite(articleId as any)) where.articleId = articleId;
+    if (search) {
+      where.OR = [
+        { title: { contains: search } },
+        { summary: { contains: search } },
+      ];
+    }
+
+    const [rows, total] = await Promise.all([
+      prisma.articleVariant.findMany({
+        where,
+        orderBy: { updatedAt: "desc" },
+        take: limit,
+        skip: offset,
+        include: { article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } } },
+      }),
+      prisma.articleVariant.count({ where }),
+    ]);
+
+    reply.json({
+      items: rows.map((row) => ({
+        ...row,
+        requestJson: undefined,
+        responseJson: undefined,
+        article: row.article,
+      })),
+      total,
+      limit,
+      offset,
+      hasMore: offset + rows.length < total,
+    });
+  });
+
+  router.get("/article-variants/:variantId", async (request, reply) => {
+    const id = String(request.params.variantId || "");
+    const row = await prisma.articleVariant.findUnique({
+      where: { id },
+      include: {
+        article: {
+          include: { source: true },
+        },
+      },
+    });
+    if (!row) return reply.status(404).json({ detail: "Article variant not found" });
+
+    const parsedArticle = parseArticle(row.article);
+    const { embedding, ...article } = parsedArticle as any;
+
+    reply.json({
+      variant: {
+        ...row,
+        requestJson: redactSensitive(parseJson(row.requestJson, null)),
+        responseJson: redactSensitive(parseJson(row.responseJson, null)),
+      },
+      article: {
+        ...article,
+        embeddingSize: embedding ? Number(embedding.length ?? 0) : 0,
+      },
+      source: parseSource(row.article.source),
+    });
   });
 
   router.get("/clusters/:clusterId", async (request, reply) => {
@@ -897,7 +1007,7 @@ export function createApiRouter() {
           items,
         };
 
-        const doc = newsletterStore().findDocumentByDailyPostId(dailyPost.id);
+        const doc = await newsletterStore().findDocumentByDailyPostId(dailyPost.id);
         if (doc) {
           const collections = doc.newsletter?.news_collections || [];
           const firstCollectionId = collections[0]?.collection_id || `collection-${doc.post_date}`;
@@ -1070,29 +1180,49 @@ export function createApiRouter() {
     });
   });
 
-  router.get("/newsletter/documents/latest", (_, reply) => {
-    reply.json(newsletterStore().latestDocument());
+  router.get("/newsletter/documents/latest", async (_, reply) => {
+    reply.json(await newsletterStore().latestDocument());
   });
 
-  router.get("/newsletter/documents/page", (request, reply) => {
+  router.get("/newsletter/documents/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 20), 200));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
     const status = request.query.status ? String(request.query.status) : undefined;
-    const { items, total } = newsletterStore().listDocuments(status, limit, offset);
-    reply.json({ items, total, limit, offset, hasMore: offset + items.length < total });
+    const language = request.query.language ? String(request.query.language).trim().toLowerCase() : "";
+
+    // Default path: return paged docs straight from store (fast path).
+    if (!language) {
+      const { items, total } = await newsletterStore().listDocuments(status, limit, offset);
+      return reply.json({ items, total, limit, offset, hasMore: offset + items.length < total });
+    }
+
+    // Language filter requires inspecting JSON; fetch a larger slice and filter in-memory (local-first scale).
+    const { items } = await newsletterStore().listDocuments(status, 2000, 0);
+    const filtered = items.filter((doc) => {
+      const collections = (doc.newsletter?.news_collections || []) as any[];
+      return collections.some((col) => (col?.language_variants || []).some((v: any) => String(v?.language || "").toLowerCase() === language));
+    });
+    const paged = filtered.slice(offset, offset + limit);
+    return reply.json({
+      items: paged,
+      total: filtered.length,
+      limit,
+      offset,
+      hasMore: offset + paged.length < filtered.length,
+    });
   });
 
-  router.get("/newsletter/documents/:documentId", (request, reply) => {
-    const doc = newsletterStore().getDocument(request.params.documentId);
+  router.get("/newsletter/documents/:documentId", async (request, reply) => {
+    const doc = await newsletterStore().getDocument(request.params.documentId);
     if (!doc) return reply.status(404).json({ detail: "Newsletter document not found" });
     reply.json(doc);
   });
 
-  router.get("/newsletter/documents/:documentId/versions", (request, reply) => {
+  router.get("/newsletter/documents/:documentId/versions", async (request, reply) => {
     try {
       const limit = Math.max(1, Math.min(Number(request.query.limit ?? 20), 200));
       const offset = Math.max(0, Number(request.query.offset ?? 0));
-      const { items, total } = newsletterStore().listVersions({
+      const { items, total } = await newsletterStore().listVersions({
         documentId: request.params.documentId,
         collectionId: request.query.collectionId ? String(request.query.collectionId) : undefined,
         language: request.query.language ? String(request.query.language) : undefined,
@@ -1105,10 +1235,10 @@ export function createApiRouter() {
     }
   });
 
-  router.post("/newsletter/documents/:documentId/save-draft", (request, reply) => {
+  router.post("/newsletter/documents/:documentId/save-draft", async (request, reply) => {
     try {
       const body = request.body as any;
-      reply.json(newsletterStore().saveDraft({
+      reply.json(await newsletterStore().saveDraft({
         documentId: request.params.documentId,
         collectionId: body.collectionId,
         language: body.language,
@@ -1141,11 +1271,151 @@ export function createApiRouter() {
     }
   });
 
-  router.post("/newsletter/documents/:documentId/authorize", (request, reply) => {
+  router.post("/newsletter/documents/:documentId/approve-convert-tr", async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as any;
+      const documentId = request.params.documentId;
+      const collectionId = String(body.collectionId || "").trim();
+      if (!collectionId) {
+        return reply.status(400).json({ detail: "collectionId is required" });
+      }
+
+      const tone = String(body.tone || "playful").trim().toLowerCase() || "playful";
+      const contextLevel = String(body.contextLevel || "turkish,standard,automotive,ev").trim().toLowerCase() || "turkish,standard,automotive,ev";
+      const userInstruction = body.userInstruction ?? "";
+      const sourceLanguage = String(body.sourceLanguage || "en").trim().toLowerCase() || "en";
+
+      const store = newsletterStore();
+
+      // 1) Authorize the English draft variant (per user approval).
+      await store.authorize(documentId, "approve_convert_tr", { collectionId, language: "en" });
+
+      // 2) Create/refresh the Turkish newsletter variant (preauth) from the approved English draft.
+      const doc = await store.refineWithChatbot({
+        documentId,
+        collectionId,
+        sourceLanguage,
+        targetLanguage: "tr",
+        tone,
+        contextLevel,
+        userInstruction,
+      });
+
+      // 3) Persist Turkish per-article variants (Turkish news) for the collection.
+      const collection = doc.newsletter?.news_collections?.find((item) => item.collection_id === collectionId) as any;
+      const news = Array.isArray(collection?.news) ? collection.news : [];
+      const articleIds = news.map((item: any) => Number(item?.article_id || 0)).filter((id: number) => id > 0);
+      const articleLimitRaw = Number(body.articleLimit ?? body.maxArticles ?? 0);
+      const articleLimit = Number.isFinite(articleLimitRaw) ? Math.max(0, Math.floor(articleLimitRaw)) : 0;
+      const effectiveArticleIds = articleLimit > 0 ? articleIds.slice(0, articleLimit) : articleIds;
+
+      const runId = String((doc as any).pipeline_run_id || "").trim();
+      const runExists = runId ? Boolean(await prisma.pipelineRun.findUnique({ where: { id: runId }, select: { id: true } })) : false;
+      const logToRun = async (entry: { level: "info" | "warning" | "error"; step: string; message: string; payload?: unknown }) => {
+        if (!runExists) return;
+        await prisma.pipelineLog.create({
+          data: {
+            runId,
+            level: entry.level,
+            step: entry.step,
+            message: String(redactSensitive(entry.message)),
+            payloadJson: entry.payload ? stringifyJson(redactSensitive(entry.payload)) : null,
+          },
+        });
+      };
+
+      await logToRun({
+        level: "info",
+        step: "turkish_news",
+        message: "Approve & convert to Turkish started",
+        payload: { documentId, collectionId, articleIdsCount: effectiveArticleIds.length },
+      });
+
+      const articles = await prisma.article.findMany({ where: { id: { in: effectiveArticleIds } } });
+      const errors: string[] = [];
+      let upserted = 0;
+
+      for (const article of articles) {
+        try {
+          const result = await generateArticleVariant({
+            article,
+            sourceLanguage: sourceLanguage || String(article.language || "en"),
+            targetLanguage: "tr",
+            tone,
+            contextLevel,
+          });
+
+          await prisma.articleVariant.upsert({
+            where: { articleId_language: { articleId: article.id, language: "tr" } },
+            create: {
+              articleId: article.id,
+              sourceLanguage: sourceLanguage || String(article.language || "en"),
+              language: "tr",
+              tone,
+              contextLevel,
+              title: result.output.title,
+              summary: result.output.summary,
+              fullText: null,
+              provider: result.provider,
+              requestJson: stringifyJson(redactSensitive(result.request)),
+              responseJson: stringifyJson(redactSensitive(result.response)),
+            },
+            update: {
+              sourceLanguage: sourceLanguage || String(article.language || "en"),
+              tone,
+              contextLevel,
+              title: result.output.title,
+              summary: result.output.summary,
+              provider: result.provider,
+              requestJson: stringifyJson(redactSensitive(result.request)),
+              responseJson: stringifyJson(redactSensitive(result.response)),
+            },
+          });
+
+          upserted += 1;
+          await logToRun({
+            level: "info",
+            step: "turkish_news",
+            message: `Turkish news variant upserted (articleId=${article.id})`,
+          });
+        } catch (error) {
+          const message = String(error instanceof Error ? error.message : error);
+          errors.push(message);
+          await logToRun({
+            level: "warning",
+            step: "turkish_news",
+            message: `Turkish news variant failed (articleId=${article.id})`,
+            payload: { error: message },
+          });
+        }
+      }
+
+      await logToRun({
+        level: errors.length ? "warning" : "info",
+        step: "turkish_news",
+        message: "Approve & convert to Turkish completed",
+        payload: { upserted, errorsCount: errors.length },
+      });
+
+      reply.json({
+        document: doc,
+        turkishNews: {
+          language: "tr",
+          processed: effectiveArticleIds.length,
+          upserted,
+          errors: errors.map((value) => String(redactSensitive(value))).slice(0, 20),
+        },
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/newsletter/documents/:documentId/authorize", async (request, reply) => {
     try {
       const body = request.body as any;
       reply.json(
-        newsletterStore().authorize(
+        await newsletterStore().authorize(
           request.params.documentId,
           body?.note,
           body?.collectionId || body?.language
@@ -1175,26 +1445,26 @@ export function createApiRouter() {
     }
   });
 
-  router.post("/newsletter/documents/:documentId/manual-posted", (request, reply) => {
+  router.post("/newsletter/documents/:documentId/manual-posted", async (request, reply) => {
     try {
-      reply.json(newsletterStore().markManualPosted(request.params.documentId, (request.body as any)?.note));
+      reply.json(await newsletterStore().markManualPosted(request.params.documentId, (request.body as any)?.note));
     } catch (error) {
       sendError(reply, error);
     }
   });
 
-  router.post("/newsletter/documents/:documentId/delete", (request, reply) => {
+  router.post("/newsletter/documents/:documentId/delete", async (request, reply) => {
     try {
-      reply.json(newsletterStore().markDeleted(request.params.documentId, (request.body as any)?.note));
+      reply.json(await newsletterStore().markDeleted(request.params.documentId, (request.body as any)?.note));
     } catch (error) {
       sendError(reply, error);
     }
   });
 
-  router.post("/newsletter/documents/:documentId/rollback", (request, reply) => {
+  router.post("/newsletter/documents/:documentId/rollback", async (request, reply) => {
     try {
       const body = request.body as any;
-      reply.json(newsletterStore().rollbackToVersion({
+      reply.json(await newsletterStore().rollbackToVersion({
         documentId: request.params.documentId,
         versionId: body.versionId,
         note: body.note,

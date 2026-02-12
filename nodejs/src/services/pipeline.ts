@@ -294,7 +294,7 @@ async function rankAndGeneratePost(args: {
         }))
       : fallbackCatalog;
 
-    newsletterStore().upsertPipelineDraft({
+    await newsletterStore().upsertPipelineDraft({
       runId: args.runId,
       postDate,
       dailyPostId: existingPost.id,
@@ -403,7 +403,7 @@ async function rankAndGeneratePost(args: {
     });
   }
 
-  newsletterStore().upsertPipelineDraft({
+  await newsletterStore().upsertPipelineDraft({
     runId: args.runId,
     postDate,
     dailyPostId: dailyPost.id,

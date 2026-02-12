@@ -15,6 +15,10 @@ function looksLikeSecretValue(value: string) {
   const v = value.trim();
   if (!v) return false;
   if (looksLikeUrl(v)) return false;
+  // UUIDs (used widely as non-secret identifiers) should never be treated as secrets.
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return false;
+  // Common hash digests (md5/sha1/sha256) are frequently used as non-secret identifiers/dedupe keys.
+  if (/^[0-9a-f]{32}$/i.test(v) || /^[0-9a-f]{40}$/i.test(v) || /^[0-9a-f]{64}$/i.test(v)) return false;
   if (KNOWN_TOKEN_RE.test(v)) return true;
   if (JWT_RE.test(v) && v.length >= 60) return true;
   // Long, no-whitespace, base64-ish blobs (includes URL-encoded bearer tokens) are likely secrets.

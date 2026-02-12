@@ -42,10 +42,10 @@ const citationCatalog = [
 ];
 
 describe("newsletter citation validation", () => {
-  it("authorizes when all source citations are referenced", () => {
+  it("authorizes when all source citations are referenced", async () => {
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-1",
         postDate: "2026-02-12",
         dailyPostId: 5001,
@@ -57,17 +57,17 @@ describe("newsletter citation validation", () => {
         citationCatalog,
       });
 
-      const authorized = store.authorize(doc.id);
+      const authorized = await store.authorize(doc.id);
       expect(authorized.status).toBe("authorized");
     } finally {
       cleanup();
     }
   });
 
-  it("blocks authorize when any required citation is missing", () => {
+  it("blocks authorize when any required citation is missing", async () => {
     const { store, cleanup } = createStore();
     try {
-      const doc = store.upsertPipelineDraft({
+      const doc = await store.upsertPipelineDraft({
         runId: "run-2",
         postDate: "2026-02-13",
         dailyPostId: 5002,
@@ -79,7 +79,7 @@ describe("newsletter citation validation", () => {
         citationCatalog,
       });
 
-      expect(() => store.authorize(doc.id)).toThrow(NewsletterDocumentError);
+      await expect(store.authorize(doc.id)).rejects.toThrow(NewsletterDocumentError);
     } finally {
       cleanup();
     }

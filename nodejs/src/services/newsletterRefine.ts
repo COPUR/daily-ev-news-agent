@@ -97,6 +97,54 @@ function cleanJsonText(value: string): string {
     .trim();
 }
 
+// Some instruction-tuned models (notably HF providers) may emit JSON-looking output that contains
+// raw newline characters inside quoted strings, which makes it invalid JSON. This helper repairs
+// the common case by escaping newlines only when inside string literals.
+function repairJsonStringNewlines(input: string): string {
+  const text = String(input || "").replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  let out = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let idx = 0; idx < text.length; idx += 1) {
+    const ch = text[idx];
+    if (!inString) {
+      if (ch === "\"") {
+        inString = true;
+      }
+      out += ch;
+      continue;
+    }
+
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+
+    if (ch === "\\") {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+
+    if (ch === "\"") {
+      inString = false;
+      out += ch;
+      continue;
+    }
+
+    if (ch === "\n") {
+      out += "\\n";
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
 function asStringRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -118,11 +166,19 @@ function readRefinePayload(value: unknown): { headline: string; content_markdown
   }
 
   const normalizedHeadline = headline.trim();
-  const normalizedMarkdown = contentMarkdown.trim();
-  const normalizedText = contentText.trim();
-  if (!normalizedHeadline || !normalizedMarkdown || !normalizedText) {
+  if (!normalizedHeadline) {
     return null;
   }
+
+  let normalizedMarkdown = contentMarkdown.trim();
+  let normalizedText = contentText.trim();
+  if (!normalizedMarkdown && !normalizedText) {
+    return null;
+  }
+  // Some HF models occasionally return one representation empty. We repair the missing field to
+  // keep the pipeline local-first and avoid unnecessary provider fallbacks.
+  if (!normalizedMarkdown) normalizedMarkdown = normalizedText;
+  if (!normalizedText) normalizedText = normalizedMarkdown;
 
   return {
     headline: normalizedHeadline,
@@ -137,28 +193,33 @@ export function parseRefineModelJson(rawContent: string): { headline: string; co
     return null;
   }
 
-  try {
-    const direct = JSON.parse(cleaned);
-    const normalized = readRefinePayload(direct);
-    if (normalized) {
-      return normalized;
-    }
-  } catch {
-    // continue with partial parsing
-  }
-
+  const attempts: string[] = [cleaned];
   const start = cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    return null;
+  if (start >= 0 && end > start) {
+    attempts.push(cleaned.slice(start, end + 1));
   }
 
-  try {
-    const sliced = JSON.parse(cleaned.slice(start, end + 1));
-    return readRefinePayload(sliced);
-  } catch {
-    return null;
+  for (const candidate of attempts) {
+    try {
+      const direct = JSON.parse(candidate);
+      const normalized = readRefinePayload(direct);
+      if (normalized) return normalized;
+    } catch {
+      // continue
+    }
+
+    try {
+      const repaired = repairJsonStringNewlines(candidate);
+      const direct = JSON.parse(repaired);
+      const normalized = readRefinePayload(direct);
+      if (normalized) return normalized;
+    } catch {
+      // continue
+    }
   }
+
+  return null;
 }
 
 function sourceArticlesBlock(args: RefineNewsletterArgs): string {
