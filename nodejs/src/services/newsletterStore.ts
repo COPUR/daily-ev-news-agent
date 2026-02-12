@@ -13,6 +13,7 @@ import type {
 import { parseJson, stringifyJson } from "../utils/json.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { refineNewsletterVariant } from "./newsletterRefine.js";
+import { generateArticleVariant } from "./articleVariants.js";
 import { buildXPostText, postToX, XPublishError } from "./xPublisher.js";
 
 const SUPPORTED_EDITOR_LANGUAGES = new Set(["en", "tr"]);
@@ -664,9 +665,29 @@ export class NewsletterStore {
       throw new NewsletterDocumentError("Chat editor currently supports only en and tr");
     }
 
-    const variants = Array.isArray(collection.language_variants)
+    let variants = Array.isArray(collection.language_variants)
       ? (collection.language_variants as unknown as JsonRecord[])
       : [];
+    // Legacy safety: some early/hand-edited docs may have draft fields on the collection root without language_variants.
+    if (!variants.length) {
+      const legacyHeadline = String((collection as any).headline || (collection as any).content_headline || "").trim();
+      const legacyMarkdown = String((collection as any).content_markdown || (collection as any).contentMarkdown || "").trim();
+      const legacyText = String((collection as any).content_text || (collection as any).contentText || "").trim();
+      if (legacyHeadline || legacyMarkdown || legacyText) {
+        const seeded = this.ensureVariant(collection as unknown as JsonRecord, src);
+        Object.assign(seeded, {
+          language: src,
+          headline: legacyHeadline || (src === "tr" ? "Gunluk EV Bulteni" : "Daily EV Briefing"),
+          content_markdown: legacyMarkdown || legacyText,
+          content_text: legacyText || legacyMarkdown,
+          updated_at: this.nowIso(),
+        });
+        this.markVariantPreAuth(seeded);
+        variants = Array.isArray((collection as any).language_variants)
+          ? ((collection as any).language_variants as unknown as JsonRecord[])
+          : [seeded];
+      }
+    }
     const hasContent = (variant: JsonRecord) =>
       Boolean(
         String(variant.content_markdown || "").trim()
@@ -689,12 +710,90 @@ export class NewsletterStore {
     const actualSourceLanguage = this.toLanguage(String(sourceVariant.language || src));
 
     const citationCatalog = this.ensureCitationCatalog(collection as unknown as JsonRecord);
-    const sourceArticles = (Array.isArray(collection.news) ? collection.news : []).map((item, index) => ({
+    const newsItems = (Array.isArray(collection.news) ? collection.news : []).map((item, index) => ({
+      article_id: Number((item as JsonRecord).article_id || 0),
       citation_id: this.normalizeCitationId(String((item as JsonRecord).citation_id || ""), index),
       title: String((item as JsonRecord).title || ""),
       url: String((item as JsonRecord).url || ""),
       summary: String((item as JsonRecord).summary || ""),
     }));
+
+    // Turkish context: when producing a Turkish newsletter, prefer Turkish per-article variants as the
+    // ground truth so the final post stays both accurate and locally fluent.
+    let sourceArticles = newsItems.map((item) => ({
+      citation_id: item.citation_id,
+      title: item.title,
+      url: item.url,
+      summary: item.summary,
+    }));
+
+    if (this.backend === "db" && target === "tr" && actualSourceLanguage !== "tr") {
+      const articleIds = newsItems.map((item) => item.article_id).filter((id) => id > 0);
+      if (articleIds.length) {
+        const existing = await prisma.articleVariant.findMany({
+          where: { articleId: { in: articleIds }, language: "tr" },
+        });
+        const byArticleId = new Map<number, { title: string; summary: string }>();
+        for (const row of existing) {
+          byArticleId.set(row.articleId, { title: row.title, summary: row.summary ?? "" });
+        }
+
+        const missing = articleIds.filter((id) => !byArticleId.has(id));
+        if (missing.length) {
+          const articles = await prisma.article.findMany({ where: { id: { in: missing } } });
+          for (const article of articles) {
+            try {
+              const variant = await generateArticleVariant({
+                article,
+                sourceLanguage: actualSourceLanguage || String(article.language || "en"),
+                targetLanguage: "tr",
+                tone: args.tone,
+                contextLevel: args.contextLevel,
+              });
+              await prisma.articleVariant.upsert({
+                where: { articleId_language: { articleId: article.id, language: "tr" } },
+                create: {
+                  articleId: article.id,
+                  sourceLanguage: actualSourceLanguage || String(article.language || "en"),
+                  language: "tr",
+                  tone: String(args.tone || "neutral"),
+                  contextLevel: String(args.contextLevel || "standard"),
+                  title: variant.output.title,
+                  summary: variant.output.summary,
+                  fullText: null,
+                  provider: variant.provider,
+                  requestJson: stringifyJson(redactSensitive(variant.request)),
+                  responseJson: stringifyJson(redactSensitive(variant.response)),
+                },
+                update: {
+                  sourceLanguage: actualSourceLanguage || String(article.language || "en"),
+                  tone: String(args.tone || "neutral"),
+                  contextLevel: String(args.contextLevel || "standard"),
+                  title: variant.output.title,
+                  summary: variant.output.summary,
+                  provider: variant.provider,
+                  requestJson: stringifyJson(redactSensitive(variant.request)),
+                  responseJson: stringifyJson(redactSensitive(variant.response)),
+                },
+              });
+              byArticleId.set(article.id, { title: variant.output.title, summary: variant.output.summary });
+            } catch {
+              // Best-effort: keep English summary if Turkish variant generation fails.
+            }
+          }
+        }
+
+        sourceArticles = newsItems.map((item) => {
+          const variant = item.article_id > 0 ? byArticleId.get(item.article_id) : null;
+          return {
+            citation_id: item.citation_id,
+            title: variant?.title || item.title,
+            url: item.url,
+            summary: variant?.summary || item.summary,
+          };
+        });
+      }
+    }
     const refined = await refineNewsletterVariant({
       sourceLanguage: actualSourceLanguage,
       targetLanguage: target,

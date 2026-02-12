@@ -31,6 +31,14 @@ const schema = z.object({
   OLLAMA_MODEL: z.string().default("llama3.1:8b"),
   HUGGINGFACE_API_KEY: z.string().optional(),
   HUGGINGFACE_MODEL_ID: z.string().default("ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1"),
+  // Optional: if set, run Hugging Face prompts against a user-provisioned endpoint (Inference Endpoints / TGI / vLLM).
+  // This is required for models not served by the router hf-inference (e.g. Turkish-Gemma-9b-* currently returns 404).
+  HUGGINGFACE_ENDPOINT_URL: z.string().optional(),
+  // Defaults aligned with ytu-ce-cosmos/Turkish-Gemma-9b-* guidance (avoid greedy decoding).
+  HUGGINGFACE_TEMPERATURE: z.coerce.number().default(0.6),
+  HUGGINGFACE_TOP_P: z.coerce.number().default(0.95),
+  HUGGINGFACE_TOP_K: z.coerce.number().default(20),
+  HUGGINGFACE_MIN_P: z.coerce.number().default(0),
   XAI_API_KEY: z.string().optional(),
   XAI_BASE_URL: z.string().default("https://api.x.ai/v1"),
   XAI_MODEL: z.string().default("grok-4-0709"),

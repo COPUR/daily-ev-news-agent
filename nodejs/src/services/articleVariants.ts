@@ -106,9 +106,13 @@ async function callHuggingFace(prompt: string): Promise<string> {
   return runHuggingFacePrompt({
     apiKey: env.HUGGINGFACE_API_KEY,
     modelId: env.HUGGINGFACE_MODEL_ID,
+    endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
     prompt,
     timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
-    temperature: 0.2,
+    temperature: env.HUGGINGFACE_TEMPERATURE,
+    topP: env.HUGGINGFACE_TOP_P,
+    topK: env.HUGGINGFACE_TOP_K,
+    minP: env.HUGGINGFACE_MIN_P,
     maxTokens: 800,
   });
 }
@@ -237,4 +241,3 @@ export async function generateArticleVariant(args: {
   }
   throw new ArticleVariantError("Article variant generation failed");
 }
-

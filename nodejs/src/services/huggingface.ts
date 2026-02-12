@@ -104,7 +104,11 @@ export async function runHuggingFacePrompt(args: {
   modelId: string;
   prompt: string;
   timeoutMs: number;
+  endpointUrl?: string;
   temperature?: number;
+  topP?: number;
+  topK?: number;
+  minP?: number;
   maxTokens?: number;
 }): Promise<string> {
   const headers = {
@@ -112,7 +116,81 @@ export async function runHuggingFacePrompt(args: {
     "Content-Type": "application/json",
   };
   const temperature = typeof args.temperature === "number" ? args.temperature : 0.2;
+  const topP = typeof args.topP === "number" ? args.topP : undefined;
+  const topK = typeof args.topK === "number" ? args.topK : undefined;
+  const minP = typeof args.minP === "number" ? args.minP : undefined;
   const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : 1400;
+
+  const cleanEndpointUrl = typeof args.endpointUrl === "string" ? args.endpointUrl.trim() : "";
+  const baseEndpointUrl = cleanEndpointUrl.replace(/\/+$/, "");
+  const endpointCandidates: Array<{ kind: "chat" | "text"; url: string }> = [];
+
+  if (baseEndpointUrl) {
+    const chatUrl = baseEndpointUrl.includes("/v1/chat/completions")
+      ? baseEndpointUrl
+      : baseEndpointUrl.endsWith("/v1")
+        ? `${baseEndpointUrl}/chat/completions`
+        : `${baseEndpointUrl}/v1/chat/completions`;
+
+    endpointCandidates.push({ kind: "chat", url: chatUrl });
+    // Some endpoints accept {inputs,...} at the base URL (or a custom route). Try the given URL as-is.
+    endpointCandidates.push({ kind: "text", url: baseEndpointUrl });
+
+    const endpointCall = async (candidate: { kind: "chat" | "text"; url: string }) => {
+      if (candidate.kind === "chat") {
+        const response = await axios.post(
+          candidate.url,
+          {
+            model: args.modelId,
+            messages: [{ role: "user", content: args.prompt }],
+            temperature,
+            max_tokens: maxTokens,
+            ...(typeof topP === "number" ? { top_p: topP } : {}),
+            ...(typeof topK === "number" ? { top_k: topK } : {}),
+            ...(typeof minP === "number" ? { min_p: minP } : {}),
+          },
+          { timeout: args.timeoutMs, headers },
+        );
+        const content = extractChatCompletionContent(response.data);
+        if (content && content.trim()) {
+          return content;
+        }
+        throw new Error("empty chat completion response");
+      }
+
+      const response = await axios.post(
+        candidate.url,
+        {
+          inputs: args.prompt,
+          parameters: {
+            temperature,
+            ...(typeof topP === "number" ? { top_p: topP } : {}),
+            ...(typeof topK === "number" ? { top_k: topK } : {}),
+            ...(typeof minP === "number" ? { min_p: minP } : {}),
+            do_sample: true,
+            max_new_tokens: maxTokens,
+            return_full_text: false,
+          },
+          options: {
+            wait_for_model: true,
+          },
+        },
+        { timeout: args.timeoutMs, headers },
+      );
+      return extractHuggingFaceGeneratedText(response.data);
+    };
+
+    let endpointError: unknown = null;
+    for (const candidate of endpointCandidates) {
+      try {
+        return await endpointCall(candidate);
+      } catch (error) {
+        endpointError = error;
+      }
+    }
+    // Endpoint misconfigured/unreachable; fall back to router methods below.
+    void endpointError;
+  }
 
   const provider = await resolveProviderForModel(args.modelId, args.timeoutMs);
   if (provider) {
@@ -124,6 +202,7 @@ export async function runHuggingFacePrompt(args: {
           messages: [{ role: "user", content: args.prompt }],
           temperature,
           max_tokens: maxTokens,
+          ...(typeof topP === "number" ? { top_p: topP } : {}),
         },
         { timeout: args.timeoutMs, headers },
       );
@@ -148,6 +227,10 @@ export async function runHuggingFacePrompt(args: {
         inputs: args.prompt,
         parameters: {
           temperature,
+          ...(typeof topP === "number" ? { top_p: topP } : {}),
+          ...(typeof topK === "number" ? { top_k: topK } : {}),
+          ...(typeof minP === "number" ? { min_p: minP } : {}),
+          do_sample: true,
           max_new_tokens: maxTokens,
           return_full_text: false,
         },

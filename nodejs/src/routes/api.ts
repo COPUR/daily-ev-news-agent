@@ -292,6 +292,7 @@ export function createApiRouter() {
         return {
           whoami: whoami.data?.name ?? null,
           modelId: env.HUGGINGFACE_MODEL_ID,
+          endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
           providers: Object.keys(mapping),
         };
       });
@@ -311,7 +312,10 @@ export function createApiRouter() {
         status: hfConfigured ? "skip" : "warn",
         configured: hfConfigured,
         message: hfConfigured ? "Hugging Face configured; probe skipped" : "HUGGINGFACE_API_KEY not configured",
-        details: { modelId: env.HUGGINGFACE_MODEL_ID },
+        details: {
+          modelId: env.HUGGINGFACE_MODEL_ID,
+          endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
+        },
       });
     }
 

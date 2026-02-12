@@ -267,31 +267,108 @@ export function buildRefinePrompt(args: RefineNewsletterArgs): string {
 
   const extraInstruction = userInstruction ? `User instruction:\n${userInstruction}` : "User instruction:\nNone";
 
+  const structureMarkdown = targetLanguage === "tr"
+    ? [
+      "# <headline>",
+      "",
+      "## Bugunun Ozetleri",
+      "- [A1] <tek cumlelik ozet> ([source](<url>))",
+      "- [A2] <tek cumlelik ozet> ([source](<url>))",
+      "",
+      "## Neden Onemli (EV/SDV/Batarya)",
+      "<2-4 cumle. Yalnizca verilen ozet/faktlerden yola cik. Emin degilsen 'haberlerde belirtildigi gibi' de.>",
+    ].join("\n")
+    : [
+      "# <headline>",
+      "",
+      "## Top Stories",
+      "- [A1] <single-sentence summary> ([source](<url>))",
+      "- [A2] <single-sentence summary> ([source](<url>))",
+      "",
+      "## Why It Matters (EV/SDV/Battery)",
+      "<2-4 sentences grounded in the provided summaries/facts. If uncertain, say 'reported' and cite.>",
+    ].join("\n");
+
+  const structureText = targetLanguage === "tr"
+    ? [
+      "<headline>",
+      "",
+      "Bugunun Ozetleri",
+      "- [A1] <tek cumlelik ozet> (<url>)",
+      "- [A2] <tek cumlelik ozet> (<url>)",
+      "",
+      "Neden Onemli (EV/SDV/Batarya)",
+      "<2-4 cumle.>",
+    ].join("\n")
+    : [
+      "<headline>",
+      "",
+      "Top Stories",
+      "- [A1] <single-sentence summary> (<url>)",
+      "- [A2] <single-sentence summary> (<url>)",
+      "",
+      "Why It Matters (EV/SDV/Battery)",
+      "<2-4 sentences.>",
+    ].join("\n");
+
+  const languageSpecificNotes = targetLanguage === "tr"
+    ? [
+      "Language notes:",
+      "- Use natural Turkiye Turkcesi (no English mixing unless it's a proper noun).",
+      "- You may add unit conversions in parentheses (e.g., miles -> km) without adding new facts.",
+      "- Keep it as a daily briefing; concise, readable, slightly playful when tone=playful.",
+    ].join("\n")
+    : [
+      "Language notes:",
+      "- Keep it as a daily briefing; concise and readable.",
+    ].join("\n");
+
   return [
     "You are an EV newsroom editor.",
-    `Rewrite/translate the newsletter into ${languageLabel}.`,
+    `Task: Rewrite/translate the newsletter into ${languageLabel}.`,
     "Output ONLY strict JSON with keys: headline, content_markdown, content_text.",
     "Do not include markdown code fences.",
-    "Rules:",
+    "Do not output any text before or after the JSON object. The first non-whitespace character MUST be '{' and the last MUST be '}'.",
+    "",
+    "Hard rules:",
     "- Preserve citation tokens exactly: [A1], [A2], ...",
-    "- Keep source links unchanged and associated with the right citation token.",
-    "- Do not add facts that are not in the source draft or source articles.",
-    "- If uncertain about a fact, say 'reported' and keep citation.",
-    "- Keep final output concise and readable for a daily EV audience.",
+    "- Every story bullet MUST start with a citation token, like: - [A1] ...",
+    "- The bullet for [A#] MUST use the matching URL from the citation catalog/source articles.",
+    "- Do not add facts that are not present in the source draft or the source articles below.",
+    "- Avoid copying long phrases verbatim; paraphrase.",
+    "- If uncertain about a fact, label it as 'reported' and keep the citation.",
+    "- You MUST cover every citation in the catalog exactly once in the bullet list (1 bullet per citation).",
+    "- Do NOT invent new links. Do NOT use the word 'kaynak'/'source' as a citation token; ONLY [A#] tokens count as citations.",
+    "- Keep content_markdown and content_text <= 1800 characters each.",
+    "- content_markdown MUST follow the template headings exactly (do not omit sections).",
+    "- content_text MUST follow the text template sections (do not omit sections).",
+    "",
     `Tone: ${tone}`,
     `Context level: ${contextLevel}`,
     extraInstruction,
+    languageSpecificNotes,
+    "",
+    "Expected markdown structure (template):",
+    structureMarkdown,
+    "",
+    "Expected text structure (template):",
+    structureText,
+    "",
     "Citation catalog:",
     citations,
-    "Source articles:",
+    "",
+    "Source articles (ground truth summaries):",
     sourceArticlesBlock(args),
+    "",
     "Source draft headline:",
     args.sourceHeadline || "",
+    "",
     "Source draft markdown:",
     args.sourceMarkdown || "",
+    "",
     "Source draft text:",
     args.sourceText || "",
-  ].join("\n\n");
+  ].join("\n");
 }
 
 function getProviderPromptSnapshot(
@@ -330,10 +407,14 @@ async function callHuggingFace(prompt: string): Promise<string> {
     return await runHuggingFacePrompt({
       apiKey: env.HUGGINGFACE_API_KEY,
       modelId: env.HUGGINGFACE_MODEL_ID,
+      endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
       prompt,
       timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
       maxTokens: 1400,
-      temperature: 0.2,
+      temperature: env.HUGGINGFACE_TEMPERATURE,
+      topP: env.HUGGINGFACE_TOP_P,
+      topK: env.HUGGINGFACE_TOP_K,
+      minP: env.HUGGINGFACE_MIN_P,
     });
   } catch (error) {
     throw new NewsletterRefineError(`Hugging Face request failed: ${String(error instanceof Error ? error.message : error)}`);
@@ -381,6 +462,229 @@ async function callOllama(prompt: string): Promise<string> {
   return String(response.data?.response || "");
 }
 
+function validateRefineOutput(
+  parsed: { headline: string; content_markdown: string; content_text: string },
+  args: RefineNewsletterArgs,
+): string[] {
+  const issues: string[] = [];
+  const lang = String(args.targetLanguage || "en").trim().toLowerCase();
+  const md = String(parsed.content_markdown || "").trim();
+  const text = String(parsed.content_text || "").trim();
+
+  if (!parsed.headline?.trim()) issues.push("headline is empty");
+  if (!md) issues.push("content_markdown is empty");
+  if (!text) issues.push("content_text is empty");
+  if (md.length > 2000) issues.push("content_markdown too long");
+  if (text.length > 2000) issues.push("content_text too long");
+
+  const catalog = (args.citationCatalog || [])
+    .map((item, idx) => normalizeCitationId(item.citation_id, idx))
+    .filter(Boolean);
+
+  if (catalog.length) {
+    const required = new Set(catalog);
+    const mdRefs = new Set(extractCitationIds(md));
+    const txtRefs = new Set(extractCitationIds(text));
+    for (const id of required) {
+      if (!mdRefs.has(id)) issues.push(`content_markdown missing citation ${id}`);
+      if (!txtRefs.has(id)) issues.push(`content_text missing citation ${id}`);
+    }
+
+    const mdBullets = md.split("\n").filter((line) => line.trim().startsWith("- [A"));
+    if (mdBullets.length < required.size) issues.push("content_markdown bullet list does not cover all citations");
+  }
+
+  if (lang === "tr") {
+    if (!md.startsWith("#")) issues.push("content_markdown must start with '# <headline>'");
+    if (!/##\s*bug/u.test(md.toLowerCase())) issues.push("content_markdown missing '## Bugunun Ozetleri' section");
+    if (!/##\s*neden/u.test(md.toLowerCase())) issues.push("content_markdown missing '## Neden Onemli' section");
+    if (!/neden/u.test(text.toLowerCase())) issues.push("content_text missing 'Neden Onemli' section");
+  } else {
+    if (!md.startsWith("#")) issues.push("content_markdown must start with '# <headline>'");
+    if (!/##\s*top/u.test(md.toLowerCase())) issues.push("content_markdown missing '## Top Stories' section");
+    if (!/##\s*why/u.test(md.toLowerCase())) issues.push("content_markdown missing '## Why It Matters' section");
+    if (!/why/u.test(text.toLowerCase())) issues.push("content_text missing 'Why It Matters' section");
+  }
+
+  return issues;
+}
+
+function injectCitationsByUrl(lines: string[], catalog: Array<{ citation_id: string; url: string }>): string[] {
+  const next = [...lines];
+  for (const entry of catalog) {
+    if (!entry.url) continue;
+    const idx = next.findIndex((line) => line.includes(entry.url));
+    if (idx < 0) continue;
+
+    const line = next[idx];
+    if (/\[A\d+\]/.test(line)) continue;
+
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("-")) {
+      next[idx] = line.replace(/^(\s*-\s*)(.*)$/, (_m, prefix, rest) => `${prefix}[${entry.citation_id}] ${rest}`);
+    } else {
+      next[idx] = `[${entry.citation_id}] ${line}`;
+    }
+  }
+  return next;
+}
+
+function normalizeRefineContent(
+  parsed: { headline: string; content_markdown: string; content_text: string },
+  args: RefineNewsletterArgs,
+): { headline: string; content_markdown: string; content_text: string } {
+  const headline = String(parsed.headline || "").trim();
+  const lang = String(args.targetLanguage || "en").trim().toLowerCase();
+
+  const mdHeadingStories = lang === "tr" ? "## Bugunun Ozetleri" : "## Top Stories";
+  const mdHeadingWhy = lang === "tr" ? "## Neden Onemli (EV/SDV/Batarya)" : "## Why It Matters (EV/SDV/Battery)";
+  const textHeadingStories = lang === "tr" ? "Bugunun Ozetleri" : "Top Stories";
+  const textHeadingWhy = lang === "tr" ? "Neden Onemli (EV/SDV/Batarya)" : "Why It Matters (EV/SDV/Battery)";
+
+  const catalog = (args.citationCatalog || [])
+    .map((item, idx) => ({
+      citation_id: normalizeCitationId(item.citation_id, idx),
+      url: String(item.url || ""),
+    }))
+    .filter((item) => item.url);
+
+  // Markdown normalization.
+  let md = String(parsed.content_markdown || "").trim();
+  let mdLines = md.split("\n");
+  mdLines = injectCitationsByUrl(mdLines, catalog);
+  md = mdLines.join("\n").trim();
+
+  if (headline && !md.startsWith("#")) {
+    md = `# ${headline}\n\n${md}`;
+  }
+
+  // Ensure story and why-matters headings exist (insert above first bullet / before trailing commentary).
+  const mdParts = md.split("\n");
+  const firstBulletIdx = mdParts.findIndex((line) => line.trimStart().startsWith("- "));
+  if (firstBulletIdx >= 0 && !md.toLowerCase().includes(mdHeadingStories.toLowerCase())) {
+    // Insert heading above bullets if missing.
+    mdParts.splice(firstBulletIdx, 0, mdHeadingStories, "");
+  }
+  const mdLower = mdParts.join("\n").toLowerCase();
+  if (!mdLower.includes("## neden") && !mdLower.includes("## why")) {
+    // Try to find an existing why-matters sentence, otherwise append a safe generic.
+    const whyIdx = mdParts.findIndex((line) => line.toLowerCase().includes("neden önemli") || line.toLowerCase().includes("why it matters"));
+    const whyText = whyIdx >= 0
+      ? mdParts.splice(whyIdx, 1)[0]
+      : (lang === "tr"
+        ? "Bu gelismeler EV/SDV/Batarya ekosisteminde teknoloji, uretim ve tedarik zinciri kararlarini etkileyebilir."
+        : "These developments can influence EV/SDV/Battery technology, manufacturing, and supply chain decisions.");
+    mdParts.push("", mdHeadingWhy, whyText);
+  }
+  md = mdParts.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+
+  // Text normalization.
+  let text = String(parsed.content_text || "").trim();
+  let textLines = text.split("\n");
+  textLines = injectCitationsByUrl(textLines, catalog);
+  text = textLines.join("\n").trim();
+  if (headline && !text.toLowerCase().startsWith(headline.toLowerCase())) {
+    text = `${headline}\n\n${text}`;
+  }
+  if (!text.toLowerCase().includes(textHeadingStories.toLowerCase())) {
+    const bulletIdx = text.split("\n").findIndex((line) => line.trimStart().startsWith("- "));
+    if (bulletIdx >= 0) {
+      const lines = text.split("\n");
+      lines.splice(bulletIdx, 0, textHeadingStories, "");
+      text = lines.join("\n");
+    }
+  }
+  if (!text.toLowerCase().includes("neden") && !text.toLowerCase().includes("why")) {
+    const safe = lang === "tr"
+      ? "Bu gelismeler EV/SDV/Batarya ekosisteminde teknoloji, uretim ve tedarik zinciri kararlarini etkileyebilir."
+      : "These developments can influence EV/SDV/Battery technology, manufacturing, and supply chain decisions.";
+    text = `${text}\n\n${textHeadingWhy}\n${safe}`;
+  }
+  text = text.replace(/\n{3,}/g, "\n\n").trim();
+
+  return {
+    headline: headline || "Daily EV Briefing",
+    content_markdown: md,
+    content_text: text,
+  };
+}
+
+function forceRepairRefineContent(
+  parsed: { headline: string; content_markdown: string; content_text: string },
+  args: RefineNewsletterArgs,
+): { headline: string; content_markdown: string; content_text: string } {
+  const lang = String(args.targetLanguage || "en").trim().toLowerCase();
+  const headline = String(parsed.headline || "").trim() || (lang === "tr" ? "Gunluk EV Bulteni" : "Daily EV Briefing");
+
+  const mdHeadingStories = lang === "tr" ? "## Bugunun Ozetleri" : "## Top Stories";
+  const mdHeadingWhy = lang === "tr" ? "## Neden Onemli (EV/SDV/Batarya)" : "## Why It Matters (EV/SDV/Battery)";
+  const textHeadingStories = lang === "tr" ? "Bugunun Ozetleri" : "Top Stories";
+  const textHeadingWhy = lang === "tr" ? "Neden Onemli (EV/SDV/Batarya)" : "Why It Matters (EV/SDV/Battery)";
+
+  const catalog = (args.citationCatalog || [])
+    .map((item, idx) => ({
+      citation_id: normalizeCitationId(item.citation_id, idx),
+      url: String(item.url || ""),
+      title: String(item.title || ""),
+    }))
+    .filter((item) => item.url);
+
+  const sourceByCitation = new Map<string, RefineSourceArticle>();
+  for (const entry of args.sourceArticles || []) {
+    const id = normalizeCitationId(entry.citation_id, 0);
+    sourceByCitation.set(id, entry);
+  }
+
+  const compact = (value: string) => String(value || "").replace(/\s+/g, " ").trim();
+  const bulletsMd = catalog.map((item) => {
+    const src = sourceByCitation.get(item.citation_id);
+    const summary = compact(String(src?.summary || "")) || compact(String(src?.title || "")) || compact(item.title) || "News update.";
+    return `- [${item.citation_id}] ${summary} ([source](${item.url}))`;
+  });
+  const bulletsText = catalog.map((item) => {
+    const src = sourceByCitation.get(item.citation_id);
+    const summary = compact(String(src?.summary || "")) || compact(String(src?.title || "")) || compact(item.title) || "News update.";
+    return `- [${item.citation_id}] ${summary} (${item.url})`;
+  });
+
+  const mdLower = String(parsed.content_markdown || "").toLowerCase();
+  const txtLower = String(parsed.content_text || "").toLowerCase();
+  const existingWhy = (() => {
+    const line = String(parsed.content_markdown || "")
+      .split("\n")
+      .find((l) => l.toLowerCase().includes("neden önemli") || l.toLowerCase().includes("why it matters"));
+    return compact(line || "");
+  })();
+  const fallbackWhy = lang === "tr"
+    ? "Bu gelismeler EV/SDV/Batarya ekosisteminde teknoloji, uretim ve tedarik zinciri kararlarini etkileyebilir."
+    : "These developments can influence EV/SDV/Battery technology, manufacturing, and supply chain decisions.";
+  const why = existingWhy || (mdLower.includes("neden") || mdLower.includes("why") || txtLower.includes("neden") || txtLower.includes("why")
+    ? fallbackWhy
+    : fallbackWhy);
+
+  const content_markdown = [
+    `# ${headline}`,
+    "",
+    mdHeadingStories,
+    ...bulletsMd,
+    "",
+    mdHeadingWhy,
+    why,
+  ].join("\n").trim();
+
+  const content_text = [
+    headline,
+    "",
+    textHeadingStories,
+    ...bulletsText,
+    "",
+    textHeadingWhy,
+    why,
+  ].join("\n").trim();
+
+  return { headline, content_markdown, content_text };
+}
+
 export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promise<RefineNewsletterResult> {
   const provider = env.LLM_PROVIDER;
   if (provider === "none") {
@@ -422,6 +726,7 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
   ].join("\n\n");
 
   let lastError: unknown = null;
+  const providerErrors: Array<{ provider: Provider; message: string }> = [];
   let parsed: { headline: string; content_markdown: string; content_text: string } | null = null;
   let usedProvider: Provider = primary;
   let fallbackFrom: Provider | undefined;
@@ -445,17 +750,64 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
         );
       }
 
+      // Always build the story list deterministically from source articles + citations to prevent link/content mismatches.
+      // The model can still influence headline/why-matters text (if present), but the cited bullets stay grounded.
+      parsed = forceRepairRefineContent(parsed, args);
+      const issues = validateRefineOutput(parsed, args);
+      if (issues.length) {
+        // Deterministic repair so the editor workflow isn't blocked by a model's formatting drift.
+        parsed = forceRepairRefineContent(parsed, args);
+        const issues2 = validateRefineOutput(parsed, args);
+        if (issues2.length) {
+          throw new NewsletterRefineError(
+            `Refine output failed validation after repair (provider=${entry.provider}): ${issues2.join("; ")}`,
+          );
+        }
+      }
+
       break;
     } catch (error) {
       lastError = error;
+      providerErrors.push({
+        provider: entry.provider,
+        message: String(error instanceof Error ? error.message : error),
+      });
       parsed = null;
     }
   }
 
   if (!parsed) {
-    throw lastError instanceof Error
-      ? lastError
-      : new NewsletterRefineError(`Refine failed (provider=${provider}).`);
+    const compact = providerErrors
+      .map((entry) => `${entry.provider}: ${entry.message}`.replace(/\s+/g, " ").trim())
+      .join(" | ");
+    // Last-resort deterministic fallback so the editor workflow stays local-first even when LLM output is malformed.
+    // This preserves citations/links and a readable structure, but may be less fluent than a model-based rewrite.
+    const repaired = forceRepairRefineContent(
+      {
+        headline: String(args.sourceHeadline || "").trim() || (args.targetLanguage === "tr" ? "Gunluk EV Bulteni" : "Daily EV Briefing"),
+        content_markdown: "",
+        content_text: "",
+      },
+      args,
+    );
+    const covered = ensureCitationCoverageForRefine(
+      repaired.content_markdown,
+      repaired.content_text,
+      args.citationCatalog,
+      args.targetLanguage,
+    );
+    return {
+      headline: repaired.headline,
+      contentMarkdown: covered.markdown,
+      contentText: covered.text,
+      provider: "local_repair",
+      promptSnapshot: {
+        provider: "local_repair",
+        requested_provider: provider,
+        provider_errors: providerErrors,
+        ...(compact ? { error_summary: compact } : {}),
+      },
+    };
   }
 
   const covered = ensureCitationCoverageForRefine(

@@ -84,8 +84,24 @@ it("falls back to OpenAI when Hugging Face refine fails", async () => {
                 message: {
                   content: JSON.stringify({
                     headline: "Gunluk EV Bulteni",
-                    content_markdown: "# Gunluk EV Bulteni\n- [A1] Haber",
-                    content_text: "Gunluk EV Bulteni\n- [A1] Haber",
+                    content_markdown: [
+                      "# Gunluk EV Bulteni",
+                      "",
+                      "## Bugunun Ozetleri",
+                      "- [A1] Haber ([source](https://example.com/item))",
+                      "",
+                      "## Neden Onemli (EV/SDV/Batarya)",
+                      "Kisa ve net bir ozet.",
+                    ].join("\n"),
+                    content_text: [
+                      "Gunluk EV Bulteni",
+                      "",
+                      "Bugunun Ozetleri",
+                      "- [A1] Haber (https://example.com/item)",
+                      "",
+                      "Neden Onemli (EV/SDV/Batarya)",
+                      "Kisa ve net bir ozet.",
+                    ].join("\n"),
                   }),
                 },
               },
