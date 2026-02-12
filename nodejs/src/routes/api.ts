@@ -315,6 +315,20 @@ export function createApiRouter() {
       });
     }
 
+    const hfToOpenAiFallbackEnabled = env.LLM_PROVIDER === "huggingface" && Boolean(env.OPENAI_API_KEY);
+    addCheck({
+      id: "llm.fallback.hf_to_openai",
+      category: "llm",
+      status: hfToOpenAiFallbackEnabled ? "ok" : env.LLM_PROVIDER === "huggingface" ? "warn" : "skip",
+      configured: hfToOpenAiFallbackEnabled,
+      message: hfToOpenAiFallbackEnabled
+        ? "HF -> OpenAI fallback enabled for Turkish refinement"
+        : env.LLM_PROVIDER === "huggingface"
+          ? "HF -> OpenAI fallback disabled (OPENAI_API_KEY missing)"
+          : "HF -> OpenAI fallback not applicable (LLM_PROVIDER is not 'huggingface')",
+      details: { llmProvider: env.LLM_PROVIDER },
+    });
+
     const ollamaConfigured = Boolean(env.OLLAMA_BASE_URL);
     if (ollamaConfigured && probe) {
       const ollamaProbe = await timedProbe(async () => {
