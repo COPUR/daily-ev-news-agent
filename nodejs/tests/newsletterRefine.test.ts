@@ -54,3 +54,68 @@ describe("newsletter refine helpers", () => {
     expect(prompt).toContain("Kisa ve net yaz");
   });
 });
+
+// Provider fallback behavior is tested separately to keep unit tests deterministic.
+// (This test uses module mocks and dynamic imports.)
+import { vi } from "vitest";
+
+it("falls back to OpenAI when Hugging Face refine fails", async () => {
+  vi.resetModules();
+
+  // Configure env for this import session.
+  process.env.LLM_PROVIDER = "huggingface";
+  process.env.HUGGINGFACE_API_KEY = "dummy";
+  process.env.OPENAI_API_KEY = "dummy";
+  process.env.OPENAI_MODEL = "gpt-4o-mini";
+
+  vi.mock("../src/services/huggingface.js", () => ({
+    runHuggingFacePrompt: vi.fn(async () => {
+      throw new Error("hf-down");
+    }),
+  }));
+
+  vi.mock("openai", () => {
+    class OpenAI {
+      chat = {
+        completions: {
+          create: async () => ({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    headline: "Gunluk EV Bulteni",
+                    content_markdown: "# Gunluk EV Bulteni\n- [A1] Haber",
+                    content_text: "Gunluk EV Bulteni\n- [A1] Haber",
+                  }),
+                },
+              },
+            ],
+          }),
+        },
+      };
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      constructor(_args: any) {}
+    }
+    return { default: OpenAI };
+  });
+
+  const mod = await import("../src/services/newsletterRefine.js");
+  const { refineNewsletterVariant } = mod;
+
+  const out = await refineNewsletterVariant({
+    sourceLanguage: "en",
+    targetLanguage: "tr",
+    tone: "neutral",
+    contextLevel: "standard",
+    userInstruction: "",
+    sourceHeadline: "Daily EV Briefing",
+    sourceMarkdown: "# Daily EV Briefing\n- [A1] Item",
+    sourceText: "Daily EV Briefing\n- [A1] Item",
+    citationCatalog: [{ citation_id: "A1", article_id: 1, title: "Item", url: "https://example.com/item" }],
+    sourceArticles: [{ citation_id: "A1", title: "Item", url: "https://example.com/item", summary: "summary" }],
+  });
+
+  expect(out.provider).toBe("openai");
+  expect(out.promptSnapshot.fallback_from).toBe("huggingface");
+  expect(out.contentMarkdown).toContain("[A1]");
+});

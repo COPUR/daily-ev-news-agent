@@ -233,9 +233,15 @@ export function buildRefinePrompt(args: RefineNewsletterArgs): string {
   ].join("\n\n");
 }
 
-function getProviderPromptSnapshot(provider: string, prompt: string, args: RefineNewsletterArgs): JsonRecord {
+function getProviderPromptSnapshot(
+  provider: string,
+  prompt: string,
+  args: RefineNewsletterArgs,
+  options?: { fallbackFrom?: string },
+): JsonRecord {
   return {
     provider,
+    ...(options?.fallbackFrom ? { fallback_from: options.fallbackFrom } : {}),
     source_language: String(args.sourceLanguage || "").toLowerCase(),
     target_language: String(args.targetLanguage || "").toLowerCase(),
     tone: String(args.tone || "neutral"),
@@ -324,37 +330,71 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
 
   const prompt = buildRefinePrompt(args);
 
-  const runProvider = async (activePrompt: string) => {
-    if (provider === "openai" || provider === "xai") {
-      return callOpenAICompatible({ provider, prompt: activePrompt });
+  type Provider = "openai" | "xai" | "ollama" | "huggingface";
+  const primary = provider as Provider;
+  const providerChain: Array<{ provider: Provider; fallbackFrom?: Provider }> = [{ provider: primary }];
+
+  // Fallback: if Hugging Face YTU Turkish fails, try OpenAI if configured.
+  // This is intentionally limited to HF -> OpenAI to match the requested behavior.
+  if (primary === "huggingface" && env.OPENAI_API_KEY) {
+    providerChain.push({ provider: "openai", fallbackFrom: "huggingface" });
+  }
+
+  const runProvider = async (activeProvider: Provider, activePrompt: string) => {
+    if (activeProvider === "openai" || activeProvider === "xai") {
+      return callOpenAICompatible({ provider: activeProvider, prompt: activePrompt });
     }
-    if (provider === "ollama") {
+    if (activeProvider === "ollama") {
       return callOllama(activePrompt);
     }
-    if (provider === "huggingface") {
+    if (activeProvider === "huggingface") {
       return callHuggingFace(activePrompt);
     }
-    throw new NewsletterRefineError(`Unsupported LLM provider: ${provider}`);
+    throw new NewsletterRefineError(`Unsupported LLM provider: ${activeProvider}`);
   };
 
-  let rawContent = await runProvider(prompt);
-  let parsed = parseRefineModelJson(rawContent);
-  if (!parsed) {
-    const retryPrompt = [
-      prompt,
-      "Important correction:",
-      "Return ONLY valid JSON object with exact keys headline, content_markdown, content_text.",
-      "Do not add explanations, code fences, or extra keys.",
-    ].join("\n\n");
+  const retryPrompt = [
+    prompt,
+    "Important correction:",
+    "Return ONLY valid JSON object with exact keys headline, content_markdown, content_text.",
+    "Do not add explanations, code fences, or extra keys.",
+  ].join("\n\n");
 
-    rawContent = await runProvider(retryPrompt);
-    parsed = parseRefineModelJson(rawContent);
+  let lastError: unknown = null;
+  let parsed: { headline: string; content_markdown: string; content_text: string } | null = null;
+  let usedProvider: Provider = primary;
+  let fallbackFrom: Provider | undefined;
+
+  for (const entry of providerChain) {
+    try {
+      usedProvider = entry.provider;
+      fallbackFrom = entry.fallbackFrom;
+
+      let rawContent = await runProvider(entry.provider, prompt);
+      parsed = parseRefineModelJson(rawContent);
+
+      if (!parsed) {
+        rawContent = await runProvider(entry.provider, retryPrompt);
+        parsed = parseRefineModelJson(rawContent);
+      }
+
+      if (!parsed) {
+        throw new NewsletterRefineError(
+          `Refine model did not return valid JSON content (provider=${entry.provider}). Ensure the selected model supports instruction-following.`,
+        );
+      }
+
+      break;
+    } catch (error) {
+      lastError = error;
+      parsed = null;
+    }
   }
 
   if (!parsed) {
-    throw new NewsletterRefineError(
-      `Refine model did not return valid JSON content (provider=${provider}). Ensure the selected model supports instruction-following.`,
-    );
+    throw lastError instanceof Error
+      ? lastError
+      : new NewsletterRefineError(`Refine failed (provider=${provider}).`);
   }
 
   const covered = ensureCitationCoverageForRefine(
@@ -368,7 +408,7 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
     headline: parsed.headline,
     contentMarkdown: covered.markdown,
     contentText: covered.text,
-    provider,
-    promptSnapshot: getProviderPromptSnapshot(provider, prompt, args),
+    provider: usedProvider,
+    promptSnapshot: getProviderPromptSnapshot(usedProvider, prompt, args, { fallbackFrom }),
   };
 }
