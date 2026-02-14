@@ -20,6 +20,19 @@ const state = {
   activePipelineRun: null,
   sourcesCache: [],
   xUsersCache: [],
+  tableState: {
+    runs: { limit: 20, offset: 0, sortBy: "startedAt", sortDir: "desc" },
+    sources: { limit: 50, offset: 0, sortBy: "priority", sortDir: "asc" },
+    xusers: { limit: 50, offset: 0, sortBy: "priority", sortDir: "asc" },
+    news: { limit: 150, offset: 0, sortBy: "publishedAt", sortDir: "desc" },
+    newsTr: { limit: 200, offset: 0, sortBy: "articlePublishedAt", sortDir: "desc" },
+    newsletterDocs: { limit: 20, offset: 0, sortBy: "updated_at", sortDir: "desc" },
+    newsletterDocsTr: { limit: 50, offset: 0, sortBy: "updated_at", sortDir: "desc" },
+    logs: { limit: 100, offset: 0, sortBy: "ts", sortDir: "desc" },
+    localRuns: { limit: 50, offset: 0, sortBy: "createdAt", sortDir: "desc" },
+    localSessions: { limit: 50, offset: 0, sortBy: "updatedAt", sortDir: "desc" },
+    versions: { limit: 50, offset: 0, sortBy: "at", sortDir: "desc" },
+  },
 };
 
 const tabs = document.querySelectorAll("nav button[data-tab]");
@@ -146,6 +159,61 @@ function clampNumber(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
   return Math.max(min, Math.min(num, max));
+}
+
+function getTableState(key) {
+  if (!state.tableState[key]) {
+    state.tableState[key] = { limit: 50, offset: 0, sortBy: "id", sortDir: "desc" };
+  }
+  return state.tableState[key];
+}
+
+function sortArrow(key, column) {
+  const table = getTableState(key);
+  if (table.sortBy !== column) return "";
+  return table.sortDir === "asc" ? " ▲" : " ▼";
+}
+
+function setTableSort(key, column, defaultDir = "desc") {
+  const table = getTableState(key);
+  if (table.sortBy === column) {
+    table.sortDir = table.sortDir === "asc" ? "desc" : "asc";
+  } else {
+    table.sortBy = column;
+    table.sortDir = defaultDir;
+  }
+  table.offset = 0;
+}
+
+function setTableOffset(key, offset) {
+  const table = getTableState(key);
+  table.offset = Math.max(0, Number(offset) || 0);
+}
+
+function renderPager(key, page, options = {}) {
+  const table = getTableState(key);
+  const total = Number(page?.total ?? 0);
+  const limit = Number(page?.limit ?? table.limit);
+  const offset = Number(page?.offset ?? table.offset);
+  const shown = Math.max(0, Math.min(limit, total - offset));
+  const from = total ? offset + 1 : 0;
+  const to = total ? offset + shown : 0;
+  const prevDisabled = offset <= 0 ? "disabled" : "";
+  const nextDisabled = offset + shown >= total ? "disabled" : "";
+  const label = options.label ? `<span class="muted">${escapeHtml(options.label)}</span>` : "";
+
+  return `
+    <div class="row table-toolbar">
+      <div class="row table-toolbar-left">
+        ${label}
+        <span class="muted">Showing ${from}-${to} of ${total}</span>
+      </div>
+      <div class="row table-toolbar-right">
+        <button type="button" data-page-prev="${escapeHtml(key)}" ${prevDisabled}>Prev</button>
+        <button type="button" data-page-next="${escapeHtml(key)}" ${nextDisabled}>Next</button>
+      </div>
+    </div>
+  `;
 }
 
 function truncateText(value, max = 120) {
@@ -396,7 +464,7 @@ async function getPipelineLogsForRun(runId) {
   return items;
 }
 
-function renderNewsletterDocs(rows) {
+function renderNewsletterDocs(rows, page) {
   const root = document.getElementById("newsletterDocs");
   if (!root) return;
   if (!rows?.length) {
@@ -404,10 +472,18 @@ function renderNewsletterDocs(rows) {
     return;
   }
 
+  const tableKey = "newsletterDocs";
+
   root.innerHTML = `
     <div class="table newsletter-docs-table">
       <table>
-        <tr><th></th><th>id</th><th>status</th><th>post date</th><th>updated</th></tr>
+        <tr>
+          <th></th>
+          <th>id</th>
+          <th>status</th>
+          <th data-sort="post_date" class="th-sort">post date${sortArrow(tableKey, "post_date")}</th>
+          <th data-sort="updated_at" class="th-sort">updated${sortArrow(tableKey, "updated_at")}</th>
+        </tr>
         ${rows
           .map((item) => {
             const selected = item.id === state.selectedNewsletterDocId;
@@ -424,6 +500,16 @@ function renderNewsletterDocs(rows) {
     </div>
   `;
 
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      const defaultDir = column === "post_date" ? "desc" : "desc";
+      setTableSort(tableKey, column, defaultDir);
+      await refreshNewsletter();
+    });
+  });
+
   root.querySelectorAll("button[data-select-doc]").forEach((button) => {
     button.addEventListener("click", async () => {
       const docId = button.getAttribute("data-select-doc");
@@ -431,11 +517,30 @@ function renderNewsletterDocs(rows) {
       state.selectedNewsletterDocId = docId;
       const doc = await fetchJson(`/newsletter/documents/${encodeURIComponent(docId)}`);
       state.selectedNewsletterDoc = doc;
-      renderNewsletterDocs(rows);
+      renderNewsletterDocs(rows, page);
       renderNewsletterEditor(doc);
       await refreshVersionStudio();
     });
   });
+
+  const pagerTarget = root.querySelector(".table");
+  if (pagerTarget) {
+    pagerTarget.insertAdjacentHTML("beforebegin", renderPager(tableKey, page, { label: "Newsletter documents" }));
+    root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tableState = getTableState(tableKey);
+        setTableOffset(tableKey, tableState.offset - tableState.limit);
+        await refreshNewsletter();
+      });
+    });
+    root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tableState = getTableState(tableKey);
+        setTableOffset(tableKey, tableState.offset + tableState.limit);
+        await refreshNewsletter();
+      });
+    });
+  }
 }
 
 function renderCards(containerId, cards) {
@@ -486,10 +591,18 @@ function renderCharts(metrics) {
 }
 
 async function refreshOverview() {
+  const runsTable = getTableState("runs");
+  const runsQuery = new URLSearchParams({
+    limit: String(runsTable.limit),
+    offset: String(runsTable.offset),
+    sortBy: String(runsTable.sortBy || "startedAt"),
+    sortDir: String(runsTable.sortDir || "desc"),
+  });
+
   const [stats, latestPost, runs] = await Promise.all([
     fetchJson("/stats"),
     fetchJson("/posts/latest"),
-    fetchJson("/pipeline/runs/page?limit=20&offset=0"),
+    fetchJson(`/pipeline/runs/page?${runsQuery.toString()}`),
   ]);
 
   renderCards("statsCards", [
@@ -503,7 +616,85 @@ async function refreshOverview() {
     ? `${latestPost.headline}\n\n${latestPost.contentMarkdown}`
     : "No daily post yet.";
 
-  renderTable("runsTable", runs.items || []);
+  renderRunsTable(runs);
+}
+
+function renderRunsTable(page) {
+  const root = document.getElementById("runsTable");
+  if (!root) return;
+
+  const tableKey = "runs";
+  const items = Array.isArray(page?.items) ? page.items : [];
+  if (!items.length) {
+    root.innerHTML = "<p class=\"muted\">No pipeline runs yet.</p>";
+    return;
+  }
+
+  root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Pipeline runs" })}
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>runId</th>
+            <th data-sort="status" class="th-sort">status${sortArrow(tableKey, "status")}</th>
+            <th data-sort="startedAt" class="th-sort">started${sortArrow(tableKey, "startedAt")}</th>
+            <th data-sort="finishedAt" class="th-sort">finished${sortArrow(tableKey, "finishedAt")}</th>
+            <th>duration</th>
+            <th>items</th>
+            <th>errors</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((row) => {
+            const summary = row.summaryJson || {};
+            const ingested = summary.itemsIngested ?? summary.items_ingested ?? "";
+            const errors = summary.errorsCount ?? summary.errors_count ?? "";
+            const startedAt = row.startedAt ? formatDateTime(row.startedAt) : "";
+            const finishedAt = row.finishedAt ? formatDateTime(row.finishedAt) : "";
+            const durationMs = row.finishedAt && row.startedAt ? (new Date(row.finishedAt).getTime() - new Date(row.startedAt).getTime()) : null;
+            const duration = durationMs != null && Number.isFinite(durationMs) ? `${Math.round(durationMs / 100) / 10}s` : "";
+            return `
+              <tr>
+                <td class="mono"><code>${escapeHtml(String(row.id || "").slice(0, 12))}...</code></td>
+                <td><span class="status-chip status-${escapeHtml(String(row.status || ""))}">${escapeHtml(String(row.status || ""))}</span></td>
+                <td>${escapeHtml(startedAt)}</td>
+                <td>${escapeHtml(finishedAt)}</td>
+                <td class="mono">${escapeHtml(duration)}</td>
+                <td class="mono">${escapeHtml(String(ingested))}</td>
+                <td class="mono">${escapeHtml(String(errors))}</td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      const defaultDir = column === "status" ? "asc" : "desc";
+      setTableSort(tableKey, column, defaultDir);
+      await refreshOverview();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset - table.limit);
+      await refreshOverview();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset + table.limit);
+      await refreshOverview();
+    });
+  });
 }
 
 function populateSourceForm(source) {
@@ -530,7 +721,7 @@ async function updateSourcePriority(sourceId, nextPriority) {
   await refreshSources();
 }
 
-function renderSourcesTable(rows) {
+function renderSourcesTable(rows, page) {
   const root = document.getElementById("sourcesTable");
   if (!root) return;
   if (!rows || !rows.length) {
@@ -538,16 +729,18 @@ function renderSourcesTable(rows) {
     return;
   }
 
+  const tableKey = "sources";
+
   const head = `
     <thead>
       <tr>
-        <th>priority</th>
-        <th>id</th>
-        <th>type</th>
-        <th>enabled</th>
-        <th>name</th>
-        <th>polling</th>
-        <th>last fetched</th>
+        <th data-sort="priority" class="th-sort">priority${sortArrow(tableKey, "priority")}</th>
+        <th data-sort="id" class="th-sort">id${sortArrow(tableKey, "id")}</th>
+        <th data-sort="sourceType" class="th-sort">type${sortArrow(tableKey, "sourceType")}</th>
+        <th data-sort="enabled" class="th-sort">enabled${sortArrow(tableKey, "enabled")}</th>
+        <th data-sort="name" class="th-sort">name${sortArrow(tableKey, "name")}</th>
+        <th data-sort="pollingMinutes" class="th-sort">polling${sortArrow(tableKey, "pollingMinutes")}</th>
+        <th data-sort="lastFetchedAt" class="th-sort">last fetched${sortArrow(tableKey, "lastFetchedAt")}</th>
         <th>success</th>
         <th>warn</th>
         <th>errors</th>
@@ -597,9 +790,19 @@ function renderSourcesTable(rows) {
     })
     .join("");
 
-  root.innerHTML = `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
+  root.innerHTML = `${renderPager(tableKey, page, { label: "Sources" })}<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
 
   const table = root.querySelector("table");
+  table.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      const defaultDir = column === "priority" ? "asc" : column === "lastFetchedAt" ? "desc" : "asc";
+      setTableSort(tableKey, column, defaultDir);
+      await refreshSources();
+    });
+  });
+
   table.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-source-action]");
     if (!button) return;
@@ -635,12 +838,41 @@ function renderSourcesTable(rows) {
       await refreshSources();
     }
   });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshSources();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshSources();
+    });
+  });
 }
 
 async function refreshSources() {
-  const [sources, health] = await Promise.all([fetchJson("/sources"), fetchJson("/sources/health?window=100")]);
+  const tableKey = "sources";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "priority"),
+    sortDir: String(table.sortDir || "asc"),
+  });
+  const page = await fetchJson(`/sources/page?${query.toString()}`);
+  const sources = Array.isArray(page?.items) ? page.items : [];
+  const sourceIds = sources.map((source) => Number(source.id)).filter((id) => Number.isFinite(id));
+  const healthQuery = new URLSearchParams({ window: "100" });
+  if (sourceIds.length) healthQuery.set("sourceIds", sourceIds.join(","));
+  const health = await fetchJson(`/sources/health?${healthQuery.toString()}`);
+
   const healthBySource = new Map((health || []).map((row) => [row.sourceId, row]));
-  const rows = (sources || []).map((source) => {
+  const rows = sources.map((source) => {
     const sourceHealth = healthBySource.get(source.id) || {};
     return {
       ...source,
@@ -652,7 +884,7 @@ async function refreshSources() {
     };
   });
   state.sourcesCache = rows;
-  renderSourcesTable(rows);
+  renderSourcesTable(rows, page);
 }
 
 function populateXUserForm(source) {
@@ -671,7 +903,7 @@ function populateXUserForm(source) {
   document.getElementById("xTagsInput").value = JSON.stringify(source.tagsJson ?? [], null, 2);
 }
 
-function renderXUsersTable(rows) {
+function renderXUsersTable(rows, page) {
   const root = document.getElementById("xUsersTable");
   if (!root) return;
   if (!rows || !rows.length) {
@@ -679,17 +911,19 @@ function renderXUsersTable(rows) {
     return;
   }
 
+  const tableKey = "xusers";
+
   const head = `
     <thead>
       <tr>
-        <th>priority</th>
-        <th>id</th>
-        <th>enabled</th>
-        <th>name</th>
+        <th data-sort="priority" class="th-sort">priority${sortArrow(tableKey, "priority")}</th>
+        <th data-sort="id" class="th-sort">id${sortArrow(tableKey, "id")}</th>
+        <th data-sort="enabled" class="th-sort">enabled${sortArrow(tableKey, "enabled")}</th>
+        <th data-sort="name" class="th-sort">name${sortArrow(tableKey, "name")}</th>
         <th>handle</th>
         <th>limit</th>
-        <th>polling</th>
-        <th>last fetched</th>
+        <th data-sort="pollingMinutes" class="th-sort">polling${sortArrow(tableKey, "pollingMinutes")}</th>
+        <th data-sort="lastFetchedAt" class="th-sort">last fetched${sortArrow(tableKey, "lastFetchedAt")}</th>
         <th>actions</th>
       </tr>
     </thead>
@@ -726,9 +960,18 @@ function renderXUsersTable(rows) {
     })
     .join("");
 
-  root.innerHTML = `<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
+  root.innerHTML = `${renderPager(tableKey, page, { label: "X user sources" })}<div class="table"><table>${head}<tbody>${body}</tbody></table></div>`;
 
   const table = root.querySelector("table");
+  table.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      const defaultDir = column === "priority" ? "asc" : column === "lastFetchedAt" ? "desc" : "asc";
+      setTableSort(tableKey, column, defaultDir);
+      await refreshXUsers();
+    });
+  });
   table.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-x-action]");
     if (!button) return;
@@ -768,13 +1011,37 @@ function renderXUsersTable(rows) {
       await Promise.all([refreshXUsers(), refreshSources()]);
     }
   });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshXUsers();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshXUsers();
+    });
+  });
 }
 
 async function refreshXUsers() {
-  const sources = await fetchJson("/sources?sourceType=x");
-  const rows = sources || [];
+  const tableKey = "xusers";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    sourceType: "x",
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "priority"),
+    sortDir: String(table.sortDir || "asc"),
+  });
+  const page = await fetchJson(`/sources/page?${query.toString()}`);
+  const rows = Array.isArray(page?.items) ? page.items : [];
   state.xUsersCache = rows;
-  renderXUsersTable(rows);
+  renderXUsersTable(rows, page);
 }
 
 function renderXPreview(data) {
@@ -867,8 +1134,16 @@ function renderXPreview(data) {
 }
 
 async function refreshNews() {
-  const page = await fetchJson("/articles/page?limit=150&offset=0");
-  renderArticlesTable(page.items || []);
+  const tableKey = "news";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "publishedAt"),
+    sortDir: String(table.sortDir || "desc"),
+  });
+  const page = await fetchJson(`/articles/page?${query.toString()}`);
+  renderArticlesTable(page.items || [], page);
 
   const items = Array.isArray(page.items) ? page.items : [];
   if (!items.length) {
@@ -886,7 +1161,7 @@ async function refreshNews() {
   await showArticleDetail(candidate);
 }
 
-function renderArticlesTable(items) {
+function renderArticlesTable(items, page) {
   const root = document.getElementById("newsTable");
   if (!root) return;
   const rows = Array.isArray(items) ? items : [];
@@ -895,13 +1170,16 @@ function renderArticlesTable(items) {
     return;
   }
 
+  const tableKey = "news";
+
   root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Articles" })}
     <div class="table">
       <table>
         <thead>
           <tr>
             <th>id</th>
-            <th>published</th>
+            <th data-sort="publishedAt" class="th-sort">published${sortArrow(tableKey, "publishedAt")}</th>
             <th>fullText</th>
             <th>topic</th>
             <th>status</th>
@@ -940,6 +1218,15 @@ function renderArticlesTable(items) {
     </div>
   `;
 
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshNews();
+    });
+  });
+
   root.querySelectorAll("button[data-open-article]").forEach((button) => {
     button.addEventListener("click", async () => {
       const articleId = Number(button.getAttribute("data-open-article"));
@@ -957,6 +1244,21 @@ function renderArticlesTable(items) {
       const articleId = Number(button.getAttribute("data-open-local-llm"));
       if (!Number.isFinite(articleId)) return;
       await openLocalLlmForArticle(articleId);
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshNews();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshNews();
     });
   });
 }
@@ -1103,9 +1405,18 @@ async function showArticleDetail(articleId) {
 async function refreshTurkishNews(options = {}) {
   const root = document.getElementById("trNewsDetail");
   const searchValue = document.getElementById("trNewsSearchInput")?.value?.trim?.() || "";
-  const search = searchValue ? `&search=${encodeURIComponent(searchValue)}` : "";
-  const page = await fetchJson(`/article-variants/page?language=tr&limit=200&offset=0${search}`);
-  renderTurkishNewsTable(page.items || []);
+  const tableKey = "newsTr";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    language: "tr",
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "articlePublishedAt"),
+    sortDir: String(table.sortDir || "desc"),
+  });
+  if (searchValue) query.set("search", searchValue);
+  const page = await fetchJson(`/article-variants/page?${query.toString()}`);
+  renderTurkishNewsTable(page.items || [], page);
 
   const items = Array.isArray(page.items) ? page.items : [];
   if (!items.length) {
@@ -1121,11 +1432,11 @@ async function refreshTurkishNews(options = {}) {
   await showTurkishVariantDetail(preferred);
 
   if (options.autoSelect) {
-    renderTurkishNewsTable(items);
+    renderTurkishNewsTable(items, page);
   }
 }
 
-function renderTurkishNewsTable(items) {
+function renderTurkishNewsTable(items, page) {
   const root = document.getElementById("trNewsTable");
   if (!root) return;
   const rows = Array.isArray(items) ? items : [];
@@ -1134,14 +1445,17 @@ function renderTurkishNewsTable(items) {
     return;
   }
 
+  const tableKey = "newsTr";
+
   root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Turkish variants" })}
     <div class="table">
       <table>
         <thead>
           <tr>
             <th>uuid</th>
             <th>article</th>
-            <th>published</th>
+            <th data-sort="articlePublishedAt" class="th-sort">published${sortArrow(tableKey, "articlePublishedAt")}</th>
             <th>provider</th>
             <th>title</th>
           </tr>
@@ -1174,13 +1488,37 @@ function renderTurkishNewsTable(items) {
     </div>
   `;
 
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshTurkishNews({ autoSelect: true });
+    });
+  });
+
   root.querySelectorAll("button[data-open-tr-variant]").forEach((button) => {
     button.addEventListener("click", async () => {
       const variantId = button.getAttribute("data-open-tr-variant");
       if (!variantId) return;
       state.selectedTrVariantId = variantId;
       await showTurkishVariantDetail(variantId);
-      renderTurkishNewsTable(rows);
+      renderTurkishNewsTable(rows, page);
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshTurkishNews({ autoSelect: true });
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshTurkishNews({ autoSelect: true });
     });
   });
 }
@@ -1456,9 +1794,17 @@ async function createLocalLlmSession() {
 async function refreshLocalLlmRuns() {
   const root = document.getElementById("localLlmRunsTable");
   if (!root) return;
+  const tableKey = "localRuns";
+  const table = getTableState(tableKey);
   const articleId = state.selectedLocalLlmArticleId;
   const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
-  const page = await fetchJson(`/local-llm/runs/page?limit=50&offset=0${articleParam}`);
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "createdAt"),
+    sortDir: String(table.sortDir || "desc"),
+  });
+  const page = await fetchJson(`/local-llm/runs/page?${query.toString()}${articleParam}`);
   const rows = Array.isArray(page.items) ? page.items : [];
 
   if (!rows.length) {
@@ -1475,6 +1821,7 @@ async function refreshLocalLlmRuns() {
   state.selectedLocalLlmRunId = preferred;
 
   root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Local LLM runs" })}
     <div class="table">
       <table>
         <thead>
@@ -1482,7 +1829,7 @@ async function refreshLocalLlmRuns() {
             <th>uuid</th>
             <th>article</th>
             <th>status</th>
-            <th>created</th>
+            <th data-sort="createdAt" class="th-sort">created${sortArrow(tableKey, "createdAt")}</th>
             <th>model</th>
             <th>preview</th>
           </tr>
@@ -1508,12 +1855,36 @@ async function refreshLocalLlmRuns() {
     </div>
   `;
 
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshLocalLlmRuns();
+    });
+  });
+
   root.querySelectorAll("button[data-open-llm-run]").forEach((button) => {
     button.addEventListener("click", async () => {
       const runId = button.getAttribute("data-open-llm-run");
       if (!runId) return;
       state.selectedLocalLlmRunId = runId;
       await showLocalLlmRunDetail(runId);
+      await refreshLocalLlmRuns();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshLocalLlmRuns();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
       await refreshLocalLlmRuns();
     });
   });
@@ -1594,9 +1965,17 @@ async function showLocalLlmRunDetail(runId) {
 async function refreshLocalLlmSessions() {
   const root = document.getElementById("localLlmSessionsTable");
   if (!root) return;
+  const tableKey = "localSessions";
+  const table = getTableState(tableKey);
   const articleId = state.selectedLocalLlmArticleId;
   const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
-  const page = await fetchJson(`/local-llm/sessions/page?limit=50&offset=0${articleParam}`);
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "updatedAt"),
+    sortDir: String(table.sortDir || "desc"),
+  });
+  const page = await fetchJson(`/local-llm/sessions/page?${query.toString()}${articleParam}`);
   const rows = Array.isArray(page.items) ? page.items : [];
 
   if (!rows.length) {
@@ -1613,6 +1992,7 @@ async function refreshLocalLlmSessions() {
   state.selectedLocalLlmSessionId = preferred;
 
   root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Chat sessions" })}
     <div class="table">
       <table>
         <thead>
@@ -1621,7 +2001,7 @@ async function refreshLocalLlmSessions() {
             <th>article</th>
             <th>title</th>
             <th>messages</th>
-            <th>updated</th>
+            <th data-sort="updatedAt" class="th-sort">updated${sortArrow(tableKey, "updatedAt")}</th>
           </tr>
         </thead>
         <tbody>
@@ -1643,12 +2023,36 @@ async function refreshLocalLlmSessions() {
     </div>
   `;
 
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshLocalLlmSessions();
+    });
+  });
+
   root.querySelectorAll("button[data-open-llm-session]").forEach((button) => {
     button.addEventListener("click", async () => {
       const sessionId = button.getAttribute("data-open-llm-session");
       if (!sessionId) return;
       state.selectedLocalLlmSessionId = sessionId;
       await showLocalLlmSession(sessionId);
+      await refreshLocalLlmSessions();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshLocalLlmSessions();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
       await refreshLocalLlmSessions();
     });
   });
@@ -1746,8 +2150,17 @@ async function refreshNewsletterTr() {
   const previewRoot = document.getElementById("newsletterTrPreview");
   if (!root || !previewRoot) return;
 
-  const statusParam = status ? `&status=${encodeURIComponent(status)}` : "";
-  const page = await fetchJson(`/newsletter/documents/page?limit=50&offset=0&language=tr${statusParam}`);
+  const tableKey = "newsletterDocsTr";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    language: "tr",
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "updated_at"),
+    sortDir: String(table.sortDir || "desc"),
+  });
+  if (status) query.set("status", status);
+  const page = await fetchJson(`/newsletter/documents/page?${query.toString()}`);
   const docs = Array.isArray(page.items) ? page.items : [];
 
   if (!docs.length) {
@@ -1763,9 +2176,17 @@ async function refreshNewsletterTr() {
   }
 
   root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Turkish newsletter documents" })}
     <div class="table newsletter-docs-table">
       <table>
-        <tr><th></th><th>id</th><th>doc status</th><th>tr status</th><th>post date</th><th>updated</th></tr>
+        <tr>
+          <th></th>
+          <th>id</th>
+          <th>doc status</th>
+          <th>tr status</th>
+          <th data-sort="post_date" class="th-sort">post date${sortArrow(tableKey, "post_date")}</th>
+          <th data-sort="updated_at" class="th-sort">updated${sortArrow(tableKey, "updated_at")}</th>
+        </tr>
         ${docs.map((doc) => {
           const selected = doc.id === state.selectedTrNewsletterDocId;
           const collections = doc.newsletter?.news_collections || [];
@@ -1785,6 +2206,30 @@ async function refreshNewsletterTr() {
       </table>
     </div>
   `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshNewsletterTr();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshNewsletterTr();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshNewsletterTr();
+    });
+  });
 
   root.querySelectorAll("button[data-select-tr-doc]").forEach((button) => {
     button.addEventListener("click", async () => {
@@ -2134,14 +2579,98 @@ function bindXUserActions() {
 }
 
 async function refreshLogs() {
+  const tableKey = "logs";
+  const table = getTableState(tableKey);
   const level = document.getElementById("logsLevel")?.value || "";
-  const limit = Number(document.getElementById("logsLimit")?.value || 100);
+  const limit = clampNumber(document.getElementById("logsLimit")?.value || 100, 1, 1000);
   const runId = document.getElementById("logsRunId")?.value?.trim?.() || "";
-  const query = new URLSearchParams({ limit: String(Math.max(1, Math.min(limit, 1000))) });
+
+  const filterKey = `${runId}|${level}`;
+  if (table.filterKey !== filterKey) {
+    table.filterKey = filterKey;
+    table.offset = 0;
+  }
+  table.limit = limit;
+
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "ts"),
+    sortDir: String(table.sortDir || "desc"),
+  });
   if (level) query.set("level", level);
   if (runId) query.set("runId", runId);
-  const logs = await fetchJson(`/system/logs/recent?${query.toString()}`);
-  renderTable("logsTable", logs);
+
+  const page = await fetchJson(`/system/logs/page?${query.toString()}`);
+  renderLogsTable(page);
+}
+
+function renderLogsTable(page) {
+  const root = document.getElementById("logsTable");
+  if (!root) return;
+
+  const tableKey = "logs";
+  const items = Array.isArray(page?.items) ? page.items : [];
+  if (!items.length) {
+    root.innerHTML = "<p class=\"muted\">No logs.</p>";
+    return;
+  }
+
+  root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Logs" })}
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="ts" class="th-sort">ts${sortArrow(tableKey, "ts")}</th>
+            <th>level</th>
+            <th>step</th>
+            <th>message</th>
+            <th>duration</th>
+            <th>runId</th>
+            <th>payload</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((row) => `
+            <tr>
+              <td class="mono">${escapeHtml(formatDateTime(row.ts))}</td>
+              <td>${escapeHtml(String(row.level || ""))}</td>
+              <td>${escapeHtml(String(row.step || ""))}</td>
+              <td>${escapeHtml(truncateText(String(row.message || ""), 220))}</td>
+              <td class="mono">${escapeHtml(row.durationMs != null ? `${row.durationMs}ms` : "")}</td>
+              <td class="mono">${escapeHtml(truncateText(String(row.runId || ""), 16))}</td>
+              <td>${row.payloadJson != null ? `<details><summary>json</summary>${renderJsonPre(row.payloadJson)}</details>` : ""}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, "desc");
+      await refreshLogs();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset - tableState.limit);
+      await refreshLogs();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(tableKey);
+      setTableOffset(tableKey, tableState.offset + tableState.limit);
+      await refreshLogs();
+    });
+  });
 }
 
 function renderArticleTraceCards(news, variant) {
@@ -2628,8 +3157,17 @@ async function refreshVersionStudio() {
   const selectedLanguage = languageSelect.value || state.selectedLanguage;
   state.selectedLanguage = selectedLanguage;
 
+  const versionsTableKey = "versions";
+  const versionsTable = getTableState(versionsTableKey);
+  const versionsQuery = new URLSearchParams({
+    collectionId: String(state.selectedCollection),
+    language: String(state.selectedLanguage),
+    limit: String(versionsTable.limit),
+    offset: String(versionsTable.offset),
+    sortDir: String(versionsTable.sortDir || "desc"),
+  });
   const versions = await fetchJson(
-    `/newsletter/documents/${state.selectedNewsletterDoc.id}/versions?collectionId=${encodeURIComponent(state.selectedCollection)}&language=${encodeURIComponent(state.selectedLanguage)}&limit=50&offset=0`,
+    `/newsletter/documents/${state.selectedNewsletterDoc.id}/versions?${versionsQuery.toString()}`,
   );
 
   if (!versions.items?.length) {
@@ -2644,8 +3182,9 @@ async function refreshVersionStudio() {
   }
 
   root.innerHTML = `
+    ${renderPager(versionsTableKey, versions, { label: "Versions" })}
     <div class="table"><table>
-      <tr><th>versionId</th><th>at</th><th>action</th><th>tone</th><th>context</th><th></th></tr>
+      <tr><th>versionId</th><th data-sort="at" class="th-sort">at${sortArrow(versionsTableKey, "at")}</th><th>action</th><th>tone</th><th>context</th><th></th></tr>
       ${items
         .map(
           (item) => `<tr class="${item.version_id === state.selectedVersionId ? "selected-version-row" : ""}">
@@ -2656,6 +3195,30 @@ async function refreshVersionStudio() {
         .join("")}
     </table></div>
   `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", async () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(versionsTableKey, column, "desc");
+      await refreshVersionStudio();
+    });
+  });
+
+  root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(versionsTableKey);
+      setTableOffset(versionsTableKey, tableState.offset - tableState.limit);
+      await refreshVersionStudio();
+    });
+  });
+  root.querySelectorAll("button[data-page-next]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tableState = getTableState(versionsTableKey);
+      setTableOffset(versionsTableKey, tableState.offset + tableState.limit);
+      await refreshVersionStudio();
+    });
+  });
 
   const renderVersionDetails = async (version) => {
     if (!version) {
@@ -2821,7 +3384,14 @@ function bindVersionStudioActions() {
 
 async function refreshNewsletter() {
   const status = document.getElementById("newsletterStatus").value;
-  const query = new URLSearchParams({ limit: "20", offset: "0" });
+  const tableKey = "newsletterDocs";
+  const table = getTableState(tableKey);
+  const query = new URLSearchParams({
+    limit: String(table.limit),
+    offset: String(table.offset),
+    sortBy: String(table.sortBy || "updated_at"),
+    sortDir: String(table.sortDir || "desc"),
+  });
   if (status) query.set("status", status);
   const docs = await fetchJson(`/newsletter/documents/page?${query.toString()}`);
   const previousDocId = state.selectedNewsletterDoc?.id || null;
@@ -2831,7 +3401,7 @@ async function refreshNewsletter() {
   if (rows.length && !rows.some((item) => item.id === state.selectedNewsletterDocId)) {
     state.selectedNewsletterDocId = rows[0].id;
   }
-  renderNewsletterDocs(rows);
+  renderNewsletterDocs(rows, docs);
 
   if (!rows.length) {
     state.selectedNewsletterDoc = null;

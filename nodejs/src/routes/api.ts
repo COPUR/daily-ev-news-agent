@@ -74,6 +74,16 @@ function assertNoSecretsInJson(value: unknown, label: string) {
   }
 }
 
+function parseSortDir(value: unknown): Prisma.SortOrder {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "asc" ? "asc" : "desc";
+}
+
+function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): string {
+  const raw = String(value ?? "").trim();
+  return raw && allowed.has(raw) ? raw : fallback;
+}
+
 async function loadArticleDetail(articleId: number) {
   const row = await prisma.article.findUnique({
     where: { id: articleId },
@@ -602,9 +612,73 @@ export function createApiRouter() {
     reply.json(rows.map(parseSource));
   });
 
+  router.get("/sources/page", async (request, reply) => {
+    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 500));
+    const offset = Math.max(0, Number(request.query.offset ?? 0));
+
+    const sourceType = request.query.sourceType ? String(request.query.sourceType).trim() : "";
+
+    const where: Prisma.SourceWhereInput = {};
+    if (sourceType) {
+      where.sourceType = sourceType as SourceType;
+    }
+
+    const sortBy = parseSortBy(
+      request.query.sortBy,
+      new Set(["priority", "id", "name", "sourceType", "enabled", "pollingMinutes", "lastFetchedAt"]),
+      "priority",
+    );
+    const sortDir = parseSortDir(request.query.sortDir);
+
+    const orderBy: Prisma.SourceOrderByWithRelationInput[] = [];
+    if (sortBy === "priority") {
+      orderBy.push({ priority: sortDir }, { id: "asc" });
+    } else if (sortBy === "lastFetchedAt") {
+      orderBy.push({ lastFetchedAt: sortDir }, { id: "asc" });
+    } else if (sortBy === "name") {
+      orderBy.push({ name: sortDir }, { id: "asc" });
+    } else if (sortBy === "sourceType") {
+      orderBy.push({ sourceType: sortDir }, { id: "asc" });
+    } else if (sortBy === "enabled") {
+      orderBy.push({ enabled: sortDir }, { id: "asc" });
+    } else if (sortBy === "pollingMinutes") {
+      orderBy.push({ pollingMinutes: sortDir }, { id: "asc" });
+    } else {
+      orderBy.push({ id: sortDir });
+    }
+
+    const [rows, total] = await Promise.all([
+      prisma.source.findMany({ where, orderBy, take: limit, skip: offset }),
+      prisma.source.count({ where }),
+    ]);
+
+    reply.json({
+      items: rows.map(parseSource),
+      total,
+      limit,
+      offset,
+      sortBy,
+      sortDir,
+      hasMore: offset + rows.length < total,
+    });
+  });
+
   router.get("/sources/health", async (request, reply) => {
     const window = Math.max(5, Math.min(Number(request.query.window ?? 50), 500));
-    const sources = await prisma.source.findMany({ orderBy: [{ priority: "asc" }, { id: "asc" }] });
+    const sourceIdsRaw = request.query.sourceIds ? String(request.query.sourceIds).trim() : "";
+    const sourceIds = sourceIdsRaw
+      ? sourceIdsRaw
+        .split(",")
+        .map((item) => Number(item.trim()))
+        .filter((id) => Number.isFinite(id) && id > 0)
+      : [];
+
+    const where: Prisma.SourceWhereInput = {};
+    if (sourceIds.length) {
+      where.id = { in: sourceIds };
+    }
+
+    const sources = await prisma.source.findMany({ where, orderBy: [{ priority: "asc" }, { id: "asc" }] });
 
     const output = [];
     for (const source of sources) {
@@ -859,6 +933,8 @@ export function createApiRouter() {
   router.get("/articles/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 100), 500));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
+    const sortBy = parseSortBy(request.query.sortBy, new Set(["createdAt", "publishedAt", "id"]), "createdAt");
+    const sortDir = parseSortDir(request.query.sortDir);
 
     const where: Prisma.ArticleWhereInput = {};
     if (request.query.topic) {
@@ -877,8 +953,17 @@ export function createApiRouter() {
       where.sourceId = Number(request.query.sourceId);
     }
 
+    const orderBy: Prisma.ArticleOrderByWithRelationInput[] = [];
+    if (sortBy === "publishedAt") {
+      orderBy.push({ publishedAt: sortDir }, { id: sortDir });
+    } else if (sortBy === "id") {
+      orderBy.push({ id: sortDir });
+    } else {
+      orderBy.push({ createdAt: sortDir }, { id: sortDir });
+    }
+
     const [rows, total] = await Promise.all([
-      prisma.article.findMany({ where, orderBy: { createdAt: "desc" }, take: limit, skip: offset }),
+      prisma.article.findMany({ where, orderBy, take: limit, skip: offset }),
       prisma.article.count({ where }),
     ]);
 
@@ -887,6 +972,8 @@ export function createApiRouter() {
       total,
       limit,
       offset,
+      sortBy,
+      sortDir,
       hasMore: offset + rows.length < total,
     });
   });
@@ -973,6 +1060,12 @@ export function createApiRouter() {
     const language = request.query.language ? String(request.query.language).trim().toLowerCase() : undefined;
     const search = request.query.search ? String(request.query.search) : undefined;
     const articleId = request.query.articleId ? Number(request.query.articleId) : undefined;
+    const sortBy = parseSortBy(
+      request.query.sortBy,
+      new Set(["updatedAt", "createdAt", "articlePublishedAt", "id"]),
+      "updatedAt",
+    );
+    const sortDir = parseSortDir(request.query.sortDir);
 
     const where: Prisma.ArticleVariantWhereInput = {};
     if (language) where.language = language;
@@ -984,10 +1077,21 @@ export function createApiRouter() {
       ];
     }
 
+    const orderBy: Prisma.ArticleVariantOrderByWithRelationInput[] = [];
+    if (sortBy === "articlePublishedAt") {
+      orderBy.push({ article: { publishedAt: sortDir } }, { updatedAt: "desc" }, { id: "asc" });
+    } else if (sortBy === "createdAt") {
+      orderBy.push({ createdAt: sortDir }, { id: "asc" });
+    } else if (sortBy === "id") {
+      orderBy.push({ id: sortDir });
+    } else {
+      orderBy.push({ updatedAt: sortDir }, { id: "asc" });
+    }
+
     const [rows, total] = await Promise.all([
       prisma.articleVariant.findMany({
         where,
-        orderBy: { updatedAt: "desc" },
+        orderBy,
         take: limit,
         skip: offset,
         include: { article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } } },
@@ -1005,6 +1109,8 @@ export function createApiRouter() {
       total,
       limit,
       offset,
+      sortBy,
+      sortDir,
       hasMore: offset + rows.length < total,
     });
   });
@@ -1154,15 +1260,26 @@ export function createApiRouter() {
       const offset = Math.max(0, Number(request.query.offset ?? 0));
       const articleId = request.query.articleId != null ? Number(request.query.articleId) : undefined;
       const status = request.query.status ? String(request.query.status) : undefined;
+      const sortBy = parseSortBy(request.query.sortBy, new Set(["createdAt", "durationMs", "id"]), "createdAt");
+      const sortDir = parseSortDir(request.query.sortDir);
 
       const where: Prisma.LocalLlmPromptRunWhereInput = {};
       if (Number.isFinite(articleId as any)) where.articleId = articleId;
       if (status) where.status = status;
 
+      const orderBy: Prisma.LocalLlmPromptRunOrderByWithRelationInput[] = [];
+      if (sortBy === "durationMs") {
+        orderBy.push({ durationMs: sortDir }, { createdAt: "desc" }, { id: "asc" });
+      } else if (sortBy === "id") {
+        orderBy.push({ id: sortDir });
+      } else {
+        orderBy.push({ createdAt: sortDir }, { id: "asc" });
+      }
+
       const [rows, total] = await Promise.all([
         prisma.localLlmPromptRun.findMany({
           where,
-          orderBy: { createdAt: "desc" },
+          orderBy,
           take: limit,
           skip: offset,
           include: { article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } } },
@@ -1186,6 +1303,8 @@ export function createApiRouter() {
         total,
         limit,
         offset,
+        sortBy,
+        sortDir,
         hasMore: offset + rows.length < total,
       });
     } catch (error) {
@@ -1255,14 +1374,25 @@ export function createApiRouter() {
       const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
       const offset = Math.max(0, Number(request.query.offset ?? 0));
       const articleId = request.query.articleId != null ? Number(request.query.articleId) : undefined;
+      const sortBy = parseSortBy(request.query.sortBy, new Set(["updatedAt", "createdAt", "id"]), "updatedAt");
+      const sortDir = parseSortDir(request.query.sortDir);
 
       const where: Prisma.LocalLlmChatSessionWhereInput = {};
       if (Number.isFinite(articleId as any)) where.articleId = articleId;
 
+      const orderBy: Prisma.LocalLlmChatSessionOrderByWithRelationInput[] = [];
+      if (sortBy === "createdAt") {
+        orderBy.push({ createdAt: sortDir }, { id: "asc" });
+      } else if (sortBy === "id") {
+        orderBy.push({ id: sortDir });
+      } else {
+        orderBy.push({ updatedAt: sortDir }, { id: "asc" });
+      }
+
       const [rows, total] = await Promise.all([
         prisma.localLlmChatSession.findMany({
           where,
-          orderBy: { updatedAt: "desc" },
+          orderBy,
           take: limit,
           skip: offset,
           include: {
@@ -1288,6 +1418,8 @@ export function createApiRouter() {
         total,
         limit,
         offset,
+        sortBy,
+        sortDir,
         hasMore: offset + rows.length < total,
       });
     } catch (error) {
@@ -1446,9 +1578,22 @@ export function createApiRouter() {
   router.get("/pipeline/runs/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
+    const sortBy = parseSortBy(request.query.sortBy, new Set(["startedAt", "finishedAt", "status", "id"]), "startedAt");
+    const sortDir = parseSortDir(request.query.sortDir);
+
+    const orderBy: Prisma.PipelineRunOrderByWithRelationInput[] = [];
+    if (sortBy === "finishedAt") {
+      orderBy.push({ finishedAt: sortDir }, { startedAt: "desc" });
+    } else if (sortBy === "status") {
+      orderBy.push({ status: sortDir }, { startedAt: "desc" });
+    } else if (sortBy === "id") {
+      orderBy.push({ id: sortDir });
+    } else {
+      orderBy.push({ startedAt: sortDir });
+    }
 
     const [rows, total] = await Promise.all([
-      prisma.pipelineRun.findMany({ orderBy: { startedAt: "desc" }, take: limit, skip: offset }),
+      prisma.pipelineRun.findMany({ orderBy, take: limit, skip: offset }),
       prisma.pipelineRun.count(),
     ]);
 
@@ -1457,6 +1602,8 @@ export function createApiRouter() {
       total,
       limit,
       offset,
+      sortBy,
+      sortDir,
       hasMore: offset + rows.length < total,
     });
   });
@@ -1529,9 +1676,10 @@ export function createApiRouter() {
     const offset = Math.max(0, Number(request.query.offset ?? 0));
     const where: Prisma.PipelineLogWhereInput = { runId: request.params.runId };
     if (request.query.level) where.level = String(request.query.level);
+    const sortDir = parseSortDir(request.query.sortDir ?? "asc");
 
     const [rows, total] = await Promise.all([
-      prisma.pipelineLog.findMany({ where, orderBy: { ts: "asc" }, take: limit, skip: offset }),
+      prisma.pipelineLog.findMany({ where, orderBy: { ts: sortDir }, take: limit, skip: offset }),
       prisma.pipelineLog.count({ where }),
     ]);
 
@@ -1540,6 +1688,47 @@ export function createApiRouter() {
       total,
       limit,
       offset,
+      sortBy: "ts",
+      sortDir,
+      hasMore: offset + rows.length < total,
+    });
+  });
+
+  router.get("/system/logs/page", async (request, reply) => {
+    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 200), 2000));
+    const offset = Math.max(0, Number(request.query.offset ?? 0));
+    const sortBy = parseSortBy(request.query.sortBy, new Set(["ts", "level", "step", "sourceId"]), "ts");
+    const sortDir = parseSortDir(request.query.sortDir);
+
+    const where: Prisma.PipelineLogWhereInput = {};
+    if (request.query.runId) where.runId = String(request.query.runId);
+    if (request.query.level) where.level = String(request.query.level);
+    if (request.query.step) where.step = String(request.query.step);
+    if (request.query.sourceId) where.sourceId = Number(request.query.sourceId);
+
+    const orderBy: Prisma.PipelineLogOrderByWithRelationInput[] = [];
+    if (sortBy === "level") {
+      orderBy.push({ level: sortDir }, { ts: "desc" });
+    } else if (sortBy === "step") {
+      orderBy.push({ step: sortDir }, { ts: "desc" });
+    } else if (sortBy === "sourceId") {
+      orderBy.push({ sourceId: sortDir }, { ts: "desc" });
+    } else {
+      orderBy.push({ ts: sortDir }, { id: "desc" });
+    }
+
+    const [rows, total] = await Promise.all([
+      prisma.pipelineLog.findMany({ where, orderBy, take: limit, skip: offset }),
+      prisma.pipelineLog.count({ where }),
+    ]);
+
+    reply.json({
+      items: rows.map((row) => ({ ...row, payloadJson: parseJson(row.payloadJson, null) })),
+      total,
+      limit,
+      offset,
+      sortBy,
+      sortDir,
       hasMore: offset + rows.length < total,
     });
   });
@@ -1690,15 +1879,20 @@ export function createApiRouter() {
     const offset = Math.max(0, Number(request.query.offset ?? 0));
     const status = request.query.status ? String(request.query.status) : undefined;
     const language = request.query.language ? String(request.query.language).trim().toLowerCase() : "";
+    const sortBy = parseSortBy(request.query.sortBy, new Set(["updated_at", "post_date", "created_at"]), "updated_at") as
+      | "updated_at"
+      | "post_date"
+      | "created_at";
+    const sortDir = parseSortDir(request.query.sortDir) as "asc" | "desc";
 
     // Default path: return paged docs straight from store (fast path).
     if (!language) {
-      const { items, total } = await newsletterStore().listDocuments(status, limit, offset);
-      return reply.json({ items, total, limit, offset, hasMore: offset + items.length < total });
+      const { items, total } = await newsletterStore().listDocuments(status, limit, offset, sortBy, sortDir);
+      return reply.json({ items, total, limit, offset, sortBy, sortDir, hasMore: offset + items.length < total });
     }
 
     // Language filter requires inspecting JSON; fetch a larger slice and filter in-memory (local-first scale).
-    const { items } = await newsletterStore().listDocuments(status, 2000, 0);
+    const { items } = await newsletterStore().listDocuments(status, 5000, 0, sortBy, sortDir);
     const filtered = items.filter((doc) => {
       const collections = (doc.newsletter?.news_collections || []) as any[];
       return collections.some((col) => (col?.language_variants || []).some((v: any) => String(v?.language || "").toLowerCase() === language));
@@ -1709,6 +1903,8 @@ export function createApiRouter() {
       total: filtered.length,
       limit,
       offset,
+      sortBy,
+      sortDir,
       hasMore: offset + paged.length < filtered.length,
     });
   });
@@ -1723,14 +1919,16 @@ export function createApiRouter() {
     try {
       const limit = Math.max(1, Math.min(Number(request.query.limit ?? 20), 200));
       const offset = Math.max(0, Number(request.query.offset ?? 0));
+      const sortDir = parseSortDir(request.query.sortDir) as "asc" | "desc";
       const { items, total } = await newsletterStore().listVersions({
         documentId: request.params.documentId,
         collectionId: request.query.collectionId ? String(request.query.collectionId) : undefined,
         language: request.query.language ? String(request.query.language) : undefined,
         limit,
         offset,
+        sortDir,
       });
-      reply.json({ items, total, limit, offset, hasMore: offset + items.length < total });
+      reply.json({ items, total, limit, offset, sortDir, hasMore: offset + items.length < total });
     } catch (error) {
       sendError(reply, error);
     }

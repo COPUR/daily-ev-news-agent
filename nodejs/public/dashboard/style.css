@@ -409,6 +409,25 @@ th {
   z-index: 1;
 }
 
+.th-sort {
+  cursor: pointer;
+  user-select: none;
+}
+
+.th-sort:hover {
+  color: var(--accent);
+}
+
+.table-toolbar {
+  justify-content: space-between;
+  margin: 0.55rem 0 0.65rem;
+}
+
+.table-toolbar-left,
+.table-toolbar-right {
+  align-items: center;
+}
+
 tbody tr:hover,
 tr:hover td {
   background: #f5f8ff;

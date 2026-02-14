@@ -456,13 +456,29 @@ export class NewsletterStore {
     }
   }
 
-  async listDocuments(status?: string, limit = 50, offset = 0) {
+  async listDocuments(
+    status?: string,
+    limit = 50,
+    offset = 0,
+    sortBy: "updated_at" | "post_date" | "created_at" = "updated_at",
+    sortDir: "asc" | "desc" = "desc",
+  ) {
     const payload = await this.readPayload();
     let docs = [...payload.documents];
     if (status) {
       docs = docs.filter((item) => item.status === status);
     }
-    docs.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+    const dir = sortDir === "asc" ? 1 : -1;
+    const pickKey = (doc: NewsletterDocument) => {
+      if (sortBy === "post_date") return String((doc as any).post_date || "");
+      if (sortBy === "created_at") return String((doc as any).created_at || "");
+      return String((doc as any).updated_at || "");
+    };
+    docs.sort((a, b) => {
+      const primary = pickKey(a).localeCompare(pickKey(b)) * dir;
+      if (primary !== 0) return primary;
+      return String(a.id || "").localeCompare(String(b.id || ""));
+    });
 
     return {
       items: docs.slice(offset, offset + limit),
@@ -471,7 +487,7 @@ export class NewsletterStore {
   }
 
   async latestDocument() {
-    return (await this.listDocuments(undefined, 1, 0)).items[0] || null;
+    return (await this.listDocuments(undefined, 1, 0, "updated_at", "desc")).items[0] || null;
   }
 
   async getDocument(documentId: string): Promise<NewsletterDocument | null> {
@@ -851,6 +867,7 @@ export class NewsletterStore {
     language?: string;
     limit?: number;
     offset?: number;
+    sortDir?: "asc" | "desc";
   }) {
     const payload = await this.readPayload();
     const doc = payload.documents.find((item) => item.id === args.documentId);
@@ -866,7 +883,12 @@ export class NewsletterStore {
       versions = versions.filter((item) => String(item.language || "").toLowerCase() === this.toLanguage(args.language));
     }
 
-    versions.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+    const dir = args.sortDir === "asc" ? 1 : -1;
+    versions.sort((a, b) => {
+      const primary = String(a.at || "").localeCompare(String(b.at || "")) * dir;
+      if (primary !== 0) return primary;
+      return String(a.version_id || "").localeCompare(String(b.version_id || ""));
+    });
     const offset = Math.max(0, args.offset || 0);
     const limit = Math.max(1, Math.min(args.limit || 20, 500));
 
