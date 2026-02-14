@@ -63,6 +63,16 @@ function sourceIsDue(lastFetchedAt: Date | null, pollingMinutes: number): { due:
   return { due: Date.now() >= nextDue.getTime(), nextDue };
 }
 
+function detectUnconfiguredConnector(warnings: string[]): string | null {
+  for (const warning of warnings) {
+    const text = String(warning || "");
+    const normalized = text.toLowerCase();
+    if (normalized.includes("connector disabled")) return text;
+    if (normalized.includes("not configured") && normalized.includes("disabled")) return text;
+  }
+  return null;
+}
+
 async function logStep(args: {
   runId: string;
   level: "info" | "warning" | "error";
@@ -110,13 +120,16 @@ async function ingestSources(runId: string) {
     const config = parseJson<Record<string, unknown>>(source.configJson, {});
     const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes);
     if (!dueInfo.due) {
+      const lastFetched = source.lastFetchedAt?.toISOString() ?? "never";
+      const nextDue = dueInfo.nextDue?.toISOString() ?? "unknown";
       await logStep({
         runId,
         level: "info",
         step: "ingestion",
         sourceId: source.id,
-        message: `Source skipped: ${source.name}`,
+        message: `Source skipped (not due): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
         payload: {
+          skipReason: "not_due",
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
           nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
@@ -130,6 +143,12 @@ async function ingestSources(runId: string) {
         errors: [],
         warnings: [],
         skipped: true,
+        skipReason: "not_due",
+        skipDetails: {
+          pollingMinutes: source.pollingMinutes,
+          lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
+          nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
+        },
       });
       continue;
     }
@@ -145,6 +164,36 @@ async function ingestSources(runId: string) {
       result = await fetchGrok(config, source.name);
     } else {
       result = { records: [], warnings: [], errors: [`Unknown source type: ${source.sourceType}`] };
+    }
+
+    const unconfigured = detectUnconfiguredConnector(result.warnings);
+    if (unconfigured && result.records.length === 0 && result.errors.length === 0) {
+      await logStep({
+        runId,
+        level: "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `Source skipped (unconfigured): ${source.name} (${unconfigured})`,
+        payload: {
+          skipReason: "unconfigured",
+          warning: unconfigured,
+        },
+        durationMs: Date.now() - started,
+      });
+      sourceSummary.push({
+        sourceId: source.id,
+        sourceName: source.name,
+        fetched: 0,
+        ingested: 0,
+        skippedOutOfRange: 0,
+        ingestionWindow: window,
+        warnings: result.warnings,
+        errors: result.errors,
+        skipped: true,
+        skipReason: "unconfigured",
+        skipDetails: { warning: unconfigured },
+      });
+      continue;
     }
 
     let storedRecords = 0;
@@ -257,15 +306,36 @@ async function normalizeRawItems(runId: string) {
 }
 
 async function enrichArticles(runId: string) {
+  const limit = Math.max(1, Math.min(env.ENRICH_MAX_PER_RUN, 2000));
+  const concurrency = Math.max(1, Math.min(env.ENRICH_CONCURRENCY, 12));
+
   const articles = await prisma.article.findMany({
-    where: { rawItem: { runId } },
+    where: { rawItem: { runId }, fullText: null },
     orderBy: { id: "asc" },
-    take: 30,
+    take: limit,
   });
 
-  for (const article of articles) {
-    await enrichArticle(article.id);
+  if (!articles.length) {
+    return { attempted: 0, enriched: 0, missingAfter: 0 };
   }
+
+  let cursor = 0;
+  let enriched = 0;
+
+  const workers = Array.from({ length: Math.min(concurrency, articles.length) }, async () => {
+    while (true) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= articles.length) return;
+      await enrichArticle(articles[idx].id);
+      enriched += 1;
+    }
+  });
+
+  await Promise.all(workers);
+
+  const missingAfter = await prisma.article.count({ where: { rawItem: { runId }, fullText: null } });
+  return { attempted: articles.length, enriched, missingAfter };
 }
 
 function buildCitationCatalogFromArticles(items: Article[]): CitationReference[] {
@@ -381,7 +451,7 @@ async function rankAndGeneratePost(args: {
     }
   }
 
-  const selected = selectTopArticles(
+  let selected = selectTopArticles(
     primaryArticles,
     articleClusterSizes,
     env.DAILY_ITEMS_MIN,
@@ -395,6 +465,32 @@ async function rankAndGeneratePost(args: {
 
   if (existingPost && args.forcePost) {
     await prisma.dailyPost.delete({ where: { id: existingPost.id } });
+  }
+
+  // Ensure the final post is grounded in enriched content for the selected items.
+  // (Some sources provide no summaries; enrichment is what fetches full text + facts.)
+  const selectedIds = selected.map((article) => article.id);
+  const idsToEnrich = selected.filter((article) => !article.fullText).map((article) => article.id);
+  if (idsToEnrich.length) {
+    let cursor = 0;
+    const concurrency = Math.max(1, Math.min(3, idsToEnrich.length));
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= idsToEnrich.length) return;
+        try {
+          await enrichArticle(idsToEnrich[idx]);
+        } catch {
+          // Best-effort: keep going; failures show up as missing fullText + retrieval facts.
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    const refreshed = await prisma.article.findMany({ where: { id: { in: selectedIds } } });
+    const byId = new Map(refreshed.map((article) => [article.id, article]));
+    selected = selectedIds.map((id) => byId.get(id)).filter(Boolean) as Article[];
   }
 
   for (const article of selected) {
@@ -490,8 +586,15 @@ export async function runPipeline(options?: {
     await logStep({ runId, level: "info", step: "normalization", message: "Normalization completed", durationMs: Date.now() - normalizeStart, payload: { itemsNormalized } });
 
     const enrichStart = Date.now();
-    await enrichArticles(runId);
-    await logStep({ runId, level: "info", step: "enrichment", message: "Enrichment completed", durationMs: Date.now() - enrichStart });
+    const enrichStats = await enrichArticles(runId);
+    await logStep({
+      runId,
+      level: "info",
+      step: "enrichment",
+      message: "Enrichment completed",
+      durationMs: Date.now() - enrichStart,
+      payload: enrichStats as unknown as JsonRecord,
+    });
 
     const dedupStart = Date.now();
     duplicatesCount = await deduplicateRecent(3);

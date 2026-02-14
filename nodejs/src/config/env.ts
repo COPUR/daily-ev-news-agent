@@ -17,6 +17,12 @@ const schema = z.object({
 
   INGEST_LOOKBACK_DAYS: z.coerce.number().default(3),
 
+  ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
+  ENRICH_CONCURRENCY: z.coerce.number().default(6),
+
+  EXTRACTION_MIN_CHARS: z.coerce.number().default(800),
+  EXTRACTION_JS_RENDER_FALLBACK: z.coerce.boolean().default(true),
+
   DAILY_POST_HOUR_UTC: z.coerce.number().default(0),
   DAILY_POST_MINUTE_UTC: z.coerce.number().default(5),
   DAILY_ITEMS_MIN: z.coerce.number().default(3),
@@ -39,6 +45,12 @@ const schema = z.object({
   HUGGINGFACE_TOP_P: z.coerce.number().default(0.95),
   HUGGINGFACE_TOP_K: z.coerce.number().default(20),
   HUGGINGFACE_MIN_P: z.coerce.number().default(0),
+  // OpenAI-compatible local model endpoint (llama.cpp `llama-server`, vLLM, etc).
+  // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
+  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:8081"),
+  LOCAL_LLM_MODEL: z.string().default("local-model"),
+  LOCAL_LLM_API_KEY: z.string().optional(),
+  LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(120),
   XAI_API_KEY: z.string().optional(),
   XAI_BASE_URL: z.string().default("https://api.x.ai/v1"),
   XAI_MODEL: z.string().default("grok-4-0709"),

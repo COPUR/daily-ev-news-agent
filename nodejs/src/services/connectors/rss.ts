@@ -124,6 +124,8 @@ export async function fetchRss(
               records: toRecords(feed, sourceName),
               warnings: [...[warning, `RSS fallback used discovered feed URL: ${candidateUrl}`]],
               errors: [],
+              // Persist the discovered URL so the source self-heals (removes repeated parse warnings).
+              sourceConfigUpdates: { url: candidateUrl },
             };
           } catch {
             // Try next candidate

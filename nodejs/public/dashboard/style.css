@@ -918,6 +918,94 @@ mark {
   overflow: auto;
 }
 
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+}
+
+.inline-field input {
+  width: 72px;
+  text-align: center;
+}
+
+.article-textarea {
+  width: 100%;
+  min-height: 320px;
+  font-family: "IBM Plex Mono", "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.article-text-toolbar {
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.local-llm-status-row {
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-height: 520px;
+  overflow: auto;
+  padding-right: 0.2rem;
+}
+
+.chat-bubble {
+  padding: 0.65rem 0.75rem;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: rgba(249, 250, 252, 0.95);
+  box-shadow: var(--shadow-sm);
+  max-width: 92%;
+  white-space: pre-wrap;
+  line-height: 1.35;
+}
+
+.chat-bubble.user {
+  align-self: flex-end;
+  background: rgba(10, 132, 255, 0.09);
+  border-color: rgba(10, 132, 255, 0.22);
+}
+
+.chat-bubble.assistant {
+  align-self: flex-start;
+  background: rgba(52, 199, 89, 0.1);
+  border-color: rgba(52, 199, 89, 0.22);
+}
+
+.chat-meta {
+  margin-top: 0.25rem;
+  font-size: 0.74rem;
+  color: var(--ink-soft);
+}
+
+.chat-compose {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+
+.chat-compose textarea {
+  resize: vertical;
+  min-height: 82px;
+}
+
 canvas {
   max-height: 300px;
   border: 1px solid var(--border);

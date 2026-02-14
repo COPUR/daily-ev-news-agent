@@ -36,6 +36,7 @@
       <button data-tab="xusers">X Users</button>
       <button data-tab="news">News</button>
       <button data-tab="news-tr">TR News</button>
+      <button data-tab="local-llm">Local LLM</button>
       <button data-tab="observability">Observability</button>
       <button data-tab="newsletter">Newsletter</button>
       <button data-tab="newsletter-tr">TR Newsletter</button>
@@ -138,6 +139,12 @@
           <input id="newsClusterIdInput" placeholder="Cluster ID" />
           <button id="newsClusterBtn">View Cluster</button>
         </div>
+        <div class="row">
+          <button id="newsBackfillBtn" type="button">Backfill Full Text (last 3 days)</button>
+          <label class="inline-field">Days <input id="newsBackfillDaysInput" value="3" /></label>
+          <label class="inline-field">Limit <input id="newsBackfillLimitInput" value="150" /></label>
+          <span id="newsBackfillStatus" class="muted"></span>
+        </div>
         <div id="newsClusterDetails"></div>
         <div class="split-grid">
           <div id="newsTable"></div>
@@ -155,6 +162,53 @@
         <div class="split-grid">
           <div id="trNewsTable"></div>
           <div id="trNewsDetail" class="panel sticky-panel"><p class="muted">Select a variant UUID to inspect payload and response.</p></div>
+        </div>
+      </section>
+
+      <section id="tab-local-llm" class="tab">
+        <h2>Local LLM Studio</h2>
+        <p class="muted">Send prompts to a local OpenAI-compatible LLM server (llama.cpp, vLLM, etc). Save runs, inspect payloads, and chat with article context.</p>
+
+        <div class="row">
+          <input id="localLlmArticleIdInput" placeholder="Article ID (optional)" />
+          <button id="localLlmLoadArticleBtn" type="button">Load Article</button>
+          <label class="inline-check"><input type="checkbox" id="localLlmIncludeContext" checked /> Include article context</label>
+          <input id="localLlmRunLabelInput" placeholder="Run label (optional)" />
+          <label>Temp <input id="localLlmTemperatureInput" value="0.6" /></label>
+          <label>Max tokens <input id="localLlmMaxTokensInput" value="1200" /></label>
+          <button id="localLlmSendPromptBtn" type="button">Send Prompt</button>
+        </div>
+
+        <div class="split-grid">
+          <div class="panel">
+            <h3>Prompt Playground</h3>
+            <label class="nl-field">System prompt
+              <textarea id="localLlmSystemPromptInput" rows="3" placeholder="Optional system instruction"></textarea>
+            </label>
+            <label class="nl-field">User prompt
+              <textarea id="localLlmUserPromptInput" rows="7" placeholder="Write the task prompt here"></textarea>
+            </label>
+            <div class="row local-llm-status-row">
+              <span id="localLlmPromptStatus" class="muted"></span>
+              <button id="localLlmCreateSessionBtn" type="button">Create Chat Session</button>
+            </div>
+            <label class="nl-field">Response
+              <textarea id="localLlmPromptResponse" rows="10" readonly placeholder="Model response will appear here"></textarea>
+            </label>
+          </div>
+          <div id="localLlmArticleContext" class="panel sticky-panel"><p class="muted">Load an article to attach it as context and start a chat.</p></div>
+        </div>
+
+        <h3>Saved Runs</h3>
+        <div class="split-grid">
+          <div id="localLlmRunsTable"></div>
+          <div id="localLlmRunDetail" class="panel sticky-panel"><p class="muted">Select a run UUID to inspect payload and response.</p></div>
+        </div>
+
+        <h3>Chat Sessions</h3>
+        <div class="split-grid">
+          <div id="localLlmSessionsTable"></div>
+          <div id="localLlmChatPanel" class="panel sticky-panel"><p class="muted">Select a session to open the chat.</p></div>
         </div>
       </section>
 
@@ -239,6 +293,7 @@
       <section id="tab-logs" class="tab">
         <h2>Recent Logs</h2>
         <div class="row">
+          <label>Run ID <input id="logsRunId" placeholder="runId (optional)" /></label>
           <label>Level
             <select id="logsLevel">
               <option value="">all</option>

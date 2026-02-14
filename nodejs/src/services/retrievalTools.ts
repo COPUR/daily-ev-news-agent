@@ -5,9 +5,14 @@ import { JSDOM } from "jsdom";
 import { env } from "../config/env.js";
 import { canonicalDomain, normalizeUrl } from "../utils/url.js";
 
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export interface RetrievedLink {
   href: string;
   title: string | null;
+  publishedAt: Date | null;
 }
 
 export interface WebsiteFetchResult {
@@ -20,17 +25,72 @@ export interface WebsiteFetchResult {
 }
 
 const BLOCK_STATUS = new Set([401, 403, 429, 451, 503]);
-const BLOCK_PATTERNS = [
-  /access denied/i,
-  /forbidden/i,
-  /verify you are human/i,
-  /captcha/i,
-  /unusual traffic/i,
-  /temporarily blocked/i,
-  /automated requests/i,
-  /cloudflare/i,
-  /bot protection/i,
+// NOTE: Block detection must avoid false-positives.
+// For example, many legitimate pages contain strings like `cdnjs.cloudflare.com`.
+const STRONG_BLOCK_PATTERNS: Array<{ key: string; regex: RegExp }> = [
+  // Cloudflare challenges / Turnstile
+  { key: "cf_challenge_platform", regex: /\/cdn-cgi\/challenge-platform\//i },
+  { key: "cf_challenge_form", regex: /id=["']challenge-form["']/i },
+  { key: "cf_browser_verification", regex: /cf-browser-verification/i },
+  { key: "cf_turnstile", regex: /\bturnstile\b|cf-turnstile/i },
+  { key: "cf_just_a_moment", regex: /<title>\s*just a moment\.\.\.\s*<\/title>/i },
+  { key: "cf_checking_browser", regex: /checking your browser before accessing/i },
+  { key: "cf_attention_required", regex: /attention required!\s*\|\s*cloudflare/i },
+
+  // Generic WAF / bot pages
+  { key: "verify_human", regex: /verify you are human/i },
+  { key: "unusual_traffic", regex: /unusual traffic/i },
+  { key: "automated_requests", regex: /automated requests/i },
 ];
+
+const WEAK_BLOCK_PATTERNS: Array<{ key: string; regex: RegExp }> = [
+  // Require >= 2 weak hits to avoid matching legitimate article content.
+  { key: "access_denied", regex: /access denied/i },
+  { key: "forbidden", regex: /\bforbidden\b/i },
+  { key: "temporarily_blocked", regex: /temporarily blocked/i },
+  { key: "captcha", regex: /\bcaptcha\b/i },
+  { key: "recaptcha", regex: /recaptcha/i },
+  { key: "hcaptcha", regex: /hcaptcha/i },
+  { key: "bot_protection", regex: /bot protection/i },
+];
+
+// Per-host polite throttling (helps reduce rate limiting / WAF blocks).
+// This is intentionally simple and in-memory: local-first, single-process.
+const hostThrottle = new Map<string, { chain: Promise<void>; lastStartedAt: number }>();
+
+async function scheduleForHost<T>(url: string, work: () => Promise<T>): Promise<T> {
+  let host = "";
+  try {
+    host = new URL(url).host;
+  } catch {
+    host = "";
+  }
+
+  const minDelayMs = Math.max(0, env.REQUEST_RATE_LIMIT_SECONDS) * 1000;
+  if (!host || minDelayMs <= 0) {
+    return await work();
+  }
+
+  const entry = hostThrottle.get(host) ?? { chain: Promise.resolve(), lastStartedAt: 0 };
+  const scheduled = entry.chain.then(async () => {
+    const now = Date.now();
+    const waitMs = Math.max(0, entry.lastStartedAt + minDelayMs - now);
+    if (waitMs > 0) {
+      await delay(waitMs);
+    }
+    entry.lastStartedAt = Date.now();
+    return await work();
+  });
+
+  // Keep the chain alive even if `work()` throws.
+  entry.chain = scheduled.then(
+    () => undefined,
+    () => undefined,
+  );
+  hostThrottle.set(host, entry);
+
+  return await scheduled;
+}
 
 function looksBlocked(statusCode: number | null, html: string | null): { blocked: boolean; reason: string | null } {
   if (statusCode !== null && BLOCK_STATUS.has(statusCode)) {
@@ -42,9 +102,21 @@ function looksBlocked(statusCode: number | null, html: string | null): { blocked
   }
 
   const probe = html.slice(0, 40_000);
-  for (const pattern of BLOCK_PATTERNS) {
-    if (pattern.test(probe)) {
-      return { blocked: true, reason: `pattern:${pattern.source}` };
+  for (const pattern of STRONG_BLOCK_PATTERNS) {
+    if (pattern.regex.test(probe)) {
+      return { blocked: true, reason: `pattern:${pattern.key}` };
+    }
+  }
+
+  let weakHits = 0;
+  const weakKeys: string[] = [];
+  for (const pattern of WEAK_BLOCK_PATTERNS) {
+    if (pattern.regex.test(probe)) {
+      weakHits += 1;
+      weakKeys.push(pattern.key);
+      if (weakHits >= 2) {
+        return { blocked: true, reason: `pattern:${weakKeys.join("+")}` };
+      }
     }
   }
 
@@ -81,6 +153,133 @@ function toAbsoluteUrl(rawHref: string, baseUrl: string): string | null {
   }
 }
 
+function toUtcDateParts(year: number, month: number, day: number): Date | null {
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+  if (year < 2000 || year > 2100) return null;
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > 31) return null;
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function parseDateFromUrl(url: string): Date | null {
+  try {
+    const parsed = new URL(url);
+    const pathAndQuery = `${parsed.pathname}${parsed.search}`.toLowerCase();
+
+    // Common news URL patterns:
+    // - /2026/01/15/...
+    // - /2026-01-15-...
+    // - ?date=2026-01-15
+    const slash = /\/(20\d{2})\/(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\b/;
+    const dash = /\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/;
+
+    let match = pathAndQuery.match(slash);
+    if (!match) match = pathAndQuery.match(dash);
+    if (!match) return null;
+
+    return toUtcDateParts(Number(match[1]), Number(match[2]), Number(match[3]));
+  } catch {
+    return null;
+  }
+}
+
+function parseDateFromText(raw: string): Date | null {
+  const text = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+
+  // ISO-ish numeric dates: 2026.01.15 or 2026/01/15
+  const numeric = /\b(20\d{2})[./-](0?[1-9]|1[0-2])[./-](0?[1-9]|[12]\d|3[01])\b/;
+  const numericMatch = text.match(numeric);
+  if (numericMatch) {
+    return toUtcDateParts(Number(numericMatch[1]), Number(numericMatch[2]), Number(numericMatch[3]));
+  }
+
+  // English month formats: Jan 15, 2026 / 15 Jan 2026
+  const monthMap: Record<string, number> = {
+    jan: 1,
+    january: 1,
+    feb: 2,
+    february: 2,
+    mar: 3,
+    march: 3,
+    apr: 4,
+    april: 4,
+    may: 5,
+    jun: 6,
+    june: 6,
+    jul: 7,
+    july: 7,
+    aug: 8,
+    august: 8,
+    sep: 9,
+    sept: 9,
+    september: 9,
+    oct: 10,
+    october: 10,
+    nov: 11,
+    november: 11,
+    dec: 12,
+    december: 12,
+  };
+
+  const m1 = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2}),\s*(20\d{2})\b/i;
+  const m1Match = text.match(m1);
+  if (m1Match) {
+    const month = monthMap[m1Match[1].toLowerCase()] ?? 0;
+    return toUtcDateParts(Number(m1Match[3]), month, Number(m1Match[2]));
+  }
+
+  const m2 = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t)?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(20\d{2})\b/i;
+  const m2Match = text.match(m2);
+  if (m2Match) {
+    const month = monthMap[m2Match[2].toLowerCase()] ?? 0;
+    return toUtcDateParts(Number(m2Match[3]), month, Number(m2Match[1]));
+  }
+
+  return null;
+}
+
+function inferPublishedAt(args: { normalizedUrl: string; $: cheerio.CheerioAPI; node: any }): Date | null {
+  // #1 URL pattern
+  const fromUrl = parseDateFromUrl(args.normalizedUrl);
+  if (fromUrl) return fromUrl;
+
+  // #2 Structured time tags near the link
+  try {
+    // Prefer a "card-like" container instead of the nearest arbitrary div.
+    const articleContainer = args.$(args.node).closest("article");
+    const liContainer = args.$(args.node).closest("li");
+    const divContainer = args.$(args.node).closest("div");
+    const container = articleContainer.length ? articleContainer : liContainer.length ? liContainer : divContainer;
+    const datetime =
+      container.find("time[datetime]").first().attr("datetime") ??
+      container.find("[datetime]").first().attr("datetime") ??
+      null;
+    if (datetime) {
+      const parsed = new Date(datetime);
+      if (Number.isFinite(parsed.getTime())) return parsed;
+    }
+
+    const content =
+      container.find("meta[itemprop='datePublished']").first().attr("content") ??
+      container.find("meta[property='article:published_time']").first().attr("content") ??
+      null;
+    if (content) {
+      const parsed = new Date(content);
+      if (Number.isFinite(parsed.getTime())) return parsed;
+    }
+
+    // #3 Best-effort text parsing (list cards often contain "Jan 15, 2026")
+    const text = container.text();
+    const fromText = parseDateFromText(text);
+    if (fromText) return fromText;
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 export async function fetchWebsiteHtml(
   requestedUrl: string,
   options?: {
@@ -102,6 +301,11 @@ export async function fetchWebsiteHtml(
 
   const timeoutMs = options?.timeoutMs ?? env.REQUEST_TIMEOUT_SECONDS * 1000;
   const jsRender = Boolean(options?.jsRender);
+  const headers = {
+    "User-Agent": env.USER_AGENT,
+    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
 
   if (jsRender) {
     try {
@@ -109,18 +313,22 @@ export async function fetchWebsiteHtml(
       const browser = await chromium.launch({ headless: true });
       try {
         const page = await browser.newPage({ userAgent: env.USER_AGENT });
-        await page.goto(normalized, { waitUntil: "networkidle", timeout: timeoutMs });
-        const html = await page.content();
-        const finalUrl = page.url() || normalized;
-        const blocked = looksBlocked(200, html);
-        return {
-          requestedUrl: normalized,
-          finalUrl,
-          html,
-          statusCode: 200,
-          blocked: blocked.blocked,
-          blockedReason: blocked.reason,
-        };
+        await page.setExtraHTTPHeaders({ "Accept-Language": headers["Accept-Language"] });
+        return await scheduleForHost(normalized, async () => {
+          const response = await page.goto(normalized, { waitUntil: "networkidle", timeout: timeoutMs });
+          const html = await page.content();
+          const finalUrl = page.url() || normalized;
+          const statusCode = response?.status?.() ?? 200;
+          const blocked = looksBlocked(statusCode, html);
+          return {
+            requestedUrl: normalized,
+            finalUrl,
+            html,
+            statusCode,
+            blocked: blocked.blocked,
+            blockedReason: blocked.reason,
+          };
+        });
       } finally {
         await browser.close();
       }
@@ -137,24 +345,26 @@ export async function fetchWebsiteHtml(
   }
 
   try {
-    const response = await axios.get(normalized, {
-      timeout: timeoutMs,
-      headers: { "User-Agent": env.USER_AGENT },
-      maxRedirects: 5,
-      validateStatus: () => true,
-    });
+    return await scheduleForHost(normalized, async () => {
+      const response = await axios.get(normalized, {
+        timeout: timeoutMs,
+        headers,
+        maxRedirects: 5,
+        validateStatus: () => true,
+      });
 
-    const html = typeof response.data === "string" ? response.data : String(response.data ?? "");
-    const finalUrl = response.request?.res?.responseUrl || normalized;
-    const blocked = looksBlocked(response.status, html);
-    return {
-      requestedUrl: normalized,
-      finalUrl,
-      html,
-      statusCode: response.status,
-      blocked: blocked.blocked,
-      blockedReason: blocked.reason,
-    };
+      const html = typeof response.data === "string" ? response.data : String(response.data ?? "");
+      const finalUrl = response.request?.res?.responseUrl || normalized;
+      const blocked = looksBlocked(response.status, html);
+      return {
+        requestedUrl: normalized,
+        finalUrl,
+        html,
+        statusCode: response.status,
+        blocked: blocked.blocked,
+        blockedReason: blocked.reason,
+      };
+    });
   } catch {
     return {
       requestedUrl: normalized,
@@ -202,7 +412,7 @@ export function extractUrlsFromHtml(args: {
       if (seen.has(normalized)) continue;
 
       seen.add(normalized);
-      output.push({ href: normalized, title });
+      output.push({ href: normalized, title, publishedAt: inferPublishedAt({ normalizedUrl: normalized, $, node }) });
       if (output.length >= limit) {
         return output;
       }
@@ -229,6 +439,8 @@ export function extractReadableTextFromHtml(html: string, url: string): { text: 
 export async function textRetrievalTool(args: {
   query: string;
   jsRender?: boolean;
+  allowJsRenderFallback?: boolean;
+  minChars?: number;
 }): Promise<{
   response: string | null;
   url: string;
@@ -236,24 +448,70 @@ export async function textRetrievalTool(args: {
   blocked: boolean;
   blockedReason: string | null;
 }> {
-  const fetched = await fetchWebsiteHtml(args.query, { jsRender: args.jsRender });
-  if (!fetched.html) {
+  const minChars = Number.isFinite(args.minChars) ? Math.max(0, Number(args.minChars)) : env.EXTRACTION_MIN_CHARS;
+  const allowFallback =
+    args.allowJsRenderFallback !== undefined ? Boolean(args.allowJsRenderFallback) : env.EXTRACTION_JS_RENDER_FALLBACK;
+
+  const primary = await fetchWebsiteHtml(args.query, { jsRender: args.jsRender });
+  if (!primary.html) {
     return {
       response: null,
-      url: fetched.finalUrl,
+      url: primary.finalUrl,
       language: null,
-      blocked: fetched.blocked,
-      blockedReason: fetched.blockedReason,
+      blocked: primary.blocked,
+      blockedReason: primary.blockedReason,
     };
   }
 
-  const readable = extractReadableTextFromHtml(fetched.html, fetched.finalUrl);
+  const primaryReadable = extractReadableTextFromHtml(primary.html, primary.finalUrl);
+  const primaryText = primaryReadable.text;
+
+  // If the server blocks non-browser requests (common for WAFs), a Playwright retry
+  // might still succeed. This is not a bypass attempt: we still detect challenges
+  // and respect "blocked" responses.
+  const blockedByStatus = primary.blocked && String(primary.blockedReason || "").startsWith("status:");
+  if (allowFallback && !args.jsRender && blockedByStatus) {
+    const fallback = await fetchWebsiteHtml(args.query, { jsRender: true });
+    if (fallback.html && !fallback.blocked) {
+      const fallbackReadable = extractReadableTextFromHtml(fallback.html, fallback.finalUrl);
+      const fallbackText = fallbackReadable.text;
+      const threshold = Math.max(400, Math.floor(minChars * 0.6));
+      if (fallbackText && fallbackText.length >= threshold && fallbackText.length > (primaryText?.length ?? 0)) {
+        return {
+          response: fallbackText,
+          url: fallback.finalUrl,
+          language: fallbackReadable.language,
+          blocked: fallback.blocked,
+          blockedReason: fallback.blockedReason,
+        };
+      }
+    }
+  }
+
+  // Some sites are JS-rendered; if extraction is too short, retry with Playwright.
+  if (allowFallback && !args.jsRender && !primary.blocked && (!primaryText || primaryText.length < minChars)) {
+    const fallback = await fetchWebsiteHtml(args.query, { jsRender: true });
+    if (fallback.html && !fallback.blocked) {
+      const fallbackReadable = extractReadableTextFromHtml(fallback.html, fallback.finalUrl);
+      const fallbackText = fallbackReadable.text;
+      if (fallbackText && fallbackText.length > (primaryText?.length ?? 0)) {
+        return {
+          response: fallbackText,
+          url: fallback.finalUrl,
+          language: fallbackReadable.language,
+          blocked: fallback.blocked,
+          blockedReason: fallback.blockedReason,
+        };
+      }
+    }
+  }
+
   return {
-    response: readable.text,
-    url: fetched.finalUrl,
-    language: readable.language,
-    blocked: fetched.blocked,
-    blockedReason: fetched.blockedReason,
+    response: primaryText,
+    url: primary.finalUrl,
+    language: primaryReadable.language,
+    blocked: primary.blocked,
+    blockedReason: primary.blockedReason,
   };
 }
 

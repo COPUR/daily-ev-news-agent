@@ -143,6 +143,8 @@ model Article {
   relatedLinks      RelatedLink[]
   dailyPostItems    DailyPostItem[]
   variants          ArticleVariant[]
+  localLlmPromptRuns LocalLlmPromptRun[]
+  localLlmChatSessions LocalLlmChatSession[]
 
   @@index([publishedAt, topic])
   @@index([status])
@@ -273,4 +275,64 @@ model ArticleVariant {
   @@unique([articleId, language])
   @@index([language, createdAt])
   @@index([articleId])
+}
+
+// Stores ad-hoc prompt runs against a local OpenAI-compatible LLM server (llama.cpp, etc).
+// Used by the dashboard "Local LLM" tab and per-article localization workflows.
+model LocalLlmPromptRun {
+  id                   String   @id @default(uuid())
+  articleId             Int?
+  label                String?
+  status               String   @default("success")
+  errorMessage         String?
+  endpointUrl          String
+  model                String
+  systemPrompt         String?
+  userPrompt           String
+  includeArticleContext Boolean @default(false)
+  temperature          Float?
+  maxTokens            Int?
+  requestJson          String?
+  responseJson         String?
+  responseText         String?
+  durationMs           Int?
+  createdAt            DateTime @default(now())
+
+  article              Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+
+  @@index([articleId, createdAt])
+  @@index([status, createdAt])
+}
+
+// Long-lived chat sessions against the local LLM server.
+model LocalLlmChatSession {
+  id            String   @id @default(uuid())
+  title         String
+  articleId     Int?
+  endpointUrl   String
+  model         String
+  systemPrompt  String?
+  articleContext String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  article       Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  messages      LocalLlmChatMessage[]
+
+  @@index([articleId, updatedAt])
+}
+
+model LocalLlmChatMessage {
+  id          String   @id @default(uuid())
+  sessionId   String
+  role        String
+  content     String
+  requestJson String?
+  responseJson String?
+  durationMs  Int?
+  createdAt   DateTime @default(now())
+
+  session     LocalLlmChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
 }

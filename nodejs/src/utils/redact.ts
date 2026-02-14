@@ -1,4 +1,11 @@
-const SENSITIVE_KEY_RE = /(api[_-]?key|token|secret|password|authorization|bearer)/i;
+// Be careful: avoid matching generic keys like `max_tokens` or `prompt_tokens`.
+// We only redact keys that are likely to contain credentials.
+const SENSITIVE_KEY_RE = /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|bearer[_-]?token|token|secret|password)($|_)/i;
+const SENSITIVE_KEY_EXACT_RE = /^authorization$/i;
+
+function isSensitiveKey(key: string) {
+  return SENSITIVE_KEY_EXACT_RE.test(key) || SENSITIVE_KEY_RE.test(key);
+}
 
 // Known token prefixes and common high-signal formats. This is intentionally conservative:
 // false positives are acceptable for UI/log redaction, but we still avoid redacting URLs.
@@ -43,7 +50,7 @@ export function redactSensitive(value: unknown): unknown {
   if (typeof value === "object") {
     const output: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_RE.test(key)) {
+      if (isSensitiveKey(key)) {
         output[key] = "[REDACTED]";
       } else {
         output[key] = redactSensitive(val);
@@ -74,7 +81,7 @@ export function findSensitivePaths(value: unknown, path = "$"): string[] {
     const hits: string[] = [];
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       const next = `${path}.${key}`;
-      if (SENSITIVE_KEY_RE.test(key)) {
+      if (isSensitiveKey(key)) {
         hits.push(next);
       } else {
         hits.push(...findSensitivePaths(val, next));

@@ -14,6 +14,7 @@ import { prisma } from "../db/client.js";
 import { runPipeline } from "../services/pipeline.js";
 import { fetchX } from "../services/connectors/x.js";
 import { clusterCandidates } from "../services/dedup.js";
+import { enrichArticle } from "../services/enrichment.js";
 import { parseJson, stringifyJson } from "../utils/json.js";
 import { computeSimhash, localEmbedding } from "../utils/text.js";
 import { normalizeUrl } from "../utils/url.js";
@@ -23,6 +24,7 @@ import { newsletterStore } from "../services/newsletterStore.js";
 import { generateArticleVariant } from "../services/articleVariants.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
 import { schedulerStatus } from "../services/scheduler.js";
+import { localChatCompletion } from "../services/localLlm.js";
 
 function parseArticle(article: any) {
   return {
@@ -72,7 +74,69 @@ function assertNoSecretsInJson(value: unknown, label: string) {
   }
 }
 
+async function loadArticleDetail(articleId: number) {
+  const row = await prisma.article.findUnique({
+    where: { id: articleId },
+    include: {
+      source: true,
+      rawItem: true,
+      relatedLinks: true,
+      variants: { orderBy: { updatedAt: "desc" } },
+      cluster: true,
+    },
+  });
+  if (!row) return null;
+
+  const parsed = parseArticle(row);
+  const { embedding, ...article } = parsed as any;
+
+  return {
+    article: {
+      ...article,
+      embeddingSize: embedding ? Number(embedding.length ?? 0) : 0,
+    },
+    source: parseSource(row.source),
+    rawItem: row.rawItem
+      ? {
+        ...row.rawItem,
+        rawPayload: parseJson(row.rawItem.rawPayload, null),
+      }
+      : null,
+    relatedLinks: row.relatedLinks,
+    variants: (row.variants || []).map((variant) => ({
+      ...variant,
+      requestJson: redactSensitive(parseJson(variant.requestJson, null)),
+      responseJson: redactSensitive(parseJson(variant.responseJson, null)),
+    })),
+    cluster: row.cluster ? { id: row.cluster.id, primaryArticleId: row.cluster.primaryArticleId } : null,
+  };
+}
+
 type HealthStatus = "ok" | "warn" | "fail" | "skip";
+
+function truncateText(value: unknown, max = 8000) {
+  const text = String(value ?? "");
+  if (text.length <= max) return text;
+  return text.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+function buildArticleContext(article: any) {
+  const parts: string[] = [];
+  if (article?.title) parts.push(`TITLE: ${article.title}`);
+  if (article?.url) parts.push(`URL: ${article.url}`);
+  if (article?.publishedAt) parts.push(`PUBLISHED: ${new Date(article.publishedAt).toISOString()}`);
+  if (article?.topic) parts.push(`TOPIC: ${article.topic}`);
+  if (article?.language) parts.push(`LANGUAGE: ${article.language}`);
+  if (article?.summary) parts.push(`SUMMARY:\n${truncateText(article.summary, 2000)}`);
+
+  const facts = parseJson(article?.extractedFactsJson, null);
+  const entities = parseJson(article?.entitiesJson, null);
+  if (facts) parts.push(`EXTRACTED_FACTS_JSON:\n${JSON.stringify(facts, null, 2)}`);
+  if (entities) parts.push(`ENTITIES_JSON:\n${JSON.stringify(entities, null, 2)}`);
+
+  if (article?.fullText) parts.push(`FULL_TEXT (truncated):\n${truncateText(article.fullText, 8000)}`);
+  return parts.join("\n\n");
+}
 
 async function timedProbe<T>(fn: () => Promise<T>) {
   const startedAt = Date.now();
@@ -127,12 +191,16 @@ export function createApiRouter() {
 
     const dbHealth = await timedProbe(async () => {
       await prisma.$queryRawUnsafe("SELECT 1");
-      const [sources, articles, runs] = await Promise.all([
+      const [sources, articles, runs, dbList] = await Promise.all([
         prisma.source.count(),
         prisma.article.count(),
         prisma.pipelineRun.count(),
+        prisma.$queryRawUnsafe("PRAGMA database_list;") as any,
       ]);
-      return { sources, articles, runs };
+      const mainFile = Array.isArray(dbList)
+        ? (dbList.find((row: any) => String(row?.name || "") === "main")?.file ?? null)
+        : null;
+      return { sources, articles, runs, databaseFile: mainFile };
     });
     addCheck({
       id: "database.prisma",
@@ -332,6 +400,47 @@ export function createApiRouter() {
           : "HF -> OpenAI fallback not applicable (LLM_PROVIDER is not 'huggingface')",
       details: { llmProvider: env.LLM_PROVIDER },
     });
+
+    const localConfigured = Boolean(String(env.LOCAL_LLM_BASE_URL || "").trim());
+    if (localConfigured && probe) {
+      const localProbe = await timedProbe(async () => {
+        const base = String(env.LOCAL_LLM_BASE_URL || "").trim().replace(/\/+$/, "");
+        const modelsUrl = base.includes("/v1/")
+          ? base.endsWith("/v1")
+            ? `${base}/models`
+            : base.endsWith("/models")
+              ? base
+              : `${base}/models`
+          : `${base}/v1/models`;
+        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
+        const response = await axios.get(modelsUrl, { timeout: timeoutMs, headers });
+        const models = response.data?.data;
+        return {
+          reachable: true,
+          baseUrl: env.LOCAL_LLM_BASE_URL,
+          modelHint: env.LOCAL_LLM_MODEL,
+          modelsCount: Array.isArray(models) ? models.length : null,
+        };
+      });
+      addCheck({
+        id: "llm.local",
+        category: "llm",
+        status: localProbe.ok ? "ok" : "warn",
+        configured: true,
+        latencyMs: localProbe.latencyMs,
+        message: localProbe.ok ? "Local LLM endpoint reachable" : "Local LLM probe failed",
+        details: localProbe.ok ? localProbe.data : { baseUrl: env.LOCAL_LLM_BASE_URL, error: localProbe.error },
+      });
+    } else {
+      addCheck({
+        id: "llm.local",
+        category: "llm",
+        status: localConfigured ? "skip" : "warn",
+        configured: localConfigured,
+        message: localConfigured ? "Local LLM configured; probe skipped" : "LOCAL_LLM_BASE_URL not configured",
+        details: { baseUrl: env.LOCAL_LLM_BASE_URL, modelHint: env.LOCAL_LLM_MODEL },
+      });
+    }
 
     const ollamaConfigured = Boolean(env.OLLAMA_BASE_URL);
     if (ollamaConfigured && probe) {
@@ -784,40 +893,67 @@ export function createApiRouter() {
 
   router.get("/articles/:articleId", async (request, reply) => {
     const articleId = Number(request.params.articleId);
-    const row = await prisma.article.findUnique({
-      where: { id: articleId },
-      include: {
-        source: true,
-        rawItem: true,
-        relatedLinks: true,
-        variants: { orderBy: { updatedAt: "desc" } },
-        cluster: true,
-      },
-    });
+    const payload = await loadArticleDetail(articleId);
+    if (!payload) return reply.status(404).json({ detail: "Article not found" });
+    reply.json(payload);
+  });
+
+  router.post("/articles/:articleId/enrich", async (request, reply) => {
+    const articleId = Number(request.params.articleId);
+    const row = await prisma.article.findUnique({ where: { id: articleId } });
     if (!row) return reply.status(404).json({ detail: "Article not found" });
 
-    const parsed = parseArticle(row);
-    const { embedding, ...article } = parsed as any;
+    await enrichArticle(articleId);
 
-    reply.json({
-      article: {
-        ...article,
-        embeddingSize: embedding ? Number(embedding.length ?? 0) : 0,
+    const payload = await loadArticleDetail(articleId);
+    if (!payload) return reply.status(404).json({ detail: "Article not found" });
+    reply.json(payload);
+  });
+
+  router.post("/articles/enrich/backfill", async (request, reply) => {
+    const days = Math.max(0, Math.min(Number((request.body as any)?.days ?? env.INGEST_LOOKBACK_DAYS), 30));
+    const limit = Math.max(1, Math.min(Number((request.body as any)?.limit ?? env.ENRICH_MAX_PER_RUN), 2000));
+    const concurrency = Math.max(1, Math.min(Number((request.body as any)?.concurrency ?? env.ENRICH_CONCURRENCY), 12));
+
+    const now = new Date();
+    const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const start = new Date(midnightUtc.getTime() - days * 24 * 60 * 60 * 1000);
+    const endExclusive = new Date(midnightUtc.getTime() + 24 * 60 * 60 * 1000);
+
+    const candidates = await prisma.article.findMany({
+      where: {
+        fullText: null,
+        OR: [{ publishedAt: null }, { publishedAt: { gte: start, lt: endExclusive } }],
       },
-      source: parseSource(row.source),
-      rawItem: row.rawItem
-        ? {
-          ...row.rawItem,
-          rawPayload: parseJson(row.rawItem.rawPayload, null),
-        }
-        : null,
-      relatedLinks: row.relatedLinks,
-      variants: (row.variants || []).map((variant) => ({
-        ...variant,
-        requestJson: redactSensitive(parseJson(variant.requestJson, null)),
-        responseJson: redactSensitive(parseJson(variant.responseJson, null)),
-      })),
-      cluster: row.cluster ? { id: row.cluster.id, primaryArticleId: row.cluster.primaryArticleId } : null,
+      orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
+      take: limit,
+    });
+
+    const ids = candidates.map((article) => article.id);
+    if (!ids.length) {
+      return reply.json({ attempted: 0, filled: 0, stillMissing: 0 });
+    }
+
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
+      while (true) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= ids.length) return;
+        await enrichArticle(ids[idx]);
+      }
+    });
+    await Promise.all(workers);
+
+    const filled = await prisma.article.count({ where: { id: { in: ids }, fullText: { not: null } } });
+    reply.json({
+      attempted: ids.length,
+      filled,
+      stillMissing: Math.max(0, ids.length - filled),
+      windowUtc: {
+        startDate: start.toISOString().slice(0, 10),
+        endDate: midnightUtc.toISOString().slice(0, 10),
+      },
     });
   });
 
@@ -900,6 +1036,366 @@ export function createApiRouter() {
       },
       source: parseSource(row.article.source),
     });
+  });
+
+  router.post("/local-llm/prompt", async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as any;
+      const articleId = body.articleId != null && body.articleId !== "" ? Number(body.articleId) : null;
+      const includeArticleContext = Boolean(body.includeArticleContext);
+      const store = body.store == null ? true : Boolean(body.store);
+
+      const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
+      const userPrompt = String(body.userPrompt ?? "").trim();
+      if (!userPrompt) {
+        return reply.status(400).json({ detail: "userPrompt is required" });
+      }
+
+      assertNoSecretsInJson({ systemPrompt, userPrompt }, "Local LLM prompt");
+
+      const temperature = body.temperature != null ? Number(body.temperature) : undefined;
+      const maxTokens = body.maxTokens != null ? Number(body.maxTokens) : undefined;
+      const endpointUrl = body.endpointUrl != null ? String(body.endpointUrl) : undefined;
+      const model = body.model != null ? String(body.model) : undefined;
+      const label = body.label != null ? String(body.label) : null;
+
+      const article = articleId && Number.isFinite(articleId)
+        ? await prisma.article.findUnique({ where: { id: articleId } })
+        : null;
+
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
+      if (systemPrompt.trim()) {
+        messages.push({ role: "system", content: systemPrompt.trim() });
+      }
+      if (includeArticleContext && article) {
+        messages.push({ role: "system", content: `ARTICLE CONTEXT:\n${buildArticleContext(article)}` });
+      }
+      messages.push({ role: "user", content: userPrompt });
+
+      const startedAt = Date.now();
+      try {
+        const result = await localChatCompletion({
+          endpointUrl,
+          model,
+          messages,
+          temperature,
+          maxTokens,
+        });
+
+        const durationMs = result.durationMs ?? (Date.now() - startedAt);
+
+        const run = store
+          ? await prisma.localLlmPromptRun.create({
+            data: {
+              articleId: article ? article.id : null,
+              label,
+              status: "success",
+              errorMessage: null,
+              endpointUrl: result.endpointUrl,
+              model: result.model,
+              systemPrompt: systemPrompt.trim() || null,
+              userPrompt,
+              includeArticleContext,
+              temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : null,
+              maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? Math.floor(maxTokens) : null,
+              requestJson: stringifyJson(redactSensitive(result.request)),
+              responseJson: stringifyJson(redactSensitive(result.response)),
+              responseText: result.content,
+              durationMs,
+            },
+          })
+          : null;
+
+        reply.json({
+          run: run ? { id: run.id, createdAt: run.createdAt } : null,
+          output: { content: result.content, reasoning: result.reasoning },
+          durationMs,
+          article: article ? { id: article.id, title: article.title, url: article.url } : null,
+        });
+      } catch (error) {
+        const message = String(error instanceof Error ? error.message : error);
+        const durationMs = Date.now() - startedAt;
+        const run = store
+          ? await prisma.localLlmPromptRun.create({
+            data: {
+              articleId: article ? article.id : null,
+              label,
+              status: "error",
+              errorMessage: String(redactSensitive(message)),
+              endpointUrl: String(endpointUrl || env.LOCAL_LLM_BASE_URL || ""),
+              model: String(model || env.LOCAL_LLM_MODEL || ""),
+              systemPrompt: systemPrompt.trim() || null,
+              userPrompt,
+              includeArticleContext,
+              temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : null,
+              maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? Math.floor(maxTokens) : null,
+              requestJson: stringifyJson(redactSensitive({ messages })),
+              responseJson: null,
+              responseText: null,
+              durationMs,
+            },
+          })
+          : null;
+
+        return reply.status(500).json({
+          detail: String(redactSensitive(message)),
+          run: run ? { id: run.id, createdAt: run.createdAt } : null,
+          durationMs,
+        });
+      }
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/local-llm/runs/page", async (request, reply) => {
+    try {
+      const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
+      const offset = Math.max(0, Number(request.query.offset ?? 0));
+      const articleId = request.query.articleId != null ? Number(request.query.articleId) : undefined;
+      const status = request.query.status ? String(request.query.status) : undefined;
+
+      const where: Prisma.LocalLlmPromptRunWhereInput = {};
+      if (Number.isFinite(articleId as any)) where.articleId = articleId;
+      if (status) where.status = status;
+
+      const [rows, total] = await Promise.all([
+        prisma.localLlmPromptRun.findMany({
+          where,
+          orderBy: { createdAt: "desc" },
+          take: limit,
+          skip: offset,
+          include: { article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } } },
+        }),
+        prisma.localLlmPromptRun.count({ where }),
+      ]);
+
+      reply.json({
+        items: rows.map((row) => ({
+          id: row.id,
+          articleId: row.articleId,
+          label: row.label,
+          status: row.status,
+          endpointUrl: row.endpointUrl,
+          model: row.model,
+          durationMs: row.durationMs,
+          createdAt: row.createdAt,
+          responsePreview: truncateText(row.responseText || "", 220),
+          article: row.article,
+        })),
+        total,
+        limit,
+        offset,
+        hasMore: offset + rows.length < total,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/local-llm/runs/:runId", async (request, reply) => {
+    try {
+      const id = String(request.params.runId || "");
+      const row = await prisma.localLlmPromptRun.findUnique({
+        where: { id },
+        include: { article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } } },
+      });
+      if (!row) return reply.status(404).json({ detail: "Local LLM run not found" });
+
+      reply.json({
+        run: {
+          ...row,
+          requestJson: redactSensitive(parseJson(row.requestJson, null)),
+          responseJson: redactSensitive(parseJson(row.responseJson, null)),
+        },
+        article: row.article,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/local-llm/sessions", async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as any;
+      const articleId = body.articleId != null && body.articleId !== "" ? Number(body.articleId) : null;
+      const includeArticleContext = body.includeArticleContext == null ? true : Boolean(body.includeArticleContext);
+
+      const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
+      const titleRaw = body.title != null ? String(body.title).trim() : "";
+      assertNoSecretsInJson({ systemPrompt }, "Local LLM session");
+
+      const article = articleId && Number.isFinite(articleId)
+        ? await prisma.article.findUnique({ where: { id: articleId } })
+        : null;
+
+      const endpointUrl = body.endpointUrl != null ? String(body.endpointUrl) : env.LOCAL_LLM_BASE_URL;
+      const model = body.model != null ? String(body.model) : env.LOCAL_LLM_MODEL;
+
+      const title = titleRaw || (article ? `Chat: ${truncateText(article.title, 64)}` : "Local LLM Chat");
+      const session = await prisma.localLlmChatSession.create({
+        data: {
+          title,
+          articleId: article ? article.id : null,
+          endpointUrl: String(endpointUrl || ""),
+          model: String(model || ""),
+          systemPrompt: systemPrompt.trim() || null,
+          articleContext: includeArticleContext && article ? buildArticleContext(article) : null,
+        },
+      });
+
+      reply.json({ session });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/local-llm/sessions/page", async (request, reply) => {
+    try {
+      const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
+      const offset = Math.max(0, Number(request.query.offset ?? 0));
+      const articleId = request.query.articleId != null ? Number(request.query.articleId) : undefined;
+
+      const where: Prisma.LocalLlmChatSessionWhereInput = {};
+      if (Number.isFinite(articleId as any)) where.articleId = articleId;
+
+      const [rows, total] = await Promise.all([
+        prisma.localLlmChatSession.findMany({
+          where,
+          orderBy: { updatedAt: "desc" },
+          take: limit,
+          skip: offset,
+          include: {
+            _count: { select: { messages: true } },
+            article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true } },
+          },
+        }),
+        prisma.localLlmChatSession.count({ where }),
+      ]);
+
+      reply.json({
+        items: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          articleId: row.articleId,
+          endpointUrl: row.endpointUrl,
+          model: row.model,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+          messageCount: (row as any)._count?.messages ?? 0,
+          article: row.article,
+        })),
+        total,
+        limit,
+        offset,
+        hasMore: offset + rows.length < total,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/local-llm/sessions/:sessionId", async (request, reply) => {
+    try {
+      const id = String(request.params.sessionId || "");
+      const session = await prisma.localLlmChatSession.findUnique({
+        where: { id },
+        include: {
+          messages: { orderBy: { createdAt: "asc" } },
+          article: { select: { id: true, title: true, url: true, topic: true, publishedAt: true, summary: true } },
+        },
+      });
+      if (!session) return reply.status(404).json({ detail: "Local LLM session not found" });
+
+      reply.json({
+        session: {
+          ...session,
+          articleContext: session.articleContext ? truncateText(session.articleContext, 12000) : null,
+        },
+        messages: (session.messages || []).map((msg) => ({
+          ...msg,
+          requestJson: redactSensitive(parseJson(msg.requestJson, null)),
+          responseJson: redactSensitive(parseJson(msg.responseJson, null)),
+        })),
+        article: session.article,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/local-llm/sessions/:sessionId/messages", async (request, reply) => {
+    try {
+      const id = String(request.params.sessionId || "");
+      const body = (request.body ?? {}) as any;
+      const content = String(body.content ?? "").trim();
+      if (!content) return reply.status(400).json({ detail: "content is required" });
+
+      assertNoSecretsInJson({ content }, "Local LLM chat message");
+
+      const temperature = body.temperature != null ? Number(body.temperature) : undefined;
+      const maxTokens = body.maxTokens != null ? Number(body.maxTokens) : undefined;
+
+      const session = await prisma.localLlmChatSession.findUnique({ where: { id } });
+      if (!session) return reply.status(404).json({ detail: "Local LLM session not found" });
+
+      await prisma.localLlmChatMessage.create({
+        data: {
+          sessionId: session.id,
+          role: "user",
+          content,
+        },
+      });
+
+      const history = await prisma.localLlmChatMessage.findMany({
+        where: { sessionId: session.id },
+        orderBy: { createdAt: "asc" },
+      });
+
+      const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
+      if (session.systemPrompt) {
+        messages.push({ role: "system", content: session.systemPrompt });
+      }
+      if (session.articleContext) {
+        messages.push({ role: "system", content: `ARTICLE CONTEXT:\n${truncateText(session.articleContext, 12000)}` });
+      }
+      for (const msg of history) {
+        if (msg.role === "user" || msg.role === "assistant") {
+          messages.push({ role: msg.role as any, content: msg.content });
+        }
+      }
+
+      const completion = await localChatCompletion({
+        endpointUrl: session.endpointUrl,
+        model: session.model,
+        messages,
+        temperature,
+        maxTokens,
+      });
+
+      const assistant = await prisma.localLlmChatMessage.create({
+        data: {
+          sessionId: session.id,
+          role: "assistant",
+          content: completion.content,
+          requestJson: stringifyJson(redactSensitive(completion.request)),
+          responseJson: stringifyJson(redactSensitive(completion.response)),
+          durationMs: completion.durationMs,
+        },
+      });
+
+      reply.json({
+        assistant: {
+          ...assistant,
+          requestJson: undefined,
+          responseJson: undefined,
+        },
+        output: { content: completion.content, reasoning: completion.reasoning },
+        durationMs: completion.durationMs,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.get("/clusters/:clusterId", async (request, reply) => {
@@ -1051,6 +1547,7 @@ export function createApiRouter() {
   router.get("/system/logs/recent", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 200), 2000));
     const where: Prisma.PipelineLogWhereInput = {};
+    if (request.query.runId) where.runId = String(request.query.runId);
     if (request.query.level) where.level = String(request.query.level);
     const rows = await prisma.pipelineLog.findMany({ where, orderBy: { ts: "desc" }, take: limit });
     reply.json(rows.map((row) => ({ ...row, payloadJson: parseJson(row.payloadJson, null) })));

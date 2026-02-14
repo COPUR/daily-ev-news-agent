@@ -12,6 +12,9 @@ const state = {
   selectedTrVariantId: null,
   selectedTrNewsletterDoc: null,
   selectedTrNewsletterDocId: null,
+  selectedLocalLlmArticleId: null,
+  selectedLocalLlmRunId: null,
+  selectedLocalLlmSessionId: null,
   runLogsCache: {},
   versionStudioLayout: "stacked",
   activePipelineRun: null,
@@ -64,6 +67,9 @@ for (const tab of tabs) {
   tab.addEventListener("click", async () => {
     const tabName = tab.dataset.tab;
     activateTab(tabName);
+    if (tabName === "newsletter") {
+      await refreshNewsletter();
+    }
     if (tabName === "versions") {
       await refreshVersionStudio();
     }
@@ -76,6 +82,9 @@ for (const tab of tabs) {
     if (tabName === "news-tr") {
       await refreshTurkishNews();
     }
+    if (tabName === "local-llm") {
+      await refreshLocalLlm();
+    }
     if (tabName === "newsletter-tr") {
       await refreshNewsletterTr();
     }
@@ -83,15 +92,24 @@ for (const tab of tabs) {
 }
 
 async function fetchJson(path, options = {}) {
-  const response = await fetch(`${API}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
-  if (!response.ok) {
-    const payload = await response.text();
-    throw new Error(`${response.status} ${path} ${payload}`);
+  const { timeoutMs = 30_000, ...fetchOptions } = options || {};
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
+
+  try {
+    const response = await fetch(`${API}${path}`, {
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      ...fetchOptions,
+    });
+    if (!response.ok) {
+      const payload = await response.text();
+      throw new Error(`${response.status} ${path} ${payload}`);
+    }
+    return response.status === 204 ? null : response.json();
+  } finally {
+    window.clearTimeout(timer);
   }
-  return response.status === 204 ? null : response.json();
 }
 
 function renderTable(containerId, rows) {
@@ -884,9 +902,11 @@ function renderArticlesTable(items) {
           <tr>
             <th>id</th>
             <th>published</th>
+            <th>fullText</th>
             <th>topic</th>
             <th>status</th>
             <th>title</th>
+            <th>local llm</th>
           </tr>
         </thead>
         <tbody>
@@ -897,10 +917,12 @@ function renderArticlesTable(items) {
             const url = String(row.url || "");
             const title = String(row.title || "Untitled");
             const summary = String(row.summary || "");
+            const fullTextChars = row.fullText ? Number(String(row.fullText).length) : 0;
             return `
               <tr class="${selected ? "selected" : ""}">
                 <td><button class="nl-link-btn" data-open-article="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id))}</button></td>
                 <td>${escapeHtml(publishedAt)}</td>
+                <td class="mono">${fullTextChars ? escapeHtml(`${Math.round(fullTextChars / 100) / 10}k`) : "<span class=\"muted\">-</span>"}</td>
                 <td>${escapeHtml(String(row.topic || ""))}</td>
                 <td><span class="status-chip status-${escapeHtml(status)}">${escapeHtml(status)}</span></td>
                 <td>
@@ -909,6 +931,7 @@ function renderArticlesTable(items) {
                     <div class="muted small">${escapeHtml(truncateText(summary, 140))}</div>
                   </div>
                 </td>
+                <td><button class="pill-link" data-open-local-llm="${escapeHtml(String(row.id))}">Localize/Chat</button></td>
               </tr>
             `;
           }).join("")}
@@ -927,6 +950,15 @@ function renderArticlesTable(items) {
       renderArticlesTable(rows);
     });
   });
+
+  root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const articleId = Number(button.getAttribute("data-open-local-llm"));
+      if (!Number.isFinite(articleId)) return;
+      await openLocalLlmForArticle(articleId);
+    });
+  });
 }
 
 async function showArticleDetail(articleId) {
@@ -941,11 +973,25 @@ async function showArticleDetail(articleId) {
     const rawItem = payload.rawItem || null;
     const relatedLinks = Array.isArray(payload.relatedLinks) ? payload.relatedLinks : [];
     const variants = Array.isArray(payload.variants) ? payload.variants : [];
+    const extractedFacts = article.extractedFactsJson || {};
+    const retrieval = extractedFacts && typeof extractedFacts === "object" ? extractedFacts.retrieval || null : null;
+    const fullText = String(article.fullText || "");
+    const fullTextChars = fullText ? fullText.length : 0;
+    const extractionStatus = fullTextChars
+      ? `${fullTextChars.toLocaleString()} chars`
+      : retrieval?.blocked
+        ? `blocked (${retrieval.reason || "unknown"})`
+        : "missing (not enriched yet)";
+    const enrichButtonLabel = article.fullText ? "Re-extract Full Text" : "Fetch Full Text";
 
     root.innerHTML = `
       <div class="panel-header">
         <h3>${escapeHtml(article.title || "Untitled")}</h3>
-        <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Open</a>
+        <div class="panel-actions">
+          <button class="pill-link" data-enrich-article="${escapeHtml(String(article.id || ""))}">${escapeHtml(enrichButtonLabel)}</button>
+          <button class="pill-link" data-open-local-llm="${escapeHtml(String(article.id || ""))}">Localize/Chat</button>
+          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Open</a>
+        </div>
       </div>
       <div class="nl-kv">
         <span>articleId</span><code>${escapeHtml(String(article.id || ""))}</code>
@@ -955,6 +1001,7 @@ async function showArticleDetail(articleId) {
         <span>source</span><span>${escapeHtml(String(source.name || source.id || ""))}</span>
         <span>sourceType</span><span>${escapeHtml(String(source.sourceType || ""))}</span>
         <span>language</span><span>${escapeHtml(String(article.language || ""))}</span>
+        <span>fullText</span><span>${escapeHtml(extractionStatus)}</span>
       </div>
 
       <div class="panel-section">
@@ -962,10 +1009,16 @@ async function showArticleDetail(articleId) {
         <p>${escapeHtml(article.summary || "")}</p>
       </div>
 
-      <details class="panel-section">
-        <summary>Full Text</summary>
-        <pre>${escapeHtml(article.fullText || "")}</pre>
-      </details>
+      <div class="panel-section">
+        <div class="row article-text-toolbar">
+          <h4>Full Text</h4>
+          <span class="muted small">${escapeHtml(extractionStatus)}</span>
+        </div>
+        ${fullTextChars
+          ? `<textarea class="article-textarea" rows="18" readonly>${escapeHtml(fullText)}</textarea>`
+          : `<p class="muted">Full text is not available yet. Use <strong>${escapeHtml(enrichButtonLabel)}</strong> to fetch it. If the source blocks scraping, the retrieval reason will appear under Extracted Facts.</p>`
+        }
+      </div>
 
       <details class="panel-section">
         <summary>Extracted Facts</summary>
@@ -1011,6 +1064,35 @@ async function showArticleDetail(articleId) {
         state.selectedTrVariantId = variantId;
         activateTab("news-tr");
         await refreshTurkishNews({ autoSelect: true });
+      });
+    });
+
+    root.querySelectorAll("button[data-enrich-article]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const idRaw = button.getAttribute("data-enrich-article");
+        const nextId = idRaw ? Number(idRaw) : null;
+        if (!Number.isFinite(nextId)) return;
+
+        const originalLabel = button.textContent;
+        button.disabled = true;
+        button.textContent = "Fetching...";
+        try {
+          await fetchJson(`/articles/${encodeURIComponent(nextId)}/enrich`, { method: "POST", body: JSON.stringify({}) });
+          await showArticleDetail(nextId);
+        } catch (error) {
+          alert(`Enrichment failed: ${String(error)}`);
+        } finally {
+          button.disabled = false;
+          button.textContent = originalLabel;
+        }
+      });
+    });
+
+    root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const nextId = Number(button.getAttribute("data-open-local-llm"));
+        if (!Number.isFinite(nextId)) return;
+        await openLocalLlmForArticle(nextId);
       });
     });
   } catch (error) {
@@ -1119,6 +1201,7 @@ async function showTurkishVariantDetail(variantId) {
         <h3>${escapeHtml(variant.title || "Turkish variant")}</h3>
         <div class="panel-actions">
           <button class="pill-link" data-open-original="${escapeHtml(String(article.id || ""))}">Open Original</button>
+          <button class="pill-link" data-open-local-llm="${escapeHtml(String(article.id || ""))}">Chat</button>
           <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
         </div>
       </div>
@@ -1166,6 +1249,491 @@ async function showTurkishVariantDetail(variantId) {
         activateTab("news");
         await refreshNews();
       });
+    });
+
+    root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const articleId = Number(button.getAttribute("data-open-local-llm"));
+        if (!Number.isFinite(articleId)) return;
+        await openLocalLlmForArticle(articleId);
+      });
+    });
+  } catch (error) {
+    root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+async function openLocalLlmForArticle(articleId) {
+  state.selectedLocalLlmArticleId = Number(articleId);
+  activateTab("local-llm");
+  const input = document.getElementById("localLlmArticleIdInput");
+  if (input) input.value = String(articleId);
+  await loadLocalLlmArticle(articleId);
+  await refreshLocalLlm();
+}
+
+async function refreshLocalLlm() {
+  const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
+  const parsed = raw ? Number(raw) : null;
+  state.selectedLocalLlmArticleId = raw && Number.isFinite(parsed) ? parsed : null;
+  await Promise.all([
+    refreshLocalLlmRuns(),
+    refreshLocalLlmSessions(),
+  ]);
+}
+
+async function loadLocalLlmArticle(articleId) {
+  const root = document.getElementById("localLlmArticleContext");
+  if (!root) return;
+  if (!Number.isFinite(Number(articleId))) {
+    root.innerHTML = "<p class=\"muted\">Load an article to attach it as context.</p>";
+    return;
+  }
+
+  root.innerHTML = "<p class=\"muted\">Loading article context...</p>";
+  try {
+    const payload = await fetchJson(`/articles/${encodeURIComponent(articleId)}`);
+    const article = payload.article || {};
+    const source = payload.source || {};
+    const variants = Array.isArray(payload.variants) ? payload.variants : [];
+    const trVariant = variants.find((v) => String(v.language || "").toLowerCase() === "tr") || null;
+
+    root.innerHTML = `
+      <div class="panel-header">
+        <h3>Article Context</h3>
+        <div class="panel-actions">
+          <button class="pill-link" data-open-article="${escapeHtml(String(article.id || ""))}">Open in News</button>
+          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
+        </div>
+      </div>
+
+      <div class="nl-kv">
+        <span>articleId</span><code>${escapeHtml(String(article.id || ""))}</code>
+        <span>topic</span><span>${escapeHtml(String(article.topic || ""))}</span>
+        <span>language</span><span>${escapeHtml(String(article.language || ""))}</span>
+        <span>source</span><span>${escapeHtml(String(source.name || source.id || ""))}</span>
+        <span>published</span><span>${escapeHtml(formatDateTime(article.publishedAt))}</span>
+        <span>tr variant</span><span>${trVariant ? `yes (${escapeHtml(String(trVariant.provider || ""))})` : "no"}</span>
+      </div>
+
+      <div class="panel-section">
+        <h4>${escapeHtml(article.title || "Untitled")}</h4>
+        <p>${escapeHtml(article.summary || "")}</p>
+      </div>
+
+      <details class="panel-section">
+        <summary>Full Text</summary>
+        <pre>${escapeHtml(article.fullText || "")}</pre>
+      </details>
+
+      <details class="panel-section">
+        <summary>Extracted Facts</summary>
+        ${renderJsonPre(article.extractedFactsJson || null)}
+      </details>
+    `;
+
+    root.querySelectorAll("button[data-open-article]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const nextId = Number(button.getAttribute("data-open-article"));
+        if (!Number.isFinite(nextId)) return;
+        state.selectedArticleId = nextId;
+        activateTab("news");
+        await refreshNews();
+      });
+    });
+
+    // Prefill prompt defaults for localization if empty.
+    const systemEl = document.getElementById("localLlmSystemPromptInput");
+    const userEl = document.getElementById("localLlmUserPromptInput");
+    if (systemEl && !String(systemEl.value || "").trim()) {
+      systemEl.value = "You are a precise editor for EV/SDV/Battery news. Use only facts provided in the article context. If uncertain, say it is reported. Keep links and do not hallucinate.";
+    }
+    if (userEl && !String(userEl.value || "").trim()) {
+      userEl.value = [
+        "Rewrite this article for a Turkish daily EV briefing in a playful but professional tone.",
+        "",
+        "Output format:",
+        "- A short Turkish headline",
+        "- 4-7 bullet insights (each bullet must be grounded in the article context)",
+        "- 'Neden önemli?' (why it matters) in 2-3 sentences",
+        "- End with: Kaynak: <original URL>",
+        "",
+        "Constraints: No copying long phrases verbatim from the article. No invented numbers. Keep it concise.",
+      ].join("\\n");
+    }
+  } catch (error) {
+    root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+async function sendLocalLlmPrompt() {
+  const sendBtn = document.getElementById("localLlmSendPromptBtn");
+  const statusEl = document.getElementById("localLlmPromptStatus");
+  const responseEl = document.getElementById("localLlmPromptResponse");
+  const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
+  const articleId = articleIdRaw ? Number(articleIdRaw) : null;
+
+  const includeContext = Boolean(document.getElementById("localLlmIncludeContext")?.checked);
+  const label = document.getElementById("localLlmRunLabelInput")?.value?.trim?.() || "";
+  const systemPrompt = document.getElementById("localLlmSystemPromptInput")?.value ?? "";
+  const userPrompt = document.getElementById("localLlmUserPromptInput")?.value ?? "";
+  const temperature = Number(document.getElementById("localLlmTemperatureInput")?.value ?? "");
+  const maxTokens = Number(document.getElementById("localLlmMaxTokensInput")?.value ?? "");
+
+  if (statusEl) statusEl.textContent = "Sending prompt…";
+  if (sendBtn) sendBtn.disabled = true;
+  if (responseEl) responseEl.value = "";
+
+  try {
+    const payload = await fetchJson("/local-llm/prompt", {
+      method: "POST",
+      body: JSON.stringify({
+        articleId: Number.isFinite(articleId) ? articleId : null,
+        includeArticleContext: includeContext,
+        label: label || null,
+        systemPrompt,
+        userPrompt,
+        temperature: Number.isFinite(temperature) ? temperature : undefined,
+        maxTokens: Number.isFinite(maxTokens) ? Math.floor(maxTokens) : undefined,
+        store: true,
+      }),
+    });
+
+    const content = payload.output?.content || "";
+    const reasoning = payload.output?.reasoning || "";
+    if (responseEl) {
+      responseEl.value = reasoning && reasoning !== content ? `${content}\n\n[reasoning]\n${reasoning}` : content;
+    }
+    if (statusEl) {
+      const runId = payload.run?.id ? String(payload.run.id) : "";
+      statusEl.textContent = `OK in ${payload.durationMs ?? "?"}ms${runId ? ` (run ${runId.slice(0, 10)}...)` : ""}`;
+    }
+
+    await refreshLocalLlmRuns();
+    if (payload.run?.id) {
+      state.selectedLocalLlmRunId = payload.run.id;
+      await showLocalLlmRunDetail(payload.run.id);
+    }
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Error: ${String(error)}`;
+  } finally {
+    if (sendBtn) sendBtn.disabled = false;
+  }
+}
+
+async function createLocalLlmSession() {
+  const statusEl = document.getElementById("localLlmPromptStatus");
+  const btn = document.getElementById("localLlmCreateSessionBtn");
+  const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
+  const articleId = articleIdRaw ? Number(articleIdRaw) : null;
+  const includeContext = Boolean(document.getElementById("localLlmIncludeContext")?.checked);
+  const systemPrompt = document.getElementById("localLlmSystemPromptInput")?.value ?? "";
+
+  if (btn) btn.disabled = true;
+  try {
+    const payload = await fetchJson("/local-llm/sessions", {
+      method: "POST",
+      body: JSON.stringify({
+        articleId: Number.isFinite(articleId) ? articleId : null,
+        includeArticleContext: includeContext,
+        systemPrompt,
+      }),
+    });
+    const session = payload.session || null;
+    if (session?.id) {
+      state.selectedLocalLlmSessionId = session.id;
+      if (statusEl) statusEl.textContent = `Chat session created: ${String(session.id).slice(0, 10)}…`;
+      await refreshLocalLlmSessions();
+      await showLocalLlmSession(session.id);
+    }
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Error: ${String(error)}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function refreshLocalLlmRuns() {
+  const root = document.getElementById("localLlmRunsTable");
+  if (!root) return;
+  const articleId = state.selectedLocalLlmArticleId;
+  const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
+  const page = await fetchJson(`/local-llm/runs/page?limit=50&offset=0${articleParam}`);
+  const rows = Array.isArray(page.items) ? page.items : [];
+
+  if (!rows.length) {
+    root.innerHTML = "<p class=\"muted\">No Local LLM runs yet.</p>";
+    const detail = document.getElementById("localLlmRunDetail");
+    if (detail) detail.innerHTML = "<p class=\"muted\">Select a run UUID to inspect payload and response.</p>";
+    state.selectedLocalLlmRunId = null;
+    return;
+  }
+
+  const preferred = state.selectedLocalLlmRunId && rows.some((row) => String(row.id) === String(state.selectedLocalLlmRunId))
+    ? String(state.selectedLocalLlmRunId)
+    : String(rows[0].id);
+  state.selectedLocalLlmRunId = preferred;
+
+  root.innerHTML = `
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>uuid</th>
+            <th>article</th>
+            <th>status</th>
+            <th>created</th>
+            <th>model</th>
+            <th>preview</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const selected = String(row.id) === String(state.selectedLocalLlmRunId);
+            const article = row.article || {};
+            const preview = String(row.responsePreview || "");
+	            return `
+	              <tr class="${selected ? "selected" : ""}">
+	                <td><button class="nl-link-btn" data-open-llm-run="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id).slice(0, 12))}...</button></td>
+	                <td class="mono">${escapeHtml(String(row.articleId || article.id || ""))}</td>
+	                <td><span class="status-chip status-${escapeHtml(String(row.status || ""))}">${escapeHtml(String(row.status || ""))}</span></td>
+	                <td>${escapeHtml(formatDateTime(row.createdAt))}</td>
+	                <td>${escapeHtml(truncateText(String(row.model || ""), 24))}</td>
+	                <td class="muted small">${escapeHtml(truncateText(preview, 140))}</td>
+	              </tr>
+	            `;
+	          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("button[data-open-llm-run]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const runId = button.getAttribute("data-open-llm-run");
+      if (!runId) return;
+      state.selectedLocalLlmRunId = runId;
+      await showLocalLlmRunDetail(runId);
+      await refreshLocalLlmRuns();
+    });
+  });
+
+  await showLocalLlmRunDetail(preferred);
+}
+
+async function showLocalLlmRunDetail(runId) {
+  const root = document.getElementById("localLlmRunDetail");
+  if (!root) return;
+  root.innerHTML = "<p class=\"muted\">Loading run...</p>";
+
+  try {
+    const payload = await fetchJson(`/local-llm/runs/${encodeURIComponent(runId)}`);
+    const run = payload.run || {};
+    const article = payload.article || null;
+    const status = String(run.status || "");
+    const articleId = article?.id ?? run.articleId ?? null;
+
+    root.innerHTML = `
+      <div class="panel-header">
+        <h3>Run ${escapeHtml(String(run.id || "").slice(0, 12))}...</h3>
+        <div class="panel-actions">
+          ${Number.isFinite(Number(articleId)) ? `<button class="pill-link" data-open-article="${escapeHtml(String(articleId))}">Open Article</button>` : ""}
+          ${Number.isFinite(Number(articleId)) ? `<button class="pill-link" data-create-session="${escapeHtml(String(articleId))}">Chat</button>` : `<button class="pill-link" data-create-session="">Chat</button>`}
+        </div>
+      </div>
+
+	      <div class="nl-kv">
+	        <span>status</span><span>${escapeHtml(status)}</span>
+	        <span>model</span><span>${escapeHtml(String(run.model || ""))}</span>
+	        <span>endpoint</span><span class="mono">${escapeHtml(truncateText(String(run.endpointUrl || ""), 48))}</span>
+	        <span>duration</span><span>${escapeHtml(String(run.durationMs ?? ""))}ms</span>
+	        <span>created</span><span>${escapeHtml(formatDateTime(run.createdAt))}</span>
+	        <span>label</span><span>${escapeHtml(String(run.label || ""))}</span>
+	      </div>
+
+      ${run.errorMessage ? `<div class="panel-section"><h4>Error</h4><p>${escapeHtml(String(run.errorMessage))}</p></div>` : ""}
+
+	      ${run.responseText ? `<div class="panel-section"><h4>Response</h4><pre>${escapeHtml(String(run.responseText || ""))}</pre></div>` : ""}
+
+      <details class="panel-section">
+        <summary>Request Payload</summary>
+        ${renderJsonPre(run.requestJson || null)}
+      </details>
+
+      <details class="panel-section">
+        <summary>Model Response</summary>
+        ${renderJsonPre(run.responseJson || null)}
+      </details>
+    `;
+
+    root.querySelectorAll("button[data-open-article]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const nextId = Number(button.getAttribute("data-open-article"));
+        if (!Number.isFinite(nextId)) return;
+        state.selectedArticleId = nextId;
+        activateTab("news");
+        await refreshNews();
+      });
+    });
+
+    root.querySelectorAll("button[data-create-session]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (Number.isFinite(Number(articleId))) {
+          const input = document.getElementById("localLlmArticleIdInput");
+          if (input) input.value = String(articleId);
+          state.selectedLocalLlmArticleId = Number(articleId);
+        }
+        await createLocalLlmSession();
+      });
+    });
+  } catch (error) {
+    root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+async function refreshLocalLlmSessions() {
+  const root = document.getElementById("localLlmSessionsTable");
+  if (!root) return;
+  const articleId = state.selectedLocalLlmArticleId;
+  const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
+  const page = await fetchJson(`/local-llm/sessions/page?limit=50&offset=0${articleParam}`);
+  const rows = Array.isArray(page.items) ? page.items : [];
+
+  if (!rows.length) {
+    root.innerHTML = "<p class=\"muted\">No chat sessions yet.</p>";
+    const panel = document.getElementById("localLlmChatPanel");
+    if (panel) panel.innerHTML = "<p class=\"muted\">Select a session to open the chat.</p>";
+    state.selectedLocalLlmSessionId = null;
+    return;
+  }
+
+  const preferred = state.selectedLocalLlmSessionId && rows.some((row) => String(row.id) === String(state.selectedLocalLlmSessionId))
+    ? String(state.selectedLocalLlmSessionId)
+    : String(rows[0].id);
+  state.selectedLocalLlmSessionId = preferred;
+
+  root.innerHTML = `
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>uuid</th>
+            <th>article</th>
+            <th>title</th>
+            <th>messages</th>
+            <th>updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const selected = String(row.id) === String(state.selectedLocalLlmSessionId);
+            const article = row.article || {};
+	            return `
+	              <tr class="${selected ? "selected" : ""}">
+	                <td><button class="nl-link-btn" data-open-llm-session="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id).slice(0, 12))}...</button></td>
+	                <td class="mono">${escapeHtml(String(row.articleId || article.id || ""))}</td>
+	                <td>${escapeHtml(truncateText(String(row.title || ""), 46))}</td>
+	                <td>${escapeHtml(String(row.messageCount ?? 0))}</td>
+	                <td>${escapeHtml(formatDateTime(row.updatedAt))}</td>
+	              </tr>
+	            `;
+	          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("button[data-open-llm-session]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const sessionId = button.getAttribute("data-open-llm-session");
+      if (!sessionId) return;
+      state.selectedLocalLlmSessionId = sessionId;
+      await showLocalLlmSession(sessionId);
+      await refreshLocalLlmSessions();
+    });
+  });
+
+  await showLocalLlmSession(preferred);
+}
+
+async function showLocalLlmSession(sessionId) {
+  const root = document.getElementById("localLlmChatPanel");
+  if (!root) return;
+  root.innerHTML = "<p class=\"muted\">Loading chat…</p>";
+
+  try {
+    const payload = await fetchJson(`/local-llm/sessions/${encodeURIComponent(sessionId)}`);
+    const session = payload.session || {};
+    const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    const article = payload.article || null;
+
+    root.innerHTML = `
+      <div class="panel-header">
+        <h3>${escapeHtml(session.title || "Chat Session")}</h3>
+        <div class="panel-actions">
+          ${article?.id ? `<button class="pill-link" data-open-article="${escapeHtml(String(article.id))}">Open Article</button>` : ""}
+        </div>
+      </div>
+
+	      <div class="nl-kv">
+	        <span>sessionId</span><code>${escapeHtml(String(session.id || ""))}</code>
+	        <span>model</span><span>${escapeHtml(String(session.model || ""))}</span>
+	        <span>updated</span><span>${escapeHtml(formatDateTime(session.updatedAt))}</span>
+	      </div>
+
+      <div class="chat-thread" role="log" aria-live="polite">
+        ${messages.length
+          ? messages.map((msg) => {
+            const role = String(msg.role || "");
+            const bubbleClass = role === "user" ? "user" : "assistant";
+	            return `
+	              <div class="chat-bubble ${bubbleClass}">
+	                <strong>${escapeHtml(role)}</strong>
+	                <div>${escapeHtml(String(msg.content || ""))}</div>
+	                <div class="chat-meta">${escapeHtml(formatDateTime(msg.createdAt))}${msg.durationMs ? ` · ${escapeHtml(String(msg.durationMs))}ms` : ""}</div>
+	              </div>
+	            `;
+	          }).join("")
+          : `<p class="muted">No messages yet. Send one below.</p>`
+        }
+      </div>
+
+      <div class="chat-compose">
+        <textarea id="localLlmChatInput" placeholder="Type a message..."></textarea>
+        <button id="localLlmChatSendBtn" type="button">Send</button>
+      </div>
+    `;
+
+    root.querySelectorAll("button[data-open-article]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const articleId = Number(button.getAttribute("data-open-article"));
+        if (!Number.isFinite(articleId)) return;
+        state.selectedArticleId = articleId;
+        activateTab("news");
+        await refreshNews();
+      });
+    });
+
+    const sendBtn = document.getElementById("localLlmChatSendBtn");
+    const inputEl = document.getElementById("localLlmChatInput");
+    sendBtn?.addEventListener("click", async () => {
+      const content = String(inputEl?.value || "").trim();
+      if (!content) return;
+      sendBtn.disabled = true;
+      try {
+        await fetchJson(`/local-llm/sessions/${encodeURIComponent(sessionId)}/messages`, {
+          method: "POST",
+          body: JSON.stringify({ content }),
+        });
+        if (inputEl) inputEl.value = "";
+        await showLocalLlmSession(sessionId);
+        await refreshLocalLlmSessions();
+      } catch (error) {
+        // eslint-disable-next-line no-alert
+        window.alert(String(error));
+      } finally {
+        sendBtn.disabled = false;
+      }
     });
   } catch (error) {
     root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
@@ -1294,6 +1862,7 @@ async function renderTurkishNewsletterPreview(doc) {
 function bindNewsActions() {
   const statusBtn = document.getElementById("newsStatusBtn");
   const clusterBtn = document.getElementById("newsClusterBtn");
+  const backfillBtn = document.getElementById("newsBackfillBtn");
 
   statusBtn.addEventListener("click", async () => {
     const articleId = document.getElementById("newsArticleIdInput").value.trim();
@@ -1318,6 +1887,56 @@ function bindNewsActions() {
     const cluster = await fetchJson(`/clusters/${encodeURIComponent(clusterId)}`);
     root.innerHTML = `<pre>${escapeHtml(JSON.stringify(cluster, null, 2))}</pre>`;
   });
+
+  backfillBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("newsBackfillStatus");
+    const daysRaw = document.getElementById("newsBackfillDaysInput")?.value?.trim?.() || "3";
+    const limitRaw = document.getElementById("newsBackfillLimitInput")?.value?.trim?.() || "150";
+    const days = clampNumber(daysRaw, 0, 30);
+    const limit = clampNumber(limitRaw, 1, 2000);
+
+    backfillBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Backfilling...";
+
+    try {
+      const result = await fetchJson("/articles/enrich/backfill", {
+        method: "POST",
+        body: JSON.stringify({ days, limit }),
+      });
+      if (statusEl) {
+        statusEl.textContent = `Attempted ${result.attempted}, filled ${result.filled}, missing ${result.stillMissing}.`;
+      }
+      await refreshNews();
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Backfill failed: ${String(error)}`;
+    } finally {
+      backfillBtn.disabled = false;
+    }
+  });
+}
+
+function bindLocalLlmActions() {
+  document.getElementById("localLlmLoadArticleBtn")?.addEventListener("click", async () => {
+    const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
+    const articleId = raw ? Number(raw) : null;
+    if (!Number.isFinite(articleId)) return;
+    state.selectedLocalLlmArticleId = articleId;
+    await loadLocalLlmArticle(articleId);
+    await refreshLocalLlm();
+  });
+
+  document.getElementById("localLlmArticleIdInput")?.addEventListener("keydown", async (event) => {
+    if (event.key !== "Enter") return;
+    const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
+    const articleId = raw ? Number(raw) : null;
+    if (!Number.isFinite(articleId)) return;
+    state.selectedLocalLlmArticleId = articleId;
+    await loadLocalLlmArticle(articleId);
+    await refreshLocalLlm();
+  });
+
+  document.getElementById("localLlmSendPromptBtn")?.addEventListener("click", sendLocalLlmPrompt);
+  document.getElementById("localLlmCreateSessionBtn")?.addEventListener("click", createLocalLlmSession);
 }
 
 async function refreshObservability() {
@@ -1517,8 +2136,10 @@ function bindXUserActions() {
 async function refreshLogs() {
   const level = document.getElementById("logsLevel")?.value || "";
   const limit = Number(document.getElementById("logsLimit")?.value || 100);
+  const runId = document.getElementById("logsRunId")?.value?.trim?.() || "";
   const query = new URLSearchParams({ limit: String(Math.max(1, Math.min(limit, 1000))) });
   if (level) query.set("level", level);
+  if (runId) query.set("runId", runId);
   const logs = await fetchJson(`/system/logs/recent?${query.toString()}`);
   renderTable("logsTable", logs);
 }
@@ -2352,8 +2973,13 @@ async function followPipelineRun(runId) {
   const runState = { runId, logOffset: 0, logsSeen: [] };
   state.activePipelineRun = runState;
 
-  const pollIntervalMs = 900;
+  const basePollIntervalMs = 900;
+  let pollIntervalMs = basePollIntervalMs;
   let lastStatus = "running";
+  let consecutiveFailures = 0;
+  let lastFailureSignature = null;
+  let lastFailureLoggedAt = 0;
+  let wasOffline = false;
 
   while (true) {
     if (!state.activePipelineRun || state.activePipelineRun.runId !== runId) {
@@ -2377,6 +3003,13 @@ async function followPipelineRun(runId) {
       lastStatus = String(details.status || "running");
       const counts = `ingested=${details.itemsIngested} normalized=${details.itemsNormalized} dupes=${details.duplicatesCount} selected=${details.selectedCount} errors=${details.errorsCount}`;
       if (meta) meta.textContent = `${counts} · status=${lastStatus}`;
+
+      if (wasOffline) {
+        appendPipelineLog("INFO: Reconnected to backend.");
+        wasOffline = false;
+      }
+      consecutiveFailures = 0;
+      pollIntervalMs = basePollIntervalMs;
 
       if (lastStatus !== "running") {
         if (progress) progress.value = 100;
@@ -2511,7 +3144,24 @@ async function followPipelineRun(runId) {
         break;
       }
     } catch (error) {
-      appendPipelineLog(`WARN: ${String(error)}`);
+      consecutiveFailures += 1;
+      wasOffline = true;
+
+      const signature = String(error && error.name ? `${error.name}:${error.message || ""}` : error);
+      const now = Date.now();
+      const shouldLog = consecutiveFailures === 1 || signature !== lastFailureSignature || now - lastFailureLoggedAt > 12_000;
+
+      if (shouldLog) {
+        lastFailureSignature = signature;
+        lastFailureLoggedAt = now;
+        const waitSeconds = Math.max(1, Math.round(pollIntervalMs / 1000));
+        appendPipelineLog(`WARN: backend unreachable (${String(error)}) · retrying in ~${waitSeconds}s`);
+      }
+
+      if (label) label.textContent = "Pipeline running (waiting for backend...)";
+      if (meta) meta.textContent = "backend unreachable";
+
+      pollIntervalMs = Math.min(10_000, Math.round(pollIntervalMs * 1.6));
     }
 
     await sleep(pollIntervalMs);
@@ -2564,6 +3214,7 @@ document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs)
 
 async function bootstrap() {
   bindNewsActions();
+  bindLocalLlmActions();
   bindSourceActions();
   bindXUserActions();
   bindAdminActions();
@@ -2575,6 +3226,7 @@ async function bootstrap() {
     refreshXUsers(),
     refreshNews(),
     refreshTurkishNews(),
+    refreshLocalLlm(),
     refreshObservability(),
     refreshConfig(),
     refreshLogs(),

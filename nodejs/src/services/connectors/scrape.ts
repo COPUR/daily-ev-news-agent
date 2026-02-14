@@ -1,7 +1,18 @@
 import axios from "axios";
 import type { ConnectorResult } from "../../types/domain.js";
 import { env } from "../../config/env.js";
-import { urlRetrievalTool } from "../retrievalTools.js";
+import * as cheerio from "cheerio";
+import { fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
+
+function isoDateUtc(value: Date): string {
+  return value.toISOString().slice(0, 10);
+}
+
+function ingestionWindowUtc(now: Date, daysBack: number): { startDate: string; endDate: string } {
+  const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const start = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
+  return { startDate: isoDateUtc(start), endDate: isoDateUtc(midnightUtc) };
+}
 
 async function canFetch(url: string): Promise<boolean> {
   try {
@@ -40,6 +51,63 @@ async function canFetch(url: string): Promise<boolean> {
   }
 }
 
+function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date | null {
+  try {
+    const $ = cheerio.load(html);
+    const candidates = [
+      $("meta[property='article:published_time']").attr("content"),
+      $("meta[property='og:published_time']").attr("content"),
+      $("meta[name='pubdate']").attr("content"),
+      $("meta[name='publishdate']").attr("content"),
+      $("meta[name='date']").attr("content"),
+      $("meta[itemprop='datePublished']").attr("content"),
+      $("time[datetime]").first().attr("datetime"),
+      $("meta[property='article:modified_time']").attr("content"),
+    ].filter(Boolean) as string[];
+
+    for (const candidate of candidates) {
+      const parsed = new Date(candidate);
+      if (Number.isFinite(parsed.getTime())) return parsed;
+    }
+
+    // If meta tags are missing, try parsing dates from the URL (YYYY/MM/DD or YYYY-MM-DD).
+    const urlText = finalUrl.toLowerCase();
+    const match =
+      urlText.match(/\/(20\d{2})\/(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\b/) ??
+      urlText.match(/\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
+    if (match) {
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      if (year >= 2000 && year <= 2100) {
+        return new Date(Date.UTC(year, month - 1, day));
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+async function resolvePublishedAtFromArticleUrl(args: { url: string; jsRender?: boolean }): Promise<{
+  publishedAt: Date | null;
+  blocked: boolean;
+  blockedReason: string | null;
+  finalUrl: string;
+}> {
+  const fetched = await fetchWebsiteHtml(args.url, { jsRender: args.jsRender });
+  if (!fetched.html) {
+    return { publishedAt: null, blocked: fetched.blocked, blockedReason: fetched.blockedReason, finalUrl: fetched.finalUrl };
+  }
+  return {
+    publishedAt: parsePublishedAtFromArticleHtml(fetched.html, fetched.finalUrl),
+    blocked: fetched.blocked,
+    blockedReason: fetched.blockedReason,
+    finalUrl: fetched.finalUrl,
+  };
+}
+
 export async function fetchScrape(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
@@ -64,9 +132,15 @@ export async function fetchScrape(
   const sameDomainOnly = Boolean(sourceConfig.sameDomainOnly ?? false);
   const linkLimit = Math.max(1, Math.min(Number(sourceConfig.linkLimit ?? 25), 100));
   const jsRender = Boolean(sourceConfig.jsRender);
+  const resolveArticleDates = sourceConfig.resolveArticleDates === undefined ? true : Boolean(sourceConfig.resolveArticleDates);
+  const requirePublishedAt = Boolean(sourceConfig.requirePublishedAt ?? false);
+  const articleDateConcurrency = Math.max(1, Math.min(Number(sourceConfig.articleDateConcurrency ?? 2), 6));
+  const stopAfterOutOfRangeStreak = Math.max(0, Math.min(Number(sourceConfig.stopAfterOutOfRangeStreak ?? 8), 25));
   const warnings: string[] = [];
   const errors: string[] = [];
   const records: ConnectorResult["records"] = [];
+  const now = new Date();
+  const window = ingestionWindowUtc(now, env.INGEST_LOOKBACK_DAYS);
 
   if (!listUrls.length) {
     return { records: [], warnings: [], errors: ["Missing listUrls scrape config"] };
@@ -97,10 +171,65 @@ export async function fetchScrape(
       continue;
     }
 
-    for (const link of extracted.response) {
+    // Best-effort: resolve missing publishedAt by fetching each article page for meta tags.
+    // We also stop early after N consecutive out-of-range items (list pages are typically reverse-chronological).
+    const links: typeof extracted.response = [];
+    let outOfRangeStreak = 0;
+    let stoppedEarly = false;
+
+    for (let offset = 0; offset < extracted.response.length; offset += articleDateConcurrency) {
+      const batch = extracted.response.slice(offset, offset + articleDateConcurrency);
+      const resolvedBatch = resolveArticleDates
+        ? await Promise.all(
+            batch.map(async (link) => {
+              if (link.publishedAt) return link;
+              const resolved = await resolvePublishedAtFromArticleUrl({ url: link.href, jsRender: false });
+              if (resolved.blocked) {
+                warnings.push(`article_blocked:${link.href}:${resolved.blockedReason ?? "unknown"}`);
+                return { ...link, publishedAt: null };
+              }
+              return { ...link, publishedAt: resolved.publishedAt };
+            }),
+          )
+        : batch;
+
+      for (const link of resolvedBatch) {
+        links.push(link);
+
+        if (!link.publishedAt) {
+          // Unknown dates shouldn't trip early-stop logic.
+          continue;
+        }
+
+        const dateOnly = isoDateUtc(link.publishedAt);
+        if (dateOnly < window.startDate) {
+          outOfRangeStreak += 1;
+        } else {
+          outOfRangeStreak = 0;
+        }
+
+        if (stopAfterOutOfRangeStreak > 0 && outOfRangeStreak >= stopAfterOutOfRangeStreak) {
+          stoppedEarly = true;
+          break;
+        }
+      }
+
+      if (stoppedEarly) break;
+    }
+
+    if (stoppedEarly) {
+      warnings.push(`early_stop:out_of_range_streak:${stopAfterOutOfRangeStreak}:window:${window.startDate}..${window.endDate}`);
+    }
+
+    for (const link of links) {
       const articleUrl = link.href;
       if (!(await canFetch(articleUrl))) {
         warnings.push(`robots_audit:article_disallowed:${articleUrl}`);
+        continue;
+      }
+
+      if (requirePublishedAt && !link.publishedAt) {
+        warnings.push(`published_at_missing:${articleUrl}`);
         continue;
       }
 
@@ -108,7 +237,9 @@ export async function fetchScrape(
         externalId: articleUrl,
         title: (link.title || "").trim() || articleUrl,
         url: articleUrl,
-        publishedAt: new Date(),
+        // Best-effort: infer published date from URL patterns or list-card time tags.
+        // This is important for correct ingestion window filtering (date-only).
+        publishedAt: link.publishedAt ?? now,
         summary: undefined,
         payload: { sourceName, listUrl },
       });

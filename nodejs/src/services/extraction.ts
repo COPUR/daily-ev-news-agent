@@ -32,14 +32,22 @@ const COMPANY_HINTS = [
   "Samsung SDI",
 ];
 
-export async function extractFullTextFromUrl(url: string): Promise<{
+export async function extractFullTextFromUrl(
+  url: string,
+  options?: { jsRender?: boolean; allowJsRenderFallback?: boolean; minChars?: number },
+): Promise<{
   text: string | null;
   language: string | null;
   blocked: boolean;
   blockedReason: string | null;
   finalUrl: string;
 }> {
-  const retrieved = await textRetrievalTool({ query: url });
+  const retrieved = await textRetrievalTool({
+    query: url,
+    jsRender: options?.jsRender,
+    allowJsRenderFallback: options?.allowJsRenderFallback,
+    minChars: options?.minChars,
+  });
   return {
     text: retrieved.response,
     language: retrieved.language,
