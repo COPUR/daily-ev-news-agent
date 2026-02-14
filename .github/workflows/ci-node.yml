@@ -14,6 +14,9 @@ jobs:
   node-quality:
     name: Node Quality
     runs-on: ubuntu-latest
+    env:
+      # Prisma requires DATABASE_URL even for generate/push. Use an ephemeral SQLite file in CI.
+      DATABASE_URL: file:./prisma/data/ci.db
     defaults:
       run:
         working-directory: nodejs

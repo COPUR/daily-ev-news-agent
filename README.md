@@ -6,7 +6,13 @@ Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and AP
 - Node.js stack is the active implementation target.
 - Legacy Python stack still exists in `/app` for fallback/reference during migration.
 
-## Node.js quick start
+## Compliance defaults
+- Respect `robots.txt` and site terms. Use a polite `USER_AGENT` and rate limiting (`REQUEST_RATE_LIMIT_SECONDS`).
+- Do not bypass paywalls or authentication.
+- X/Twitter ingestion and posting use the official API. If tokens are not configured, the connector is disabled and surfaced as unconfigured in `/health/verbose`.
+- Never hardcode secrets in code or commit them. Use `.env` locally or the dashboard "Config & Secrets" panel (values are masked when listed).
+
+## Local run (without Docker)
 
 ```bash
 cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
@@ -22,7 +28,7 @@ Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
 
-## Docker quick start
+## Local run (Docker)
 
 ```bash
 cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
@@ -41,6 +47,13 @@ docker compose up --build
   document-level `draft -> authorized -> posted` (+ `manual_posted`, `deleted`),
   with per-language variant flow `draft -> preauth -> authorized -> posted`.
 - Dashboard pages for sources, history, observability/charts, logs, and runtime config/secrets.
+
+## CI/CD
+- GitHub Actions workflows:
+  - `CI Node`: installs Node deps, runs Prisma generate/push (SQLite), runs `npm test` and `npm run build`, and validates Docker build for the Node app.
+  - `CI`: legacy Python workflow for `/app` (principles verification + pytest + Docker compose smoke).
+  - `Secret Scan`: gitleaks scanning.
+- Note: CI Node sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
 
 ## Migration documents
 - Node docs index: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/README.md`
