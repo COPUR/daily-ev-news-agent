@@ -124,8 +124,7 @@ function createTempContext(): TestContext {
   const dbPath = path.join(tmpDir, "test.db");
   const newsletterPath = path.join(tmpDir, "newsletter_documents.json");
 
-  // Use a schema-initialized DB snapshot as a baseline, then clear content.
-  const fixtureDb = path.resolve(process.cwd(), "prisma", "data", "ev_news_node.db");
+  const fixtureDb = path.resolve(process.cwd(), "tests", "fixtures", "ev_news_schema.db");
   fs.copyFileSync(fixtureDb, dbPath);
   fs.writeFileSync(newsletterPath, "[]\n", "utf-8");
 

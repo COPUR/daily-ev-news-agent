@@ -16,7 +16,7 @@ function createTempContext(): TestContext {
   const dbPath = path.join(tmpDir, "test.db");
   const newsletterPath = path.join(tmpDir, "newsletter_documents.json");
 
-  const fixtureDb = path.resolve(process.cwd(), "prisma", "data", "ev_news_node.db");
+  const fixtureDb = path.resolve(process.cwd(), "tests", "fixtures", "ev_news_schema.db");
   fs.copyFileSync(fixtureDb, dbPath);
   fs.writeFileSync(newsletterPath, "[]\n", "utf-8");
 
@@ -38,6 +38,9 @@ async function clearDb() {
   await prisma.dedupCluster.deleteMany();
   await prisma.pipelineLog.deleteMany();
   await prisma.pipelineRun.deleteMany();
+  await prisma.localLlmChatMessage.deleteMany();
+  await prisma.localLlmChatSession.deleteMany();
+  await prisma.localLlmPromptRun.deleteMany();
   await prisma.newsletterDocumentRecord.deleteMany();
   await prisma.source.deleteMany();
 }
@@ -101,34 +104,75 @@ beforeAll(async () => {
   });
 
   // Seed Articles.
-  await prisma.article.createMany({
+  const articleEarlier = await prisma.article.create({
+    data: {
+      sourceId: sourceA.id,
+      title: "Earlier story",
+      url: "https://example.com/earlier",
+      normalizedUrl: "https://example.com/earlier",
+      publishedAt: new Date("2026-02-11T10:00:00Z"),
+      summary: "Earlier",
+      topic: "EV",
+    },
+  });
+  const articleMiddle = await prisma.article.create({
+    data: {
+      sourceId: sourceB.id,
+      title: "Middle story",
+      url: "https://example.com/middle",
+      normalizedUrl: "https://example.com/middle",
+      publishedAt: new Date("2026-02-12T10:00:00Z"),
+      summary: "Middle",
+      topic: "BATTERY",
+    },
+  });
+  const articleLatest = await prisma.article.create({
+    data: {
+      sourceId: sourceC.id,
+      title: "Latest story",
+      url: "https://example.com/latest",
+      normalizedUrl: "https://example.com/latest",
+      publishedAt: new Date("2026-02-13T10:00:00Z"),
+      summary: "Latest",
+      topic: "SDV",
+    },
+  });
+
+  // Seed Article variants (TR).
+  await prisma.articleVariant.createMany({
     data: [
       {
-        sourceId: sourceA.id,
-        title: "Earlier story",
-        url: "https://example.com/earlier",
-        normalizedUrl: "https://example.com/earlier",
-        publishedAt: new Date("2026-02-11T10:00:00Z"),
-        summary: "Earlier",
-        topic: "EV",
+        articleId: articleEarlier.id,
+        language: "tr",
+        tone: "playful",
+        contextLevel: "turkish,standard,automotive,ev",
+        title: "Daha erken haber",
+        summary: "Earlier story Turkish summary.",
+        provider: "mock",
+        requestJson: JSON.stringify({ test: true }),
+        responseJson: JSON.stringify({ ok: true }),
       },
       {
-        sourceId: sourceB.id,
-        title: "Middle story",
-        url: "https://example.com/middle",
-        normalizedUrl: "https://example.com/middle",
-        publishedAt: new Date("2026-02-12T10:00:00Z"),
-        summary: "Middle",
-        topic: "BATTERY",
+        articleId: articleMiddle.id,
+        language: "tr",
+        tone: "playful",
+        contextLevel: "turkish,standard,automotive,ev",
+        title: "Orta haber",
+        summary: "Middle story Turkish summary.",
+        provider: "mock",
+        requestJson: JSON.stringify({ test: true }),
+        responseJson: JSON.stringify({ ok: true }),
       },
       {
-        sourceId: sourceC.id,
-        title: "Latest story",
-        url: "https://example.com/latest",
-        normalizedUrl: "https://example.com/latest",
-        publishedAt: new Date("2026-02-13T10:00:00Z"),
-        summary: "Latest",
-        topic: "SDV",
+        articleId: articleLatest.id,
+        language: "tr",
+        tone: "playful",
+        contextLevel: "turkish,standard,automotive,ev",
+        title: "En yeni haber",
+        summary: "Latest story Turkish summary.",
+        provider: "mock",
+        requestJson: JSON.stringify({ test: true }),
+        responseJson: JSON.stringify({ ok: true }),
       },
     ],
   });
@@ -148,6 +192,66 @@ beforeAll(async () => {
       { runId: "run-1", ts: new Date("2026-02-10T00:00:01Z"), level: "info", step: "ingestion", message: "Log 1" },
       { runId: "run-1", ts: new Date("2026-02-10T00:00:02Z"), level: "warning", step: "ingestion", message: "Log 2" },
       { runId: "run-1", ts: new Date("2026-02-10T00:00:03Z"), level: "error", step: "ingestion", message: "Log 3" },
+    ],
+  });
+
+  // Seed Local LLM prompt runs and sessions.
+  await prisma.localLlmPromptRun.createMany({
+    data: [
+      {
+        articleId: articleEarlier.id,
+        label: "run-early",
+        status: "success",
+        endpointUrl: "http://localhost:8081/v1",
+        model: "local-model",
+        userPrompt: "Hello",
+        includeArticleContext: false,
+        responseText: "OK",
+        createdAt: new Date("2026-02-10T01:00:00Z"),
+      },
+      {
+        articleId: articleLatest.id,
+        label: "run-late",
+        status: "success",
+        endpointUrl: "http://localhost:8081/v1",
+        model: "local-model",
+        userPrompt: "Hello",
+        includeArticleContext: false,
+        responseText: "OK",
+        createdAt: new Date("2026-02-10T02:00:00Z"),
+      },
+    ],
+  });
+
+  const session1 = await prisma.localLlmChatSession.create({
+    data: {
+      title: "Session 1",
+      articleId: articleEarlier.id,
+      endpointUrl: "http://localhost:8081/v1",
+      model: "local-model",
+      systemPrompt: null,
+      articleContext: null,
+      createdAt: new Date("2026-02-10T00:00:00Z"),
+      updatedAt: new Date("2026-02-10T00:00:00Z"),
+    },
+  });
+  const session2 = await prisma.localLlmChatSession.create({
+    data: {
+      title: "Session 2",
+      articleId: articleLatest.id,
+      endpointUrl: "http://localhost:8081/v1",
+      model: "local-model",
+      systemPrompt: null,
+      articleContext: null,
+      createdAt: new Date("2026-02-11T00:00:00Z"),
+      updatedAt: new Date("2026-02-11T00:00:00Z"),
+    },
+  });
+
+  await prisma.localLlmChatMessage.createMany({
+    data: [
+      { sessionId: session1.id, role: "user", content: "Hi", createdAt: new Date("2026-02-10T00:00:01Z") },
+      { sessionId: session2.id, role: "user", content: "Hi", createdAt: new Date("2026-02-11T00:00:01Z") },
     ],
   });
 
@@ -173,7 +277,38 @@ beforeAll(async () => {
     created_at: "2026-02-12T00:00:00.000Z",
     updated_at: "2026-02-12T02:00:00.000Z",
     newsletter: { newsletter_id: "newsletter-2026-02-12", news_collections: [] },
-    versions: [],
+    versions: [
+      {
+        version_id: "v-1",
+        at: "2026-02-12T03:00:00.000Z",
+        collection_id: "collection-2026-02-12",
+        language: "en",
+        headline: "Draft",
+        content_markdown: "# Draft",
+        content_text: "Draft",
+        tone: "neutral",
+        context_level: "standard",
+        post_status: "draft",
+        action: "pipeline_draft",
+        actor: "system",
+        note: "seeded",
+      },
+      {
+        version_id: "v-2",
+        at: "2026-02-12T04:00:00.000Z",
+        collection_id: "collection-2026-02-12",
+        language: "en",
+        headline: "Draft2",
+        content_markdown: "# Draft2",
+        content_text: "Draft2",
+        tone: "neutral",
+        context_level: "standard",
+        post_status: "draft",
+        action: "chat_refine",
+        actor: "user",
+        note: "seeded2",
+      },
+    ],
     audit: [],
   };
   await prisma.newsletterDocumentRecord.createMany({
@@ -255,5 +390,57 @@ describe("Backend sorting & pagination (native)", () => {
     const ids = res.body.items.map((row: any) => row.id);
     expect(ids).toEqual(["doc-b", "doc-a"]);
   });
-});
 
+  it("sorts article variants by articlePublishedAt descending", async () => {
+    const res = await request(app).get(
+      "/article-variants/page?limit=10&offset=0&language=tr&sortBy=articlePublishedAt&sortDir=desc",
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(3);
+    const titles = res.body.items.map((row: any) => row.title);
+    expect(titles).toEqual(["En yeni haber", "Orta haber", "Daha erken haber"]);
+  });
+
+  it("sorts local LLM prompt runs by createdAt ascending", async () => {
+    const res = await request(app).get("/local-llm/runs/page?limit=10&offset=0&sortBy=createdAt&sortDir=asc");
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(2);
+    const labels = res.body.items.map((row: any) => row.label);
+    expect(labels).toEqual(["run-early", "run-late"]);
+  });
+
+  it("sorts local LLM sessions by createdAt ascending", async () => {
+    const res = await request(app).get("/local-llm/sessions/page?limit=10&offset=0&sortBy=createdAt&sortDir=asc");
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(2);
+    const titles = res.body.items.map((row: any) => row.title);
+    expect(titles).toEqual(["Session 1", "Session 2"]);
+  });
+
+  it("sorts pipeline run logs by ts ascending and paginates", async () => {
+    const res = await request(app).get("/pipeline/runs/run-1/logs/page?limit=2&offset=0&sortDir=asc");
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(3);
+    expect(res.body.items).toHaveLength(2);
+    expect(res.body.items[0].message).toBe("Log 1");
+    expect(res.body.items[1].message).toBe("Log 2");
+
+    const next = await request(app).get("/pipeline/runs/run-1/logs/page?limit=2&offset=2&sortDir=asc");
+    expect(next.status).toBe(200);
+    expect(next.body.items).toHaveLength(1);
+    expect(next.body.items[0].message).toBe("Log 3");
+  });
+
+  it("sorts newsletter versions by at ascending and paginates", async () => {
+    const res = await request(app).get("/newsletter/documents/doc-b/versions?limit=1&offset=0&sortDir=asc");
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(2);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0].version_id).toBe("v-1");
+
+    const next = await request(app).get("/newsletter/documents/doc-b/versions?limit=1&offset=1&sortDir=asc");
+    expect(next.status).toBe(200);
+    expect(next.body.items).toHaveLength(1);
+    expect(next.body.items[0].version_id).toBe("v-2");
+  });
+});
