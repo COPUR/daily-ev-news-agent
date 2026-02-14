@@ -140,13 +140,19 @@ export class NewsletterStore {
     if (!doc || typeof doc !== "object") return null;
 
     // Ensure core identifiers match indexed columns.
+    const createdAtIso =
+      record?.createdAt && record.createdAt instanceof Date ? record.createdAt.toISOString() : new Date().toISOString();
+    const updatedAtIso =
+      record?.updatedAt && record.updatedAt instanceof Date ? record.updatedAt.toISOString() : new Date().toISOString();
+
     (doc as any).id = String(record.id);
-    (doc as any).post_date = String((doc as any).post_date || record.postDate || "");
-    (doc as any).daily_post_id = Number((doc as any).daily_post_id || record.dailyPostId || 0);
-    (doc as any).pipeline_run_id = String((doc as any).pipeline_run_id || record.pipelineRunId || "");
-    (doc as any).status = String((doc as any).status || record.status || "draft");
-    (doc as any).created_at = String((doc as any).created_at || record.createdAt?.toISOString?.() || new Date().toISOString());
-    (doc as any).updated_at = String((doc as any).updated_at || record.updatedAt?.toISOString?.() || new Date().toISOString());
+    (doc as any).post_date = String(record.postDate || (doc as any).post_date || "");
+    (doc as any).daily_post_id = Number(record.dailyPostId || (doc as any).daily_post_id || 0);
+    (doc as any).pipeline_run_id = String(record.pipelineRunId || (doc as any).pipeline_run_id || "");
+    (doc as any).status = String(record.status || (doc as any).status || "draft");
+    // Always prefer DB timestamps; JSON fields can be stale if older documents were imported/updated.
+    (doc as any).created_at = createdAtIso;
+    (doc as any).updated_at = updatedAtIso;
     return doc;
   }
 
@@ -463,26 +469,54 @@ export class NewsletterStore {
     sortBy: "updated_at" | "post_date" | "created_at" = "updated_at",
     sortDir: "asc" | "desc" = "desc",
   ) {
-    const payload = await this.readPayload();
-    let docs = [...payload.documents];
-    if (status) {
-      docs = docs.filter((item) => item.status === status);
+    if (this.backend === "file") {
+      const payload = await this.readPayload();
+      let docs = [...payload.documents];
+      if (status) {
+        docs = docs.filter((item) => item.status === status);
+      }
+      const dir = sortDir === "asc" ? 1 : -1;
+      const pickKey = (doc: NewsletterDocument) => {
+        if (sortBy === "post_date") return String((doc as any).post_date || "");
+        if (sortBy === "created_at") return String((doc as any).created_at || "");
+        return String((doc as any).updated_at || "");
+      };
+      docs.sort((a, b) => {
+        const primary = pickKey(a).localeCompare(pickKey(b)) * dir;
+        if (primary !== 0) return primary;
+        return String(a.id || "").localeCompare(String(b.id || ""));
+      });
+
+      return {
+        items: docs.slice(offset, offset + limit),
+        total: docs.length,
+      };
     }
-    const dir = sortDir === "asc" ? 1 : -1;
-    const pickKey = (doc: NewsletterDocument) => {
-      if (sortBy === "post_date") return String((doc as any).post_date || "");
-      if (sortBy === "created_at") return String((doc as any).created_at || "");
-      return String((doc as any).updated_at || "");
-    };
-    docs.sort((a, b) => {
-      const primary = pickKey(a).localeCompare(pickKey(b)) * dir;
-      if (primary !== 0) return primary;
-      return String(a.id || "").localeCompare(String(b.id || ""));
-    });
+
+    await this.ensureMigratedFromFile();
+
+    const where: any = {};
+    if (status) where.status = status;
+
+    const orderBy: any[] = [];
+    if (sortBy === "post_date") {
+      orderBy.push({ postDate: sortDir }, { updatedAt: "desc" }, { id: "asc" });
+    } else if (sortBy === "created_at") {
+      orderBy.push({ createdAt: sortDir }, { id: "asc" });
+    } else {
+      orderBy.push({ updatedAt: sortDir }, { id: "asc" });
+    }
+
+    const [records, total] = await Promise.all([
+      prisma.newsletterDocumentRecord.findMany({ where, orderBy, take: limit, skip: offset }),
+      prisma.newsletterDocumentRecord.count({ where }),
+    ]);
 
     return {
-      items: docs.slice(offset, offset + limit),
-      total: docs.length,
+      items: records
+        .map((record) => this.normalizeDocumentFromRecord(record))
+        .filter(Boolean) as NewsletterDocument[],
+      total,
     };
   }
 

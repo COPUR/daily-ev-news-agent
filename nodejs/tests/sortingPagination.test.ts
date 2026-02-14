@@ -320,6 +320,8 @@ beforeAll(async () => {
         pipelineRunId: docA.pipeline_run_id,
         status: "draft",
         documentJson: JSON.stringify(docA),
+        createdAt: new Date("2026-02-11T00:00:00Z"),
+        updatedAt: new Date("2026-02-12T10:00:00Z"),
       },
       {
         id: docB.id,
@@ -328,6 +330,8 @@ beforeAll(async () => {
         pipelineRunId: docB.pipeline_run_id,
         status: "draft",
         documentJson: JSON.stringify(docB),
+        createdAt: new Date("2026-02-12T00:00:00Z"),
+        updatedAt: new Date("2026-02-11T10:00:00Z"),
       },
     ],
   });
@@ -389,6 +393,15 @@ describe("Backend sorting & pagination (native)", () => {
     expect(res.status).toBe(200);
     const ids = res.body.items.map((row: any) => row.id);
     expect(ids).toEqual(["doc-b", "doc-a"]);
+  });
+
+  it("sorts newsletter documents by updated_at descending (DB timestamp)", async () => {
+    const res = await request(app).get("/newsletter/documents/page?limit=10&offset=0&sortBy=updated_at&sortDir=desc");
+    expect(res.status).toBe(200);
+    // doc-a has the later DB updatedAt (2026-02-12), even though its JSON updated_at may be older.
+    const ids = res.body.items.map((row: any) => row.id);
+    expect(ids).toEqual(["doc-a", "doc-b"]);
+    expect(res.body.items[0].updated_at).toContain("2026-02-12");
   });
 
   it("sorts article variants by articlePublishedAt descending", async () => {
