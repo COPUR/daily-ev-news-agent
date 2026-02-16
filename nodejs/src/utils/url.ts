@@ -1,4 +1,5 @@
 const TRACKING_PREFIXES = ["utm_", "fbclid", "gclid", "mc_cid", "mc_eid"];
+const PRESERVE_WWW_HOSTS = new Set(["autohome.com.cn"]);
 
 export function normalizeUrl(rawUrl: string): string {
   try {
@@ -12,7 +13,12 @@ export function normalizeUrl(rawUrl: string): string {
 
     url.hash = "";
     const host = url.hostname.toLowerCase();
-    url.hostname = host.startsWith("www.") ? host.slice(4) : host;
+    const bareHost = host.replace(/^www\./, "");
+    if (host.startsWith("www.") && !PRESERVE_WWW_HOSTS.has(bareHost)) {
+      url.hostname = bareHost;
+    } else {
+      url.hostname = host;
+    }
 
     if (url.pathname.endsWith("/") && url.pathname !== "/") {
       url.pathname = url.pathname.slice(0, -1);

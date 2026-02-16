@@ -89,6 +89,31 @@ async function main() {
       authJson: null,
     },
     {
+      sourceType: SourceType.scrape,
+      name: "Autohome China News (Scrape)",
+      enabled: true,
+      priority: 62,
+      pollingMinutes: 240,
+      tagsJson: JSON.stringify(["EV", "Battery", "SDV", "AV", "CN"]),
+      configJson: JSON.stringify({
+        // Monthly archive page pattern requested by user.
+        listUrls: ["https://www.autohome.com.cn/news/202602/"],
+        articleLinkSelector: "a[href*='/news/202'][href*='.html']",
+        articleLinkSelectors: [
+          "a[href*='/news/202'][href*='.html']",
+          "a[href*='autohome.com.cn/news/202'][href*='.html']",
+        ],
+        sameDomainOnly: true,
+        allowPatterns: ["autohome.com.cn/news/202", ".html"],
+        denyPatterns: ["#pvareaid", "/dealer/", "/price/", "/spec/", "/video/", "/pic/"],
+        linkLimit: 60,
+        resolveArticleDates: true,
+        requirePublishedAt: true,
+        articleDateConcurrency: 3,
+      }),
+      authJson: null,
+    },
+    {
       sourceType: SourceType.rss,
       name: "CarbonCredits RSS",
       enabled: true,

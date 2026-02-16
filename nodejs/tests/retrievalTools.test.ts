@@ -73,4 +73,26 @@ describe("retrieval tools", () => {
     expect(result.text).toContain("battery facility with 20 GWh");
     expect(result.text?.toLowerCase()).not.toContain("advertisement buy now");
   });
+
+  it("parses Chinese date labels from list cards", () => {
+    const html = `
+      <html><body>
+        <div class="news-item">
+          <span class="date">2026年2月12日</span>
+          <a href="/news/202602/1312412.html">小米汽车新进展</a>
+        </div>
+      </body></html>
+    `;
+
+    const links = extractUrlsFromHtml({
+      html,
+      baseUrl: "https://www.autohome.com.cn/news/202602/",
+      selectors: ["a[href]"],
+      sameDomainOnly: true,
+    });
+
+    expect(links.length).toBe(1);
+    expect(links[0]?.href).toBe("https://www.autohome.com.cn/news/202602/1312412.html");
+    expect(links[0]?.publishedAt?.toISOString().slice(0, 10)).toBe("2026-02-12");
+  });
 });

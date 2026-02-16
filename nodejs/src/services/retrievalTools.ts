@@ -188,10 +188,17 @@ function parseDateFromText(raw: string): Date | null {
   if (!text) return null;
 
   // ISO-ish numeric dates: 2026.01.15 or 2026/01/15
-  const numeric = /\b(20\d{2})[./-](0?[1-9]|1[0-2])[./-](0?[1-9]|[12]\d|3[01])\b/;
+  const numeric = /\b(20\d{2})[./-](1[0-2]|0?[1-9])[./-](3[01]|[12]\d|0?[1-9])\b/;
   const numericMatch = text.match(numeric);
   if (numericMatch) {
     return toUtcDateParts(Number(numericMatch[1]), Number(numericMatch[2]), Number(numericMatch[3]));
+  }
+
+  // Chinese date formats: 2026年2月16日 / 2026 年 02 月 16 日
+  const zh = /(20\d{2})\s*年\s*(1[0-2]|0?[1-9])\s*月\s*(3[01]|[12]\d|0?[1-9])\s*日/;
+  const zhMatch = text.match(zh);
+  if (zhMatch) {
+    return toUtcDateParts(Number(zhMatch[1]), Number(zhMatch[2]), Number(zhMatch[3]));
   }
 
   // English month formats: Jan 15, 2026 / 15 Jan 2026

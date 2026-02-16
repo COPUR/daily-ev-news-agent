@@ -15,4 +15,10 @@ describe("URL normalization", () => {
   it("canonicalizes domain", () => {
     expect(canonicalDomain("https://www.BYD.com/news")).toBe("byd.com");
   });
+
+  it("keeps www for hosts that require it", () => {
+    const input = "https://www.autohome.com.cn/news/202602/1312412.html?utm_source=x#pvareaid=1";
+    const output = normalizeUrl(input);
+    expect(output).toBe("https://www.autohome.com.cn/news/202602/1312412.html");
+  });
 });

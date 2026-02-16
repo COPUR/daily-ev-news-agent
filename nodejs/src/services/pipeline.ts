@@ -247,10 +247,26 @@ async function ingestSources(runId: string) {
     });
 
     for (const warning of result.warnings) {
-      await logStep({ runId, level: "warning", step: "ingestion", sourceId: source.id, message: warning });
+      const text = String(warning || "");
+      const normalized = text.toLowerCase();
+      // Some connector "warnings" are informational (e.g. early-stop optimization).
+      const level: "info" | "warning" = normalized.startsWith("early_stop:") ? "info" : "warning";
+      await logStep({
+        runId,
+        level,
+        step: "ingestion",
+        sourceId: source.id,
+        message: `[${source.name}] ${text}`,
+      });
     }
     for (const error of result.errors) {
-      await logStep({ runId, level: "error", step: "ingestion", sourceId: source.id, message: error });
+      await logStep({
+        runId,
+        level: "error",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `[${source.name}] ${error}`,
+      });
     }
 
     await logStep({

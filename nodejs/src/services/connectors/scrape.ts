@@ -8,10 +8,70 @@ function isoDateUtc(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+export interface OutOfRangeEarlyStopState {
+  // We only start counting out-of-range streaks after seeing at least one item
+  // in (or newer than) the ingestion window. This avoids pinned/featured older
+  // items at the top of list pages triggering premature early-stop.
+  sawInOrAfterWindowStart: boolean;
+  outOfRangeStreak: number;
+  stopped: boolean;
+}
+
+export function updateOutOfRangeEarlyStopState(args: {
+  state: OutOfRangeEarlyStopState;
+  dateOnly: string;
+  windowStartDate: string;
+  threshold: number;
+}): OutOfRangeEarlyStopState {
+  const { state, dateOnly, windowStartDate, threshold } = args;
+  if (state.stopped) return state;
+
+  let sawInOrAfterWindowStart = state.sawInOrAfterWindowStart;
+  let outOfRangeStreak = state.outOfRangeStreak;
+
+  if (dateOnly >= windowStartDate) {
+    sawInOrAfterWindowStart = true;
+    outOfRangeStreak = 0;
+  } else if (sawInOrAfterWindowStart) {
+    outOfRangeStreak += 1;
+  } else {
+    // Ignore older-than-window items until we see something in-window (or newer).
+    outOfRangeStreak = 0;
+  }
+
+  const stopped = threshold > 0 && sawInOrAfterWindowStart && outOfRangeStreak >= threshold;
+  return { sawInOrAfterWindowStart, outOfRangeStreak, stopped };
+}
+
 function ingestionWindowUtc(now: Date, daysBack: number): { startDate: string; endDate: string } {
   const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const start = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
   return { startDate: isoDateUtc(start), endDate: isoDateUtc(midnightUtc) };
+}
+
+function parsePublishedCandidate(raw: string): Date | null {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+
+  // Robust numeric parser for: 2026-02-12 18:04:01, 2026/02/12, 2026年2月12日
+  const numeric = value.match(
+    /\b(20\d{2})\s*[./\-/年]\s*(1[0-2]|0?[1-9])\s*[./\-/月]\s*(3[01]|[12]\d|0?[1-9])(?:\s*日)?(?:[T\s]+([01]?\d|2[0-3]):([0-5]?\d)(?::([0-5]?\d))?)?/i,
+  );
+  if (numeric) {
+    const year = Number(numeric[1]);
+    const month = Number(numeric[2]);
+    const day = Number(numeric[3]);
+    const hour = Number(numeric[4] ?? 0);
+    const minute = Number(numeric[5] ?? 0);
+    const second = Number(numeric[6] ?? 0);
+    if (year >= 2000 && year <= 2100) {
+      return new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+    }
+  }
+
+  const parsed = new Date(value);
+  if (Number.isFinite(parsed.getTime())) return parsed;
+  return null;
 }
 
 async function canFetch(url: string): Promise<boolean> {
@@ -51,7 +111,7 @@ async function canFetch(url: string): Promise<boolean> {
   }
 }
 
-function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date | null {
+export function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date | null {
   try {
     const $ = cheerio.load(html);
     const candidates = [
@@ -66,8 +126,23 @@ function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date |
     ].filter(Boolean) as string[];
 
     for (const candidate of candidates) {
-      const parsed = new Date(candidate);
-      if (Number.isFinite(parsed.getTime())) return parsed;
+      const parsed = parsePublishedCandidate(candidate);
+      if (parsed) return parsed;
+    }
+
+    // JSON-in-script fallbacks (common in modern SPAs and Autohome pages).
+    const probe = html.slice(0, 350_000);
+    const embeddedPatterns = [
+      /"publishDate"\s*:\s*"([^"]+)"/gi,
+      /"publishTime"\s*:\s*"([^"]+)"/gi,
+      /"publishedAt"\s*:\s*"([^"]+)"/gi,
+      /"datePublished"\s*:\s*"([^"]+)"/gi,
+    ];
+    for (const pattern of embeddedPatterns) {
+      for (const match of probe.matchAll(pattern)) {
+        const parsed = parsePublishedCandidate(String(match[1] || ""));
+        if (parsed) return parsed;
+      }
     }
 
     // If meta tags are missing, try parsing dates from the URL (YYYY/MM/DD or YYYY-MM-DD).
@@ -90,18 +165,51 @@ function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date |
   return null;
 }
 
+function parseTitleFromArticleHtml(html: string): string | null {
+  try {
+    const $ = cheerio.load(html);
+    const candidates = [
+      $("meta[property='og:title']").attr("content"),
+      $("meta[name='title']").attr("content"),
+      $("title").first().text(),
+      $("h1").first().text(),
+    ]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+
+    for (const candidate of candidates) {
+      const cleaned = candidate
+        .replace(/\s*[_\-|]\s*汽车之家\s*$/i, "")
+        .replace(/\s*[-|]\s*Autohome\s*$/i, "")
+        .trim();
+      if (cleaned.length >= 4) return cleaned;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 async function resolvePublishedAtFromArticleUrl(args: { url: string; jsRender?: boolean }): Promise<{
   publishedAt: Date | null;
+  title: string | null;
   blocked: boolean;
   blockedReason: string | null;
   finalUrl: string;
 }> {
   const fetched = await fetchWebsiteHtml(args.url, { jsRender: args.jsRender });
   if (!fetched.html) {
-    return { publishedAt: null, blocked: fetched.blocked, blockedReason: fetched.blockedReason, finalUrl: fetched.finalUrl };
+    return {
+      publishedAt: null,
+      title: null,
+      blocked: fetched.blocked,
+      blockedReason: fetched.blockedReason,
+      finalUrl: fetched.finalUrl,
+    };
   }
   return {
     publishedAt: parsePublishedAtFromArticleHtml(fetched.html, fetched.finalUrl),
+    title: parseTitleFromArticleHtml(fetched.html),
     blocked: fetched.blocked,
     blockedReason: fetched.blockedReason,
     finalUrl: fetched.finalUrl,
@@ -174,8 +282,7 @@ export async function fetchScrape(
     // Best-effort: resolve missing publishedAt by fetching each article page for meta tags.
     // We also stop early after N consecutive out-of-range items (list pages are typically reverse-chronological).
     const links: typeof extracted.response = [];
-    let outOfRangeStreak = 0;
-    let stoppedEarly = false;
+    let earlyStopState: OutOfRangeEarlyStopState = { sawInOrAfterWindowStart: false, outOfRangeStreak: 0, stopped: false };
 
     for (let offset = 0; offset < extracted.response.length; offset += articleDateConcurrency) {
       const batch = extracted.response.slice(offset, offset + articleDateConcurrency);
@@ -188,7 +295,11 @@ export async function fetchScrape(
                 warnings.push(`article_blocked:${link.href}:${resolved.blockedReason ?? "unknown"}`);
                 return { ...link, publishedAt: null };
               }
-              return { ...link, publishedAt: resolved.publishedAt };
+              return {
+                ...link,
+                title: resolved.title || link.title || null,
+                publishedAt: resolved.publishedAt,
+              };
             }),
           )
         : batch;
@@ -202,23 +313,22 @@ export async function fetchScrape(
         }
 
         const dateOnly = isoDateUtc(link.publishedAt);
-        if (dateOnly < window.startDate) {
-          outOfRangeStreak += 1;
-        } else {
-          outOfRangeStreak = 0;
-        }
-
-        if (stopAfterOutOfRangeStreak > 0 && outOfRangeStreak >= stopAfterOutOfRangeStreak) {
-          stoppedEarly = true;
-          break;
-        }
+        earlyStopState = updateOutOfRangeEarlyStopState({
+          state: earlyStopState,
+          dateOnly,
+          windowStartDate: window.startDate,
+          threshold: stopAfterOutOfRangeStreak,
+        });
+        if (earlyStopState.stopped) break;
       }
 
-      if (stoppedEarly) break;
+      if (earlyStopState.stopped) break;
     }
 
-    if (stoppedEarly) {
-      warnings.push(`early_stop:out_of_range_streak:${stopAfterOutOfRangeStreak}:window:${window.startDate}..${window.endDate}`);
+    if (earlyStopState.stopped) {
+      warnings.push(
+        `early_stop:out_of_range_streak:${earlyStopState.outOfRangeStreak}:threshold:${stopAfterOutOfRangeStreak}:window:${window.startDate}..${window.endDate}`,
+      );
     }
 
     for (const link of links) {
