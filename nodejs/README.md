@@ -12,9 +12,13 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 
 ## Key capabilities
 - Ingestion: RSS, scrape (HTML + optional JS rendering), X API, Grok source.
+- Expanded source catalog seeded for EV/AV/Tesla/AI signals (Tesla/AV + OpenAI/NVIDIA/HF + policy/research feeds).
+- 2026 taxonomy packs for Reasoning Models + Physical AI (NVIDIA/Tesla/OpenAI/General) with per-source signal scoring.
 - Enrichment: full-text extraction, key facts, optional related links via Serper.
+- Enrichment persists `signalsJson`, `jargonScore`, `trendPack`, and `is2026Trend`.
 - Dedup: URL normalization + title similarity + SimHash + embedding cosine.
-- Ranking: priority order
+- Ranking: preserves existing entity/topic priority while boosting 2026 trend/jargon signals.
+- Priority order baseline:
   `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other`.
 - One daily post in `en` or `tr` with citations.
 - Newsletter lifecycle in local NoSQL document store:
@@ -29,6 +33,8 @@ Inspired by tool/workflow patterns but implemented as code services:
   - `urlRetrievalTool`: link extraction + absolute URL resolution + dedupe/filter.
 - `src/services/connectors/scrape.ts`
   - Uses retrieval tool pattern for resilient link discovery.
+  - Selector fallback: if strict selectors return no links, retries with `article/main/a` selectors.
+  - RSS fallback for scrape sources: discovers feed links on list pages and ingests via RSS when HTML list extraction is empty.
 - `src/services/enrichment.ts`
   - Persists retrieval status (blocked/reason/resolved URL) inside extracted facts.
 
@@ -61,6 +67,41 @@ curl -X POST http://localhost:8000/pipeline/run/async \
   -H "Content-Type: application/json" \
   -d '{"outputLanguage":"tr","forcePost":false}'
 ```
+
+## 2026 Trend Config
+
+`Source.configJson` now supports:
+- `includeKeywords: string[]`
+- `excludeKeywords: string[]`
+- `termPacks: string[]`
+- `minSignalScore: number`
+
+Example:
+
+```json
+{
+  "url": "https://nvidianews.nvidia.com/rss",
+  "includeKeywords": ["physical ai", "robotics"],
+  "excludeKeywords": ["sponsored", "giveaway"],
+  "termPacks": ["nvidia_vla", "nvidia_rubin", "nvidia_alpamayo"],
+  "minSignalScore": 2.5
+}
+```
+
+Ingestion keeps raw items and marks low-signal normalized articles as `ignored` with explicit skip reasons in metadata.
+
+## New API Endpoints
+- `GET /taxonomy/packs` -> list taxonomy groups and packs.
+- `POST /sources/test-scrape` -> connector test + signal preview.
+- `GET /articles/page` supports filters:
+  - `trendPack=...` (single or comma-separated)
+  - `is2026Trend=true|false`
+  - `jargonMin` / `jargonMax`
+
+Dashboard additions:
+- Sources tab: `Test Scrape + Signals`.
+- News tab: filters for `trendPack`, `is2026Trend`, `jargon`.
+- Logs tab: signal accepted/rejected counters.
 
 ## Turkish refine via Hugging Face (YTU)
 
