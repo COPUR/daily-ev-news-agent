@@ -20,6 +20,8 @@ const state = {
   activePipelineRun: null,
   sourcesCache: [],
   xUsersCache: [],
+  taxonomyGroups: [],
+  taxonomyPacks: [],
   tableState: {
     runs: { limit: 20, offset: 0, sortBy: "startedAt", sortDir: "desc" },
     sources: { limit: 50, offset: 0, sortBy: "priority", sortDir: "asc" },
@@ -744,6 +746,8 @@ function renderSourcesTable(rows, page) {
         <th>success</th>
         <th>warn</th>
         <th>errors</th>
+        <th>signal+</th>
+        <th>signal-</th>
         <th>actions</th>
       </tr>
     </thead>
@@ -776,6 +780,8 @@ function renderSourcesTable(rows, page) {
           <td class="mono">${escapeHtml(successRate)}</td>
           <td class="mono">${escapeHtml(String(source.warningCount ?? ""))}</td>
           <td class="mono">${escapeHtml(String(source.errorCount ?? ""))}</td>
+          <td class="mono">${escapeHtml(String(source.signalAcceptedCount ?? ""))}</td>
+          <td class="mono">${escapeHtml(String(source.signalRejectedCount ?? ""))}</td>
           <td>
             <div class="row table-actions">
               <button type="button" data-source-action="prio-up" data-source-id="${source.id}" title="Increase priority">▲</button>
@@ -879,6 +885,8 @@ async function refreshSources() {
       successCount: sourceHealth.successCount ?? null,
       errorCount: sourceHealth.errorCount ?? null,
       warningCount: sourceHealth.warningCount ?? null,
+      signalAcceptedCount: sourceHealth.signalAcceptedCount ?? null,
+      signalRejectedCount: sourceHealth.signalRejectedCount ?? null,
       successRate: sourceHealth.successRate ?? null,
       lastError: sourceHealth.lastError ?? null,
     };
@@ -1133,15 +1141,121 @@ function renderXPreview(data) {
   root.innerHTML = `${summary}${warningBlock}${errorBlock}${table}`;
 }
 
+async function ensureTaxonomyPacksLoaded() {
+  if (state.taxonomyPacks.length) {
+    return;
+  }
+  const payload = await fetchJson("/taxonomy/packs");
+  const groups = Array.isArray(payload?.groups) ? payload.groups : [];
+  state.taxonomyGroups = groups;
+  state.taxonomyPacks = groups.flatMap((group) => {
+    const packs = Array.isArray(group?.packs) ? group.packs : [];
+    return packs.map((pack) => ({
+      id: String(pack?.id || ""),
+      label: String(pack?.label || ""),
+      groupLabel: String(group?.label || ""),
+    }));
+  }).filter((pack) => pack.id);
+}
+
+function renderNewsTrendPackOptions() {
+  const select = document.getElementById("newsTrendPackInput");
+  if (!select) return;
+  const current = String(select.value || "");
+  const options = [`<option value="">all</option>`];
+  for (const pack of state.taxonomyPacks) {
+    options.push(`<option value="${escapeHtml(pack.id)}">${escapeHtml(`${pack.groupLabel}: ${pack.label}`)}</option>`);
+  }
+  select.innerHTML = options.join("");
+  if (current) {
+    select.value = current;
+  }
+}
+
+function renderSourceSignalPreview(payload) {
+  const root = document.getElementById("sourceTestOutput");
+  if (!root) return;
+  if (!payload) {
+    root.innerHTML = "";
+    return;
+  }
+
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  const warnings = (payload.warnings || []).map((item) => `<li>${escapeHtml(String(item))}</li>`).join("");
+  const errors = (payload.errors || []).map((item) => `<li>${escapeHtml(String(item))}</li>`).join("");
+
+  const summary = `
+    <div class="cards x-preview-cards">
+      <div class="card"><strong>Source</strong><div>${escapeHtml(String(payload.sourceName || "-"))}</div></div>
+      <div class="card"><strong>Type</strong><div>${escapeHtml(String(payload.sourceType || "-"))}</div></div>
+      <div class="card"><strong>Fetched</strong><div>${escapeHtml(String(payload.fetchedCount ?? 0))}</div></div>
+      <div class="card"><strong>Accepted</strong><div>${escapeHtml(String(payload.acceptedCount ?? 0))}</div></div>
+      <div class="card"><strong>Rejected</strong><div>${escapeHtml(String(payload.rejectedCount ?? 0))}</div></div>
+    </div>
+  `;
+
+  const warningBlock = warnings ? `<details open class="x-preview-alert warn"><summary>Warnings</summary><ul>${warnings}</ul></details>` : "";
+  const errorBlock = errors ? `<details open class="x-preview-alert error"><summary>Errors</summary><ul>${errors}</ul></details>` : "";
+  const table = items.length
+    ? `<div class="table">
+        <table>
+          <thead>
+            <tr>
+              <th>score</th>
+              <th>jargon</th>
+              <th>2026 trend</th>
+              <th>trend pack</th>
+              <th>decision</th>
+              <th>title</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items.map((item) => `
+              <tr class="${item.accepted ? "" : "dupe-row"}">
+                <td class="mono">${escapeHtml(String(item.signalScore ?? ""))}</td>
+                <td class="mono">${escapeHtml(String(item.jargonScore ?? ""))}</td>
+                <td>${item.is2026Trend ? "<span class=\"nl-badge\">true</span>" : "<span class=\"muted\">false</span>"}</td>
+                <td class="mono">${escapeHtml(String(item.trendPack || "-"))}</td>
+                <td>${item.accepted ? "<span class=\"nl-badge\">accepted</span>" : `<span class="status-chip status-deleted">${escapeHtml(String(item.skipReason || "rejected"))}</span>`}</td>
+                <td>
+                  <div class="title-wrap">
+                    <a href="${escapeHtml(String(item.url || "#"))}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(item.title || "Untitled", 110))}</a>
+                    <div class="muted small">${escapeHtml(truncateText(item.summary || "", 140))}</div>
+                  </div>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>`
+    : "<p class=\"muted\">No records returned by connector.</p>";
+
+  root.innerHTML = `${summary}${warningBlock}${errorBlock}${table}`;
+}
+
 async function refreshNews() {
+  if (!state.taxonomyPacks.length) {
+    await ensureTaxonomyPacksLoaded();
+    renderNewsTrendPackOptions();
+  }
+
   const tableKey = "news";
   const table = getTableState(tableKey);
+  const trendPack = document.getElementById("newsTrendPackInput")?.value?.trim?.() || "";
+  const trendFlag = document.getElementById("newsTrendFlagInput")?.value?.trim?.() || "";
+  const jargonMin = document.getElementById("newsJargonMinInput")?.value?.trim?.() || "";
+  const jargonMax = document.getElementById("newsJargonMaxInput")?.value?.trim?.() || "";
+
   const query = new URLSearchParams({
     limit: String(table.limit),
     offset: String(table.offset),
     sortBy: String(table.sortBy || "publishedAt"),
     sortDir: String(table.sortDir || "desc"),
   });
+  if (trendPack) query.set("trendPack", trendPack);
+  if (trendFlag) query.set("is2026Trend", trendFlag);
+  if (jargonMin) query.set("jargonMin", jargonMin);
+  if (jargonMax) query.set("jargonMax", jargonMax);
   const page = await fetchJson(`/articles/page?${query.toString()}`);
   renderArticlesTable(page.items || [], page);
 
@@ -1180,6 +1294,9 @@ function renderArticlesTable(items, page) {
           <tr>
             <th>id</th>
             <th data-sort="publishedAt" class="th-sort">published${sortArrow(tableKey, "publishedAt")}</th>
+            <th data-sort="jargonScore" class="th-sort">jargon${sortArrow(tableKey, "jargonScore")}</th>
+            <th data-sort="is2026Trend" class="th-sort">2026 trend${sortArrow(tableKey, "is2026Trend")}</th>
+            <th>trend pack</th>
             <th>fullText</th>
             <th>topic</th>
             <th>status</th>
@@ -1196,10 +1313,16 @@ function renderArticlesTable(items, page) {
             const title = String(row.title || "Untitled");
             const summary = String(row.summary || "");
             const fullTextChars = row.fullText ? Number(String(row.fullText).length) : 0;
+            const jargonScore = row.jargonScore == null ? "" : Number(row.jargonScore).toFixed(2);
+            const isTrend = Boolean(row.is2026Trend);
+            const trendPack = String(row.trendPack || "");
             return `
               <tr class="${selected ? "selected" : ""}">
                 <td><button class="nl-link-btn" data-open-article="${escapeHtml(String(row.id))}">${escapeHtml(String(row.id))}</button></td>
                 <td>${escapeHtml(publishedAt)}</td>
+                <td class="mono">${escapeHtml(jargonScore || "-")}</td>
+                <td>${isTrend ? "<span class=\"nl-badge\">true</span>" : "<span class=\"muted\">false</span>"}</td>
+                <td class="mono">${escapeHtml(trendPack || "-")}</td>
                 <td class="mono">${fullTextChars ? escapeHtml(`${Math.round(fullTextChars / 100) / 10}k`) : "<span class=\"muted\">-</span>"}</td>
                 <td>${escapeHtml(String(row.topic || ""))}</td>
                 <td><span class="status-chip status-${escapeHtml(status)}">${escapeHtml(status)}</span></td>
@@ -1222,7 +1345,8 @@ function renderArticlesTable(items, page) {
     th.addEventListener("click", async () => {
       const column = th.getAttribute("data-sort");
       if (!column) return;
-      setTableSort(tableKey, column, "desc");
+      const defaultDir = column === "publishedAt" || column === "jargonScore" || column === "is2026Trend" ? "desc" : "desc";
+      setTableSort(tableKey, column, defaultDir);
       await refreshNews();
     });
   });
@@ -1234,7 +1358,7 @@ function renderArticlesTable(items, page) {
       state.selectedArticleId = articleId;
       document.getElementById("newsArticleIdInput").value = String(articleId);
       await showArticleDetail(articleId);
-      renderArticlesTable(rows);
+      renderArticlesTable(rows, page);
     });
   });
 
@@ -1276,9 +1400,15 @@ async function showArticleDetail(articleId) {
     const relatedLinks = Array.isArray(payload.relatedLinks) ? payload.relatedLinks : [];
     const variants = Array.isArray(payload.variants) ? payload.variants : [];
     const extractedFacts = article.extractedFactsJson || {};
+    const signals = article.signalsJson || {};
     const retrieval = extractedFacts && typeof extractedFacts === "object" ? extractedFacts.retrieval || null : null;
     const fullText = String(article.fullText || "");
     const fullTextChars = fullText ? fullText.length : 0;
+    const jargonScore = article.jargonScore == null ? "-" : Number(article.jargonScore).toFixed(2);
+    const trendPack = String(article.trendPack || signals.trendPack || "");
+    const is2026Trend = Boolean(article.is2026Trend);
+    const signalAccepted = signals.accepted;
+    const signalSkipReason = String(signals.skipReason || extractedFacts?.signal?.skip_reason || "").trim();
     const extractionStatus = fullTextChars
       ? `${fullTextChars.toLocaleString()} chars`
       : retrieval?.blocked
@@ -1304,6 +1434,10 @@ async function showArticleDetail(articleId) {
         <span>sourceType</span><span>${escapeHtml(String(source.sourceType || ""))}</span>
         <span>language</span><span>${escapeHtml(String(article.language || ""))}</span>
         <span>fullText</span><span>${escapeHtml(extractionStatus)}</span>
+        <span>jargonScore</span><span>${escapeHtml(jargonScore)}</span>
+        <span>is2026Trend</span><span>${is2026Trend ? "true" : "false"}</span>
+        <span>trendPack</span><span>${escapeHtml(trendPack || "-")}</span>
+        <span>signalDecision</span><span>${signalAccepted === false ? escapeHtml(signalSkipReason || "rejected") : "accepted"}</span>
       </div>
 
       <div class="panel-section">
@@ -1330,6 +1464,11 @@ async function showArticleDetail(articleId) {
       <details class="panel-section">
         <summary>Entities</summary>
         ${renderJsonPre(article.entitiesJson || null)}
+      </details>
+
+      <details class="panel-section">
+        <summary>Signal Metadata</summary>
+        ${renderJsonPre(article.signalsJson || null)}
       </details>
 
       <details class="panel-section">
@@ -2308,6 +2447,8 @@ function bindNewsActions() {
   const statusBtn = document.getElementById("newsStatusBtn");
   const clusterBtn = document.getElementById("newsClusterBtn");
   const backfillBtn = document.getElementById("newsBackfillBtn");
+  const applyFiltersBtn = document.getElementById("newsFiltersApplyBtn");
+  const resetFiltersBtn = document.getElementById("newsFiltersResetBtn");
 
   statusBtn.addEventListener("click", async () => {
     const articleId = document.getElementById("newsArticleIdInput").value.trim();
@@ -2357,6 +2498,32 @@ function bindNewsActions() {
     } finally {
       backfillBtn.disabled = false;
     }
+  });
+
+  applyFiltersBtn?.addEventListener("click", async () => {
+    setTableOffset("news", 0);
+    await refreshNews();
+  });
+
+  resetFiltersBtn?.addEventListener("click", async () => {
+    const trendPackInput = document.getElementById("newsTrendPackInput");
+    const trendFlagInput = document.getElementById("newsTrendFlagInput");
+    const jargonMinInput = document.getElementById("newsJargonMinInput");
+    const jargonMaxInput = document.getElementById("newsJargonMaxInput");
+    if (trendPackInput) trendPackInput.value = "";
+    if (trendFlagInput) trendFlagInput.value = "";
+    if (jargonMinInput) jargonMinInput.value = "";
+    if (jargonMaxInput) jargonMaxInput.value = "";
+    setTableOffset("news", 0);
+    await refreshNews();
+  });
+
+  ["newsJargonMinInput", "newsJargonMaxInput"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("keydown", async (event) => {
+      if (event.key !== "Enter") return;
+      setTableOffset("news", 0);
+      await refreshNews();
+    });
   });
 }
 
@@ -2451,6 +2618,7 @@ function bindSourceActions() {
   const sourceSaveBtn = document.getElementById("sourceSaveBtn");
   const sourceToggleBtn = document.getElementById("sourceToggleBtn");
   const sourceDeleteBtn = document.getElementById("sourceDeleteBtn");
+  const sourceTestBtn = document.getElementById("sourceTestBtn");
 
   sourceSaveBtn.addEventListener("click", async () => {
     const sourceId = document.getElementById("sourceIdInput").value.trim();
@@ -2510,6 +2678,42 @@ function bindSourceActions() {
       method: "DELETE",
     });
     await refreshSources();
+  });
+
+  sourceTestBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("sourceTestStatus");
+    const sourceId = document.getElementById("sourceIdInput").value.trim();
+    const sourceType = document.getElementById("sourceTypeInput").value;
+    const name = document.getElementById("sourceNameInput").value.trim();
+    const configJson = parseJsonInput(document.getElementById("sourceConfigInput").value, {});
+    const limit = clampNumber(document.getElementById("sourceTestLimitInput")?.value || 20, 1, 100);
+
+    sourceTestBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Testing source connector...";
+
+    try {
+      const payload = {
+        ...(sourceId ? { sourceId: Number(sourceId) } : {}),
+        sourceType,
+        name,
+        configJson,
+        limit,
+      };
+      const result = await fetchJson("/sources/test-scrape", {
+        method: "POST",
+        body: JSON.stringify(payload),
+        timeoutMs: 60000,
+      });
+      renderSourceSignalPreview(result);
+      if (statusEl) {
+        statusEl.textContent = `Fetched=${result.fetchedCount ?? 0} accepted=${result.acceptedCount ?? 0} rejected=${result.rejectedCount ?? 0}`;
+      }
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Test failed: ${String(error)}`;
+      renderSourceSignalPreview(null);
+    } finally {
+      sourceTestBtn.disabled = false;
+    }
   });
 }
 
@@ -2605,6 +2809,17 @@ async function refreshLogs() {
   renderLogsTable(page);
 }
 
+function extractSignalCounts(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { accepted: 0, rejected: 0 };
+  }
+  const acceptedRaw = Number(payload.signalAcceptedCount ?? payload.signal_accepted_count ?? 0);
+  const rejectedRaw = Number(payload.signalRejectedCount ?? payload.signal_rejected_count ?? 0);
+  const accepted = Number.isFinite(acceptedRaw) ? Math.max(0, acceptedRaw) : 0;
+  const rejected = Number.isFinite(rejectedRaw) ? Math.max(0, rejectedRaw) : 0;
+  return { accepted, rejected };
+}
+
 function renderLogsTable(page) {
   const root = document.getElementById("logsTable");
   if (!root) return;
@@ -2616,8 +2831,20 @@ function renderLogsTable(page) {
     return;
   }
 
+  const signalTotals = items.reduce((acc, row) => {
+    const counts = extractSignalCounts(row.payloadJson);
+    return {
+      accepted: acc.accepted + counts.accepted,
+      rejected: acc.rejected + counts.rejected,
+    };
+  }, { accepted: 0, rejected: 0 });
+
   root.innerHTML = `
     ${renderPager(tableKey, page, { label: "Logs" })}
+    <div class="cards x-preview-cards">
+      <div class="card"><strong>Signal Accepted</strong><div>${escapeHtml(String(signalTotals.accepted))}</div></div>
+      <div class="card"><strong>Signal Rejected</strong><div>${escapeHtml(String(signalTotals.rejected))}</div></div>
+    </div>
     <div class="table">
       <table>
         <thead>
@@ -2626,23 +2853,30 @@ function renderLogsTable(page) {
             <th>level</th>
             <th>step</th>
             <th>message</th>
+            <th>signal+</th>
+            <th>signal-</th>
             <th>duration</th>
             <th>runId</th>
             <th>payload</th>
           </tr>
         </thead>
         <tbody>
-          ${items.map((row) => `
-            <tr>
-              <td class="mono">${escapeHtml(formatDateTime(row.ts))}</td>
-              <td>${escapeHtml(String(row.level || ""))}</td>
-              <td>${escapeHtml(String(row.step || ""))}</td>
-              <td>${escapeHtml(truncateText(String(row.message || ""), 220))}</td>
-              <td class="mono">${escapeHtml(row.durationMs != null ? `${row.durationMs}ms` : "")}</td>
-              <td class="mono">${escapeHtml(truncateText(String(row.runId || ""), 16))}</td>
-              <td>${row.payloadJson != null ? `<details><summary>json</summary>${renderJsonPre(row.payloadJson)}</details>` : ""}</td>
-            </tr>
-          `).join("")}
+          ${items.map((row) => {
+            const signalCounts = extractSignalCounts(row.payloadJson);
+            return `
+              <tr>
+                <td class="mono">${escapeHtml(formatDateTime(row.ts))}</td>
+                <td>${escapeHtml(String(row.level || ""))}</td>
+                <td>${escapeHtml(String(row.step || ""))}</td>
+                <td>${escapeHtml(truncateText(String(row.message || ""), 220))}</td>
+                <td class="mono">${signalCounts.accepted ? escapeHtml(String(signalCounts.accepted)) : ""}</td>
+                <td class="mono">${signalCounts.rejected ? escapeHtml(String(signalCounts.rejected)) : ""}</td>
+                <td class="mono">${escapeHtml(row.durationMs != null ? `${row.durationMs}ms` : "")}</td>
+                <td class="mono">${escapeHtml(truncateText(String(row.runId || ""), 16))}</td>
+                <td>${row.payloadJson != null ? `<details><summary>json</summary>${renderJsonPre(row.payloadJson)}</details>` : ""}</td>
+              </tr>
+            `;
+          }).join("")}
         </tbody>
       </table>
     </div>
@@ -3789,6 +4023,13 @@ async function bootstrap() {
   bindXUserActions();
   bindAdminActions();
   bindVersionStudioActions();
+  try {
+    await ensureTaxonomyPacksLoaded();
+    renderNewsTrendPackOptions();
+  } catch {
+    state.taxonomyGroups = [];
+    state.taxonomyPacks = [];
+  }
   await updateHealth();
   await Promise.all([
     refreshOverview(),

@@ -58,13 +58,32 @@ function factsRichness(article: Article): number {
   return Math.min(1, numbers * 0.1 + who * 0.08);
 }
 
+function trendBoost(article: Article): number {
+  const signals = parseJson<Record<string, unknown>>(article.signalsJson, {});
+  const jargonFromSignals = Number(signals.jargonScore ?? 0);
+  const jargonScore = Number.isFinite(Number(article.jargonScore))
+    ? Number(article.jargonScore)
+    : Number.isFinite(jargonFromSignals)
+      ? jargonFromSignals
+      : 0;
+  const normalizedJargon = Math.max(0, Math.min(jargonScore, 10));
+  const trendPack = String(article.trendPack ?? signals.trendPack ?? "").trim();
+  const isTrend = Boolean(article.is2026Trend ?? signals.is2026Trend ?? false);
+
+  const jargonBoost = Math.min(2.2, normalizedJargon * 0.22);
+  const trendFlagBoost = isTrend ? 1.6 : 0;
+  const packBoost = trendPack ? 0.35 : 0;
+  return trendFlagBoost + packBoost + jargonBoost;
+}
+
 export function scoreArticle(article: Article, clusterSize: number): number {
   const priority = priorityScore(article);
   const recency = recencyScore(article.publishedAt);
   const facts = factsRichness(article);
   const impact = Math.min(1, Math.log1p(Math.max(1, clusterSize)) / 1.2);
+  const trend = trendBoost(article);
 
-  let score = priority + recency * 0.5 + facts * 0.3 + impact * 0.2;
+  let score = priority + recency * 0.5 + facts * 0.3 + impact * 0.2 + trend;
   if (article.status === ArticleStatus.ignored) {
     score -= 1;
   }

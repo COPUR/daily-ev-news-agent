@@ -11,8 +11,11 @@ import {
 } from "@prisma/client";
 import { env } from "../config/env.js";
 import { prisma } from "../db/client.js";
-import { runPipeline } from "../services/pipeline.js";
+import { markSourcesFetchedForRun, runPipeline } from "../services/pipeline.js";
+import { fetchRss } from "../services/connectors/rss.js";
+import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
+import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
 import { enrichArticle } from "../services/enrichment.js";
 import { parseJson, stringifyJson } from "../utils/json.js";
@@ -25,12 +28,14 @@ import { generateArticleVariant } from "../services/articleVariants.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
 import { schedulerStatus } from "../services/scheduler.js";
 import { localChatCompletion } from "../services/localLlm.js";
+import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
 
 function parseArticle(article: any) {
   return {
     ...article,
     tagsJson: parseJson(article.tagsJson, []),
     entitiesJson: parseJson(article.entitiesJson, {}),
+    signalsJson: parseJson(article.signalsJson, {}),
     extractedFactsJson: parseJson(article.extractedFactsJson, {}),
   };
 }
@@ -82,6 +87,15 @@ function parseSortDir(value: unknown): Prisma.SortOrder {
 function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): string {
   const raw = String(value ?? "").trim();
   return raw && allowed.has(raw) ? raw : fallback;
+}
+
+function parseBooleanQuery(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = String(value).trim().toLowerCase();
+  if (!raw) return undefined;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  return undefined;
 }
 
 async function loadArticleDetail(articleId: number) {
@@ -693,6 +707,14 @@ export function createApiRouter() {
       const warningCount = logs.filter((item) => item.level === "warning").length;
       const errors = logs.filter((item) => item.level === "error");
       const errorCount = errors.length;
+      const signalAcceptedCount = logs.reduce((acc, item) => {
+        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        return acc + Number(payload.signalAcceptedCount ?? 0);
+      }, 0);
+      const signalRejectedCount = logs.reduce((acc, item) => {
+        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        return acc + Number(payload.signalRejectedCount ?? 0);
+      }, 0);
 
       output.push({
         sourceId: source.id,
@@ -704,12 +726,105 @@ export function createApiRouter() {
         skippedCount,
         warningCount,
         errorCount,
+        signalAcceptedCount,
+        signalRejectedCount,
         successRate: successCount + errorCount > 0 ? Number((successCount / (successCount + errorCount)).toFixed(4)) : null,
         lastError: errors[0]?.message ?? null,
       });
     }
 
     reply.json(output);
+  });
+
+  router.get("/taxonomy/packs", (_request, reply) => {
+    reply.json({ groups: listTrendPacks() });
+  });
+
+  router.post("/sources/test-scrape", async (request, reply) => {
+    try {
+      const body = (request.body || {}) as Record<string, unknown>;
+      const sourceId = Number(body.sourceId ?? 0);
+      const existing = Number.isFinite(sourceId) && sourceId > 0
+        ? await prisma.source.findUnique({ where: { id: sourceId } })
+        : null;
+
+      const allowedSourceTypes = new Set(Object.values(SourceType));
+      const sourceTypeRaw = String(body.sourceType ?? existing?.sourceType ?? SourceType.scrape).trim();
+      if (!allowedSourceTypes.has(sourceTypeRaw as SourceType)) {
+        return reply.status(400).json({ detail: `Unsupported sourceType: ${sourceTypeRaw}` });
+      }
+      const sourceType = sourceTypeRaw as SourceType;
+
+      const sourceName = String(body.name ?? existing?.name ?? "Source Preview").trim() || "Source Preview";
+      const baseConfig = existing ? parseJson<Record<string, unknown>>(existing.configJson, {}) : {};
+      const patchConfig =
+        body.configJson && typeof body.configJson === "object" && !Array.isArray(body.configJson)
+          ? (body.configJson as Record<string, unknown>)
+          : {};
+      const config = { ...baseConfig, ...patchConfig };
+      if (config) assertNoSecretsInJson(config, "configJson");
+
+      const previewLimit = Math.max(1, Math.min(Number(body.limit ?? 25), 100));
+
+      let connectorResult;
+      if (sourceType === SourceType.rss) {
+        connectorResult = await fetchRss(config, sourceName);
+      } else if (sourceType === SourceType.scrape) {
+        connectorResult = await fetchScrape(config, sourceName);
+      } else if (sourceType === SourceType.x) {
+        connectorResult = await fetchX(config, sourceName);
+      } else if (sourceType === SourceType.grok) {
+        connectorResult = await fetchGrok(config, sourceName);
+      } else {
+        connectorResult = { records: [], warnings: [], errors: [`Unsupported sourceType: ${sourceType}`] };
+      }
+
+      const signalConfig = parseSourceSignalConfig(config);
+      const enrichedItems = connectorResult.records.map((record) => {
+        const signal = evaluate2026Signal(
+          {
+            title: record.title,
+            summary: record.summary,
+            url: record.url,
+            payload: record.payload,
+          },
+          signalConfig,
+        );
+        return {
+          externalId: record.externalId ?? null,
+          title: record.title,
+          url: record.url,
+          publishedAt: record.publishedAt ?? null,
+          summary: record.summary ?? null,
+          signalScore: signal.signalScore,
+          jargonScore: signal.jargonScore,
+          trendPack: signal.trendPack,
+          is2026Trend: signal.is2026Trend,
+          accepted: signal.accepted,
+          skipReason: signal.skipReason,
+          signalsJson: signal.signalsJson,
+        };
+      });
+
+      const acceptedCount = enrichedItems.filter((item) => item.accepted).length;
+      const rejectedCount = enrichedItems.length - acceptedCount;
+
+      reply.json({
+        sourceId: existing?.id ?? null,
+        sourceName,
+        sourceType,
+        fetchedCount: connectorResult.records.length,
+        previewCount: Math.min(previewLimit, enrichedItems.length),
+        acceptedCount,
+        rejectedCount,
+        signalConfig,
+        warnings: connectorResult.warnings,
+        errors: connectorResult.errors,
+        items: enrichedItems.slice(0, previewLimit),
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.post("/sources", async (request, reply) => {
@@ -933,7 +1048,11 @@ export function createApiRouter() {
   router.get("/articles/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 100), 500));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
-    const sortBy = parseSortBy(request.query.sortBy, new Set(["createdAt", "publishedAt", "id"]), "createdAt");
+    const sortBy = parseSortBy(
+      request.query.sortBy,
+      new Set(["createdAt", "publishedAt", "id", "jargonScore", "is2026Trend"]),
+      "createdAt",
+    );
     const sortDir = parseSortDir(request.query.sortDir);
 
     const where: Prisma.ArticleWhereInput = {};
@@ -952,10 +1071,36 @@ export function createApiRouter() {
     if (request.query.sourceId) {
       where.sourceId = Number(request.query.sourceId);
     }
+    if (request.query.trendPack) {
+      const trendPacks = String(request.query.trendPack)
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (trendPacks.length === 1) {
+        where.trendPack = trendPacks[0];
+      } else if (trendPacks.length > 1) {
+        where.trendPack = { in: trendPacks };
+      }
+    }
+    const is2026Trend = parseBooleanQuery(request.query.is2026Trend);
+    if (is2026Trend !== undefined) {
+      where.is2026Trend = is2026Trend;
+    }
+
+    const jargonMinRaw = Number(request.query.jargonMin);
+    const jargonMaxRaw = Number(request.query.jargonMax);
+    const jargonScore: Prisma.FloatNullableFilter = {};
+    if (Number.isFinite(jargonMinRaw)) jargonScore.gte = jargonMinRaw;
+    if (Number.isFinite(jargonMaxRaw)) jargonScore.lte = jargonMaxRaw;
+    if (Object.keys(jargonScore).length > 0) where.jargonScore = jargonScore;
 
     const orderBy: Prisma.ArticleOrderByWithRelationInput[] = [];
     if (sortBy === "publishedAt") {
       orderBy.push({ publishedAt: sortDir }, { id: sortDir });
+    } else if (sortBy === "jargonScore") {
+      orderBy.push({ jargonScore: sortDir }, { publishedAt: "desc" }, { id: "desc" });
+    } else if (sortBy === "is2026Trend") {
+      orderBy.push({ is2026Trend: sortDir }, { jargonScore: "desc" }, { publishedAt: "desc" }, { id: "desc" });
     } else if (sortBy === "id") {
       orderBy.push({ id: sortDir });
     } else {
@@ -1547,6 +1692,8 @@ export function createApiRouter() {
     const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
     const outcome = await runPipeline({
       trigger: RunTrigger.api,
+      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+      respectPolling: false,
       forcePost: Boolean(body.forcePost),
       outputLanguage: body.outputLanguage,
     });
@@ -1558,6 +1705,8 @@ export function createApiRouter() {
     const runId = crypto.randomUUID();
     runPipeline({
       trigger: RunTrigger.api,
+      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+      respectPolling: false,
       forcePost: Boolean(body.forcePost),
       outputLanguage: body.outputLanguage,
       runId,
@@ -2096,6 +2245,10 @@ export function createApiRouter() {
         payload: { upserted, errorsCount: errors.length },
       });
 
+      if (runExists) {
+        await markSourcesFetchedForRun(runId, "approve_convert_tr");
+      }
+
       reply.json({
         document: doc,
         turkishNews: {
@@ -2113,18 +2266,23 @@ export function createApiRouter() {
   router.post("/newsletter/documents/:documentId/authorize", async (request, reply) => {
     try {
       const body = request.body as any;
-      reply.json(
-        await newsletterStore().authorize(
-          request.params.documentId,
-          body?.note,
-          body?.collectionId || body?.language
-            ? {
-              collectionId: body?.collectionId ? String(body.collectionId) : undefined,
-              language: body?.language ? String(body.language) : undefined,
-            }
-            : undefined,
-        ),
+      const doc = await newsletterStore().authorize(
+        request.params.documentId,
+        body?.note,
+        body?.collectionId || body?.language
+          ? {
+            collectionId: body?.collectionId ? String(body.collectionId) : undefined,
+            language: body?.language ? String(body.language) : undefined,
+          }
+          : undefined,
       );
+
+      const runId = String((doc as any).pipeline_run_id || "").trim();
+      if (runId) {
+        await markSourcesFetchedForRun(runId, "authorize");
+      }
+
+      reply.json(doc);
     } catch (error) {
       sendError(reply, error);
     }

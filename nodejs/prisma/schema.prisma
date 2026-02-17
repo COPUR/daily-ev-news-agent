@@ -132,6 +132,10 @@ model Article {
   status            ArticleStatus @default(new)
   clusterId         Int?
   relevanceScore    Float?
+  signalsJson       String?
+  jargonScore       Float?
+  trendPack         String?
+  is2026Trend       Boolean       @default(false)
   extractedFactsJson String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
@@ -151,6 +155,8 @@ model Article {
   @@index([normalizedUrl])
   @@index([sourceId])
   @@index([clusterId])
+  @@index([trendPack])
+  @@index([is2026Trend, jargonScore])
 }
 
 model RelatedLink {
