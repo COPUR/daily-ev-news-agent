@@ -19,6 +19,7 @@ const schema = z.object({
 
   ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
   ENRICH_CONCURRENCY: z.coerce.number().default(6),
+  PIPELINE_STALE_RUN_MINUTES: z.coerce.number().default(15),
 
   EXTRACTION_MIN_CHARS: z.coerce.number().default(800),
   EXTRACTION_JS_RENDER_FALLBACK: z.coerce.boolean().default(true),
