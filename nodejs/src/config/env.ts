@@ -48,8 +48,9 @@ const schema = z.object({
   HUGGINGFACE_MIN_P: z.coerce.number().default(0),
   // OpenAI-compatible local model endpoint (llama.cpp `llama-server`, vLLM, etc).
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
-  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:8081"),
-  LOCAL_LLM_MODEL: z.string().default("local-model"),
+  // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
+  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
+  LOCAL_LLM_MODEL: z.string().default("llama3.1:8b"),
   LOCAL_LLM_API_KEY: z.string().optional(),
   LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(120),
   XAI_API_KEY: z.string().optional(),

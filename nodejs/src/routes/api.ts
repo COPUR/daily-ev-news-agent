@@ -666,22 +666,43 @@ export function createApiRouter() {
     if (localConfigured && probe) {
       const localProbe = await timedProbe(async () => {
         const base = String(env.LOCAL_LLM_BASE_URL || "").trim().replace(/\/+$/, "");
-        const modelsUrl = base.includes("/v1/")
+        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
+        const openAiModelsUrl = base.includes("/v1/")
           ? base.endsWith("/v1")
             ? `${base}/models`
             : base.endsWith("/models")
               ? base
               : `${base}/models`
           : `${base}/v1/models`;
-        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
-        const response = await axios.get(modelsUrl, { timeout: timeoutMs, headers });
-        const models = response.data?.data;
-        return {
-          reachable: true,
-          baseUrl: env.LOCAL_LLM_BASE_URL,
-          modelHint: env.LOCAL_LLM_MODEL,
-          modelsCount: Array.isArray(models) ? models.length : null,
-        };
+
+        try {
+          const response = await axios.get(openAiModelsUrl, { timeout: timeoutMs, headers });
+          const models = response.data?.data;
+          return {
+            reachable: true,
+            protocol: "openai_compatible",
+            baseUrl: env.LOCAL_LLM_BASE_URL,
+            modelHint: env.LOCAL_LLM_MODEL,
+            modelsCount: Array.isArray(models) ? models.length : null,
+          };
+        } catch (openAiError) {
+          const ollamaTagsUrl = base.includes("/api/") ? `${base.replace(/\/api\/.*$/, "/api")}/tags` : `${base}/api/tags`;
+          try {
+            const response = await axios.get(ollamaTagsUrl, { timeout: timeoutMs, headers });
+            const models = response.data?.models;
+            return {
+              reachable: true,
+              protocol: "ollama",
+              baseUrl: env.LOCAL_LLM_BASE_URL,
+              modelHint: env.LOCAL_LLM_MODEL,
+              modelsCount: Array.isArray(models) ? models.length : null,
+            };
+          } catch (ollamaError) {
+            const openAiMessage = String(openAiError instanceof Error ? openAiError.message : openAiError);
+            const ollamaMessage = String(ollamaError instanceof Error ? ollamaError.message : ollamaError);
+            throw new Error(`openai_probe_failed:${openAiMessage}; ollama_probe_failed:${ollamaMessage}`);
+          }
+        }
       });
       addCheck({
         id: "llm.local",
