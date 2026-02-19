@@ -81,12 +81,15 @@ Typical check IDs:
 
 - `database.prisma`
 - `scheduler.cron`
-- `storage.newsletter_nosql`
+- `storage.newsletter_store`
 - `connectors.sources`
 - `pipeline.latest_run`
+- `sanity.scraper`
+- `sanity.news_converter`
 - `llm.openai`
 - `llm.xai`
 - `llm.huggingface`
+- `llm.local`
 - `llm.ollama`
 - `integration.x.read`
 - `integration.x.post`
@@ -96,8 +99,12 @@ Typical check IDs:
 
 - `GET /system/metrics?days=14`
 - `GET /system/recovery?days=14`
-- `GET /system/logs/recent?limit=100&level=...`
+- `GET /system/logs/recent?limit=100&level=...&step=...&sourceId=...`
 - `GET /pipeline/runs/:runId/logs/page`
+
+Verbose mode:
+- Set `LOG_LEVEL=verbose` (or `debug`/`trace`) to enable detailed API request logs and Prisma query/transaction logs.
+- Set `LOG_LEVEL=info` or higher to reduce verbosity.
 
 ## 5) Scheduler Behavior
 

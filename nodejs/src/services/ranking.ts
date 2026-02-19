@@ -1,5 +1,6 @@
 import { ArticleStatus, Topic, type Article } from "@prisma/client";
 import { parseJson } from "../utils/json.js";
+import { ingestionWindowUtc, isWithinIngestionWindow } from "./newsDatePolicy.js";
 
 const ENTITY_PRIORITY: Array<[string, RegExp, number]> = [
   ["Tesla", /\btesla\b/i, 30],
@@ -45,7 +46,7 @@ function priorityScore(article: Article): number {
 
 function recencyScore(publishedAt: Date | null): number {
   if (!publishedAt) {
-    return 0.2;
+    return 0;
   }
   const ageHours = Math.max(0, (Date.now() - publishedAt.getTime()) / 3_600_000);
   return 1 / (1 + ageHours / 12);
@@ -96,14 +97,21 @@ export function selectTopArticles(
   minItems: number,
   maxItems: number,
   desiredItems: number,
+  options?: { lookbackDays?: number; now?: Date },
 ): Article[] {
-  const horizon = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const now = options?.now ?? new Date();
+  const lookbackRaw = Number(options?.lookbackDays ?? 3);
+  const lookbackDays = Number.isFinite(lookbackRaw) ? Math.max(0, Math.floor(lookbackRaw)) : 3;
+  const window = ingestionWindowUtc(now, lookbackDays);
 
   const eligible = articles.filter((article) => {
     if (article.status !== ArticleStatus.new && article.status !== ArticleStatus.selected) {
       return false;
     }
-    if (article.publishedAt && article.publishedAt < horizon) {
+    if (!article.publishedAt) {
+      return false;
+    }
+    if (!isWithinIngestionWindow(article.publishedAt, window)) {
       return false;
     }
     return true;

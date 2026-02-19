@@ -1,3 +1,52 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
+import { env } from "../config/env.js";
+import { logger } from "../utils/logger.js";
+import { redactSensitive } from "../utils/redact.js";
 
-export const prisma = new PrismaClient();
+function clampLogText(value: unknown, max = 2000): string {
+  const text = String(value ?? "");
+  return text.length <= max ? text : `${text.slice(0, max)}…`;
+}
+
+const prisma = new PrismaClient({
+  log: env.VERBOSE_LOGS
+    ? [
+        { emit: "event", level: "query" },
+        { emit: "event", level: "info" },
+        { emit: "event", level: "warn" },
+        { emit: "event", level: "error" },
+      ]
+    : [
+        { emit: "event", level: "warn" },
+        { emit: "event", level: "error" },
+      ],
+});
+
+if (env.VERBOSE_LOGS) {
+  prisma.$on("query", (event: Prisma.QueryEvent) => {
+    const safeParams = redactSensitive(event.params);
+    logger.debug(
+      {
+        target: event.target,
+        durationMs: event.duration,
+        query: clampLogText(event.query, 2400),
+        params: clampLogText(safeParams, 2400),
+      },
+      "db_query",
+    );
+  });
+
+  prisma.$on("info", (event: Prisma.LogEvent) => {
+    logger.debug({ target: event.target, message: clampLogText(event.message, 1600) }, "db_info");
+  });
+}
+
+prisma.$on("warn", (event: Prisma.LogEvent) => {
+  logger.warn({ target: event.target, message: clampLogText(event.message, 1600) }, "db_warn");
+});
+
+prisma.$on("error", (event: Prisma.LogEvent) => {
+  logger.error({ target: event.target, message: clampLogText(event.message, 1600) }, "db_error");
+});
+
+export { prisma };

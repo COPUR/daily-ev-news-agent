@@ -9,7 +9,7 @@ const schema = z.object({
   APP_HOST: z.string().default("0.0.0.0"),
   APP_PORT: z.coerce.number().default(8000),
   DATABASE_URL: z.string().default("file:./data/ev_news_node.db"),
-  LOG_LEVEL: z.string().default("info"),
+  LOG_LEVEL: z.string().default("verbose"),
 
   USER_AGENT: z.string().default("DailyEVNewsAgentNode/1.0 (+local-first)"),
   REQUEST_TIMEOUT_SECONDS: z.coerce.number().default(25),
@@ -74,8 +74,16 @@ const schema = z.object({
 
 const parsed = schema.parse(process.env);
 
+const allowedLogLevels = new Set(["trace", "debug", "info", "warn", "error", "fatal", "silent"]);
+const rawLogLevel = String(parsed.LOG_LEVEL || "info").trim().toLowerCase();
+const mappedLogLevel = rawLogLevel === "verbose" ? "debug" : rawLogLevel;
+const resolvedLogLevel = allowedLogLevels.has(mappedLogLevel) ? mappedLogLevel : "info";
+const verboseLogs = rawLogLevel === "verbose" || resolvedLogLevel === "debug" || resolvedLogLevel === "trace";
+
 export const env = {
   ...parsed,
+  LOG_LEVEL_RESOLVED: resolvedLogLevel,
+  VERBOSE_LOGS: verboseLogs,
   DAILY_ITEMS: Math.max(parsed.DAILY_ITEMS_MIN, Math.min(parsed.DAILY_ITEMS_DEFAULT, parsed.DAILY_ITEMS_MAX)),
   SUPPORTED_SCRAPE_LANGUAGES: parsed.SUPPORTED_SCRAPE_LANGUAGES_CSV.split(",")
     .map((value) => value.trim().toLowerCase())

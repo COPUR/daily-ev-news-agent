@@ -23,6 +23,10 @@ __pycache__/
 # Node.js
 node_modules/
 dist/
+coverage/
+nodejs/coverage/
+nodejs/.vitest/
+nodejs/.turbo/
 nodejs/.npm-cache/
 .npm-cache/
 .npmrc

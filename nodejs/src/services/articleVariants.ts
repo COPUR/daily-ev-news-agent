@@ -3,6 +3,7 @@ import OpenAI from "openai";
 import type { Article } from "@prisma/client";
 import { env } from "../config/env.js";
 import { runHuggingFacePrompt } from "./huggingface.js";
+import { localChatCompletion } from "./localLlm.js";
 
 export type ArticleVariantOutput = {
   title: string;
@@ -99,6 +100,62 @@ function buildPrompt(args: {
   ].join("\n\n");
 }
 
+function truncateText(value: string, max = 3200): string {
+  const text = String(value || "").trim();
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}...`;
+}
+
+export function buildTurkishLocalLlmPrompt(args: {
+  article: Pick<Article, "title" | "summary" | "fullText" | "url" | "extractedFactsJson" | "entitiesJson">;
+}): string {
+  const context = [
+    `Baslik: ${String(args.article.title || "")}`,
+    `URL: ${String(args.article.url || "")}`,
+    `Ozet: ${String(args.article.summary || "")}`,
+    `Icerik: ${truncateText(String(args.article.fullText || ""))}`,
+    `Cikarilan_Faktlar_JSON: ${String(args.article.extractedFactsJson || "")}`,
+    `Varliklar_JSON: ${String(args.article.entitiesJson || "")}`,
+  ].join("\n");
+
+  return [
+    "Rewrite this article for a Turkish daily EV briefing in a playful and teaching in depth but professional tone.",
+    "",
+    "Output format:",
+    "- A short Turkish headline",
+    "- 4-7 bullet insights (each bullet must be grounded in the article context)",
+    "- 'Neden önemli?' (why it matters) in 2-3 sentences",
+    "- End with: Kaynak: <original URL>",
+    "",
+    "Constraints: No copying long phrases verbatim from the article. No invented numbers. Keep it concise.",
+    "",
+    `Original URL: ${String(args.article.url || "")}`,
+    "",
+    "Article context:",
+    context,
+  ].join("\n");
+}
+
+export function parseTurkishLocalLlmOutput(raw: string, fallbackTitle: string, articleUrl: string): ArticleVariantOutput | null {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  let title = lines.find((line) => !line.startsWith("-")) || fallbackTitle;
+  title = title.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").trim() || fallbackTitle;
+
+  let summary = text
+    .replace(/^#+\s*/, "")
+    .trim()
+    .replace(/Kaynak:\s*<original URL>/gi, `Kaynak: ${articleUrl}`);
+
+  if (!/(^|\n)\s*Kaynak:\s*/i.test(summary)) {
+    summary = `${summary}\n\nKaynak: ${articleUrl}`;
+  }
+
+  return { title, summary: summary.trim() };
+}
+
 async function callHuggingFace(prompt: string): Promise<string> {
   if (!env.HUGGINGFACE_API_KEY) {
     throw new ArticleVariantError("HUGGINGFACE_API_KEY is missing");
@@ -139,6 +196,18 @@ async function callOllama(prompt: string): Promise<string> {
   return String(response.data?.response || "");
 }
 
+async function callLocalLlm(prompt: string): Promise<string> {
+  const completion = await localChatCompletion({
+    endpointUrl: env.LOCAL_LLM_BASE_URL,
+    model: env.LOCAL_LLM_MODEL,
+    messages: [{ role: "user", content: prompt }],
+    temperature: 0.6,
+    maxTokens: 1200,
+    timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
+  });
+  return String(completion.content || "");
+}
+
 export async function generateArticleVariant(args: {
   article: Article;
   sourceLanguage: string;
@@ -154,6 +223,7 @@ export async function generateArticleVariant(args: {
     contextLevel: args.contextLevel,
     article: args.article,
   });
+  const localTurkishPrompt = buildTurkishLocalLlmPrompt({ article: args.article });
 
   const request = {
     provider,
@@ -172,11 +242,13 @@ export async function generateArticleVariant(args: {
     tone: args.tone,
     context_level: args.contextLevel,
     prompt,
+    local_turkish_prompt: localTurkishPrompt,
     article_id: args.article.id,
     article_url: args.article.url,
   };
 
-  const tryProvider = async (which: "huggingface" | "openai" | "ollama"): Promise<{ used: string; raw: string }> => {
+  const tryProvider = async (which: "local_llm" | "huggingface" | "openai" | "ollama"): Promise<{ used: string; raw: string }> => {
+    if (which === "local_llm") return { used: "local_llm", raw: await callLocalLlm(localTurkishPrompt) };
     if (which === "huggingface") return { used: "huggingface", raw: await callHuggingFace(prompt) };
     if (which === "openai") return { used: "openai", raw: await callOpenAI(prompt) };
     return { used: "ollama", raw: await callOllama(prompt) };
@@ -205,7 +277,12 @@ export async function generateArticleVariant(args: {
   };
 
   let lastError: unknown = null;
-  const chain: Array<"huggingface" | "openai" | "ollama"> = [];
+  const chain: Array<"local_llm" | "huggingface" | "openai" | "ollama"> = [];
+  const targetLanguage = String(args.targetLanguage || "").trim().toLowerCase();
+  const localConfigured = Boolean(String(env.LOCAL_LLM_BASE_URL || "").trim());
+  if (targetLanguage === "tr" && localConfigured) {
+    chain.push("local_llm");
+  }
   if (provider === "huggingface") {
     chain.push("huggingface");
     if (env.OPENAI_API_KEY) chain.push("openai");
@@ -214,12 +291,32 @@ export async function generateArticleVariant(args: {
   } else if (provider === "ollama") {
     chain.push("ollama");
   } else {
-    throw new ArticleVariantError("LLM_PROVIDER is not configured for article variants");
+    // Keep local-first Turkish conversion usable even if LLM_PROVIDER is not configured.
+    if (!chain.length) {
+      if (env.OPENAI_API_KEY) chain.push("openai");
+      else if (env.HUGGINGFACE_API_KEY) chain.push("huggingface");
+      else if (String(env.OLLAMA_BASE_URL || "").trim()) chain.push("ollama");
+    }
+    if (!chain.length) {
+      throw new ArticleVariantError("LLM_PROVIDER is not configured for article variants");
+    }
   }
 
   for (const which of chain) {
     try {
       const { used, raw } = await tryProvider(which);
+      if (used === "local_llm") {
+        const parsed = parseTurkishLocalLlmOutput(raw, args.article.title, args.article.url);
+        if (!parsed) {
+          throw new ArticleVariantError("Local LLM Turkish conversion returned empty content");
+        }
+        return {
+          provider: used,
+          request,
+          response: { raw },
+          output: parsed,
+        };
+      }
       const parsedAttempt = await parseWithRetry(raw, used);
       if (!parsedAttempt.parsed) {
         throw new ArticleVariantError(`Article variant model did not return valid JSON (provider=${used})`);

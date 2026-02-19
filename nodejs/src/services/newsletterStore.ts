@@ -1118,7 +1118,7 @@ export class NewsletterStore {
       throw new NewsletterDocumentError(`Collection not found: ${args.collectionId}`);
     }
 
-    const language = this.toLanguage(args.language);
+    const language = this.toLanguage(args.language || "tr");
     const variant = (collection.language_variants || []).find(
       (item) => String(item.language || "").toLowerCase() === language,
     );

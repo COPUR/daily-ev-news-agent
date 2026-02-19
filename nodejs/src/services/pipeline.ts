@@ -25,24 +25,10 @@ import { newsletterStore } from "./newsletterStore.js";
 import type { CitationReference, PipelineOutcome, JsonRecord } from "../types/domain.js";
 import { redactSensitive } from "../utils/redact.js";
 import { evaluate2026Signal, parseSourceSignalConfig } from "./taxonomy.js";
+import { coercePublishedAt, ingestionWindowBoundsUtc, ingestionWindowUtc, isWithinIngestionWindow } from "./newsDatePolicy.js";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isoDateUtc(value: Date): string {
-  return value.toISOString().slice(0, 10);
-}
-
-function ingestionWindowUtc(now: Date, daysBack: number): { startDate: string; endDate: string } {
-  const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
-  return { startDate: isoDateUtc(start), endDate: isoDateUtc(midnightUtc) };
-}
-
-function isWithinIngestionWindow(publishedAt: Date, window: { startDate: string; endDate: string }): boolean {
-  const date = isoDateUtc(publishedAt);
-  return date >= window.startDate && date <= window.endDate;
 }
 
 function topicFromTags(tags: string[]): Topic {
@@ -264,13 +250,16 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
 
     let storedRecords = 0;
     let skippedOutOfRange = 0;
+    let skippedMissingPublishedAt = 0;
     let signalAcceptedCount = 0;
     let signalRejectedCount = 0;
     const signalRejectedExamples: Array<{ title: string; reason: string }> = [];
     for (const record of result.records) {
-      const publishedAt = record.publishedAt instanceof Date && Number.isFinite(record.publishedAt.getTime())
-        ? record.publishedAt
-        : now;
+      const publishedAt = coercePublishedAt(record.publishedAt);
+      if (!publishedAt) {
+        skippedMissingPublishedAt += 1;
+        continue;
+      }
       // Enforce effective date window (date-only; today inclusive).
       if (!isWithinIngestionWindow(publishedAt, window)) {
         skippedOutOfRange += 1;
@@ -334,6 +323,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
       sourceName: source.name,
       fetched: result.records.length,
       ingested: storedRecords,
+      skippedMissingPublishedAt,
       skippedOutOfRange,
       signalAcceptedCount,
       signalRejectedCount,
@@ -387,6 +377,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
       payload: {
         fetched: result.records.length,
         ingested: storedRecords,
+        skippedMissingPublishedAt,
         skippedOutOfRange,
         signalAcceptedCount,
         signalRejectedCount,
@@ -573,11 +564,11 @@ async function rankAndGeneratePost(args: {
     }
   }
 
-  const horizon = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const windowBounds = ingestionWindowBoundsUtc(now, env.INGEST_LOOKBACK_DAYS);
   const articles = await prisma.article.findMany({
     where: {
       status: { not: ArticleStatus.ignored },
-      OR: [{ publishedAt: null }, { publishedAt: { gte: horizon } }],
+      publishedAt: { gte: windowBounds.startInclusive, lt: windowBounds.endExclusive },
     },
     orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
   });
@@ -614,6 +605,7 @@ async function rankAndGeneratePost(args: {
     env.DAILY_ITEMS_MIN,
     env.DAILY_ITEMS_MAX,
     env.DAILY_ITEMS,
+    { lookbackDays: env.INGEST_LOOKBACK_DAYS, now },
   );
 
   if (!selected.length) {
@@ -736,12 +728,18 @@ export async function runPipeline(options?: {
 
   try {
     const ingestStart = Date.now();
+    if (env.VERBOSE_LOGS) {
+      logger.debug({ runId, stage: "ingestion", trigger }, "pipeline_stage_started");
+    }
     ingest = await ingestSources(runId, {
       respectPolling: options?.respectPolling ?? (trigger === RunTrigger.scheduled),
     });
     await logStep({ runId, level: "info", step: "ingestion", message: "Ingestion completed", durationMs: Date.now() - ingestStart, payload: ingest as unknown as JsonRecord });
 
     const normalizeStart = Date.now();
+    if (env.VERBOSE_LOGS) {
+      logger.debug({ runId, stage: "normalization", rawItems: ingest.itemsIngested }, "pipeline_stage_started");
+    }
     const normalizeStats = await normalizeRawItems(runId);
     itemsNormalized = normalizeStats.created;
     await logStep({
@@ -754,6 +752,9 @@ export async function runPipeline(options?: {
     });
 
     const enrichStart = Date.now();
+    if (env.VERBOSE_LOGS) {
+      logger.debug({ runId, stage: "enrichment" }, "pipeline_stage_started");
+    }
     const enrichStats = await enrichArticles(runId);
     await logStep({
       runId,
@@ -765,10 +766,16 @@ export async function runPipeline(options?: {
     });
 
     const dedupStart = Date.now();
-    duplicatesCount = await deduplicateRecent(3);
+    if (env.VERBOSE_LOGS) {
+      logger.debug({ runId, stage: "dedup", lookbackDays: env.INGEST_LOOKBACK_DAYS }, "pipeline_stage_started");
+    }
+    duplicatesCount = await deduplicateRecent(env.INGEST_LOOKBACK_DAYS);
     await logStep({ runId, level: "info", step: "dedup", message: "Dedup completed", durationMs: Date.now() - dedupStart, payload: { duplicatesCount } });
 
     const rankingStart = Date.now();
+    if (env.VERBOSE_LOGS) {
+      logger.debug({ runId, stage: "post_generation", forcePost: Boolean(options?.forcePost) }, "pipeline_stage_started");
+    }
     const ranked = await rankAndGeneratePost({
       runId,
       forcePost: Boolean(options?.forcePost),

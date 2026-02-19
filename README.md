@@ -3,8 +3,7 @@
 Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and API.
 
 ## Current status
-- Node.js stack is the active implementation target.
-- Legacy Python stack still exists in `/app` for fallback/reference during migration.
+- Node.js stack is the only supported runtime.
 
 ## Compliance defaults
 - Respect `robots.txt` and site terms. Use a polite `USER_AGENT` and rate limiting (`REQUEST_RATE_LIMIT_SECONDS`).
@@ -50,10 +49,10 @@ docker compose up --build
 
 ## CI/CD
 - GitHub Actions workflows:
-  - `CI Node`: installs Node deps, runs Prisma generate/push (SQLite), runs `npm test` and `npm run build`, and validates Docker build for the Node app.
-  - `CI`: legacy Python workflow for `/app` (principles verification + pytest + Docker compose smoke).
+  - `CI`: installs Node deps, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:node-only` (>=93% coverage), `npm run build`, Docker build, and compose smoke.
+  - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
-- Note: CI Node sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
+- Note: CI sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
 
 ## Migration documents
 - Node docs index: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/README.md`
@@ -65,17 +64,8 @@ docker compose up --build
 - Node runtime operations: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/RUNTIME_OPERATIONS.md`
 - Node deployment guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPLOYMENT_GUIDE.md`
 - Node CI/CD guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/CI_CD.md`
-- Roadmap: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/NODE_MIGRATION_ROADMAP.md`
-- Plan: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/NODE_MIGRATION_PLAN.md`
 - Node runbook: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/README.md`
 
-## If you previously ran Streamlit
-If you see Streamlit backend errors (`localhost:8000` connection refused), switch to the Node dashboard:
-- Start Node API/server with `npm run dev` in `/nodejs`
+## Dashboard URL
+- Start API/server with `npm run dev` in `/nodejs`
 - Open `http://localhost:8000/dashboard/`
-
-## Legacy Python notes
-Legacy docs are still available:
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/RUNBOOK.md`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/CI_CD.md`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/PRINCIPLES.md`

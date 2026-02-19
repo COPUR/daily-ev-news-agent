@@ -24,6 +24,13 @@ vi.mock("../src/services/connectors/rss.js", () => ({
         summary: "Rumor content that should be excluded.",
         payload: { from: "rss-mock" },
       },
+      {
+        externalId: "missing-date",
+        title: "Undated archive index page",
+        url: "https://example.com/archive/page-2",
+        summary: "No publish date should be skipped at ingestion.",
+        payload: { from: "rss-mock" },
+      },
     ],
     warnings: [],
     errors: [],
@@ -160,5 +167,6 @@ describe("pipeline ingestion signal filtering", () => {
     const payload = parseJson<Record<string, any>>(ingestLog?.payloadJson, {});
     expect(payload.signalAcceptedCount).toBe(1);
     expect(payload.signalRejectedCount).toBe(1);
+    expect(payload.skippedMissingPublishedAt).toBe(1);
   });
 });

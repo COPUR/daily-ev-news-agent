@@ -10,7 +10,12 @@ type ConfigSpec = {
 };
 
 const CONFIG_SPECS: ConfigSpec[] = [
-  { key: "LOG_LEVEL", type: "string", description: "Application log level", choices: ["debug", "info", "warn", "error"] },
+  {
+    key: "LOG_LEVEL",
+    type: "string",
+    description: "Application log level (use 'verbose' for debug-level request and DB query logs)",
+    choices: ["trace", "verbose", "debug", "info", "warn", "error"],
+  },
   { key: "REQUEST_TIMEOUT_SECONDS", type: "int", description: "HTTP request timeout seconds" },
   { key: "REQUEST_RATE_LIMIT_SECONDS", type: "float", description: "Polite request delay seconds" },
   { key: "INGEST_LOOKBACK_DAYS", type: "int", description: "Effective date window for ingestion (days back, date-only; today inclusive)" },

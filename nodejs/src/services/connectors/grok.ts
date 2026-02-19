@@ -58,7 +58,7 @@ export async function fetchGrok(
         title: item.title || item.url,
         url: item.url,
         summary: item.summary,
-        publishedAt: item.published_at ? new Date(item.published_at) : new Date(),
+        publishedAt: item.published_at ? new Date(item.published_at) : undefined,
         payload: { sourceName, query },
       }));
 

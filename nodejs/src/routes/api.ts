@@ -29,6 +29,7 @@ import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from ".
 import { schedulerStatus } from "../services/scheduler.js";
 import { localChatCompletion } from "../services/localLlm.js";
 import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
+import { ingestionWindowBoundsUtc } from "../services/newsDatePolicy.js";
 
 function parseArticle(article: any) {
   return {
@@ -311,6 +312,242 @@ export function createApiRouter() {
         }
         : { error: latestRun.error },
     });
+
+    const scraperSanity = await timedProbe(async () => {
+      const scrapeSources = await prisma.source.findMany({
+        where: { enabled: true, sourceType: SourceType.scrape },
+        select: { id: true, name: true },
+        orderBy: [{ priority: "asc" }, { id: "asc" }],
+      });
+      if (!scrapeSources.length) {
+        return {
+          enabledScrapeSources: 0,
+          successfulSources: 0,
+          blockedSources: [] as string[],
+          errorSources: [] as string[],
+          sampleIssues: [] as Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }>,
+        };
+      }
+
+      const sourceIds = scrapeSources.map((source) => source.id);
+      const sourceNameById = new Map(scrapeSources.map((source) => [source.id, source.name]));
+      const logs = await prisma.pipelineLog.findMany({
+        where: {
+          step: "ingestion",
+          sourceId: { in: sourceIds },
+        },
+        orderBy: { ts: "desc" },
+        take: 800,
+      });
+
+      const successfulSourceIds = new Set<number>();
+      const blockedSourceIds = new Set<number>();
+      const errorSourceIds = new Set<number>();
+      const sampleIssues: Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }> = [];
+
+      for (const row of logs) {
+        const sourceId = Number(row.sourceId || 0);
+        if (!sourceId) continue;
+        const message = String(row.message || "");
+        const lowered = message.toLowerCase();
+
+        if (row.level === "info" && message.startsWith("Source ingested")) {
+          successfulSourceIds.add(sourceId);
+        }
+
+        const blocked = lowered.includes("source_blocked:");
+        const hardError = row.level === "error" || lowered.includes("could not fetch list page");
+        if (blocked) blockedSourceIds.add(sourceId);
+        if (hardError) errorSourceIds.add(sourceId);
+
+        if ((blocked || hardError) && sampleIssues.length < 12) {
+          sampleIssues.push({
+            sourceId,
+            sourceName: String(sourceNameById.get(sourceId) || `source-${sourceId}`),
+            ts: row.ts.toISOString(),
+            level: row.level,
+            message,
+          });
+        }
+      }
+
+      const toNames = (ids: Set<number>) =>
+        [...ids].map((id) => String(sourceNameById.get(id) || `source-${id}`)).sort((a, b) => a.localeCompare(b));
+
+      return {
+        enabledScrapeSources: scrapeSources.length,
+        successfulSources: successfulSourceIds.size,
+        blockedSources: toNames(blockedSourceIds),
+        errorSources: toNames(errorSourceIds),
+        sampleIssues,
+      };
+    });
+    if (!scraperSanity.ok) {
+      addCheck({
+        id: "sanity.scraper",
+        category: "sanity",
+        status: "warn",
+        configured: true,
+        latencyMs: scraperSanity.latencyMs,
+        message: "Scraper sanity check unavailable",
+        details: { error: scraperSanity.error },
+      });
+    } else {
+      const data = scraperSanity.data!;
+      const blockedCount = data.blockedSources.length;
+      const errorCount = data.errorSources.length;
+      const hasIssues = blockedCount > 0 || errorCount > 0;
+      const hasSuccess = data.successfulSources > 0;
+      const status: HealthStatus =
+        data.enabledScrapeSources === 0
+          ? "skip"
+          : !hasSuccess && hasIssues
+            ? "fail"
+            : hasIssues
+              ? "warn"
+              : "ok";
+      const message =
+        data.enabledScrapeSources === 0
+          ? "No enabled scrape sources configured"
+          : !hasSuccess && hasIssues
+            ? "Scraper sanity failed: no recent successful scrape ingestion and blocking/errors detected"
+            : hasIssues
+              ? "Scraper sanity warning: some scrape sources are blocked or erroring"
+              : "Scraper sanity passed: scrape sources ingested recently";
+
+      addCheck({
+        id: "sanity.scraper",
+        category: "sanity",
+        status,
+        configured: data.enabledScrapeSources > 0,
+        latencyMs: scraperSanity.latencyMs,
+        message,
+        details: data,
+      });
+    }
+
+    const converterSanity = await timedProbe(async () => {
+      const doc = await newsletterStore().latestDocument();
+      if (!doc) {
+        return {
+          hasDocument: false,
+          documentId: null as string | null,
+          collectionId: null as string | null,
+          pipelineRunId: null as string | null,
+          enVariantStatus: null as string | null,
+          trVariantStatus: null as string | null,
+          trTrace: null as {
+            valid: boolean;
+            linkedRatio: number;
+            missingCitations: string[];
+            orphanCitations: string[];
+          } | null,
+          warningCount: 0,
+          errorCount: 0,
+          recentTurkishLogs: [] as Array<{ ts: string; level: string; message: string; payload: unknown }>,
+        };
+      }
+
+      const collection = (doc.newsletter?.news_collections || [])[0];
+      const variants = Array.isArray(collection?.language_variants) ? collection.language_variants : [];
+      const enVariant = variants.find((variant: any) => String(variant?.language || "").toLowerCase() === "en") as any;
+      const trVariant = variants.find((variant: any) => String(variant?.language || "").toLowerCase() === "tr") as any;
+      const validation = trVariant?.citation_validation || null;
+
+      const pipelineRunId = String((doc as any).pipeline_run_id || "").trim() || null;
+      const turkishLogs = pipelineRunId
+        ? await prisma.pipelineLog.findMany({
+            where: { runId: pipelineRunId, step: "turkish_news" },
+            orderBy: { ts: "desc" },
+            take: 40,
+          })
+        : [];
+      const warningCount = turkishLogs.filter((entry) => entry.level === "warning").length;
+      const errorCount = turkishLogs.filter((entry) => entry.level === "error").length;
+
+      const trTrace = validation
+        ? {
+            valid: Boolean(validation.valid),
+            linkedRatio: Number(validation.linked_ratio ?? 0),
+            missingCitations: Array.isArray(validation.missing_citations)
+              ? validation.missing_citations.map((item: unknown) => String(item))
+              : [],
+            orphanCitations: Array.isArray(validation.orphan_citations)
+              ? validation.orphan_citations.map((item: unknown) => String(item))
+              : [],
+          }
+        : null;
+
+      return {
+        hasDocument: true,
+        documentId: String(doc.id || ""),
+        collectionId: String(collection?.collection_id || "") || null,
+        pipelineRunId,
+        enVariantStatus: enVariant ? String(enVariant.post_status || "draft") : null,
+        trVariantStatus: trVariant ? String(trVariant.post_status || "draft") : null,
+        trTrace,
+        warningCount,
+        errorCount,
+        recentTurkishLogs: turkishLogs.slice(0, 10).map((entry) => ({
+          ts: entry.ts.toISOString(),
+          level: entry.level,
+          message: entry.message,
+          payload: parseJson(entry.payloadJson, null),
+        })),
+      };
+    });
+    if (!converterSanity.ok) {
+      addCheck({
+        id: "sanity.news_converter",
+        category: "sanity",
+        status: "warn",
+        configured: true,
+        latencyMs: converterSanity.latencyMs,
+        message: "News converter sanity check unavailable",
+        details: { error: converterSanity.error },
+      });
+    } else {
+      const data = converterSanity.data!;
+      const hasDocument = data.hasDocument;
+      const hasEnVariant = Boolean(data.enVariantStatus);
+      const hasTrVariant = Boolean(data.trVariantStatus);
+      const traceInvalid = data.trTrace ? data.trTrace.valid === false : false;
+      const hasIssues = data.errorCount > 0 || data.warningCount > 0;
+      const status: HealthStatus =
+        !hasDocument
+          ? "warn"
+          : !hasEnVariant
+            ? "fail"
+            : traceInvalid
+              ? "fail"
+              : !hasTrVariant
+                ? "warn"
+                : hasIssues
+                  ? "warn"
+                  : "ok";
+      const message =
+        !hasDocument
+          ? "No newsletter document found yet; run pipeline before converter sanity"
+          : !hasEnVariant
+            ? "News converter sanity failed: English draft variant missing"
+            : traceInvalid
+              ? "News converter sanity failed: Turkish citation trace validation failed"
+              : !hasTrVariant
+                ? "News converter sanity warning: Turkish variant not created yet"
+                : hasIssues
+                  ? "News converter sanity warning: recent Turkish conversion warnings/errors found"
+                  : "News converter sanity passed: Turkish variant trace validation clean";
+
+      addCheck({
+        id: "sanity.news_converter",
+        category: "sanity",
+        status,
+        configured: hasDocument,
+        latencyMs: converterSanity.latencyMs,
+        message,
+        details: data,
+      });
+    }
 
     const openAiConfigured = Boolean(env.OPENAI_API_KEY);
     if (openAiConfigured && probe) {
@@ -1054,6 +1291,7 @@ export function createApiRouter() {
       "createdAt",
     );
     const sortDir = parseSortDir(request.query.sortDir);
+    const includeAllDates = parseBooleanQuery(request.query.includeAllDates) ?? false;
 
     const where: Prisma.ArticleWhereInput = {};
     if (request.query.topic) {
@@ -1094,6 +1332,13 @@ export function createApiRouter() {
     if (Number.isFinite(jargonMaxRaw)) jargonScore.lte = jargonMaxRaw;
     if (Object.keys(jargonScore).length > 0) where.jargonScore = jargonScore;
 
+    const now = new Date();
+    const windowBounds = ingestionWindowBoundsUtc(now, env.INGEST_LOOKBACK_DAYS);
+    const effectiveDateWhere: Prisma.ArticleWhereInput = {
+      publishedAt: { gte: windowBounds.startInclusive, lt: windowBounds.endExclusive },
+    };
+    const finalWhere = includeAllDates ? where : { AND: [where, effectiveDateWhere] };
+
     const orderBy: Prisma.ArticleOrderByWithRelationInput[] = [];
     if (sortBy === "publishedAt") {
       orderBy.push({ publishedAt: sortDir }, { id: sortDir });
@@ -1108,8 +1353,8 @@ export function createApiRouter() {
     }
 
     const [rows, total] = await Promise.all([
-      prisma.article.findMany({ where, orderBy, take: limit, skip: offset }),
-      prisma.article.count({ where }),
+      prisma.article.findMany({ where: finalWhere, orderBy, take: limit, skip: offset }),
+      prisma.article.count({ where: finalWhere }),
     ]);
 
     reply.json({
@@ -1120,6 +1365,13 @@ export function createApiRouter() {
       sortBy,
       sortDir,
       hasMore: offset + rows.length < total,
+      effectiveWindowUtc: includeAllDates
+        ? null
+        : {
+            startDate: windowBounds.startDate,
+            endDate: windowBounds.endDate,
+            lookbackDays: env.INGEST_LOOKBACK_DAYS,
+          },
     });
   });
 
@@ -1155,7 +1407,7 @@ export function createApiRouter() {
     const candidates = await prisma.article.findMany({
       where: {
         fullText: null,
-        OR: [{ publishedAt: null }, { publishedAt: { gte: start, lt: endExclusive } }],
+        publishedAt: { gte: start, lt: endExclusive },
       },
       orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
       take: limit,
@@ -1887,6 +2139,13 @@ export function createApiRouter() {
     const where: Prisma.PipelineLogWhereInput = {};
     if (request.query.runId) where.runId = String(request.query.runId);
     if (request.query.level) where.level = String(request.query.level);
+    if (request.query.step) where.step = String(request.query.step);
+    if (request.query.sourceId !== undefined) {
+      const sourceId = Number(request.query.sourceId);
+      if (Number.isFinite(sourceId) && sourceId > 0) {
+        where.sourceId = sourceId;
+      }
+    }
     const rows = await prisma.pipelineLog.findMany({ where, orderBy: { ts: "desc" }, take: limit });
     reply.json(rows.map((row) => ({ ...row, payloadJson: parseJson(row.payloadJson, null) })));
   });

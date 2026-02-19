@@ -49,13 +49,7 @@ This folder contains the active, implementation-level documentation for the Node
 - `CI_CD.md`
   - Current GitHub Actions pipelines
   - CI gates and local parity commands
-  - Release flow and gap analysis for Node image publishing
-
-- `NODE_MIGRATION_PLAN.md`
-  - Python-to-Node migration plan history
-
-- `NODE_MIGRATION_ROADMAP.md`
-  - Migration roadmap history
+  - Release flow for the Node image
 
 ## Scope
 
@@ -63,7 +57,5 @@ These docs reflect the Node runtime under:
 
 - `src/`
 - `prisma/schema.prisma`
-- `.github/workflows/ci-node.yml`
+- `.github/workflows/ci.yml`
 - `Dockerfile` and `docker-compose.yml`
-
-Legacy Python docs under `/docs` are retained for historical fallback, but they are not the primary runtime reference.

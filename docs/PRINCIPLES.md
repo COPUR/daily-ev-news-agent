@@ -4,7 +4,7 @@ This project follows practical, testable principles for local-first operation.
 
 ## 1) Local-first by default
 - Runs on developer machines without cloud dependencies.
-- Uses SQLite by default and supports Postgres when configured.
+- Uses SQLite by default.
 - Exposes both API and dashboard for local operation.
 
 ## 2) Compliance-first collection
@@ -27,7 +27,8 @@ This project follows practical, testable principles for local-first operation.
 ## 5) Reproducible delivery
 - CI validates principles, compiles code, runs tests, and smoke-tests Docker Compose.
 - Release workflow publishes multi-arch images to GHCR.
+- Repository hygiene enforces Node-only artifacts (no Python sources/caches/virtualenvs).
 
 ## Automated verification
-- Run locally: `python scripts/verify_principles.py`
+- Run locally: `node scripts/verify_principles.mjs`
 - CI also runs this check in `.github/workflows/ci.yml`.

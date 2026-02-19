@@ -53,6 +53,7 @@ Input:
 Transformation:
 
 - connector fetch
+- enforce effective news date window via `INGEST_LOOKBACK_DAYS` (UTC date-only, today inclusive)
 - robots/selector/URL filtering (scrape)
 - connector warnings/errors captured
 
@@ -138,6 +139,7 @@ Input:
 Transformation:
 
 - priority scoring by entity/topic, recency, facts richness, cluster impact
+- keep selection inside the same effective date window used at ingestion
 - select bounded top set
 
 Output:

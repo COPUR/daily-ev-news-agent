@@ -8,7 +8,7 @@ This guide covers local and server-style deployment of the Node runtime.
 - Single-host Docker Compose deployment
 - GitHub Actions build validation (CI)
 
-Current repository uses Node runtime as primary; legacy Python deployment files are retained for migration compatibility.
+Repository is Node-only for runtime, deployment, and CI/CD.
 
 ## 2) Deployment Architecture
 

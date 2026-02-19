@@ -1,5 +1,6 @@
 import http from "node:http";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import express from "express";
 import cors from "cors";
 import { env } from "./config/env.js";
@@ -8,11 +9,73 @@ import { createApiRouter } from "./routes/api.js";
 import { prisma } from "./db/client.js";
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { formatError } from "./utils/errors.js";
+import { redactSensitive } from "./utils/redact.js";
+import { recoverStalePipelineRuns } from "./services/pipeline.js";
 
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+function shouldLogHttpPath(pathname: string): boolean {
+  if (!pathname) return false;
+  if (pathname === "/") return false;
+  if (pathname.startsWith("/dashboard/")) return false;
+  if (/\/[^/]+\.(js|css|map|png|jpg|jpeg|svg|ico|woff|woff2)$/i.test(pathname)) return false;
+  return true;
+}
+
+function truncateLogValue(value: unknown, max = 1800): string {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  if (text.length <= max) return text;
+  return `${text.slice(0, max)}…`;
+}
+
+app.use((request, reply, next) => {
+  const requestId = String(request.headers["x-request-id"] || "").trim() || randomUUID();
+  reply.setHeader("x-request-id", requestId);
+
+  const startedAt = Date.now();
+  const pathOnly = String(request.path || request.originalUrl || "").split("?")[0];
+  const shouldLog = shouldLogHttpPath(pathOnly);
+
+  if (shouldLog && env.VERBOSE_LOGS) {
+    logger.debug(
+      {
+        requestId,
+        method: request.method,
+        path: pathOnly,
+        query: redactSensitive(request.query),
+        body: truncateLogValue(redactSensitive(request.body), 2000),
+      },
+      "api_request_started",
+    );
+  }
+
+  reply.on("finish", () => {
+    if (!shouldLog) return;
+    const durationMs = Date.now() - startedAt;
+    const payload = {
+      requestId,
+      method: request.method,
+      path: pathOnly,
+      statusCode: reply.statusCode,
+      durationMs,
+      contentLength: Number(reply.getHeader("content-length") || 0),
+      query: env.VERBOSE_LOGS ? redactSensitive(request.query) : undefined,
+    };
+
+    if (reply.statusCode >= 500) {
+      logger.error(payload, "api_request_completed");
+    } else if (reply.statusCode >= 400) {
+      logger.warn(payload, "api_request_completed");
+    } else {
+      logger.info(payload, "api_request_completed");
+    }
+  });
+
+  next();
+});
 
 app.use(express.static(path.resolve(process.cwd(), "public")));
 app.get("/", (_request, reply) => {
@@ -36,6 +99,10 @@ function listenAsync() {
 async function bootstrap() {
   try {
     await prisma.$connect();
+    const recovered = await recoverStalePipelineRuns();
+    if (recovered.recovered > 0) {
+      logger.warn(recovered, "stale_pipeline_runs_recovered");
+    }
     startScheduler();
 
     await listenAsync();

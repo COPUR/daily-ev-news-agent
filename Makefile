@@ -1,47 +1,49 @@
-PYTHON ?= python3
+NODE_DIR ?= nodejs
+NPM ?= npm
 
-.PHONY: install test verify-principles compile seed run-api run-dashboard run-pipeline ci-local compose-smoke docker-dev docker-prod \
-	node-install node-build node-seed node-dev node-run-pipeline node-test node-docker
+.PHONY: install prisma-generate prisma-push seed build test verify-principles run run-pipeline ci-local compose-smoke docker-dev docker-prod
 
 install:
-	$(PYTHON) -m venv .venv
-	. .venv/bin/activate && pip install -U pip && pip install -r requirements.txt
+	cd $(NODE_DIR) && $(NPM) install --no-audit --no-fund
+
+prisma-generate:
+	cd $(NODE_DIR) && $(NPM) run prisma:generate
+
+prisma-push:
+	cd $(NODE_DIR) && $(NPM) run prisma:push
+
+seed: prisma-generate prisma-push
+	cd $(NODE_DIR) && $(NPM) run seed
+
+build:
+	cd $(NODE_DIR) && $(NPM) run build
 
 test:
-	. .venv/bin/activate && pytest -q
+	cd $(NODE_DIR) && $(NPM) test && $(NPM) run test:node-only
 
 verify-principles:
-	. .venv/bin/activate && python scripts/verify_principles.py
+	node scripts/verify_principles.mjs
 
-compile:
-	. .venv/bin/activate && python -m compileall app tests
-
-ci-local: verify-principles compile test
-
-seed:
-	. .venv/bin/activate && python scripts/seed_sources.py
-
-run-api:
-	. .venv/bin/activate && uvicorn app.api.main:app --host 0.0.0.0 --port 8000
-
-run-dashboard:
-	. .venv/bin/activate && streamlit run app/dashboard/streamlit_app.py
+run:
+	cd $(NODE_DIR) && $(NPM) run dev
 
 run-pipeline:
-	. .venv/bin/activate && python scripts/run_pipeline_once.py
+	cd $(NODE_DIR) && $(NPM) run run:pipeline
+
+ci-local: verify-principles build test
 
 compose-smoke:
-	cp .env.example .env
+	cp nodejs/.env.example nodejs/.env
 	docker compose up -d --build
-	@echo "Waiting for API health..."
+	@echo "Waiting for app health..."
 	@for i in $$(seq 1 45); do \
 		if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then \
-			echo "API is healthy"; \
+			echo "App is healthy"; \
 			break; \
 		fi; \
 		sleep 2; \
 	done
-	curl -fsS http://127.0.0.1:8501/ >/dev/null
+	curl -fsS http://127.0.0.1:8000/dashboard/ >/dev/null
 	docker compose down -v
 
 docker-dev:
@@ -49,24 +51,3 @@ docker-dev:
 
 docker-prod:
 	docker compose -f docker-compose.prod.yml up --build -d
-
-node-install:
-	cd nodejs && npm install
-
-node-build:
-	cd nodejs && npm run build
-
-node-seed:
-	cd nodejs && npm run prisma:generate && npm run prisma:push && npm run seed
-
-node-dev:
-	cd nodejs && npm run dev
-
-node-run-pipeline:
-	cd nodejs && npm run run:pipeline
-
-node-test:
-	cd nodejs && npm test
-
-node-docker:
-	cd nodejs && docker compose up --build

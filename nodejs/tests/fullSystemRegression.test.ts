@@ -249,6 +249,10 @@ describe("Full system regression (API + pipeline + newsletter workflow)", () => 
     const enVariant = collection.language_variants.find((v: any) => v.language === "en");
     expect(enVariant).toBeTruthy();
     expect(enVariant.post_status).toBe("preauth");
+
+    // Manual/API run should not mark sources as fetched yet.
+    const sourcesAfterRun = await prisma.source.findMany({ select: { id: true, lastFetchedAt: true } });
+    expect(sourcesAfterRun.every((item: any) => item.lastFetchedAt === null)).toBe(true);
   }, 25_000);
 
   it("refines EN draft to TR, requires per-language approval, and keeps secrets out of source config writes", async () => {
@@ -278,6 +282,10 @@ describe("Full system regression (API + pipeline + newsletter workflow)", () => 
       .post(`/newsletter/documents/${encodeURIComponent(documentId)}/authorize`)
       .send({ collectionId, language: "en", note: "approve en" });
     expect(approveEn.status).toBe(200);
+
+    // Source due timestamps are written only after approval.
+    const sourcesAfterApproval = await prisma.source.findMany({ select: { id: true, lastFetchedAt: true } });
+    expect(sourcesAfterApproval.every((item: any) => item.lastFetchedAt !== null)).toBe(true);
 
     // Secret hygiene: reject attempts to store secrets in source config.
     const badSource = await request(app)

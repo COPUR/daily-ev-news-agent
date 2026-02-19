@@ -44,7 +44,7 @@ export async function fetchX(
       externalId: tweet.id,
       title: String(tweet.text ?? "").slice(0, 140),
       url: `https://x.com/${handle}/status/${tweet.id}`,
-      publishedAt: tweet.created_at ? new Date(tweet.created_at) : new Date(),
+      publishedAt: tweet.created_at ? new Date(tweet.created_at) : undefined,
       author: handle,
       summary: tweet.text,
       payload: {

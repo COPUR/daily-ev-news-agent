@@ -23,6 +23,10 @@ COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/public ./public
 COPY package.json ./
 
+# Remove bundled npm CLI from runtime image to eliminate npm-toolchain CVEs.
+RUN rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 EXPOSE 8000
 
-CMD ["sh", "-c", "npx prisma db push && node dist/server.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma db push && node dist/server.js"]
