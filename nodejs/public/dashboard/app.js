@@ -1,4 +1,13 @@
-const API = window.location.origin;
+function resolveApiBase(locationLike) {
+  const origin = String(locationLike?.origin || "").replace(/\/+$/, "");
+  const pathname = String(locationLike?.pathname || "");
+  // Gitpod/remote IDEs may serve dashboard under a proxy prefix (e.g. /proxy/8000/dashboard/).
+  const match = pathname.match(/^(.*)\/dashboard(?:\/.*)?$/);
+  const prefix = match?.[1] ? String(match[1]).replace(/\/+$/, "") : "";
+  return `${origin}${prefix}`;
+}
+
+const API = resolveApiBase(window.location);
 
 const state = {
   selectedArticleId: null,
@@ -110,16 +119,24 @@ async function fetchJson(path, options = {}) {
   const { timeoutMs = 30_000, ...fetchOptions } = options || {};
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
+  const normalizedPath = String(path || "");
+  const targetUrl = /^https?:\/\//i.test(normalizedPath)
+    ? normalizedPath
+    : `${API}${normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`}`;
 
   try {
-    const response = await fetch(`${API}${path}`, {
+    const response = await fetch(targetUrl, {
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       ...fetchOptions,
     });
     if (!response.ok) {
       const payload = await response.text();
-      throw new Error(`${response.status} ${path} ${payload}`);
+      const staleGitpodEnvironment = /environment not found/i.test(payload);
+      const hint = staleGitpodEnvironment
+        ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
+        : "";
+      throw new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
     }
     return response.status === 204 ? null : response.json();
   } finally {
