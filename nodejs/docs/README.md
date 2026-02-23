@@ -51,6 +51,16 @@ This folder contains the active, implementation-level documentation for the Node
   - CI gates and local parity commands
   - Release flow for the Node image
 
+- `SMOKE_TEST.md`
+  - Latest manual smoke test results
+  - Required post-pull operational updates
+  - Gitpod/dashboard and Local LLM runtime notes
+
+- `UAT_WORKFLOWS.md`
+  - Consolidated documented use case/workflow inventory
+  - Automated UAT command + report output
+  - Coverage map and manual UAT checklist
+
 ## Scope
 
 These docs reflect the Node runtime under:

@@ -69,6 +69,20 @@ afterAll(async () => {
 }, 20_000);
 
 describe("/health/verbose sanity checks", () => {
+  it("marks inactive LLM providers as skip when probe is disabled", async () => {
+    const res = await request(app).get("/health/verbose?probe=false");
+    expect(res.status).toBe(200);
+
+    const checks = Array.isArray(res.body?.checks) ? res.body.checks : [];
+    const get = (id: string) => checks.find((item: any) => item.id === id);
+
+    expect(get("llm.openai")?.status).toBe("skip");
+    expect(get("llm.xai")?.status).toBe("skip");
+    expect(get("llm.huggingface")?.status).toBe("skip");
+    expect(get("llm.ollama")?.status).toBe("skip");
+    expect(get("llm.local")?.status).toBe("skip");
+  });
+
   it("flags scraper sanity as fail when scrape sources only show blocked/errors", async () => {
     const source = await prisma.source.create({
       data: {

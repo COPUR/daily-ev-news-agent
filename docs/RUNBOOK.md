@@ -19,6 +19,12 @@ Primary runtime is `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`
 1. `cp nodejs/.env.example nodejs/.env`
 2. `docker compose up --build`
 
+## Cluster start (Docker, separate app + Gemma LLM)
+1. Ensure GGUF exists:
+   `nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf`
+2. `./scripts/cluster-up.sh`
+3. Stop with `./scripts/cluster-down.sh`
+
 ## Verify system health
 - API health: `curl http://localhost:8000/health`
 - API verbose health: `curl http://localhost:8000/health/verbose`
@@ -38,9 +44,11 @@ Primary runtime is `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`
 ## Operational checks
 - Principles check: `node scripts/verify_principles.mjs`
 - Node-only guard + coverage gate: `cd nodejs && npm run test:node-only`
+- Workflow UAT suite: `cd nodejs && npm run test:uat`
 - Full local CI pass: `make ci-local`
 - Compose smoke: `make compose-smoke`
 
 ## Stop services
 - Local process: `Ctrl+C`
 - Docker: `docker compose down`
+- Cluster: `./scripts/cluster-down.sh`

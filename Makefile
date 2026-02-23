@@ -1,7 +1,7 @@
 NODE_DIR ?= nodejs
 NPM ?= npm
 
-.PHONY: install prisma-generate prisma-push seed build test verify-principles run run-pipeline ci-local compose-smoke docker-dev docker-prod
+.PHONY: install prisma-generate prisma-push seed build test verify-principles run run-pipeline ci-local compose-smoke docker-dev docker-prod cluster-up cluster-down uat
 
 install:
 	cd $(NODE_DIR) && $(NPM) install --no-audit --no-fund
@@ -51,3 +51,12 @@ docker-dev:
 
 docker-prod:
 	docker compose -f docker-compose.prod.yml up --build -d
+
+cluster-up:
+	./scripts/cluster-up.sh
+
+cluster-down:
+	./scripts/cluster-down.sh
+
+uat:
+	cd $(NODE_DIR) && $(NPM) run test:uat

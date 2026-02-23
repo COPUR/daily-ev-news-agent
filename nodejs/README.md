@@ -124,12 +124,29 @@ npm test
 
 Current suite includes URL normalization and dedup clustering tests.
 
+Workflow UAT (API + dashboard + pipeline + newsletter surface):
+
+```bash
+npm run test:uat
+```
+
+Report output: `.runtime/uat-workflows-report.json`.
+
 ## Docker
 
 ```bash
 cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
 cp .env.example .env
 docker compose up --build
+```
+
+The compose stack also launches a lightweight local LLM mock service at `http://localhost:8081` so `/health/verbose` and local LLM dashboard flows can run without a heavyweight model.
+
+For real Turkish Gemma in a separate Dockerized LLM service (cluster mode), use the root script:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
+./scripts/cluster-up.sh
 ```
 
 ## Roadmap and migration docs

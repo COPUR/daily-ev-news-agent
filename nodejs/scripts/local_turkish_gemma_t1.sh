@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # local_turkish_gemma_t1.sh
-# Setup + run ytu-ce-cosmos/Turkish-Gemma-9b-T1 locally on macOS (Apple Silicon)
-# using llama.cpp's OpenAI-compatible server (/v1/chat/completions).
+# Setup + run ytu-ce-cosmos/Turkish-Gemma-9b-T1 locally using llama.cpp's
+# OpenAI-compatible server (/v1/chat/completions).
 #
 # This script is idempotent:
 # - Downloads the Hugging Face model repo with git-lfs (once)
@@ -14,6 +14,7 @@ set -euo pipefail
 # Disk/time notes:
 # - HF model download is large (~10s of GB). Conversion/quantization can take minutes.
 # - Everything is stored under nodejs/.runtime/ (gitignored).
+# - On Linux/Gitpod, if Homebrew isn't available, llama.cpp is built from source.
 
 usage() {
   cat <<'EOF'
@@ -67,6 +68,9 @@ LOG_FILE="${MODEL_DIR}/llama-server.log"
 
 LLAMA_VENDOR_DIR="${RUNTIME_DIR}/vendor/llama.cpp"
 PY_VENV_DIR="${RUNTIME_DIR}/py-llama-convert"
+LLAMA_BUILD_DIR="${LLAMA_VENDOR_DIR}/build"
+LLAMA_SERVER_BIN="${LLAMA_SERVER_BIN:-}"
+LLAMA_QUANTIZE_BIN="${LLAMA_QUANTIZE_BIN:-}"
 
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
@@ -77,14 +81,60 @@ need_cmd() {
 
 ensure_llama_cpp() {
   if command -v llama-server >/dev/null 2>&1 && command -v llama-quantize >/dev/null 2>&1; then
+    LLAMA_SERVER_BIN="$(command -v llama-server)"
+    LLAMA_QUANTIZE_BIN="$(command -v llama-quantize)"
     return 0
   fi
-  if ! command -v brew >/dev/null 2>&1; then
-    echo "Homebrew is required but not found. Install from https://brew.sh" >&2
-    exit 1
+
+  # Allow explicit binary overrides if provided by the caller.
+  if [ -n "${LLAMA_SERVER_BIN:-}" ] && [ -n "${LLAMA_QUANTIZE_BIN:-}" ] \
+    && [ -x "${LLAMA_SERVER_BIN}" ] && [ -x "${LLAMA_QUANTIZE_BIN}" ]; then
+    return 0
   fi
-  echo "[setup] Installing llama.cpp via Homebrew..."
-  brew install llama.cpp
+
+  # macOS path: prefer Homebrew install for convenience.
+  if command -v brew >/dev/null 2>&1; then
+    echo "[setup] Installing llama.cpp via Homebrew..."
+    brew install llama.cpp
+    if command -v llama-server >/dev/null 2>&1 && command -v llama-quantize >/dev/null 2>&1; then
+      LLAMA_SERVER_BIN="$(command -v llama-server)"
+      LLAMA_QUANTIZE_BIN="$(command -v llama-quantize)"
+      return 0
+    fi
+  fi
+
+  # Linux/Gitpod fallback: build llama.cpp from source in .runtime/vendor.
+  if [ "$(uname -s)" = "Linux" ]; then
+    ensure_vendor_repo
+    need_cmd cmake
+
+    local jobs="4"
+    if command -v nproc >/dev/null 2>&1; then
+      jobs="$(nproc)"
+    fi
+
+    echo "[setup] Building llama.cpp from source (Linux fallback)..."
+    if command -v ninja >/dev/null 2>&1; then
+      cmake -S "${LLAMA_VENDOR_DIR}" -B "${LLAMA_BUILD_DIR}" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON
+    else
+      cmake -S "${LLAMA_VENDOR_DIR}" -B "${LLAMA_BUILD_DIR}" \
+        -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON
+    fi
+    cmake --build "${LLAMA_BUILD_DIR}" --config Release -j "${jobs}"
+
+    local server_candidate="${LLAMA_BUILD_DIR}/bin/llama-server"
+    local quant_candidate="${LLAMA_BUILD_DIR}/bin/llama-quantize"
+    if [ -x "${server_candidate}" ] && [ -x "${quant_candidate}" ]; then
+      LLAMA_SERVER_BIN="${server_candidate}"
+      LLAMA_QUANTIZE_BIN="${quant_candidate}"
+      return 0
+    fi
+  fi
+
+  echo "Could not resolve llama.cpp tools (llama-server, llama-quantize)." >&2
+  echo "Install via Homebrew or ensure cmake toolchain is available for source build." >&2
+  exit 1
 }
 
 ensure_vendor_repo() {
@@ -192,7 +242,7 @@ quantize_gguf() {
   fi
   echo "[setup] Quantizing GGUF -> ${QUANT}..."
   # If BASE_OUTTYPE is already quantized (e.g. q8_0), llama-quantize requires --allow-requantize.
-  llama-quantize ${allow_req} "${BASE_GGUF}" "${Q_GGUF}" "${QUANT}"
+  "${LLAMA_QUANTIZE_BIN}" ${allow_req} "${BASE_GGUF}" "${Q_GGUF}" "${QUANT}"
 }
 
 server_running() {
@@ -238,7 +288,7 @@ start_server() {
   fi
 
   # Run in background; write PID file for stop/status.
-  nohup llama-server \
+  nohup "${LLAMA_SERVER_BIN}" \
     --model "${model_path}" \
     --host "${HOST}" \
     --port "${PORT}" \
@@ -250,6 +300,7 @@ start_server() {
 
   # Wait for the port to open (model load can take a bit on first run).
   need_cmd nc
+  need_cmd curl
   local attempts=180
   local opened=0
   for _ in $(seq 1 "${attempts}"); do
@@ -261,6 +312,24 @@ start_server() {
   done
   if [ "${opened}" -ne 1 ]; then
     echo "[start] Server did not open ${HOST}:${PORT} within ${attempts}s. Check logs: ${LOG_FILE}" >&2
+    return 1
+  fi
+
+  # Port open does not guarantee model readiness. Wait for /health.
+  local ready=0
+  for _ in $(seq 1 "${attempts}"); do
+    if curl -fsS "http://${HOST}:${PORT}/health" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    if ! server_running; then
+      echo "[start] llama-server exited before becoming ready. Check logs: ${LOG_FILE}" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  if [ "${ready}" -ne 1 ]; then
+    echo "[start] Server did not become ready at http://${HOST}:${PORT}/health within ${attempts}s. Check logs: ${LOG_FILE}" >&2
     return 1
   fi
 }
@@ -297,9 +366,13 @@ req=urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), header
 try:
   with urllib.request.urlopen(req, timeout=15) as r:
     data=json.load(r)
-  content=(data.get("choices") or [{}])[0].get("message",{}).get("content","")
-  ok=bool(str(content).strip())
-  print(json.dumps({"ok": ok, "sample": str(content)[:120]}, ensure_ascii=False))
+  message=(data.get("choices") or [{}])[0].get("message",{})
+  content=str(message.get("content","") or "").strip()
+  reasoning=str(message.get("reasoning_content","") or "").strip()
+  sample=content if content else reasoning
+  ok=bool(sample)
+  source="content" if content else ("reasoning_content" if reasoning else "")
+  print(json.dumps({"ok": ok, "source": source, "sample": sample[:120]}, ensure_ascii=False))
   sys.exit(0 if ok else 2)
 except Exception as e:
   print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))

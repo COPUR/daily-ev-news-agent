@@ -38,9 +38,11 @@ describe("node-only guard", () => {
     fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
     fs.mkdirSync(path.join(root, ".git"), { recursive: true });
     fs.mkdirSync(path.join(root, "dist"), { recursive: true });
+    fs.mkdirSync(path.join(root, ".runtime"), { recursive: true });
     fs.writeFileSync(path.join(root, "node_modules", "ignored.py"), "print('x')\n", "utf-8");
     fs.writeFileSync(path.join(root, ".git", "ignored.py"), "print('x')\n", "utf-8");
     fs.writeFileSync(path.join(root, "dist", "ignored.py"), "print('x')\n", "utf-8");
+    fs.writeFileSync(path.join(root, ".runtime", "ignored.py"), "print('x')\n", "utf-8");
 
     expect(scanForPythonArtifacts(root)).toEqual([]);
   });

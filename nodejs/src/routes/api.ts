@@ -550,6 +550,7 @@ export function createApiRouter() {
     }
 
     const openAiConfigured = Boolean(env.OPENAI_API_KEY);
+    const openAiActive = env.LLM_PROVIDER === "openai";
     if (openAiConfigured && probe) {
       const openAiProbe = await timedProbe(async () => {
         const response = await axios.get("https://api.openai.com/v1/models", {
@@ -571,13 +572,18 @@ export function createApiRouter() {
       addCheck({
         id: "llm.openai",
         category: "llm",
-        status: openAiConfigured ? "skip" : "warn",
+        status: openAiConfigured ? "skip" : openAiActive ? "fail" : "skip",
         configured: openAiConfigured,
-        message: openAiConfigured ? "OpenAI configured; probe skipped" : "OpenAI API key not configured",
+        message: openAiConfigured
+          ? "OpenAI configured; probe skipped"
+          : openAiActive
+            ? "OpenAI API key missing for active provider"
+            : "OpenAI not configured (inactive provider)",
       });
     }
 
     const xaiConfigured = Boolean(env.XAI_API_KEY);
+    const xaiActive = env.LLM_PROVIDER === "xai";
     if (xaiConfigured && probe) {
       const xaiProbe = await timedProbe(async () => {
         const response = await axios.get(`${env.XAI_BASE_URL.replace(/\/$/, "")}/models`, {
@@ -599,13 +605,18 @@ export function createApiRouter() {
       addCheck({
         id: "llm.xai",
         category: "llm",
-        status: xaiConfigured ? "skip" : "warn",
+        status: xaiConfigured ? "skip" : xaiActive ? "fail" : "skip",
         configured: xaiConfigured,
-        message: xaiConfigured ? "xAI configured; probe skipped" : "XAI_API_KEY not configured",
+        message: xaiConfigured
+          ? "xAI configured; probe skipped"
+          : xaiActive
+            ? "XAI_API_KEY missing for active provider"
+            : "xAI not configured (inactive provider)",
       });
     }
 
     const hfConfigured = Boolean(env.HUGGINGFACE_API_KEY);
+    const hfActive = env.LLM_PROVIDER === "huggingface";
     if (hfConfigured && probe) {
       const hfProbe = await timedProbe(async () => {
         const [whoami, modelInfo] = await Promise.all([
@@ -638,9 +649,13 @@ export function createApiRouter() {
       addCheck({
         id: "llm.huggingface",
         category: "llm",
-        status: hfConfigured ? "skip" : "warn",
+        status: hfConfigured ? "skip" : hfActive ? "fail" : "skip",
         configured: hfConfigured,
-        message: hfConfigured ? "Hugging Face configured; probe skipped" : "HUGGINGFACE_API_KEY not configured",
+        message: hfConfigured
+          ? "Hugging Face configured; probe skipped"
+          : hfActive
+            ? "HUGGINGFACE_API_KEY missing for active provider"
+            : "Hugging Face not configured (inactive provider)",
         details: {
           modelId: env.HUGGINGFACE_MODEL_ID,
           endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
@@ -746,9 +761,12 @@ export function createApiRouter() {
       addCheck({
         id: "llm.ollama",
         category: "llm",
-        status: "warn",
+        status: env.LLM_PROVIDER === "ollama" ? "fail" : "skip",
         configured: false,
-        message: "OLLAMA_BASE_URL not configured",
+        message:
+          env.LLM_PROVIDER === "ollama"
+            ? "OLLAMA_BASE_URL missing for active provider"
+            : "Ollama not configured (inactive provider)",
       });
     }
 

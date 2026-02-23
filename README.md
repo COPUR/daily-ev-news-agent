@@ -35,6 +35,39 @@ cp .env.example .env
 docker compose up --build
 ```
 
+Compose starts:
+- API on `http://localhost:8000`
+- bundled local LLM mock on `http://localhost:8081` (OpenAI-compatible + Ollama-compatible endpoints for health/smoke runs)
+
+## Cluster boot (App + Turkish Gemma)
+
+This starts two separate Dockerized services as one cluster:
+- `app` (Node API + dashboard)
+- `llm-gemma` (llama.cpp server with Turkish Gemma GGUF)
+
+Prerequisite: local GGUF model exists (default path):
+`/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf`
+
+Boot all at once:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
+./scripts/cluster-up.sh
+```
+
+Stop:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
+./scripts/cluster-down.sh
+```
+
+Optional overrides:
+- `LLM_MODEL_FILE=/abs/path/to/model.gguf`
+- `APP_HOST_PORT=8000`
+- `LLM_HOST_PORT=8081`
+- `CLUSTER_PROJECT_NAME=daily-ev-news-cluster`
+
 ## What the Node implementation provides
 - Multi-source ingestion: RSS, scrape (HTML/optional JS), X API, Grok-based discovery.
 - Enrichment: full-text extraction, fact extraction, optional related links (Serper).
@@ -52,6 +85,7 @@ docker compose up --build
   - `CI`: installs Node deps, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:node-only` (>=93% coverage), `npm run build`, Docker build, and compose smoke.
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
+- Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
 - Note: CI sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
 
 ## Migration documents
@@ -65,6 +99,7 @@ docker compose up --build
 - Node deployment guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPLOYMENT_GUIDE.md`
 - Node CI/CD guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/CI_CD.md`
 - Node runbook: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/README.md`
+- Node UAT workflow inventory: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/UAT_WORKFLOWS.md`
 
 ## Dashboard URL
 - Start API/server with `npm run dev` in `/nodejs`

@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:node-only": "vitest run --config vitest.node-only.config.ts",
     "test:tdd:news-date": "vitest run --config vitest.news-date-policy.config.ts",
+    "test:uat": "node scripts/runUatWorkflows.mjs",
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev --name init",

@@ -12,6 +12,7 @@ const IGNORED_DIRECTORIES = new Set([
   "dist",
   "coverage",
   ".npm-cache",
+  ".runtime",
 ]);
 
 const PYTHON_DIRECTORY_NAMES = new Set([
