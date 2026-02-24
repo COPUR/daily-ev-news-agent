@@ -3,22 +3,19 @@
 Last updated: 2026-02-11
 
 ## Direction
-Project direction is **full migration to Node.js runtime** in `/nodejs`, with Python runtime kept temporarily as legacy fallback.
+Project direction is **Node.js-only runtime** in `/nodejs`, focused on reliability, observability, and delivery quality.
 
 ## Phases
 
 | Phase | Window | Goal | Exit criteria |
 |---|---|---|---|
-| Phase 1 (current) | 2026-02-11 to 2026-02-20 | Feature parity in Node | End-to-end pipeline + dashboard + newsletter lifecycle working in Node |
-| Phase 2 | 2026-02-21 to 2026-03-05 | Migration hardening | Vitest coverage for core flows, Docker runtime, stable local runbook |
-| Phase 3 | 2026-03-06 to 2026-03-20 | Cutover | Node becomes default; Python scheduler/API frozen |
-| Phase 4 | 2026-03-21 to 2026-04-10 | Post-cutover stabilization | Performance tuning, recovery drills, publishing auditability |
+| Phase 1 (current) | 2026-02-17 to 2026-03-01 | Runtime hardening | Stable end-to-end pipeline + dashboard + newsletter lifecycle in Node |
+| Phase 2 | 2026-03-02 to 2026-03-16 | Quality guardrails | Coverage gates, CI reliability, deterministic local runbook |
+| Phase 3 | 2026-03-17 to 2026-03-31 | Ops maturity | Recovery drills, observability baselines, publishing auditability |
+| Phase 4 | 2026-04-01 to 2026-04-20 | Scale readiness | Performance tuning and deployment simplification |
 
 ## Active outcomes
-1. Finalize Node API + dashboard contract and remove Python dashboard dependency.
+1. Keep Node API + dashboard contract stable for local and docker runtimes.
 2. Validate multilingual scraping (TR/EN/CN/RU/EU languages) through enrichment and ranking.
-3. Complete migration docs and runbook for local + Docker deployment.
-4. Add CI pipeline for Node build/test/prisma checks.
-
-## Detailed migration roadmap
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/NODE_MIGRATION_ROADMAP.md`
+3. Maintain runbook and CI/CD docs aligned with production behavior.
+4. Enforce repository hygiene with Node-only guardrails and coverage gates.

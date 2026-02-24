@@ -1,28 +1,35 @@
 services:
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile.api
-    container_name: daily-ev-news-api
-    env_file:
-      - .env
+  llm-mock:
+    image: node:20-bookworm-slim
+    container_name: daily-ev-news-llm-mock
+    working_dir: /srv
+    command: ["node", "/srv/mock-local-llm.mjs"]
+    environment:
+      MOCK_LLM_HOST: 0.0.0.0
+      MOCK_LLM_PORT: 8081
     volumes:
-      - ./:/app
+      - ./nodejs/scripts/mock-local-llm.mjs:/srv/mock-local-llm.mjs:ro
+    ports:
+      - "8081:8081"
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ./nodejs
+      dockerfile: Dockerfile
+    container_name: daily-ev-news-agent-node
+    env_file:
+      - ./nodejs/.env
+    environment:
+      LOCAL_LLM_BASE_URL: http://llm-mock:8081
+      LOCAL_LLM_MODEL: local-model
+      OLLAMA_BASE_URL: http://llm-mock:8081
+      OLLAMA_MODEL: local-model
+    depends_on:
+      - llm-mock
     ports:
       - "8000:8000"
-
-  dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile.dashboard
-    container_name: daily-ev-news-dashboard
-    env_file:
-      - .env
-    environment:
-      - API_BASE_URL=http://api:8000
     volumes:
-      - ./:/app
-    ports:
-      - "8501:8501"
-    depends_on:
-      - api
+      - ./nodejs/data:/app/data
+      - ./nodejs/.runtime:/app/.runtime
+    restart: unless-stopped

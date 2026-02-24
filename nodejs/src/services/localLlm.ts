@@ -10,18 +10,39 @@ function normalizeBaseUrl(value: string): string {
   return String(value || "").trim().replace(/\/+$/, "");
 }
 
-function resolveChatCompletionUrl(baseUrl: string): string {
+type LocalLlmEndpoint = {
+  kind: "openai" | "ollama";
+  url: string;
+};
+
+function resolveChatCompletionEndpoints(baseUrl: string): LocalLlmEndpoint[] {
   const clean = normalizeBaseUrl(baseUrl);
   if (!clean) {
     throw new Error("LOCAL_LLM_BASE_URL is not configured");
   }
-  if (clean.includes("/v1/chat/completions")) {
-    return clean;
+  const lower = clean.toLowerCase();
+  if (lower.includes("/v1/chat/completions")) {
+    return [{ kind: "openai", url: clean }];
   }
+  if (lower.includes("/api/chat") || lower.includes("/api/generate")) {
+    return [{ kind: "ollama", url: clean }];
+  }
+
+  const endpoints: LocalLlmEndpoint[] = [];
   if (clean.endsWith("/v1")) {
-    return `${clean}/chat/completions`;
+    endpoints.push({ kind: "openai", url: `${clean}/chat/completions` });
+  } else if (lower.includes("/v1/")) {
+    endpoints.push({ kind: "openai", url: clean });
+  } else {
+    endpoints.push({ kind: "openai", url: `${clean}/v1/chat/completions` });
   }
-  return `${clean}/v1/chat/completions`;
+
+  // Gitpod-friendly fallback: support native Ollama base URL (http://localhost:11434).
+  if (!lower.includes("/v1/")) {
+    endpoints.push({ kind: "ollama", url: `${clean}/api/chat` });
+  }
+
+  return endpoints;
 }
 
 function normalizeError(value: unknown): string {
@@ -35,7 +56,7 @@ function normalizeError(value: unknown): string {
   return String(value ?? "");
 }
 
-function extractChatCompletion(data: unknown): { content: string | null; reasoning: string | null } {
+function extractOpenAiChatCompletion(data: unknown): { content: string | null; reasoning: string | null } {
   if (!data || typeof data !== "object") {
     return { content: null, reasoning: null };
   }
@@ -62,6 +83,26 @@ function extractChatCompletion(data: unknown): { content: string | null; reasoni
   return { content, reasoning };
 }
 
+function extractOllamaChatCompletion(data: unknown): { content: string | null; reasoning: string | null } {
+  if (!data || typeof data !== "object") {
+    return { content: null, reasoning: null };
+  }
+  const record = data as Record<string, unknown>;
+  const message = record.message as Record<string, unknown> | undefined;
+  const messageContent = typeof message?.content === "string" ? message.content : null;
+  const responseContent = typeof record.response === "string" ? record.response : null;
+  const reasoning =
+    typeof message?.reasoning === "string"
+      ? message.reasoning
+      : typeof (record as any).thinking === "string"
+        ? String((record as any).thinking)
+        : null;
+  return {
+    content: messageContent || responseContent,
+    reasoning,
+  };
+}
+
 export async function localChatCompletion(args: {
   endpointUrl?: string;
   apiKey?: string;
@@ -80,54 +121,73 @@ export async function localChatCompletion(args: {
   reasoning: string | null;
 }> {
   const endpointUrl = normalizeBaseUrl(args.endpointUrl || env.LOCAL_LLM_BASE_URL);
-  const model = String(args.model || env.LOCAL_LLM_MODEL || "local-model");
+  const requestedModel = String(args.model || "").trim();
+  const configuredModel = String(env.LOCAL_LLM_MODEL || "").trim();
+  const model = requestedModel
+    || (configuredModel && configuredModel !== "local-model" ? configuredModel : String(env.OLLAMA_MODEL || "local-model"));
   const temperature = typeof args.temperature === "number" ? args.temperature : 0.6;
   const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : 1200;
   const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : env.LOCAL_LLM_TIMEOUT_SECONDS * 1000;
   const apiKey = String(args.apiKey || env.LOCAL_LLM_API_KEY || "").trim();
-
-  const url = resolveChatCompletionUrl(endpointUrl);
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (apiKey) {
-    headers.Authorization = `Bearer ${apiKey}`;
-  }
-
-  const requestBody = {
-    model,
-    messages: args.messages,
-    temperature,
-    max_tokens: maxTokens,
-    stream: false,
-  };
+  const endpoints = resolveChatCompletionEndpoints(endpointUrl);
 
   const startedAt = Date.now();
-  try {
-    const response = await axios.post(url, requestBody, { timeout: timeoutMs, headers });
-    const { content, reasoning } = extractChatCompletion(response.data);
-    const trimmed = (content || "").trim();
-    const trimmedReasoning = (reasoning || "").trim();
-    const finalContent = trimmed || trimmedReasoning;
-    if (!finalContent) {
-      throw new Error("empty chat completion response");
-    }
-
-    return {
-      endpointUrl,
-      model,
-      durationMs: Date.now() - startedAt,
-      request: { url, headers: apiKey ? { Authorization: "[REDACTED]" } : {}, body: requestBody },
-      response: response.data,
-      content: finalContent,
-      reasoning: trimmedReasoning || null,
+  let lastError: unknown = null;
+  for (const target of endpoints) {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
     };
-  } catch (error) {
-    if (axios.isAxiosError(error)) {
-      const detail = normalizeError(error.response?.data || error.message);
-      throw new Error(detail || "unknown local LLM error");
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
     }
-    throw error;
-  }
-}
 
+    const requestBody =
+      target.kind === "openai"
+        ? {
+          model,
+          messages: args.messages,
+          temperature,
+          max_tokens: maxTokens,
+          stream: false,
+        }
+        : {
+          model,
+          messages: args.messages,
+          stream: false,
+          options: {
+            temperature,
+            num_predict: Math.max(1, Math.floor(maxTokens)),
+          },
+        };
+
+    try {
+      const response = await axios.post(target.url, requestBody, { timeout: timeoutMs, headers });
+      const { content, reasoning } =
+        target.kind === "openai" ? extractOpenAiChatCompletion(response.data) : extractOllamaChatCompletion(response.data);
+      const trimmed = (content || "").trim();
+      const trimmedReasoning = (reasoning || "").trim();
+      const finalContent = trimmed || trimmedReasoning;
+      if (!finalContent) {
+        throw new Error("empty chat completion response");
+      }
+
+      return {
+        endpointUrl,
+        model,
+        durationMs: Date.now() - startedAt,
+        request: { url: target.url, headers: apiKey ? { Authorization: "[REDACTED]" } : {}, body: requestBody },
+        response: response.data,
+        content: finalContent,
+        reasoning: trimmedReasoning || null,
+      };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (axios.isAxiosError(lastError)) {
+    const detail = normalizeError(lastError.response?.data || lastError.message);
+    throw new Error(detail || "unknown local LLM error");
+  }
+  throw lastError instanceof Error ? lastError : new Error("unknown local LLM error");
+}

@@ -11,8 +11,11 @@ import {
 } from "@prisma/client";
 import { env } from "../config/env.js";
 import { prisma } from "../db/client.js";
-import { runPipeline } from "../services/pipeline.js";
+import { markSourcesFetchedForRun, runPipeline } from "../services/pipeline.js";
+import { fetchRss } from "../services/connectors/rss.js";
+import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
+import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
 import { enrichArticle } from "../services/enrichment.js";
 import { parseJson, stringifyJson } from "../utils/json.js";
@@ -25,12 +28,20 @@ import { generateArticleVariant } from "../services/articleVariants.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
 import { schedulerStatus } from "../services/scheduler.js";
 import { localChatCompletion } from "../services/localLlm.js";
+import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
+import { ingestionWindowBoundsUtc } from "../services/newsDatePolicy.js";
+import {
+  authenticate as authenticateInternalUser,
+  authorizeRequest as authorizeInternalRequest,
+  logout as logoutInternalUser,
+} from "../services/internalAuth.js";
 
 function parseArticle(article: any) {
   return {
     ...article,
     tagsJson: parseJson(article.tagsJson, []),
     entitiesJson: parseJson(article.entitiesJson, {}),
+    signalsJson: parseJson(article.signalsJson, {}),
     extractedFactsJson: parseJson(article.extractedFactsJson, {}),
   };
 }
@@ -53,14 +64,31 @@ function parseSource(source: any) {
 
 function httpError(error: unknown) {
   const message = String(redactSensitive(String(error instanceof Error ? error.message : error)));
+  const statusCode = Number((error as { statusCode?: number } | null | undefined)?.statusCode || 0);
+  const code = String((error as { code?: string } | null | undefined)?.code || "").trim() || null;
+  if (statusCode >= 400 && statusCode <= 599) {
+    return { statusCode, message, code };
+  }
   const lower = message.toLowerCase();
-  const code = lower.includes("not found") ? 404 : 400;
-  return { code, message };
+  const fallbackStatus = lower.includes("not found") ? 404 : 400;
+  return { statusCode: fallbackStatus, message, code };
 }
 
 function sendError(reply: Response, error: unknown) {
   const e = httpError(error);
-  return reply.status(e.code).json({ detail: e.message });
+  if (e.statusCode === 401) {
+    reply.setHeader("WWW-Authenticate", 'Bearer realm="internal-api"');
+  }
+  if (e.statusCode === 429) {
+    const retryAfterMatch = /retry in\s+(\d+)s/i.exec(e.message);
+    if (retryAfterMatch?.[1]) {
+      reply.setHeader("Retry-After", retryAfterMatch[1]);
+    }
+  }
+  return reply.status(e.statusCode).json({
+    detail: e.message,
+    ...(e.code ? { code: e.code } : {}),
+  });
 }
 
 function assertNoSecretsInJson(value: unknown, label: string) {
@@ -82,6 +110,26 @@ function parseSortDir(value: unknown): Prisma.SortOrder {
 function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): string {
   const raw = String(value ?? "").trim();
   return raw && allowed.has(raw) ? raw : fallback;
+}
+
+function parseBooleanQuery(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = String(value).trim().toLowerCase();
+  if (!raw) return undefined;
+  if (["1", "true", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "no", "off"].includes(raw)) return false;
+  return undefined;
+}
+
+async function requireSecretAdminAccess(request: Request, reply: Response): Promise<boolean> {
+  if (!env.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH) return true;
+  try {
+    await authorizeInternalRequest(request);
+    return true;
+  } catch (error) {
+    sendError(reply, error);
+    return false;
+  }
 }
 
 async function loadArticleDetail(articleId: number) {
@@ -298,7 +346,244 @@ export function createApiRouter() {
         : { error: latestRun.error },
     });
 
+    const scraperSanity = await timedProbe(async () => {
+      const scrapeSources = await prisma.source.findMany({
+        where: { enabled: true, sourceType: SourceType.scrape },
+        select: { id: true, name: true },
+        orderBy: [{ priority: "asc" }, { id: "asc" }],
+      });
+      if (!scrapeSources.length) {
+        return {
+          enabledScrapeSources: 0,
+          successfulSources: 0,
+          blockedSources: [] as string[],
+          errorSources: [] as string[],
+          sampleIssues: [] as Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }>,
+        };
+      }
+
+      const sourceIds = scrapeSources.map((source) => source.id);
+      const sourceNameById = new Map(scrapeSources.map((source) => [source.id, source.name]));
+      const logs = await prisma.pipelineLog.findMany({
+        where: {
+          step: "ingestion",
+          sourceId: { in: sourceIds },
+        },
+        orderBy: { ts: "desc" },
+        take: 800,
+      });
+
+      const successfulSourceIds = new Set<number>();
+      const blockedSourceIds = new Set<number>();
+      const errorSourceIds = new Set<number>();
+      const sampleIssues: Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }> = [];
+
+      for (const row of logs) {
+        const sourceId = Number(row.sourceId || 0);
+        if (!sourceId) continue;
+        const message = String(row.message || "");
+        const lowered = message.toLowerCase();
+
+        if (row.level === "info" && message.startsWith("Source ingested")) {
+          successfulSourceIds.add(sourceId);
+        }
+
+        const blocked = lowered.includes("source_blocked:");
+        const hardError = row.level === "error" || lowered.includes("could not fetch list page");
+        if (blocked) blockedSourceIds.add(sourceId);
+        if (hardError) errorSourceIds.add(sourceId);
+
+        if ((blocked || hardError) && sampleIssues.length < 12) {
+          sampleIssues.push({
+            sourceId,
+            sourceName: String(sourceNameById.get(sourceId) || `source-${sourceId}`),
+            ts: row.ts.toISOString(),
+            level: row.level,
+            message,
+          });
+        }
+      }
+
+      const toNames = (ids: Set<number>) =>
+        [...ids].map((id) => String(sourceNameById.get(id) || `source-${id}`)).sort((a, b) => a.localeCompare(b));
+
+      return {
+        enabledScrapeSources: scrapeSources.length,
+        successfulSources: successfulSourceIds.size,
+        blockedSources: toNames(blockedSourceIds),
+        errorSources: toNames(errorSourceIds),
+        sampleIssues,
+      };
+    });
+    if (!scraperSanity.ok) {
+      addCheck({
+        id: "sanity.scraper",
+        category: "sanity",
+        status: "warn",
+        configured: true,
+        latencyMs: scraperSanity.latencyMs,
+        message: "Scraper sanity check unavailable",
+        details: { error: scraperSanity.error },
+      });
+    } else {
+      const data = scraperSanity.data!;
+      const blockedCount = data.blockedSources.length;
+      const errorCount = data.errorSources.length;
+      const hasIssues = blockedCount > 0 || errorCount > 0;
+      const hasSuccess = data.successfulSources > 0;
+      const status: HealthStatus =
+        data.enabledScrapeSources === 0
+          ? "skip"
+          : !hasSuccess && hasIssues
+            ? "fail"
+            : hasIssues
+              ? "warn"
+              : "ok";
+      const message =
+        data.enabledScrapeSources === 0
+          ? "No enabled scrape sources configured"
+          : !hasSuccess && hasIssues
+            ? "Scraper sanity failed: no recent successful scrape ingestion and blocking/errors detected"
+            : hasIssues
+              ? "Scraper sanity warning: some scrape sources are blocked or erroring"
+              : "Scraper sanity passed: scrape sources ingested recently";
+
+      addCheck({
+        id: "sanity.scraper",
+        category: "sanity",
+        status,
+        configured: data.enabledScrapeSources > 0,
+        latencyMs: scraperSanity.latencyMs,
+        message,
+        details: data,
+      });
+    }
+
+    const converterSanity = await timedProbe(async () => {
+      const doc = await newsletterStore().latestDocument();
+      if (!doc) {
+        return {
+          hasDocument: false,
+          documentId: null as string | null,
+          collectionId: null as string | null,
+          pipelineRunId: null as string | null,
+          enVariantStatus: null as string | null,
+          trVariantStatus: null as string | null,
+          trTrace: null as {
+            valid: boolean;
+            linkedRatio: number;
+            missingCitations: string[];
+            orphanCitations: string[];
+          } | null,
+          warningCount: 0,
+          errorCount: 0,
+          recentTurkishLogs: [] as Array<{ ts: string; level: string; message: string; payload: unknown }>,
+        };
+      }
+
+      const collection = (doc.newsletter?.news_collections || [])[0];
+      const variants = Array.isArray(collection?.language_variants) ? collection.language_variants : [];
+      const enVariant = variants.find((variant: any) => String(variant?.language || "").toLowerCase() === "en") as any;
+      const trVariant = variants.find((variant: any) => String(variant?.language || "").toLowerCase() === "tr") as any;
+      const validation = trVariant?.citation_validation || null;
+
+      const pipelineRunId = String((doc as any).pipeline_run_id || "").trim() || null;
+      const turkishLogs = pipelineRunId
+        ? await prisma.pipelineLog.findMany({
+            where: { runId: pipelineRunId, step: "turkish_news" },
+            orderBy: { ts: "desc" },
+            take: 40,
+          })
+        : [];
+      const warningCount = turkishLogs.filter((entry) => entry.level === "warning").length;
+      const errorCount = turkishLogs.filter((entry) => entry.level === "error").length;
+
+      const trTrace = validation
+        ? {
+            valid: Boolean(validation.valid),
+            linkedRatio: Number(validation.linked_ratio ?? 0),
+            missingCitations: Array.isArray(validation.missing_citations)
+              ? validation.missing_citations.map((item: unknown) => String(item))
+              : [],
+            orphanCitations: Array.isArray(validation.orphan_citations)
+              ? validation.orphan_citations.map((item: unknown) => String(item))
+              : [],
+          }
+        : null;
+
+      return {
+        hasDocument: true,
+        documentId: String(doc.id || ""),
+        collectionId: String(collection?.collection_id || "") || null,
+        pipelineRunId,
+        enVariantStatus: enVariant ? String(enVariant.post_status || "draft") : null,
+        trVariantStatus: trVariant ? String(trVariant.post_status || "draft") : null,
+        trTrace,
+        warningCount,
+        errorCount,
+        recentTurkishLogs: turkishLogs.slice(0, 10).map((entry) => ({
+          ts: entry.ts.toISOString(),
+          level: entry.level,
+          message: entry.message,
+          payload: parseJson(entry.payloadJson, null),
+        })),
+      };
+    });
+    if (!converterSanity.ok) {
+      addCheck({
+        id: "sanity.news_converter",
+        category: "sanity",
+        status: "warn",
+        configured: true,
+        latencyMs: converterSanity.latencyMs,
+        message: "News converter sanity check unavailable",
+        details: { error: converterSanity.error },
+      });
+    } else {
+      const data = converterSanity.data!;
+      const hasDocument = data.hasDocument;
+      const hasEnVariant = Boolean(data.enVariantStatus);
+      const hasTrVariant = Boolean(data.trVariantStatus);
+      const traceInvalid = data.trTrace ? data.trTrace.valid === false : false;
+      const hasIssues = data.errorCount > 0 || data.warningCount > 0;
+      const status: HealthStatus =
+        !hasDocument
+          ? "warn"
+          : !hasEnVariant
+            ? "fail"
+            : traceInvalid
+              ? "fail"
+              : !hasTrVariant
+                ? "warn"
+                : hasIssues
+                  ? "warn"
+                  : "ok";
+      const message =
+        !hasDocument
+          ? "No newsletter document found yet; run pipeline before converter sanity"
+          : !hasEnVariant
+            ? "News converter sanity failed: English draft variant missing"
+            : traceInvalid
+              ? "News converter sanity failed: Turkish citation trace validation failed"
+              : !hasTrVariant
+                ? "News converter sanity warning: Turkish variant not created yet"
+                : hasIssues
+                  ? "News converter sanity warning: recent Turkish conversion warnings/errors found"
+                  : "News converter sanity passed: Turkish variant trace validation clean";
+
+      addCheck({
+        id: "sanity.news_converter",
+        category: "sanity",
+        status,
+        configured: hasDocument,
+        latencyMs: converterSanity.latencyMs,
+        message,
+        details: data,
+      });
+    }
+
     const openAiConfigured = Boolean(env.OPENAI_API_KEY);
+    const openAiActive = env.LLM_PROVIDER === "openai";
     if (openAiConfigured && probe) {
       const openAiProbe = await timedProbe(async () => {
         const response = await axios.get("https://api.openai.com/v1/models", {
@@ -320,13 +605,18 @@ export function createApiRouter() {
       addCheck({
         id: "llm.openai",
         category: "llm",
-        status: openAiConfigured ? "skip" : "warn",
+        status: openAiConfigured ? "skip" : openAiActive ? "fail" : "skip",
         configured: openAiConfigured,
-        message: openAiConfigured ? "OpenAI configured; probe skipped" : "OpenAI API key not configured",
+        message: openAiConfigured
+          ? "OpenAI configured; probe skipped"
+          : openAiActive
+            ? "OpenAI API key missing for active provider"
+            : "OpenAI not configured (inactive provider)",
       });
     }
 
     const xaiConfigured = Boolean(env.XAI_API_KEY);
+    const xaiActive = env.LLM_PROVIDER === "xai";
     if (xaiConfigured && probe) {
       const xaiProbe = await timedProbe(async () => {
         const response = await axios.get(`${env.XAI_BASE_URL.replace(/\/$/, "")}/models`, {
@@ -348,13 +638,18 @@ export function createApiRouter() {
       addCheck({
         id: "llm.xai",
         category: "llm",
-        status: xaiConfigured ? "skip" : "warn",
+        status: xaiConfigured ? "skip" : xaiActive ? "fail" : "skip",
         configured: xaiConfigured,
-        message: xaiConfigured ? "xAI configured; probe skipped" : "XAI_API_KEY not configured",
+        message: xaiConfigured
+          ? "xAI configured; probe skipped"
+          : xaiActive
+            ? "XAI_API_KEY missing for active provider"
+            : "xAI not configured (inactive provider)",
       });
     }
 
     const hfConfigured = Boolean(env.HUGGINGFACE_API_KEY);
+    const hfActive = env.LLM_PROVIDER === "huggingface";
     if (hfConfigured && probe) {
       const hfProbe = await timedProbe(async () => {
         const [whoami, modelInfo] = await Promise.all([
@@ -387,9 +682,13 @@ export function createApiRouter() {
       addCheck({
         id: "llm.huggingface",
         category: "llm",
-        status: hfConfigured ? "skip" : "warn",
+        status: hfConfigured ? "skip" : hfActive ? "fail" : "skip",
         configured: hfConfigured,
-        message: hfConfigured ? "Hugging Face configured; probe skipped" : "HUGGINGFACE_API_KEY not configured",
+        message: hfConfigured
+          ? "Hugging Face configured; probe skipped"
+          : hfActive
+            ? "HUGGINGFACE_API_KEY missing for active provider"
+            : "Hugging Face not configured (inactive provider)",
         details: {
           modelId: env.HUGGINGFACE_MODEL_ID,
           endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
@@ -415,22 +714,43 @@ export function createApiRouter() {
     if (localConfigured && probe) {
       const localProbe = await timedProbe(async () => {
         const base = String(env.LOCAL_LLM_BASE_URL || "").trim().replace(/\/+$/, "");
-        const modelsUrl = base.includes("/v1/")
+        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
+        const openAiModelsUrl = base.includes("/v1/")
           ? base.endsWith("/v1")
             ? `${base}/models`
             : base.endsWith("/models")
               ? base
               : `${base}/models`
           : `${base}/v1/models`;
-        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
-        const response = await axios.get(modelsUrl, { timeout: timeoutMs, headers });
-        const models = response.data?.data;
-        return {
-          reachable: true,
-          baseUrl: env.LOCAL_LLM_BASE_URL,
-          modelHint: env.LOCAL_LLM_MODEL,
-          modelsCount: Array.isArray(models) ? models.length : null,
-        };
+
+        try {
+          const response = await axios.get(openAiModelsUrl, { timeout: timeoutMs, headers });
+          const models = response.data?.data;
+          return {
+            reachable: true,
+            protocol: "openai_compatible",
+            baseUrl: env.LOCAL_LLM_BASE_URL,
+            modelHint: env.LOCAL_LLM_MODEL,
+            modelsCount: Array.isArray(models) ? models.length : null,
+          };
+        } catch (openAiError) {
+          const ollamaTagsUrl = base.includes("/api/") ? `${base.replace(/\/api\/.*$/, "/api")}/tags` : `${base}/api/tags`;
+          try {
+            const response = await axios.get(ollamaTagsUrl, { timeout: timeoutMs, headers });
+            const models = response.data?.models;
+            return {
+              reachable: true,
+              protocol: "ollama",
+              baseUrl: env.LOCAL_LLM_BASE_URL,
+              modelHint: env.LOCAL_LLM_MODEL,
+              modelsCount: Array.isArray(models) ? models.length : null,
+            };
+          } catch (ollamaError) {
+            const openAiMessage = String(openAiError instanceof Error ? openAiError.message : openAiError);
+            const ollamaMessage = String(ollamaError instanceof Error ? ollamaError.message : ollamaError);
+            throw new Error(`openai_probe_failed:${openAiMessage}; ollama_probe_failed:${ollamaMessage}`);
+          }
+        }
       });
       addCheck({
         id: "llm.local",
@@ -474,9 +794,12 @@ export function createApiRouter() {
       addCheck({
         id: "llm.ollama",
         category: "llm",
-        status: "warn",
+        status: env.LLM_PROVIDER === "ollama" ? "fail" : "skip",
         configured: false,
-        message: "OLLAMA_BASE_URL not configured",
+        message:
+          env.LLM_PROVIDER === "ollama"
+            ? "OLLAMA_BASE_URL missing for active provider"
+            : "Ollama not configured (inactive provider)",
       });
     }
 
@@ -568,11 +891,45 @@ export function createApiRouter() {
     });
   });
 
-  router.get("/system/config", (_, reply) => {
+  router.post("/authenticate", async (request, reply) => {
+    try {
+      const username = String(request.body?.username ?? "");
+      const password = String(request.body?.password ?? "");
+      reply.json(await authenticateInternalUser(username, password, request));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/logout", async (request, reply) => {
+    try {
+      const context = await logoutInternalUser(request);
+      reply.json({ status: "ok", ...context });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/business", async (request, reply) => {
+    try {
+      const context = await authorizeInternalRequest(request);
+      reply.json({
+        status: "ok",
+        message: "secured business endpoint reached",
+        token: context,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/system/config", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     reply.json(listConfig());
   });
 
-  router.put("/system/config/:key", (request, reply) => {
+  router.put("/system/config/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(updateConfig(request.params.key, String(request.body?.value ?? "")));
     } catch (error) {
@@ -580,11 +937,13 @@ export function createApiRouter() {
     }
   });
 
-  router.get("/system/secrets", (_, reply) => {
+  router.get("/system/secrets", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     reply.json(listSecrets());
   });
 
-  router.put("/system/secrets/:key", (request, reply) => {
+  router.put("/system/secrets/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(setSecret(request.params.key, String(request.body?.value ?? "")));
     } catch (error) {
@@ -592,7 +951,8 @@ export function createApiRouter() {
     }
   });
 
-  router.delete("/system/secrets/:key", (request, reply) => {
+  router.delete("/system/secrets/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(clearSecret(request.params.key));
     } catch (error) {
@@ -693,6 +1053,14 @@ export function createApiRouter() {
       const warningCount = logs.filter((item) => item.level === "warning").length;
       const errors = logs.filter((item) => item.level === "error");
       const errorCount = errors.length;
+      const signalAcceptedCount = logs.reduce((acc, item) => {
+        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        return acc + Number(payload.signalAcceptedCount ?? 0);
+      }, 0);
+      const signalRejectedCount = logs.reduce((acc, item) => {
+        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        return acc + Number(payload.signalRejectedCount ?? 0);
+      }, 0);
 
       output.push({
         sourceId: source.id,
@@ -704,12 +1072,105 @@ export function createApiRouter() {
         skippedCount,
         warningCount,
         errorCount,
+        signalAcceptedCount,
+        signalRejectedCount,
         successRate: successCount + errorCount > 0 ? Number((successCount / (successCount + errorCount)).toFixed(4)) : null,
         lastError: errors[0]?.message ?? null,
       });
     }
 
     reply.json(output);
+  });
+
+  router.get("/taxonomy/packs", (_request, reply) => {
+    reply.json({ groups: listTrendPacks() });
+  });
+
+  router.post("/sources/test-scrape", async (request, reply) => {
+    try {
+      const body = (request.body || {}) as Record<string, unknown>;
+      const sourceId = Number(body.sourceId ?? 0);
+      const existing = Number.isFinite(sourceId) && sourceId > 0
+        ? await prisma.source.findUnique({ where: { id: sourceId } })
+        : null;
+
+      const allowedSourceTypes = new Set(Object.values(SourceType));
+      const sourceTypeRaw = String(body.sourceType ?? existing?.sourceType ?? SourceType.scrape).trim();
+      if (!allowedSourceTypes.has(sourceTypeRaw as SourceType)) {
+        return reply.status(400).json({ detail: `Unsupported sourceType: ${sourceTypeRaw}` });
+      }
+      const sourceType = sourceTypeRaw as SourceType;
+
+      const sourceName = String(body.name ?? existing?.name ?? "Source Preview").trim() || "Source Preview";
+      const baseConfig = existing ? parseJson<Record<string, unknown>>(existing.configJson, {}) : {};
+      const patchConfig =
+        body.configJson && typeof body.configJson === "object" && !Array.isArray(body.configJson)
+          ? (body.configJson as Record<string, unknown>)
+          : {};
+      const config = { ...baseConfig, ...patchConfig };
+      if (config) assertNoSecretsInJson(config, "configJson");
+
+      const previewLimit = Math.max(1, Math.min(Number(body.limit ?? 25), 100));
+
+      let connectorResult;
+      if (sourceType === SourceType.rss) {
+        connectorResult = await fetchRss(config, sourceName);
+      } else if (sourceType === SourceType.scrape) {
+        connectorResult = await fetchScrape(config, sourceName);
+      } else if (sourceType === SourceType.x) {
+        connectorResult = await fetchX(config, sourceName);
+      } else if (sourceType === SourceType.grok) {
+        connectorResult = await fetchGrok(config, sourceName);
+      } else {
+        connectorResult = { records: [], warnings: [], errors: [`Unsupported sourceType: ${sourceType}`] };
+      }
+
+      const signalConfig = parseSourceSignalConfig(config);
+      const enrichedItems = connectorResult.records.map((record) => {
+        const signal = evaluate2026Signal(
+          {
+            title: record.title,
+            summary: record.summary,
+            url: record.url,
+            payload: record.payload,
+          },
+          signalConfig,
+        );
+        return {
+          externalId: record.externalId ?? null,
+          title: record.title,
+          url: record.url,
+          publishedAt: record.publishedAt ?? null,
+          summary: record.summary ?? null,
+          signalScore: signal.signalScore,
+          jargonScore: signal.jargonScore,
+          trendPack: signal.trendPack,
+          is2026Trend: signal.is2026Trend,
+          accepted: signal.accepted,
+          skipReason: signal.skipReason,
+          signalsJson: signal.signalsJson,
+        };
+      });
+
+      const acceptedCount = enrichedItems.filter((item) => item.accepted).length;
+      const rejectedCount = enrichedItems.length - acceptedCount;
+
+      reply.json({
+        sourceId: existing?.id ?? null,
+        sourceName,
+        sourceType,
+        fetchedCount: connectorResult.records.length,
+        previewCount: Math.min(previewLimit, enrichedItems.length),
+        acceptedCount,
+        rejectedCount,
+        signalConfig,
+        warnings: connectorResult.warnings,
+        errors: connectorResult.errors,
+        items: enrichedItems.slice(0, previewLimit),
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.post("/sources", async (request, reply) => {
@@ -933,8 +1394,13 @@ export function createApiRouter() {
   router.get("/articles/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 100), 500));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
-    const sortBy = parseSortBy(request.query.sortBy, new Set(["createdAt", "publishedAt", "id"]), "createdAt");
+    const sortBy = parseSortBy(
+      request.query.sortBy,
+      new Set(["createdAt", "publishedAt", "id", "jargonScore", "is2026Trend"]),
+      "createdAt",
+    );
     const sortDir = parseSortDir(request.query.sortDir);
+    const includeAllDates = parseBooleanQuery(request.query.includeAllDates) ?? false;
 
     const where: Prisma.ArticleWhereInput = {};
     if (request.query.topic) {
@@ -952,10 +1418,43 @@ export function createApiRouter() {
     if (request.query.sourceId) {
       where.sourceId = Number(request.query.sourceId);
     }
+    if (request.query.trendPack) {
+      const trendPacks = String(request.query.trendPack)
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (trendPacks.length === 1) {
+        where.trendPack = trendPacks[0];
+      } else if (trendPacks.length > 1) {
+        where.trendPack = { in: trendPacks };
+      }
+    }
+    const is2026Trend = parseBooleanQuery(request.query.is2026Trend);
+    if (is2026Trend !== undefined) {
+      where.is2026Trend = is2026Trend;
+    }
+
+    const jargonMinRaw = Number(request.query.jargonMin);
+    const jargonMaxRaw = Number(request.query.jargonMax);
+    const jargonScore: Prisma.FloatNullableFilter = {};
+    if (Number.isFinite(jargonMinRaw)) jargonScore.gte = jargonMinRaw;
+    if (Number.isFinite(jargonMaxRaw)) jargonScore.lte = jargonMaxRaw;
+    if (Object.keys(jargonScore).length > 0) where.jargonScore = jargonScore;
+
+    const now = new Date();
+    const windowBounds = ingestionWindowBoundsUtc(now, env.INGEST_LOOKBACK_DAYS);
+    const effectiveDateWhere: Prisma.ArticleWhereInput = {
+      publishedAt: { gte: windowBounds.startInclusive, lt: windowBounds.endExclusive },
+    };
+    const finalWhere = includeAllDates ? where : { AND: [where, effectiveDateWhere] };
 
     const orderBy: Prisma.ArticleOrderByWithRelationInput[] = [];
     if (sortBy === "publishedAt") {
       orderBy.push({ publishedAt: sortDir }, { id: sortDir });
+    } else if (sortBy === "jargonScore") {
+      orderBy.push({ jargonScore: sortDir }, { publishedAt: "desc" }, { id: "desc" });
+    } else if (sortBy === "is2026Trend") {
+      orderBy.push({ is2026Trend: sortDir }, { jargonScore: "desc" }, { publishedAt: "desc" }, { id: "desc" });
     } else if (sortBy === "id") {
       orderBy.push({ id: sortDir });
     } else {
@@ -963,8 +1462,8 @@ export function createApiRouter() {
     }
 
     const [rows, total] = await Promise.all([
-      prisma.article.findMany({ where, orderBy, take: limit, skip: offset }),
-      prisma.article.count({ where }),
+      prisma.article.findMany({ where: finalWhere, orderBy, take: limit, skip: offset }),
+      prisma.article.count({ where: finalWhere }),
     ]);
 
     reply.json({
@@ -975,6 +1474,13 @@ export function createApiRouter() {
       sortBy,
       sortDir,
       hasMore: offset + rows.length < total,
+      effectiveWindowUtc: includeAllDates
+        ? null
+        : {
+            startDate: windowBounds.startDate,
+            endDate: windowBounds.endDate,
+            lookbackDays: env.INGEST_LOOKBACK_DAYS,
+          },
     });
   });
 
@@ -1010,7 +1516,7 @@ export function createApiRouter() {
     const candidates = await prisma.article.findMany({
       where: {
         fullText: null,
-        OR: [{ publishedAt: null }, { publishedAt: { gte: start, lt: endExclusive } }],
+        publishedAt: { gte: start, lt: endExclusive },
       },
       orderBy: [{ publishedAt: "desc" }, { id: "desc" }],
       take: limit,
@@ -1547,6 +2053,8 @@ export function createApiRouter() {
     const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
     const outcome = await runPipeline({
       trigger: RunTrigger.api,
+      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+      respectPolling: false,
       forcePost: Boolean(body.forcePost),
       outputLanguage: body.outputLanguage,
     });
@@ -1558,6 +2066,8 @@ export function createApiRouter() {
     const runId = crypto.randomUUID();
     runPipeline({
       trigger: RunTrigger.api,
+      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+      respectPolling: false,
       forcePost: Boolean(body.forcePost),
       outputLanguage: body.outputLanguage,
       runId,
@@ -1738,6 +2248,13 @@ export function createApiRouter() {
     const where: Prisma.PipelineLogWhereInput = {};
     if (request.query.runId) where.runId = String(request.query.runId);
     if (request.query.level) where.level = String(request.query.level);
+    if (request.query.step) where.step = String(request.query.step);
+    if (request.query.sourceId !== undefined) {
+      const sourceId = Number(request.query.sourceId);
+      if (Number.isFinite(sourceId) && sourceId > 0) {
+        where.sourceId = sourceId;
+      }
+    }
     const rows = await prisma.pipelineLog.findMany({ where, orderBy: { ts: "desc" }, take: limit });
     reply.json(rows.map((row) => ({ ...row, payloadJson: parseJson(row.payloadJson, null) })));
   });
@@ -2096,6 +2613,10 @@ export function createApiRouter() {
         payload: { upserted, errorsCount: errors.length },
       });
 
+      if (runExists) {
+        await markSourcesFetchedForRun(runId, "approve_convert_tr");
+      }
+
       reply.json({
         document: doc,
         turkishNews: {
@@ -2113,18 +2634,23 @@ export function createApiRouter() {
   router.post("/newsletter/documents/:documentId/authorize", async (request, reply) => {
     try {
       const body = request.body as any;
-      reply.json(
-        await newsletterStore().authorize(
-          request.params.documentId,
-          body?.note,
-          body?.collectionId || body?.language
-            ? {
-              collectionId: body?.collectionId ? String(body.collectionId) : undefined,
-              language: body?.language ? String(body.language) : undefined,
-            }
-            : undefined,
-        ),
+      const doc = await newsletterStore().authorize(
+        request.params.documentId,
+        body?.note,
+        body?.collectionId || body?.language
+          ? {
+            collectionId: body?.collectionId ? String(body.collectionId) : undefined,
+            language: body?.language ? String(body.language) : undefined,
+          }
+          : undefined,
       );
+
+      const runId = String((doc as any).pipeline_run_id || "").trim();
+      if (runId) {
+        await markSourcesFetchedForRun(runId, "authorize");
+      }
+
+      reply.json(doc);
     } catch (error) {
       sendError(reply, error);
     }

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Daily EV News Agent - Node</title>
-    <link rel="stylesheet" href="/dashboard/style.css" />
+    <link rel="stylesheet" href="./style.css" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   </head>
   <body>
@@ -91,6 +91,12 @@
           <input id="sourceDeleteIdInput" placeholder="Delete source ID" />
           <button id="sourceDeleteBtn">Delete</button>
         </div>
+        <div class="row">
+          <input id="sourceTestLimitInput" placeholder="Test limit" value="20" />
+          <button id="sourceTestBtn">Test Scrape + Signals</button>
+          <span id="sourceTestStatus" class="muted"></span>
+        </div>
+        <div id="sourceTestOutput"></div>
         <div id="sourcesTable"></div>
       </section>
 
@@ -144,6 +150,24 @@
           <label class="inline-field">Days <input id="newsBackfillDaysInput" value="3" /></label>
           <label class="inline-field">Limit <input id="newsBackfillLimitInput" value="150" /></label>
           <span id="newsBackfillStatus" class="muted"></span>
+        </div>
+        <div class="row">
+          <label class="inline-field">Trend pack
+            <select id="newsTrendPackInput">
+              <option value="">all</option>
+            </select>
+          </label>
+          <label class="inline-field">2026 trend
+            <select id="newsTrendFlagInput">
+              <option value="">all</option>
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </label>
+          <label class="inline-field">Jargon min <input id="newsJargonMinInput" placeholder="0" /></label>
+          <label class="inline-field">Jargon max <input id="newsJargonMaxInput" placeholder="10" /></label>
+          <button id="newsFiltersApplyBtn" type="button">Apply Filters</button>
+          <button id="newsFiltersResetBtn" type="button">Reset Filters</button>
         </div>
         <div id="newsClusterDetails"></div>
         <div class="split-grid">
@@ -276,6 +300,13 @@
       <section id="tab-config" class="tab">
         <h2>Config & Secrets</h2>
         <div class="row">
+          <input id="internalAuthUserInput" placeholder="Internal API username" />
+          <input id="internalAuthPassInput" type="password" placeholder="Internal API password" />
+          <button id="internalAuthLoginBtn">Authenticate</button>
+          <button id="internalAuthLogoutBtn">Logout</button>
+          <span id="internalAuthStatus" class="muted"></span>
+        </div>
+        <div class="row">
           <input id="configKeyInput" placeholder="Config key (e.g. DAILY_POST_LANGUAGE)" />
           <input id="configValueInput" placeholder="Value" />
           <button id="configUpdateBtn">Update Config</button>
@@ -309,7 +340,7 @@
       </section>
     </main>
 
-    <script type="module" src="/dashboard/app.js"></script>
+    <script type="module" src="./app.js"></script>
 
     <div id="pipelineSummaryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pipelineSummaryTitle">
       <div class="modal-backdrop" data-close-modal="true"></div>

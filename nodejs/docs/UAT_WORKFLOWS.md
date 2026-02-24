@@ -1,0 +1,121 @@
+# UAT: Documented Use Cases and Workflows
+
+This document consolidates the currently documented use cases/workflows and maps them to UAT coverage.
+
+## 1) Documentation Sources Audited
+
+- `README.md`
+- `docs/RUNBOOK.md`
+- `docs/CI_CD.md`
+- `nodejs/README.md`
+- `nodejs/docs/ARCHITECTURE_UML.md`
+- `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`
+- `nodejs/docs/RUNTIME_OPERATIONS.md`
+- `nodejs/docs/INTEGRATION_MAP.md`
+- `nodejs/docs/DEPLOYMENT_GUIDE.md`
+- `nodejs/docs/CI_CD.md`
+- `nodejs/docs/SMOKE_TEST.md`
+
+## 2) Documented Use Cases (from Architecture)
+
+| Use Case ID | Actor | Use Case | Primary Outcome |
+|---|---|---|---|
+| UC1 | Operator | Manage Sources | Source CRUD persisted in DB |
+| UC2 | Operator | Run Pipeline | New run with logs and draft update |
+| UC3 | Operator | Observe Health and Logs | Runtime visibility |
+| UC4 | Editor | Refine Draft (EN/TR) | New language variant + version |
+| UC5 | Editor | Approve Variant | Variant authorized |
+| UC6 | Editor | Post to X | Posted + verified metadata |
+| UC7 | Editor | Manual Lifecycle Actions | Manual posted/delete/rollback |
+| UC8 | Scheduler | Scheduled Pipeline Execution | Automated daily run |
+
+## 3) Documented Workflow Inventory
+
+| Workflow ID | Workflow | Documentation |
+|---|---|---|
+| WF-01 | Local bootstrap (non-Docker) | `README.md`, `docs/RUNBOOK.md`, `nodejs/README.md`, `nodejs/docs/DEPLOYMENT_GUIDE.md` |
+| WF-02 | Local bootstrap (Docker Compose) | `README.md`, `docs/RUNBOOK.md`, `nodejs/README.md`, `nodejs/docs/DEPLOYMENT_GUIDE.md` |
+| WF-03 | Cluster bootstrap (app + Gemma LLM) | `README.md`, `docs/RUNBOOK.md` |
+| WF-04 | Health verification (`/health`, `/health/verbose`, dashboard) | `docs/RUNBOOK.md`, `nodejs/docs/RUNTIME_OPERATIONS.md` |
+| WF-05 | Source management CRUD | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-06 | Source connector preview/test (`/sources/test-scrape`) | `nodejs/README.md` |
+| WF-07 | Pipeline run (sync) | `docs/RUNBOOK.md`, `nodejs/docs/ARCHITECTURE_UML.md` |
+| WF-08 | Pipeline run (async + run logs/output) | `docs/RUNBOOK.md`, `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-09 | Scheduler-triggered daily pipeline | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/RUNTIME_OPERATIONS.md` |
+| WF-10 | Observability and logs (`/system/*`, `/stats`) | `nodejs/docs/RUNTIME_OPERATIONS.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-11 | News/cluster browsing and article status | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-12 | Newsletter read flow (latest/page/document/versions) | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-13 | Newsletter save-draft flow | `nodejs/docs/ARCHITECTURE_UML.md` |
+| WF-14 | Newsletter refine flow | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`, `nodejs/README.md` |
+| WF-15 | Newsletter approve/authorize flow | `nodejs/docs/ARCHITECTURE_UML.md` |
+| WF-16 | Newsletter post-to-X flow | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/INTEGRATION_MAP.md` |
+| WF-17 | Newsletter manual-posted/delete/rollback flow | `nodejs/docs/ARCHITECTURE_UML.md` |
+| WF-18 | Runtime config/secrets management | `nodejs/docs/RUNTIME_OPERATIONS.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
+| WF-19 | Local LLM ad-hoc prompt/session workflow | `nodejs/docs/SMOKE_TEST.md`, API surface in `nodejs/src/routes/api.ts` |
+| WF-20 | CI quality + docker-build + compose-smoke | `docs/CI_CD.md`, `nodejs/docs/CI_CD.md` |
+| WF-21 | Release image workflow (multi-arch GHCR) | `docs/CI_CD.md`, `nodejs/docs/CI_CD.md` |
+| WF-22 | Deployment + backup + rollback | `nodejs/docs/DEPLOYMENT_GUIDE.md` |
+| WF-23 | Post-pull smoke checklist | `nodejs/docs/SMOKE_TEST.md` |
+
+## 4) UAT Suite (Automated)
+
+Automated script:
+- `nodejs/scripts/runUatWorkflows.mjs`
+
+Run:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+npm run test:uat
+```
+
+Optional flags:
+
+```bash
+UAT_BASE_URL=http://127.0.0.1:8000 \
+UAT_PIPELINE_TIMEOUT_SEC=240 \
+UAT_ALLOW_DRAFT_MUTATION=true \
+UAT_ALLOW_CONFIG_MUTATION=false \
+UAT_STRICT_DOC_PARITY=false \
+npm run test:uat
+```
+
+Generated report:
+- `nodejs/.runtime/uat-workflows-report.json`
+
+### Automated Case Mapping
+
+| UAT Case | Covers Workflows |
+|---|---|
+| UAT-001 Health and Dashboard | WF-04 |
+| UAT-002 Source Management CRUD | WF-05 |
+| UAT-003 Pipeline Async Run | WF-08 |
+| UAT-004 News and Cluster Browse | WF-11 |
+| UAT-005 Observability Endpoints | WF-10 |
+| UAT-006 Newsletter Read Workflow | WF-12 |
+| UAT-007 Newsletter Save Draft Workflow | WF-13 |
+| UAT-008 Runtime Config and Secrets Read | WF-18 |
+| UAT-009 Runtime Config Update (No-op) | WF-18 |
+| UAT-010 Local LLM Workflow Surface | WF-19 |
+| UAT-011 Runbook/API Parity: Recover Route | WF-07 docs parity check |
+
+## 5) Manual UAT (Credential/External/Operational)
+
+The following remain manual (or environment-gated) by design:
+
+- WF-01, WF-02, WF-03: startup workflows on target host(s)
+- WF-06: source connector preview quality validation
+- WF-07: sync pipeline run path (`POST /pipeline/run`)
+- WF-09: scheduler trigger validation at cron boundary
+- WF-14: refine quality checks across provider configurations
+- WF-15: authorize transition validation with citation constraints
+- WF-16: post-to-X validation with real credentials and verify URL
+- WF-17: manual-posted/delete/rollback lifecycle checks
+- WF-20, WF-21: CI/release workflow execution in GitHub Actions
+- WF-22: deployment backup/rollback rehearsal
+- WF-23: post-pull smoke checklist execution
+
+## 6) Documentation Parity Note
+
+`docs/RUNBOOK.md` documents `POST /pipeline/runs/<run_id>/recover`, but current API routing does not expose this endpoint in `nodejs/src/routes/api.ts`.
+The automated suite records this as a parity warning (or fail if `UAT_STRICT_DOC_PARITY=true`).

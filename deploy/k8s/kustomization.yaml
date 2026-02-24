@@ -6,6 +6,4 @@ resources:
   - configmap.yaml
   - api-deployment.yaml
   - api-service.yaml
-  - dashboard-deployment.yaml
-  - dashboard-service.yaml
 # secret.example.yaml and ingress.example.yaml are templates; copy and customize before applying.

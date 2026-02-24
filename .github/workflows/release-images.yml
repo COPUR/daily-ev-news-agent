@@ -36,46 +36,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (api)
-        id: meta_api
+      - name: Extract metadata (node)
+        id: meta_node
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-api
+          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-node
           tags: |
             type=ref,event=tag
             type=sha
             type=raw,value=latest
 
-      - name: Build and push API image
+      - name: Build and push Node image
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: Dockerfile.api
+          context: ./nodejs
+          file: ./nodejs/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta_api.outputs.tags }}
-          labels: ${{ steps.meta_api.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Extract metadata (dashboard)
-        id: meta_dashboard
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-dashboard
-          tags: |
-            type=ref,event=tag
-            type=sha
-            type=raw,value=latest
-
-      - name: Build and push dashboard image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.dashboard
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta_dashboard.outputs.tags }}
-          labels: ${{ steps.meta_dashboard.outputs.labels }}
+          tags: ${{ steps.meta_node.outputs.tags }}
+          labels: ${{ steps.meta_node.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

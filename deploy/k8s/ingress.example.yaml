@@ -14,16 +14,16 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: daily-ev-news-api
+                name: daily-ev-news-app
                 port:
                   number: 8000
     - host: dashboard.ev-news.local
       http:
         paths:
-          - path: /
+          - path: /dashboard
             pathType: Prefix
             backend:
               service:
-                name: daily-ev-news-dashboard
+                name: daily-ev-news-app
                 port:
-                  number: 8501
+                  number: 8000

@@ -81,12 +81,15 @@ Typical check IDs:
 
 - `database.prisma`
 - `scheduler.cron`
-- `storage.newsletter_nosql`
+- `storage.newsletter_store`
 - `connectors.sources`
 - `pipeline.latest_run`
+- `sanity.scraper`
+- `sanity.news_converter`
 - `llm.openai`
 - `llm.xai`
 - `llm.huggingface`
+- `llm.local`
 - `llm.ollama`
 - `integration.x.read`
 - `integration.x.post`
@@ -96,8 +99,12 @@ Typical check IDs:
 
 - `GET /system/metrics?days=14`
 - `GET /system/recovery?days=14`
-- `GET /system/logs/recent?limit=100&level=...`
+- `GET /system/logs/recent?limit=100&level=...&step=...&sourceId=...`
 - `GET /pipeline/runs/:runId/logs/page`
+
+Verbose mode:
+- Set `LOG_LEVEL=verbose` (or `debug`/`trace`) to enable detailed API request logs and Prisma query/transaction logs.
+- Set `LOG_LEVEL=info` or higher to reduce verbosity.
 
 ## 5) Scheduler Behavior
 
@@ -112,11 +119,34 @@ API-managed runtime params:
 - `GET /system/config`
 - `PUT /system/config/:key`
 
+Internal auth lifecycle (private-only API):
+
+- `POST /authenticate` with `{ username, password }`
+- `POST /logout` with `Authorization: Bearer <token>`
+- `GET /business` with `Authorization: Bearer <token>` (secured smoke endpoint)
+
 Secrets:
 
 - `GET /system/secrets`
 - `PUT /system/secrets/:key`
 - `DELETE /system/secrets/:key`
+
+Security defaults (CMMI-aligned operational controls):
+
+- `SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH=true` protects `/system/config` and `/system/secrets`.
+- JWT uses short TTL (`INTERNAL_AUTH_TOKEN_TTL_SECONDS`) plus DB-backed active/inactive lifecycle by `jti`.
+- Failed auth throttling with temporary lockout:
+  - `INTERNAL_AUTH_MAX_FAILED_ATTEMPTS`
+  - `INTERNAL_AUTH_LOCKOUT_SECONDS`
+  - `INTERNAL_AUTH_MIN_RESPONSE_MS` (timing hardening)
+- Per-client `/authenticate` rate limit (defense-in-depth):
+  - `INTERNAL_AUTH_RATE_LIMIT_WINDOW_SECONDS`
+  - `INTERNAL_AUTH_RATE_LIMIT_MAX_REQUESTS`
+  - `INTERNAL_AUTH_RATE_LIMIT_BLOCK_SECONDS`
+- Network boundary enforcement for internal endpoints:
+  - `INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK=true` blocks public IPs (loopback/private ranges only).
+- Security headers and `Cache-Control: no-store` are applied for internal auth/config/secrets routes.
+- Auth failures return `WWW-Authenticate` (401) and `Retry-After` (429 when available) to standardize client handling.
 
 Changes are persisted to `.env`.
 Long-lived modules may require restart after updates.

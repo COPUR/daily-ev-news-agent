@@ -11,11 +11,47 @@ const parser = new Parser({
   },
 });
 
+function isInsideEvsMachineFeed(feedUrl: string): boolean {
+  try {
+    const parsed = new URL(String(feedUrl || "").trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    return host === "insideevs.com" && parsed.pathname === "/rss/articles/all/";
+  } catch {
+    return false;
+  }
+}
+
+export function canonicalizeKnownRssUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(String(rawUrl || "").trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const pathname = parsed.pathname;
+
+    // InsideEVs root RSS URL serves an HTML directory page that can contain
+    // malformed entities for XML parsers. The canonical machine-feed URL is
+    // /rss/articles/all/.
+    if (host === "insideevs.com" && (pathname === "/rss" || pathname === "/rss/")) {
+      parsed.pathname = "/rss/articles/all/";
+      parsed.search = "";
+      parsed.hash = "";
+      return parsed.toString();
+    }
+
+    return parsed.toString();
+  } catch {
+    return String(rawUrl || "").trim();
+  }
+}
+
 function sanitizeXmlForParser(xml: string): string {
   return xml
     .replace(/^\uFEFF/, "")
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
     .replace(/&(?!(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]+);)/g, "&amp;");
+}
+
+function isRecoverableEntityParseError(error: unknown): boolean {
+  return /invalid character in entity name/i.test(String(error ?? ""));
 }
 
 function looksLikeHtml(payload: string, contentType?: string): boolean {
@@ -24,7 +60,7 @@ function looksLikeHtml(payload: string, contentType?: string): boolean {
   return probe.includes("<!doctype html") || probe.includes("<html");
 }
 
-function discoverFeedCandidates(html: string, baseUrl: string): string[] {
+export function discoverFeedCandidatesFromHtml(html: string, baseUrl: string): string[] {
   const $ = cheerio.load(html);
   const discovered = new Set<string>();
   const addCandidate = (href?: string) => {
@@ -77,55 +113,84 @@ function toRecords(feed: Awaited<ReturnType<typeof parser.parseURL>>, sourceName
     .filter((item) => item.url.length > 0);
 }
 
+async function fetchFeedPayload(url: string) {
+  const response = await axios.get<string>(url, {
+    timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
+    responseType: "text",
+    headers: {
+      "User-Agent": env.USER_AGENT,
+      Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    },
+  });
+  const payload = response.data ?? "";
+  const contentTypeHeader = Array.isArray(response.headers["content-type"])
+    ? response.headers["content-type"][0]
+    : response.headers["content-type"];
+  return { payload, contentTypeHeader };
+}
+
 export async function fetchRss(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
 ): Promise<ConnectorResult> {
-  const url = String(sourceConfig.url ?? "").trim();
-  if (!url) {
+  const configuredUrl = String(sourceConfig.url ?? "").trim();
+  if (!configuredUrl) {
     return { records: [], warnings: [], errors: ["Missing RSS URL"] };
+  }
+  const url = canonicalizeKnownRssUrl(configuredUrl);
+  const baseConfigUpdates = url !== configuredUrl ? { url } : undefined;
+
+  // Known source behavior: InsideEVs machine feed can include malformed entities.
+  // Prefer sanitized raw XML parsing first to avoid noisy parseURL failures.
+  if (isInsideEvsMachineFeed(url)) {
+    try {
+      const { payload } = await fetchFeedPayload(url);
+      const sanitizedXml = sanitizeXmlForParser(payload);
+      const feed = await parser.parseString(sanitizedXml);
+      return { records: toRecords(feed, sourceName), warnings: [], errors: [], sourceConfigUpdates: baseConfigUpdates };
+    } catch {
+      // Fall through to generic parser + fallback flow.
+    }
   }
 
   try {
     const feed = await parser.parseURL(url);
-    return { records: toRecords(feed, sourceName), warnings: [], errors: [] };
+    return { records: toRecords(feed, sourceName), warnings: [], errors: [], sourceConfigUpdates: baseConfigUpdates };
   } catch (error) {
     const warning = `RSS parseURL failed for ${sourceName}, trying sanitized fallback: ${String(error)}`;
+    const recoverableEntityError = isRecoverableEntityParseError(error);
     try {
-      const response = await axios.get<string>(url, {
-        timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
-        responseType: "text",
-        headers: {
-          "User-Agent": env.USER_AGENT,
-          Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-        },
-      });
-      const payload = response.data ?? "";
-      const contentTypeHeader = Array.isArray(response.headers["content-type"])
-        ? response.headers["content-type"][0]
-        : response.headers["content-type"];
+      const { payload, contentTypeHeader } = await fetchFeedPayload(url);
 
       // Fallback #1: sanitize potentially broken XML and parse as feed.
       try {
         const sanitizedXml = sanitizeXmlForParser(payload);
         const feed = await parser.parseString(sanitizedXml);
-        return { records: toRecords(feed, sourceName), warnings: [warning], errors: [] };
+        return {
+          records: toRecords(feed, sourceName),
+          warnings: recoverableEntityError ? [] : [warning],
+          errors: [],
+          sourceConfigUpdates: baseConfigUpdates,
+        };
       } catch (sanitizeError) {
         // Fallback #2: if endpoint is an HTML feed directory, discover real feed URLs.
         if (!looksLikeHtml(payload, contentTypeHeader)) {
           throw sanitizeError;
         }
 
-        const candidates = discoverFeedCandidates(payload, url);
+        const candidates = discoverFeedCandidatesFromHtml(payload, url);
         for (const candidateUrl of candidates) {
           try {
             const feed = await parser.parseURL(candidateUrl);
             return {
               records: toRecords(feed, sourceName),
-              warnings: [...[warning, `RSS fallback used discovered feed URL: ${candidateUrl}`]],
+              warnings: [
+                ...(recoverableEntityError ? [] : [warning]),
+                `RSS fallback used discovered feed URL: ${candidateUrl}`,
+              ],
               errors: [],
               // Persist the discovered URL so the source self-heals (removes repeated parse warnings).
-              sourceConfigUpdates: { url: candidateUrl },
+              sourceConfigUpdates: { ...(baseConfigUpdates ?? {}), url: candidateUrl },
             };
           } catch {
             // Try next candidate

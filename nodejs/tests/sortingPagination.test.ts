@@ -346,15 +346,23 @@ afterAll(async () => {
 }, 20_000);
 
 describe("Backend sorting & pagination (native)", () => {
+  it("applies effective lookback window by default on articles endpoint", async () => {
+    const res = await request(app).get("/articles/page?limit=10&offset=0");
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(0);
+    expect(res.body.items).toHaveLength(0);
+    expect(res.body.effectiveWindowUtc).toBeTruthy();
+  });
+
   it("sorts articles by publishedAt ascending and paginates by limit/offset", async () => {
-    const res = await request(app).get("/articles/page?limit=3&offset=0&sortBy=publishedAt&sortDir=asc");
+    const res = await request(app).get("/articles/page?limit=3&offset=0&sortBy=publishedAt&sortDir=asc&includeAllDates=true");
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(3);
     expect(res.body.items).toHaveLength(3);
     expect(res.body.items[0].title).toBe("Earlier story");
     expect(res.body.items[2].title).toBe("Latest story");
 
-    const page2 = await request(app).get("/articles/page?limit=1&offset=1&sortBy=publishedAt&sortDir=asc");
+    const page2 = await request(app).get("/articles/page?limit=1&offset=1&sortBy=publishedAt&sortDir=asc&includeAllDates=true");
     expect(page2.status).toBe(200);
     expect(page2.body.items).toHaveLength(1);
     expect(page2.body.items[0].title).toBe("Middle story");

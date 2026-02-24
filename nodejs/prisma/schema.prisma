@@ -132,6 +132,10 @@ model Article {
   status            ArticleStatus @default(new)
   clusterId         Int?
   relevanceScore    Float?
+  signalsJson       String?
+  jargonScore       Float?
+  trendPack         String?
+  is2026Trend       Boolean       @default(false)
   extractedFactsJson String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
@@ -151,6 +155,8 @@ model Article {
   @@index([normalizedUrl])
   @@index([sourceId])
   @@index([clusterId])
+  @@index([trendPack])
+  @@index([is2026Trend, jargonScore])
 }
 
 model RelatedLink {
@@ -233,6 +239,26 @@ model PipelineLog {
   @@index([runId, ts])
   @@index([level])
   @@index([step])
+}
+
+// Internal JWT lifecycle state for private API authentication.
+// Tokens are persisted as active/inactive records keyed by jti; raw token value is never stored.
+model InternalAuthToken {
+  id           Int      @id @default(autoincrement())
+  username     String
+  jti          String   @unique
+  tokenHash    String
+  tokenActive  Boolean  @default(true)
+  issuedAt     DateTime @default(now())
+  expiresAt    DateTime
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  revokedReason String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([username, tokenActive])
+  @@index([expiresAt])
 }
 
 // Stores the newsletter workflow document as JSON (local-first, indexed by status/date).

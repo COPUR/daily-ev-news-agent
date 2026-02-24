@@ -1,0 +1,403 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const baseUrl = String(process.env.UAT_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+const requestTimeoutMs = clampNumber(process.env.UAT_REQUEST_TIMEOUT_MS, 1000, 120000, 20000);
+const pipelineTimeoutSec = clampNumber(process.env.UAT_PIPELINE_TIMEOUT_SEC, 30, 900, 240);
+const allowDraftMutation = parseBool(process.env.UAT_ALLOW_DRAFT_MUTATION, false);
+const allowConfigMutation = parseBool(process.env.UAT_ALLOW_CONFIG_MUTATION, false);
+const strictDocParity = parseBool(process.env.UAT_STRICT_DOC_PARITY, false);
+const reportPath = String(
+  process.env.UAT_REPORT_PATH || path.resolve(process.cwd(), ".runtime/uat-workflows-report.json"),
+);
+
+const summary = {
+  baseUrl,
+  startedAt: new Date().toISOString(),
+  totals: { pass: 0, warn: 0, fail: 0, skip: 0 },
+  results: [],
+};
+
+function clampNumber(raw, min, max, fallback) {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function parseBool(raw, fallback) {
+  if (raw == null) return fallback;
+  const value = String(raw).trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(value)) return true;
+  if (["0", "false", "no", "off"].includes(value)) return false;
+  return fallback;
+}
+
+function trimText(value, max = 350) {
+  const text = String(value ?? "");
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function request(method, endpoint, options = {}) {
+  const expectedStatuses = Array.isArray(options.expectedStatuses)
+    ? options.expectedStatuses
+    : [options.expectedStatus ?? 200];
+
+  const url = `${baseUrl}${endpoint}`;
+  const headers = { ...(options.headers || {}) };
+  let body;
+  if (options.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(options.body);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? requestTimeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body,
+      signal: controller.signal,
+    });
+    const text = await response.text();
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = null;
+      }
+    }
+
+    if (!expectedStatuses.includes(response.status)) {
+      throw new Error(
+        `Unexpected HTTP ${response.status} for ${method} ${endpoint}. Body: ${trimText(text || "<empty>")}`,
+      );
+    }
+
+    return { status: response.status, json, text };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function recordResult(id, title, status, message, details = null) {
+  summary.totals[status] += 1;
+  summary.results.push({ id, title, status, message, details });
+  const prefix = status.toUpperCase().padEnd(4, " ");
+  const line = `[${prefix}] ${id} ${title} :: ${message}`;
+  if (status === "fail") {
+    console.error(line);
+  } else {
+    console.log(line);
+  }
+}
+
+async function runCase(id, title, fn) {
+  const started = Date.now();
+  try {
+    const output = (await fn()) || {};
+    const status = output.status || "pass";
+    const message = output.message || "ok";
+    const details = output.details ?? null;
+    recordResult(id, title, status, `${message} (${Date.now() - started} ms)`, details);
+  } catch (error) {
+    recordResult(
+      id,
+      title,
+      "fail",
+      `${String(error instanceof Error ? error.message : error)} (${Date.now() - started} ms)`,
+    );
+  }
+}
+
+async function runUat() {
+  console.log(`Running UAT against ${baseUrl}`);
+
+  await runCase("UAT-001", "Health and Dashboard", async () => {
+    const health = await request("GET", "/health");
+    assert(health.json?.status === "ok", "GET /health did not return {status:'ok'}");
+
+    const verbose = await request("GET", "/health/verbose?probe=false");
+    const checks = Array.isArray(verbose.json?.checks) ? verbose.json.checks : [];
+    const ids = new Set(checks.map((check) => String(check?.id || "")));
+    for (const id of ["database.prisma", "scheduler.cron", "sanity.scraper", "sanity.news_converter"]) {
+      assert(ids.has(id), `GET /health/verbose missing check: ${id}`);
+    }
+
+    const dashboard = await request("GET", "/dashboard/");
+    assert(dashboard.status === 200, "GET /dashboard/ did not return 200");
+
+    return { message: "Core health and dashboard routes are reachable" };
+  });
+
+  await runCase("UAT-002", "Source Management CRUD", async () => {
+    const sourceName = `UAT RSS ${Date.now()}`;
+    let createdId = null;
+    try {
+      const created = await request("POST", "/sources", {
+        body: {
+          sourceType: "rss",
+          name: sourceName,
+          enabled: true,
+          priority: 777,
+          pollingMinutes: 1440,
+          tagsJson: ["uat"],
+          configJson: { url: "https://news.ycombinator.com/rss" },
+        },
+      });
+      createdId = Number(created.json?.id || 0);
+      assert(createdId > 0, "POST /sources did not return a valid source id");
+
+      const updated = await request("PUT", `/sources/${createdId}`, {
+        body: {
+          pollingMinutes: 60,
+          priority: 778,
+          tagsJson: ["uat", "edited"],
+        },
+      });
+      assert(Number(updated.json?.pollingMinutes) === 60, "PUT /sources/:id did not update pollingMinutes");
+
+      const disabled = await request("POST", `/sources/${createdId}/toggle?enabled=false`);
+      assert(disabled.json?.enabled === false, "POST /sources/:id/toggle?enabled=false did not disable source");
+      const enabled = await request("POST", `/sources/${createdId}/toggle?enabled=true`);
+      assert(enabled.json?.enabled === true, "POST /sources/:id/toggle?enabled=true did not enable source");
+
+      const list = await request("GET", "/sources");
+      const items = Array.isArray(list.json) ? list.json : [];
+      assert(items.some((item) => Number(item?.id) === createdId), "Created source not found in GET /sources");
+
+      return { message: `Source CRUD passed for sourceId=${createdId}` };
+    } finally {
+      if (createdId) {
+        await request("DELETE", `/sources/${createdId}`, { expectedStatuses: [200, 404] });
+      }
+    }
+  });
+
+  await runCase("UAT-003", "Pipeline Async Run", async () => {
+    const kick = await request("POST", "/pipeline/run/async", {
+      body: { forcePost: false, outputLanguage: "en" },
+    });
+    const runId = String(kick.json?.runId || "").trim();
+    assert(runId, "POST /pipeline/run/async did not return runId");
+
+    let latest = null;
+    const started = Date.now();
+    while (Date.now() - started < pipelineTimeoutSec * 1000) {
+      const run = await request("GET", `/pipeline/runs/${runId}`, { expectedStatuses: [200, 404] });
+      if (run.status === 404) {
+        await sleep(2000);
+        continue;
+      }
+      latest = run.json;
+      if (String(latest?.status || "").toLowerCase() !== "running") break;
+      await sleep(3000);
+    }
+
+    assert(latest, "Pipeline run record did not appear before timeout");
+    const finalStatus = String(latest?.status || "").toLowerCase();
+    assert(finalStatus !== "running", `Pipeline run ${runId} remained in running state after ${pipelineTimeoutSec}s`);
+
+    const logs = await request("GET", `/pipeline/runs/${runId}/logs/page?limit=20`);
+    const logItems = Array.isArray(logs.json?.items) ? logs.json.items : [];
+    assert(logItems.length > 0, "Pipeline run has no logs");
+
+    await request("GET", `/pipeline/runs/${runId}/output`);
+
+    if (finalStatus === "success") {
+      return { message: `Pipeline run completed successfully (${runId})` };
+    }
+    return {
+      status: "warn",
+      message: `Pipeline run finished as ${finalStatus} (${runId}); workflow endpoints still functional`,
+    };
+  });
+
+  await runCase("UAT-004", "News and Cluster Browse", async () => {
+    const page = await request("GET", "/articles/page?limit=10&includeAllDates=true");
+    const items = Array.isArray(page.json?.items) ? page.json.items : [];
+    assert(Array.isArray(items), "GET /articles/page did not return items[]");
+
+    if (items.length === 0) {
+      return { status: "warn", message: "No articles available to validate detail/cluster workflows" };
+    }
+
+    const articleId = Number(items[0]?.id || 0);
+    assert(articleId > 0, "First article does not have a valid id");
+    await request("GET", `/articles/${articleId}`);
+
+    const clusterId = Number(items[0]?.clusterId || 0);
+    if (clusterId > 0) {
+      await request("GET", `/clusters/${clusterId}`);
+      return { message: `Validated article and cluster views (articleId=${articleId}, clusterId=${clusterId})` };
+    }
+    return { status: "warn", message: `Validated article view (articleId=${articleId}); no clusterId on sampled article` };
+  });
+
+  await runCase("UAT-005", "Observability Endpoints", async () => {
+    await request("GET", "/system/logs/recent?limit=20");
+    await request("GET", "/system/metrics?days=7");
+    await request("GET", "/system/recovery?days=7");
+    await request("GET", "/stats");
+    return { message: "Metrics, recovery, logs, and stats endpoints are reachable" };
+  });
+
+  await runCase("UAT-006", "Newsletter Read Workflow", async () => {
+    const latest = await request("GET", "/newsletter/documents/latest");
+    const doc = latest.json;
+    if (!doc || typeof doc !== "object") {
+      return { status: "warn", message: "No newsletter document exists yet (run pipeline to generate one)" };
+    }
+
+    const documentId = String(doc.id || "").trim();
+    assert(documentId, "Latest newsletter document has no id");
+    await request("GET", `/newsletter/documents/${documentId}`);
+    const versions = await request("GET", `/newsletter/documents/${documentId}/versions?limit=20`);
+    assert(Array.isArray(versions.json?.items), "Newsletter versions endpoint did not return items[]");
+
+    return { message: `Newsletter read workflow passed for documentId=${documentId}` };
+  });
+
+  await runCase("UAT-007", "Newsletter Save Draft Workflow", async () => {
+    if (!allowDraftMutation) {
+      return { status: "skip", message: "Set UAT_ALLOW_DRAFT_MUTATION=true to run save-draft mutation test" };
+    }
+
+    const latest = await request("GET", "/newsletter/documents/latest");
+    const doc = latest.json;
+    if (!doc || typeof doc !== "object") {
+      return { status: "warn", message: "No newsletter document available for save-draft mutation test" };
+    }
+
+    const documentId = String(doc.id || "").trim();
+    const collection = Array.isArray(doc.newsletter?.news_collections) ? doc.newsletter.news_collections[0] : null;
+    const variants = Array.isArray(collection?.language_variants) ? collection.language_variants : [];
+    const variant = variants.find((item) => String(item?.language || "").toLowerCase() === "en") || variants[0];
+    if (!collection?.collection_id || !variant) {
+      return { status: "warn", message: "Newsletter document missing collection/variant data for save-draft test" };
+    }
+
+    const saved = await request("POST", `/newsletter/documents/${documentId}/save-draft`, {
+      body: {
+        collectionId: String(collection.collection_id),
+        language: String(variant.language || "en"),
+        headline: String(variant.headline || "UAT headline"),
+        contentMarkdown: String(variant.content_markdown || ""),
+        contentText: String(variant.content_text || ""),
+        tone: String(variant.tone || "neutral"),
+        contextLevel: String(variant.context_level || "standard"),
+        note: "UAT save-draft validation",
+      },
+    });
+
+    assert(String(saved.json?.id || "") === documentId, "save-draft response did not return expected document");
+    return { message: `save-draft workflow passed for documentId=${documentId}` };
+  });
+
+  await runCase("UAT-008", "Runtime Config and Secrets Read", async () => {
+    const config = await request("GET", "/system/config");
+    assert(Array.isArray(config.json), "GET /system/config did not return an array");
+    assert(config.json.some((item) => item?.key === "LOG_LEVEL"), "system config does not include LOG_LEVEL");
+
+    const secrets = await request("GET", "/system/secrets");
+    assert(Array.isArray(secrets.json), "GET /system/secrets did not return an array");
+    assert(secrets.json.some((item) => item?.key === "OPENAI_API_KEY"), "system secrets missing OPENAI_API_KEY");
+
+    return { message: "Runtime config/secrets read endpoints passed" };
+  });
+
+  await runCase("UAT-009", "Runtime Config Update (No-op)", async () => {
+    if (!allowConfigMutation) {
+      return { status: "skip", message: "Set UAT_ALLOW_CONFIG_MUTATION=true to run config PUT no-op test" };
+    }
+
+    const config = await request("GET", "/system/config");
+    const logLevel = (Array.isArray(config.json) ? config.json : []).find((item) => item?.key === "LOG_LEVEL");
+    const currentValue = String(logLevel?.value || "").trim();
+    assert(currentValue, "LOG_LEVEL current value is empty");
+
+    const updated = await request("PUT", "/system/config/LOG_LEVEL", {
+      body: { value: currentValue },
+    });
+    assert(String(updated.json?.value || "") === currentValue, "No-op LOG_LEVEL update did not persist expected value");
+
+    return { message: `No-op LOG_LEVEL update passed (${currentValue})` };
+  });
+
+  await runCase("UAT-010", "Local LLM Workflow Surface", async () => {
+    const runs = await request("GET", "/local-llm/runs/page?limit=5");
+    assert(Array.isArray(runs.json?.items), "/local-llm/runs/page did not return items[]");
+
+    const sessions = await request("GET", "/local-llm/sessions/page?limit=5");
+    assert(Array.isArray(sessions.json?.items), "/local-llm/sessions/page did not return items[]");
+
+    try {
+      const promptProbe = await request("POST", "/local-llm/prompt", {
+        body: { userPrompt: "UAT ping", store: false },
+        expectedStatuses: [200, 500],
+        timeoutMs: 30000,
+      });
+
+      if (promptProbe.status === 200) {
+        return { message: "Local LLM prompt endpoint succeeded (200)" };
+      }
+      return { status: "warn", message: "Local LLM prompt endpoint returned 500 (likely endpoint/model availability)" };
+    } catch (error) {
+      return {
+        status: "warn",
+        message: `Local LLM prompt probe failed (${String(error instanceof Error ? error.message : error)})`,
+      };
+    }
+  });
+
+  await runCase("UAT-011", "Runbook/API Parity: Recover Route", async () => {
+    const response = await request("POST", "/pipeline/runs/uat-does-not-exist/recover", {
+      expectedStatuses: [200, 400, 404, 405],
+    });
+
+    if (response.status === 404 || response.status === 405) {
+      if (strictDocParity) {
+        throw new Error(
+          "Runbook documents POST /pipeline/runs/<run_id>/recover, but route is missing (404/405).",
+        );
+      }
+      return {
+        status: "warn",
+        message: "Runbook-documented recover route is not implemented (404/405)",
+        details: { status: response.status },
+      };
+    }
+
+    return { message: `Recover route reachable with status ${response.status}` };
+  });
+}
+
+function writeReport() {
+  summary.finishedAt = new Date().toISOString();
+  fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+  fs.writeFileSync(reportPath, JSON.stringify(summary, null, 2));
+  console.log(`UAT report written to ${reportPath}`);
+}
+
+function printFinalSummary() {
+  const totals = summary.totals;
+  console.log(
+    `UAT summary: pass=${totals.pass} warn=${totals.warn} fail=${totals.fail} skip=${totals.skip}`,
+  );
+}
+
+await runUat();
+writeReport();
+printFinalSummary();
+process.exitCode = summary.totals.fail > 0 ? 1 : 0;

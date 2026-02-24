@@ -36,4 +36,4 @@ Last updated: 2026-02-11
   - `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/tests/dedup.test.ts`
 - Refactored dedup clustering for testability and fixed pipeline warning logger behavior.
 - Added Node CI workflow:
-  - `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/.github/workflows/ci-node.yml`
+  - `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/.github/workflows/ci.yml`

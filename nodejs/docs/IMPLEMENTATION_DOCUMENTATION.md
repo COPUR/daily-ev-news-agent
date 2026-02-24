@@ -68,6 +68,9 @@ Execution stages:
 5. `rankAndGeneratePost`
 6. `newsletterStore().upsertPipelineDraft`
 
+Date window rule:
+- Effective news date filtering is controlled by `INGEST_LOOKBACK_DAYS` and enforced as UTC date-only (today inclusive) during ingestion and selection.
+
 Guarantees:
 - A `PipelineRun` row is created before execution.
 - Each stage persists logs in `PipelineLog`.
@@ -186,8 +189,11 @@ npm run dev
 
 Sanity checks:
 - `GET /health`
-- `GET /health/verbose`
+- `GET /health/verbose?probe=false`
+  - verify `sanity.scraper` and `sanity.news_converter` checks
 - `POST /pipeline/run/async`
+- `GET /system/logs/recent?step=ingestion&level=error`
+- `GET /system/logs/recent?step=turkish_news`
 - Dashboard at `/dashboard/`
 
 ## 8) Extension Guide

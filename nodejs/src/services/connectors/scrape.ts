@@ -3,10 +3,8 @@ import type { ConnectorResult } from "../../types/domain.js";
 import { env } from "../../config/env.js";
 import * as cheerio from "cheerio";
 import { fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
-
-function isoDateUtc(value: Date): string {
-  return value.toISOString().slice(0, 10);
-}
+import { discoverFeedCandidatesFromHtml, fetchRss } from "./rss.js";
+import { ingestionWindowUtc, isoDateUtc, isPaginationLikeTitle, isPaginationLikeUrl } from "../newsDatePolicy.js";
 
 export interface OutOfRangeEarlyStopState {
   // We only start counting out-of-range streaks after seeing at least one item
@@ -41,12 +39,6 @@ export function updateOutOfRangeEarlyStopState(args: {
 
   const stopped = threshold > 0 && sawInOrAfterWindowStart && outOfRangeStreak >= threshold;
   return { sawInOrAfterWindowStart, outOfRangeStreak, stopped };
-}
-
-function ingestionWindowUtc(now: Date, daysBack: number): { startDate: string; endDate: string } {
-  const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const start = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
-  return { startDate: isoDateUtc(start), endDate: isoDateUtc(midnightUtc) };
 }
 
 function parsePublishedCandidate(raw: string): Date | null {
@@ -239,6 +231,10 @@ export async function fetchScrape(
       : [];
   const sameDomainOnly = Boolean(sourceConfig.sameDomainOnly ?? false);
   const linkLimit = Math.max(1, Math.min(Number(sourceConfig.linkLimit ?? 25), 100));
+  const fallbackSelectors = Array.isArray(sourceConfig.fallbackSelectors)
+    ? sourceConfig.fallbackSelectors.map(String).map((value: string) => value.trim()).filter(Boolean)
+    : ["article a[href]", "main a[href]", "a[href]"];
+  const scrapeRssFallback = sourceConfig.scrapeRssFallback === undefined ? true : Boolean(sourceConfig.scrapeRssFallback);
   const jsRender = Boolean(sourceConfig.jsRender);
   const resolveArticleDates = sourceConfig.resolveArticleDates === undefined ? true : Boolean(sourceConfig.resolveArticleDates);
   const requirePublishedAt = Boolean(sourceConfig.requirePublishedAt ?? false);
@@ -274,18 +270,75 @@ export async function fetchScrape(
       warnings.push(`source_blocked:${listUrl}:${extracted.blockedReason ?? "unknown"}`);
     }
 
-    if (!extracted.response.length) {
-      errors.push(`Could not fetch list page: ${listUrl}`);
+    let responseLinks = extracted.response;
+
+    if (!responseLinks.length && selectors.length > 0 && fallbackSelectors.length > 0) {
+      const fallback = await urlRetrievalTool({
+        query: listUrl,
+        selectors: fallbackSelectors,
+        jsRender,
+        sameDomainOnly,
+        allowPatterns,
+        denyPatterns,
+        limit: linkLimit,
+      });
+      if (fallback.blocked) {
+        warnings.push(`source_blocked:${listUrl}:${fallback.blockedReason ?? "unknown"}`);
+      }
+      if (fallback.response.length > 0) {
+        responseLinks = fallback.response;
+        warnings.push(`selector_fallback_used:${listUrl}:selectors:${fallbackSelectors.join("|")}`);
+      }
+    }
+
+    // Enhancement: when a page is configured as scrape but only exposes a feed link,
+    // fallback to RSS discovery and ingest from that feed.
+    if (!responseLinks.length && scrapeRssFallback) {
+      const page = await fetchWebsiteHtml(listUrl, { jsRender });
+      if (page.html) {
+        const feedCandidates = discoverFeedCandidatesFromHtml(page.html, page.finalUrl);
+        for (const feedUrl of feedCandidates) {
+          const feedResult = await fetchRss({ url: feedUrl }, sourceName);
+          for (const text of feedResult.warnings) {
+            warnings.push(`scrape_rss_fallback:${listUrl}:${text}`);
+          }
+          for (const text of feedResult.errors) {
+            errors.push(`scrape_rss_fallback:${listUrl}:${text}`);
+          }
+          if (feedResult.records.length > 0) {
+            warnings.push(`scrape_rss_fallback_used:${listUrl}:${feedUrl}`);
+            for (const item of feedResult.records) {
+              records.push({
+                ...item,
+                payload: { ...(item.payload ?? {}), sourceName, listUrl, via: "rss_fallback" },
+              });
+            }
+            responseLinks = [];
+            break;
+          }
+        }
+      }
+    }
+
+    if (!responseLinks.length) {
+      // If RSS fallback already added records for this list page, don't mark as hard error.
+      const alreadyAddedFromRss = records.some((item) => {
+        const payload = item.payload && typeof item.payload === "object" ? (item.payload as Record<string, unknown>) : {};
+        return String(payload.listUrl ?? "") === listUrl && String(payload.via ?? "") === "rss_fallback";
+      });
+      if (!alreadyAddedFromRss) {
+        errors.push(`Could not fetch list page: ${listUrl}`);
+      }
       continue;
     }
 
     // Best-effort: resolve missing publishedAt by fetching each article page for meta tags.
     // We also stop early after N consecutive out-of-range items (list pages are typically reverse-chronological).
-    const links: typeof extracted.response = [];
+    const links: typeof responseLinks = [];
     let earlyStopState: OutOfRangeEarlyStopState = { sawInOrAfterWindowStart: false, outOfRangeStreak: 0, stopped: false };
 
-    for (let offset = 0; offset < extracted.response.length; offset += articleDateConcurrency) {
-      const batch = extracted.response.slice(offset, offset + articleDateConcurrency);
+    for (let offset = 0; offset < responseLinks.length; offset += articleDateConcurrency) {
+      const batch = responseLinks.slice(offset, offset + articleDateConcurrency);
       const resolvedBatch = resolveArticleDates
         ? await Promise.all(
             batch.map(async (link) => {
@@ -333,6 +386,11 @@ export async function fetchScrape(
 
     for (const link of links) {
       const articleUrl = link.href;
+      if (isPaginationLikeUrl(articleUrl) || isPaginationLikeTitle(link.title)) {
+        warnings.push(`list_page_skipped:${articleUrl}`);
+        continue;
+      }
+
       if (!(await canFetch(articleUrl))) {
         warnings.push(`robots_audit:article_disallowed:${articleUrl}`);
         continue;
@@ -349,7 +407,7 @@ export async function fetchScrape(
         url: articleUrl,
         // Best-effort: infer published date from URL patterns or list-card time tags.
         // This is important for correct ingestion window filtering (date-only).
-        publishedAt: link.publishedAt ?? now,
+        publishedAt: link.publishedAt ?? undefined,
         summary: undefined,
         payload: { sourceName, listUrl },
       });

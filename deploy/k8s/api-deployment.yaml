@@ -1,21 +1,21 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: daily-ev-news-api
+  name: daily-ev-news-app
   namespace: daily-ev-news
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: daily-ev-news-api
+      app: daily-ev-news-app
   template:
     metadata:
       labels:
-        app: daily-ev-news-api
+        app: daily-ev-news-app
     spec:
       containers:
-        - name: api
-          image: ghcr.io/copur/daily-ev-news-agent-api:latest
+        - name: app
+          image: ghcr.io/copur/daily-ev-news-agent-node:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000

@@ -3,6 +3,7 @@ import { prisma } from "../db/client.js";
 import { env } from "../config/env.js";
 import { classifyTopic, extractFacts, extractFullTextFromUrl } from "./extraction.js";
 import { parseJson, stringifyJson } from "../utils/json.js";
+import { evaluate2026Signal, parseSourceSignalConfig } from "./taxonomy.js";
 
 export async function enrichArticle(articleId: number): Promise<void> {
   const article = await prisma.article.findUnique({ where: { id: articleId } });
@@ -33,6 +34,16 @@ export async function enrichArticle(articleId: number): Promise<void> {
 
   const topic = classifyTopic(article.title, article.summary, fullText);
   const facts = extractFacts(article.title, article.summary, fullText, article.url);
+  const signalConfig = parseSourceSignalConfig(sourceConfig);
+  const signal = evaluate2026Signal(
+    {
+      title: article.title,
+      summary: article.summary,
+      fullText,
+      url: article.url,
+    },
+    signalConfig,
+  );
   const factsWithRetrieval = {
     ...facts,
     retrieval: {
@@ -42,6 +53,23 @@ export async function enrichArticle(articleId: number): Promise<void> {
       js_render: jsRender,
       text_chars: fullText ? fullText.length : 0,
       fetched_at: new Date().toISOString(),
+    },
+    signal: {
+      score: signal.signalScore,
+      accepted: signal.accepted,
+      skip_reason: signal.skipReason,
+      jargon_score: signal.jargonScore,
+      trend_pack: signal.trendPack,
+      is_2026_trend: signal.is2026Trend,
+      include_hits: signal.includeHits,
+      exclude_hits: signal.excludeHits,
+      jargon_hits: signal.jargonHits,
+      pack_hits: signal.packHits.map((item) => ({
+        pack_id: item.packId,
+        label: item.label,
+        group: item.groupLabel,
+        match_count: item.matchCount,
+      })),
     },
   };
 
@@ -53,6 +81,10 @@ export async function enrichArticle(articleId: number): Promise<void> {
       topic,
       extractedFactsJson: stringifyJson(factsWithRetrieval),
       entitiesJson: stringifyJson({ companies: facts.who || [] }),
+      signalsJson: stringifyJson(signal.signalsJson),
+      jargonScore: signal.jargonScore,
+      trendPack: signal.trendPack,
+      is2026Trend: signal.is2026Trend,
     },
   });
 

@@ -1,11 +1,11 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: daily-ev-news-api
+  name: daily-ev-news-app
   namespace: daily-ev-news
 spec:
   selector:
-    app: daily-ev-news-api
+    app: daily-ev-news-app
   ports:
     - name: http
       port: 8000

@@ -9,7 +9,7 @@ const schema = z.object({
   APP_HOST: z.string().default("0.0.0.0"),
   APP_PORT: z.coerce.number().default(8000),
   DATABASE_URL: z.string().default("file:./data/ev_news_node.db"),
-  LOG_LEVEL: z.string().default("info"),
+  LOG_LEVEL: z.string().default("verbose"),
 
   USER_AGENT: z.string().default("DailyEVNewsAgentNode/1.0 (+local-first)"),
   REQUEST_TIMEOUT_SECONDS: z.coerce.number().default(25),
@@ -19,6 +19,7 @@ const schema = z.object({
 
   ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
   ENRICH_CONCURRENCY: z.coerce.number().default(6),
+  PIPELINE_STALE_RUN_MINUTES: z.coerce.number().default(15),
 
   EXTRACTION_MIN_CHARS: z.coerce.number().default(800),
   EXTRACTION_JS_RENDER_FALLBACK: z.coerce.boolean().default(true),
@@ -47,8 +48,9 @@ const schema = z.object({
   HUGGINGFACE_MIN_P: z.coerce.number().default(0),
   // OpenAI-compatible local model endpoint (llama.cpp `llama-server`, vLLM, etc).
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
-  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:8081"),
-  LOCAL_LLM_MODEL: z.string().default("local-model"),
+  // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
+  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
+  LOCAL_LLM_MODEL: z.string().default("llama3.1:8b"),
   LOCAL_LLM_API_KEY: z.string().optional(),
   LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(120),
   XAI_API_KEY: z.string().optional(),
@@ -65,6 +67,22 @@ const schema = z.object({
   SERPER_API_KEY: z.string().optional(),
   SERPER_ENDPOINT: z.string().default("https://google.serper.dev/search"),
 
+  INTERNAL_AUTH_USERNAME: z.string().optional(),
+  INTERNAL_AUTH_PASSWORD: z.string().optional(),
+  INTERNAL_AUTH_PASSWORD_HASH: z.string().optional(),
+  INTERNAL_AUTH_JWT_SECRET: z.string().optional(),
+  INTERNAL_AUTH_TOKEN_TTL_SECONDS: z.coerce.number().default(900),
+  INTERNAL_AUTH_MAX_FAILED_ATTEMPTS: z.coerce.number().default(5),
+  INTERNAL_AUTH_LOCKOUT_SECONDS: z.coerce.number().default(300),
+  INTERNAL_AUTH_MIN_RESPONSE_MS: z.coerce.number().default(250),
+  INTERNAL_AUTH_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().default(60),
+  INTERNAL_AUTH_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(20),
+  INTERNAL_AUTH_RATE_LIMIT_BLOCK_SECONDS: z.coerce.number().default(300),
+  INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: z.string().default("true"),
+  INTERNAL_AUTH_ISSUER: z.string().default("daily-ev-news-agent.internal"),
+  INTERNAL_AUTH_AUDIENCE: z.string().default("internal-api"),
+  SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
+
   NEWSLETTER_NOSQL_PATH: z.string().default("./.runtime/newsletter_documents.json"),
   SUPPORTED_SCRAPE_LANGUAGES_CSV: z
     .string()
@@ -73,8 +91,29 @@ const schema = z.object({
 
 const parsed = schema.parse(process.env);
 
+const allowedLogLevels = new Set(["trace", "debug", "info", "warn", "error", "fatal", "silent"]);
+const rawLogLevel = String(parsed.LOG_LEVEL || "info").trim().toLowerCase();
+const mappedLogLevel = rawLogLevel === "verbose" ? "debug" : rawLogLevel;
+const resolvedLogLevel = allowedLogLevels.has(mappedLogLevel) ? mappedLogLevel : "info";
+const verboseLogs = rawLogLevel === "verbose" || resolvedLogLevel === "debug" || resolvedLogLevel === "trace";
+
+function parseBooleanFlag(value: unknown, fallback: boolean): boolean {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (!normalized) return fallback;
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return fallback;
+}
+
+const secretsAuthEnabled = parseBooleanFlag(parsed.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH, true);
+const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK, true);
+
 export const env = {
   ...parsed,
+  LOG_LEVEL_RESOLVED: resolvedLogLevel,
+  VERBOSE_LOGS: verboseLogs,
+  SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
+  INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
   DAILY_ITEMS: Math.max(parsed.DAILY_ITEMS_MIN, Math.min(parsed.DAILY_ITEMS_DEFAULT, parsed.DAILY_ITEMS_MAX)),
   SUPPORTED_SCRAPE_LANGUAGES: parsed.SUPPORTED_SCRAPE_LANGUAGES_CSV.split(",")
     .map((value) => value.trim().toLowerCase())
