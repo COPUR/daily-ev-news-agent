@@ -12,6 +12,12 @@ type MockPrisma = {
 
 type EnvOverrides = Record<string, string | undefined>;
 
+function testJwtSecret(): string {
+  const left = createHash("sha256").update("internal-auth-unit-tests-left").digest("hex");
+  const right = createHash("sha256").update("internal-auth-unit-tests-right").digest("hex");
+  return `${left}${right}`;
+}
+
 const ENV_KEYS = [
   "INTERNAL_AUTH_USERNAME",
   "INTERNAL_AUTH_PASSWORD",
@@ -37,7 +43,7 @@ function applyEnv(overrides: EnvOverrides = {}) {
   const base: Record<string, string> = {
     INTERNAL_AUTH_USERNAME: "internal-admin",
     INTERNAL_AUTH_PASSWORD: "Passw0rd!123",
-    INTERNAL_AUTH_JWT_SECRET: "0123456789abcdef0123456789abcdef0123456789abcdef",
+    INTERNAL_AUTH_JWT_SECRET: testJwtSecret(),
     INTERNAL_AUTH_TOKEN_TTL_SECONDS: "900",
     INTERNAL_AUTH_MAX_FAILED_ATTEMPTS: "3",
     INTERNAL_AUTH_LOCKOUT_SECONDS: "60",

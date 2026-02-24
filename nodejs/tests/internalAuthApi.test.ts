@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import express from "express";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,12 @@ type TestContext = {
   dbPath: string;
   newsletterPath: string;
 };
+
+function testJwtSecret(): string {
+  const left = createHash("sha256").update("internal-auth-api-tests-left").digest("hex");
+  const right = createHash("sha256").update("internal-auth-api-tests-right").digest("hex");
+  return `${left}${right}`;
+}
 
 function createTempContext(): TestContext {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ev-agent-internal-auth-"));
@@ -68,7 +75,7 @@ beforeAll(async () => {
   process.env.INTERNAL_AUTH_USERNAME = "internal-admin";
   process.env.INTERNAL_AUTH_PASSWORD = "Passw0rd!123";
   delete process.env.INTERNAL_AUTH_PASSWORD_HASH;
-  process.env.INTERNAL_AUTH_JWT_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef";
+  process.env.INTERNAL_AUTH_JWT_SECRET = testJwtSecret();
   process.env.INTERNAL_AUTH_TOKEN_TTL_SECONDS = "900";
   process.env.INTERNAL_AUTH_MAX_FAILED_ATTEMPTS = "3";
   process.env.INTERNAL_AUTH_LOCKOUT_SECONDS = "60";
