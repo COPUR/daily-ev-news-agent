@@ -30,6 +30,11 @@ import { schedulerStatus } from "../services/scheduler.js";
 import { localChatCompletion } from "../services/localLlm.js";
 import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
 import { ingestionWindowBoundsUtc } from "../services/newsDatePolicy.js";
+import {
+  authenticate as authenticateInternalUser,
+  authorizeRequest as authorizeInternalRequest,
+  logout as logoutInternalUser,
+} from "../services/internalAuth.js";
 
 function parseArticle(article: any) {
   return {
@@ -59,14 +64,31 @@ function parseSource(source: any) {
 
 function httpError(error: unknown) {
   const message = String(redactSensitive(String(error instanceof Error ? error.message : error)));
+  const statusCode = Number((error as { statusCode?: number } | null | undefined)?.statusCode || 0);
+  const code = String((error as { code?: string } | null | undefined)?.code || "").trim() || null;
+  if (statusCode >= 400 && statusCode <= 599) {
+    return { statusCode, message, code };
+  }
   const lower = message.toLowerCase();
-  const code = lower.includes("not found") ? 404 : 400;
-  return { code, message };
+  const fallbackStatus = lower.includes("not found") ? 404 : 400;
+  return { statusCode: fallbackStatus, message, code };
 }
 
 function sendError(reply: Response, error: unknown) {
   const e = httpError(error);
-  return reply.status(e.code).json({ detail: e.message });
+  if (e.statusCode === 401) {
+    reply.setHeader("WWW-Authenticate", 'Bearer realm="internal-api"');
+  }
+  if (e.statusCode === 429) {
+    const retryAfterMatch = /retry in\s+(\d+)s/i.exec(e.message);
+    if (retryAfterMatch?.[1]) {
+      reply.setHeader("Retry-After", retryAfterMatch[1]);
+    }
+  }
+  return reply.status(e.statusCode).json({
+    detail: e.message,
+    ...(e.code ? { code: e.code } : {}),
+  });
 }
 
 function assertNoSecretsInJson(value: unknown, label: string) {
@@ -97,6 +119,17 @@ function parseBooleanQuery(value: unknown): boolean | undefined {
   if (["1", "true", "yes", "on"].includes(raw)) return true;
   if (["0", "false", "no", "off"].includes(raw)) return false;
   return undefined;
+}
+
+async function requireSecretAdminAccess(request: Request, reply: Response): Promise<boolean> {
+  if (!env.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH) return true;
+  try {
+    await authorizeInternalRequest(request);
+    return true;
+  } catch (error) {
+    sendError(reply, error);
+    return false;
+  }
 }
 
 async function loadArticleDetail(articleId: number) {
@@ -858,11 +891,45 @@ export function createApiRouter() {
     });
   });
 
-  router.get("/system/config", (_, reply) => {
+  router.post("/authenticate", async (request, reply) => {
+    try {
+      const username = String(request.body?.username ?? "");
+      const password = String(request.body?.password ?? "");
+      reply.json(await authenticateInternalUser(username, password, request));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/logout", async (request, reply) => {
+    try {
+      const context = await logoutInternalUser(request);
+      reply.json({ status: "ok", ...context });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/business", async (request, reply) => {
+    try {
+      const context = await authorizeInternalRequest(request);
+      reply.json({
+        status: "ok",
+        message: "secured business endpoint reached",
+        token: context,
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/system/config", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     reply.json(listConfig());
   });
 
-  router.put("/system/config/:key", (request, reply) => {
+  router.put("/system/config/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(updateConfig(request.params.key, String(request.body?.value ?? "")));
     } catch (error) {
@@ -870,11 +937,13 @@ export function createApiRouter() {
     }
   });
 
-  router.get("/system/secrets", (_, reply) => {
+  router.get("/system/secrets", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     reply.json(listSecrets());
   });
 
-  router.put("/system/secrets/:key", (request, reply) => {
+  router.put("/system/secrets/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(setSecret(request.params.key, String(request.body?.value ?? "")));
     } catch (error) {
@@ -882,7 +951,8 @@ export function createApiRouter() {
     }
   });
 
-  router.delete("/system/secrets/:key", (request, reply) => {
+  router.delete("/system/secrets/:key", async (request, reply) => {
+    if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
       reply.json(clearSecret(request.params.key));
     } catch (error) {

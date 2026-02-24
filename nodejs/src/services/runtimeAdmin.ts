@@ -43,6 +43,18 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "XAI_MODEL", type: "string", description: "xAI model" },
   { key: "TWITTER_POST_HANDLE", type: "string", description: "X handle for post URLs" },
   { key: "SERPER_ENDPOINT", type: "string", description: "Serper endpoint" },
+  { key: "INTERNAL_AUTH_USERNAME", type: "string", description: "Internal auth username for JWT lifecycle API" },
+  { key: "INTERNAL_AUTH_TOKEN_TTL_SECONDS", type: "int", description: "Internal auth token TTL in seconds" },
+  { key: "INTERNAL_AUTH_MAX_FAILED_ATTEMPTS", type: "int", description: "Max failed auth attempts before temporary lockout" },
+  { key: "INTERNAL_AUTH_LOCKOUT_SECONDS", type: "int", description: "Temporary lockout duration in seconds after max failed auth attempts" },
+  { key: "INTERNAL_AUTH_MIN_RESPONSE_MS", type: "int", description: "Minimum response time for /authenticate to reduce timing attacks" },
+  { key: "INTERNAL_AUTH_RATE_LIMIT_WINDOW_SECONDS", type: "int", description: "Rate-limit window in seconds for /authenticate requests per client IP" },
+  { key: "INTERNAL_AUTH_RATE_LIMIT_MAX_REQUESTS", type: "int", description: "Max /authenticate requests allowed per client IP during the rate-limit window" },
+  { key: "INTERNAL_AUTH_RATE_LIMIT_BLOCK_SECONDS", type: "int", description: "Temporary block duration in seconds after rate-limit is exceeded" },
+  { key: "INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK", type: "bool", description: "If true, /authenticate only allows loopback/private-network client IPs" },
+  { key: "INTERNAL_AUTH_ISSUER", type: "string", description: "JWT issuer claim for internal auth tokens" },
+  { key: "INTERNAL_AUTH_AUDIENCE", type: "string", description: "JWT audience claim for internal auth tokens" },
+  { key: "SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH", type: "bool", description: "Require Bearer auth for config/secrets endpoints" },
   { key: "NEWSLETTER_NOSQL_PATH", type: "string", description: "Newsletter NoSQL file path" },
   { key: "SUPPORTED_SCRAPE_LANGUAGES_CSV", type: "string", description: "Supported scrape languages" },
 ];
@@ -57,6 +69,9 @@ const SECRET_KEYS = [
   "TWITTER_ACCESS_TOKEN_SECRET",
   "SERPER_API_KEY",
   "XAI_API_KEY",
+  "INTERNAL_AUTH_PASSWORD",
+  "INTERNAL_AUTH_PASSWORD_HASH",
+  "INTERNAL_AUTH_JWT_SECRET",
 ] as const;
 
 function envPath() {

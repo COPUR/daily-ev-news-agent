@@ -241,6 +241,26 @@ model PipelineLog {
   @@index([step])
 }
 
+// Internal JWT lifecycle state for private API authentication.
+// Tokens are persisted as active/inactive records keyed by jti; raw token value is never stored.
+model InternalAuthToken {
+  id           Int      @id @default(autoincrement())
+  username     String
+  jti          String   @unique
+  tokenHash    String
+  tokenActive  Boolean  @default(true)
+  issuedAt     DateTime @default(now())
+  expiresAt    DateTime
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  revokedReason String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([username, tokenActive])
+  @@index([expiresAt])
+}
+
 // Stores the newsletter workflow document as JSON (local-first, indexed by status/date).
 // This replaces the previous file-based store and supports version governance in the UI.
 model NewsletterDocumentRecord {

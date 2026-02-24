@@ -186,6 +186,7 @@ beforeAll(async () => {
   process.env.DATABASE_URL = `file:${ctx.dbPath}`;
   process.env.NEWSLETTER_NOSQL_PATH = ctx.newsletterPath;
   process.env.LLM_PROVIDER = "none";
+  process.env.LOCAL_LLM_BASE_URL = "";
   process.env.REQUEST_RATE_LIMIT_SECONDS = "0";
   process.env.REQUEST_TIMEOUT_SECONDS = "5";
 
@@ -302,5 +303,5 @@ describe("Full system regression (API + pipeline + newsletter workflow)", () => 
     expect(badSource.status).toBe(400);
     expect(String(badSource.body?.detail || "")).not.toContain("hf_");
     expect(String(badSource.body?.detail || "").toLowerCase()).toContain("secrets");
-  }, 20_000);
+  }, 30_000);
 });

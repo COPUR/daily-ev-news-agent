@@ -8,6 +8,24 @@ function resolveApiBase(locationLike) {
 }
 
 const API = resolveApiBase(window.location);
+const INTERNAL_AUTH_SESSION_KEY = "dailyEvInternalAuthSession";
+
+function loadInternalAuthSession() {
+  try {
+    const raw = window.sessionStorage.getItem(INTERNAL_AUTH_SESSION_KEY);
+    if (!raw) return { token: "", username: "", expiresAt: "" };
+    const parsed = JSON.parse(raw);
+    return {
+      token: String(parsed?.token || ""),
+      username: String(parsed?.username || ""),
+      expiresAt: String(parsed?.expiresAt || ""),
+    };
+  } catch {
+    return { token: "", username: "", expiresAt: "" };
+  }
+}
+
+const initialInternalAuth = loadInternalAuthSession();
 
 const state = {
   selectedArticleId: null,
@@ -31,6 +49,11 @@ const state = {
   xUsersCache: [],
   taxonomyGroups: [],
   taxonomyPacks: [],
+  internalAuth: {
+    token: initialInternalAuth.token,
+    username: initialInternalAuth.username,
+    expiresAt: initialInternalAuth.expiresAt,
+  },
   tableState: {
     runs: { limit: 20, offset: 0, sortBy: "startedAt", sortDir: "desc" },
     sources: { limit: 50, offset: 0, sortBy: "priority", sortDir: "asc" },
@@ -115,26 +138,134 @@ for (const tab of tabs) {
   });
 }
 
+function isInternalProtectedPath(pathname) {
+  const cleanPath = String(pathname || "").split("?")[0];
+  return cleanPath === "/system/config"
+    || cleanPath.startsWith("/system/config/")
+    || cleanPath === "/system/secrets"
+    || cleanPath.startsWith("/system/secrets/");
+}
+
+function persistInternalAuthSession() {
+  try {
+    if (state.internalAuth.token) {
+      window.sessionStorage.setItem(
+        INTERNAL_AUTH_SESSION_KEY,
+        JSON.stringify({
+          token: state.internalAuth.token,
+          username: state.internalAuth.username || "",
+          expiresAt: state.internalAuth.expiresAt || "",
+        }),
+      );
+    } else {
+      window.sessionStorage.removeItem(INTERNAL_AUTH_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function renderInternalAuthStatus(message) {
+  const statusEl = document.getElementById("internalAuthStatus");
+  if (!statusEl) return;
+  statusEl.textContent = String(message || "");
+}
+
+function syncInternalAuthUi() {
+  const loginBtn = document.getElementById("internalAuthLoginBtn");
+  const logoutBtn = document.getElementById("internalAuthLogoutBtn");
+  const hasToken = Boolean(state.internalAuth.token);
+  if (loginBtn) loginBtn.disabled = false;
+  if (logoutBtn) logoutBtn.disabled = !hasToken;
+
+  if (!hasToken) {
+    renderInternalAuthStatus("Not authenticated for internal config/secrets API.");
+    return;
+  }
+
+  const expiresLabel = state.internalAuth.expiresAt
+    ? ` token expires ${formatDateTime(state.internalAuth.expiresAt)}`
+    : "";
+  const userLabel = state.internalAuth.username ? ` as ${state.internalAuth.username}` : "";
+  renderInternalAuthStatus(`Authenticated${userLabel}.${expiresLabel}`);
+}
+
+function setInternalAuthSession(session) {
+  state.internalAuth.token = String(session?.token || "");
+  state.internalAuth.username = String(session?.username || "");
+  state.internalAuth.expiresAt = String(session?.expiresAt || "");
+  persistInternalAuthSession();
+  syncInternalAuthUi();
+}
+
+function clearInternalAuthSession() {
+  setInternalAuthSession({ token: "", username: "", expiresAt: "" });
+}
+
+async function loginInternalAuth(username, password) {
+  const payload = await fetchJson("/authenticate", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+    skipInternalAuth: true,
+  });
+  const token = String(payload?.token || "").trim();
+  if (!token) {
+    throw new Error("Authentication response missing token");
+  }
+  setInternalAuthSession({
+    token,
+    username: String(username || ""),
+    expiresAt: String(payload?.expiresAt || ""),
+  });
+}
+
+async function logoutInternalAuth() {
+  try {
+    if (state.internalAuth.token) {
+      await fetchJson("/logout", { method: "POST" });
+    }
+  } catch {
+    // local session still cleared below
+  }
+  clearInternalAuthSession();
+}
+
 async function fetchJson(path, options = {}) {
-  const { timeoutMs = 30_000, ...fetchOptions } = options || {};
+  const {
+    timeoutMs = 30_000,
+    skipInternalAuth = false,
+    ...fetchOptions
+  } = options || {};
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
   const normalizedPath = String(path || "");
   const targetUrl = /^https?:\/\//i.test(normalizedPath)
     ? normalizedPath
     : `${API}${normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`}`;
+  const headers = {
+    "Content-Type": "application/json",
+    ...(fetchOptions.headers || {}),
+  };
+  if (!skipInternalAuth && isInternalProtectedPath(normalizedPath) && state.internalAuth.token) {
+    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+  }
 
   try {
     const response = await fetch(targetUrl, {
-      headers: { "Content-Type": "application/json" },
+      headers,
       signal: controller.signal,
       ...fetchOptions,
     });
     if (!response.ok) {
       const payload = await response.text();
+      if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
+        clearInternalAuthSession();
+      }
       const staleGitpodEnvironment = /environment not found/i.test(payload);
       const hint = staleGitpodEnvironment
         ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
+        : response.status === 401 && isInternalProtectedPath(normalizedPath)
+          ? " (Authenticate from the Config & Secrets tab to access internal config/secrets APIs.)"
         : "";
       throw new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
     }
@@ -2574,17 +2705,60 @@ async function refreshObservability() {
 }
 
 async function refreshConfig() {
-  const [configs, secrets] = await Promise.all([fetchJson("/system/config"), fetchJson("/system/secrets")]);
-  renderTable("configTable", configs);
-  renderTable("secretsTable", secrets);
+  syncInternalAuthUi();
+  try {
+    const [configs, secrets] = await Promise.all([fetchJson("/system/config"), fetchJson("/system/secrets")]);
+    renderTable("configTable", configs);
+    renderTable("secretsTable", secrets);
+  } catch (error) {
+    const message = String(error instanceof Error ? error.message : error);
+    const configRoot = document.getElementById("configTable");
+    const secretsRoot = document.getElementById("secretsTable");
+    if (configRoot) configRoot.innerHTML = `<p class="muted">${escapeHtml(message)}</p>`;
+    if (secretsRoot) secretsRoot.innerHTML = `<p class="muted">${escapeHtml(message)}</p>`;
+  }
 }
 
 function bindAdminActions() {
   const configUpdateBtn = document.getElementById("configUpdateBtn");
   const secretSetBtn = document.getElementById("secretSetBtn");
   const secretClearBtn = document.getElementById("secretClearBtn");
+  const internalAuthLoginBtn = document.getElementById("internalAuthLoginBtn");
+  const internalAuthLogoutBtn = document.getElementById("internalAuthLogoutBtn");
 
-  configUpdateBtn.addEventListener("click", async () => {
+  syncInternalAuthUi();
+
+  internalAuthLoginBtn?.addEventListener("click", async () => {
+    const username = document.getElementById("internalAuthUserInput")?.value?.trim?.() || "";
+    const password = document.getElementById("internalAuthPassInput")?.value || "";
+    if (!username || !password) {
+      renderInternalAuthStatus("Provide internal auth username/password first.");
+      return;
+    }
+    internalAuthLoginBtn.disabled = true;
+    try {
+      await loginInternalAuth(username, password);
+      const passInput = document.getElementById("internalAuthPassInput");
+      if (passInput) passInput.value = "";
+      await refreshConfig();
+    } catch (error) {
+      const message = String(error instanceof Error ? error.message : error);
+      renderInternalAuthStatus(`Authentication failed: ${message}`);
+      clearInternalAuthSession();
+    } finally {
+      internalAuthLoginBtn.disabled = false;
+      syncInternalAuthUi();
+    }
+  });
+
+  internalAuthLogoutBtn?.addEventListener("click", async () => {
+    internalAuthLogoutBtn.disabled = true;
+    await logoutInternalAuth();
+    await refreshConfig();
+    internalAuthLogoutBtn.disabled = false;
+  });
+
+  configUpdateBtn?.addEventListener("click", async () => {
     const key = document.getElementById("configKeyInput").value.trim();
     const value = document.getElementById("configValueInput").value;
     if (!key || !value) return;
@@ -2596,7 +2770,7 @@ function bindAdminActions() {
     await refreshConfig();
   });
 
-  secretSetBtn.addEventListener("click", async () => {
+  secretSetBtn?.addEventListener("click", async () => {
     const key = document.getElementById("secretKeyInput").value.trim();
     const value = document.getElementById("secretValueInput").value;
     if (!key || !value) return;
@@ -2609,7 +2783,7 @@ function bindAdminActions() {
     await refreshConfig();
   });
 
-  secretClearBtn.addEventListener("click", async () => {
+  secretClearBtn?.addEventListener("click", async () => {
     const key = document.getElementById("secretKeyInput").value.trim();
     if (!key) return;
 

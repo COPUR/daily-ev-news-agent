@@ -300,6 +300,13 @@
       <section id="tab-config" class="tab">
         <h2>Config & Secrets</h2>
         <div class="row">
+          <input id="internalAuthUserInput" placeholder="Internal API username" />
+          <input id="internalAuthPassInput" type="password" placeholder="Internal API password" />
+          <button id="internalAuthLoginBtn">Authenticate</button>
+          <button id="internalAuthLogoutBtn">Logout</button>
+          <span id="internalAuthStatus" class="muted"></span>
+        </div>
+        <div class="row">
           <input id="configKeyInput" placeholder="Config key (e.g. DAILY_POST_LANGUAGE)" />
           <input id="configValueInput" placeholder="Value" />
           <button id="configUpdateBtn">Update Config</button>

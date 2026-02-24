@@ -13,9 +13,27 @@ import { redactSensitive } from "./utils/redact.js";
 import { recoverStalePipelineRuns } from "./services/pipeline.js";
 
 const app = express();
+app.disable("x-powered-by");
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+app.use((request, reply, next) => {
+  reply.setHeader("X-Content-Type-Options", "nosniff");
+  reply.setHeader("X-Frame-Options", "DENY");
+  reply.setHeader("Referrer-Policy", "no-referrer");
+  const noStorePath = String(request.path || "");
+  if (
+    noStorePath === "/authenticate"
+    || noStorePath === "/logout"
+    || noStorePath === "/business"
+    || noStorePath.startsWith("/system/secrets")
+    || noStorePath.startsWith("/system/config")
+  ) {
+    reply.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
 
 function shouldLogHttpPath(pathname: string): boolean {
   if (!pathname) return false;
