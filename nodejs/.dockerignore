@@ -3,5 +3,7 @@ dist
 npm-debug.log
 .env
 .runtime
-data
+data/*
+!data/cpo/
+!data/cpo/**
 coverage
