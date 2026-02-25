@@ -7,6 +7,13 @@ const pipelineTimeoutSec = clampNumber(process.env.UAT_PIPELINE_TIMEOUT_SEC, 30,
 const allowDraftMutation = parseBool(process.env.UAT_ALLOW_DRAFT_MUTATION, false);
 const allowConfigMutation = parseBool(process.env.UAT_ALLOW_CONFIG_MUTATION, false);
 const strictDocParity = parseBool(process.env.UAT_STRICT_DOC_PARITY, false);
+const disableExistingSources = parseBool(process.env.UAT_DISABLE_EXISTING_SOURCES, false);
+const authBearerToken = String(process.env.UAT_AUTH_BEARER_TOKEN || "").trim();
+const authUsername = String(process.env.UAT_AUTH_USERNAME || "").trim();
+const authPassword = String(process.env.UAT_AUTH_PASSWORD || "");
+const localLlmEndpointOverride = String(process.env.UAT_LOCAL_LLM_ENDPOINT_URL || "").trim();
+const localLlmModelOverride = String(process.env.UAT_LOCAL_LLM_MODEL || "").trim();
+const localLlmApiKeyOverride = String(process.env.UAT_LOCAL_LLM_API_KEY || process.env.OPENAI_API_KEY || "").trim();
 const reportPath = String(
   process.env.UAT_REPORT_PATH || path.resolve(process.cwd(), ".runtime/uat-workflows-report.json"),
 );
@@ -14,9 +21,22 @@ const reportPath = String(
 const summary = {
   baseUrl,
   startedAt: new Date().toISOString(),
+  settings: {
+    disableExistingSources,
+    authMode: authBearerToken ? "bearer" : authUsername && authPassword ? "username_password" : "none",
+    localLlmOverride: {
+      endpointUrl: localLlmEndpointOverride || null,
+      model: localLlmModelOverride || null,
+      apiKeyConfigured: Boolean(localLlmApiKeyOverride),
+    },
+  },
   totals: { pass: 0, warn: 0, fail: 0, skip: 0 },
   results: [],
 };
+
+let runtimeBearerToken = authBearerToken;
+let authenticatedDuringRun = false;
+let sourceStateSnapshot = [];
 
 function clampNumber(raw, min, max, fallback) {
   const parsed = Number(raw);
@@ -53,6 +73,9 @@ async function request(method, endpoint, options = {}) {
 
   const url = `${baseUrl}${endpoint}`;
   const headers = { ...(options.headers || {}) };
+  if (options.auth !== false && runtimeBearerToken) {
+    headers.Authorization = `Bearer ${runtimeBearerToken}`;
+  }
   let body;
   if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -121,8 +144,85 @@ async function runCase(id, title, fn) {
   }
 }
 
+function isAuthGuardStatus(status) {
+  return status === 401 || status === 403 || status === 503;
+}
+
+async function bootstrapAuth() {
+  if (runtimeBearerToken) return;
+  if (!authUsername || !authPassword) return;
+  try {
+    const auth = await request("POST", "/authenticate", {
+      auth: false,
+      body: { username: authUsername, password: authPassword },
+      expectedStatuses: [200, 400, 401, 403, 429, 503],
+    });
+    const token = String(auth.json?.token || "").trim();
+    if (auth.status === 200 && token) {
+      runtimeBearerToken = token;
+      authenticatedDuringRun = true;
+      console.log("UAT auth bootstrap succeeded via /authenticate");
+      return;
+    }
+    console.warn(`UAT auth bootstrap did not yield a token (HTTP ${auth.status}); continuing without auth`);
+  } catch (error) {
+    console.warn(`UAT auth bootstrap failed: ${String(error instanceof Error ? error.message : error)}`);
+  }
+}
+
+async function logoutAuthIfNeeded() {
+  if (!authenticatedDuringRun || !runtimeBearerToken) return;
+  try {
+    await request("POST", "/logout", { expectedStatuses: [200, 401, 403] });
+  } catch (error) {
+    console.warn(`UAT auth logout failed: ${String(error instanceof Error ? error.message : error)}`);
+  }
+}
+
+async function snapshotAndDisableSources() {
+  const response = await request("GET", "/sources", { expectedStatuses: [200, 401, 403, 503] });
+  if (response.status !== 200 || !Array.isArray(response.json)) {
+    console.warn(`UAT source isolation skipped (GET /sources -> HTTP ${response.status})`);
+    return;
+  }
+
+  sourceStateSnapshot = response.json
+    .filter((item) => Number.isFinite(Number(item?.id)))
+    .map((item) => ({ id: Number(item.id), enabled: Boolean(item.enabled) }));
+
+  let disabledCount = 0;
+  for (const row of sourceStateSnapshot) {
+    if (!row.enabled) continue;
+    const toggle = await request("POST", `/sources/${row.id}/toggle?enabled=false`, { expectedStatuses: [200, 404] });
+    if (toggle.status === 200) {
+      disabledCount += 1;
+    }
+  }
+  console.log(`UAT source isolation enabled: disabled=${disabledCount} total=${sourceStateSnapshot.length}`);
+}
+
+async function restoreSources() {
+  if (!sourceStateSnapshot.length) return;
+  let restored = 0;
+  for (const row of sourceStateSnapshot) {
+    const toggle = await request("POST", `/sources/${row.id}/toggle?enabled=${row.enabled ? "true" : "false"}`, {
+      expectedStatuses: [200, 404],
+    });
+    if (toggle.status === 200) {
+      restored += 1;
+    }
+  }
+  console.log(`UAT source isolation restore completed: restored=${restored} tracked=${sourceStateSnapshot.length}`);
+}
+
 async function runUat() {
   console.log(`Running UAT against ${baseUrl}`);
+  if (runtimeBearerToken) {
+    console.log("UAT requests will include Authorization bearer token");
+  }
+  if (disableExistingSources) {
+    console.log("UAT source isolation is enabled (existing sources temporarily disabled)");
+  }
 
   await runCase("UAT-001", "Health and Dashboard", async () => {
     const health = await request("GET", "/health");
@@ -306,11 +406,23 @@ async function runUat() {
   });
 
   await runCase("UAT-008", "Runtime Config and Secrets Read", async () => {
-    const config = await request("GET", "/system/config");
+    const config = await request("GET", "/system/config", { expectedStatuses: [200, 401, 403, 503] });
+    if (isAuthGuardStatus(config.status)) {
+      return {
+        status: "warn",
+        message: `Runtime system endpoints require admin auth or are unconfigured (GET /system/config -> ${config.status})`,
+      };
+    }
     assert(Array.isArray(config.json), "GET /system/config did not return an array");
     assert(config.json.some((item) => item?.key === "LOG_LEVEL"), "system config does not include LOG_LEVEL");
 
-    const secrets = await request("GET", "/system/secrets");
+    const secrets = await request("GET", "/system/secrets", { expectedStatuses: [200, 401, 403, 503] });
+    if (isAuthGuardStatus(secrets.status)) {
+      return {
+        status: "warn",
+        message: `Runtime system secrets endpoint is gated (GET /system/secrets -> ${secrets.status})`,
+      };
+    }
     assert(Array.isArray(secrets.json), "GET /system/secrets did not return an array");
     assert(secrets.json.some((item) => item?.key === "OPENAI_API_KEY"), "system secrets missing OPENAI_API_KEY");
 
@@ -322,14 +434,21 @@ async function runUat() {
       return { status: "skip", message: "Set UAT_ALLOW_CONFIG_MUTATION=true to run config PUT no-op test" };
     }
 
-    const config = await request("GET", "/system/config");
+    const config = await request("GET", "/system/config", { expectedStatuses: [200, 401, 403, 503] });
+    if (isAuthGuardStatus(config.status)) {
+      return { status: "warn", message: `Runtime config update skipped (GET /system/config -> ${config.status})` };
+    }
     const logLevel = (Array.isArray(config.json) ? config.json : []).find((item) => item?.key === "LOG_LEVEL");
     const currentValue = String(logLevel?.value || "").trim();
     assert(currentValue, "LOG_LEVEL current value is empty");
 
     const updated = await request("PUT", "/system/config/LOG_LEVEL", {
       body: { value: currentValue },
+      expectedStatuses: [200, 401, 403, 503],
     });
+    if (isAuthGuardStatus(updated.status)) {
+      return { status: "warn", message: `Runtime config update skipped (PUT /system/config/LOG_LEVEL -> ${updated.status})` };
+    }
     assert(String(updated.json?.value || "") === currentValue, "No-op LOG_LEVEL update did not persist expected value");
 
     return { message: `No-op LOG_LEVEL update passed (${currentValue})` };
@@ -342,18 +461,40 @@ async function runUat() {
     const sessions = await request("GET", "/local-llm/sessions/page?limit=5");
     assert(Array.isArray(sessions.json?.items), "/local-llm/sessions/page did not return items[]");
 
+    const strictOverrideMode = Boolean(localLlmEndpointOverride || localLlmModelOverride || localLlmApiKeyOverride);
+    const promptBody = {
+      userPrompt: "UAT ping",
+      store: false,
+      ...(localLlmEndpointOverride ? { endpointUrl: localLlmEndpointOverride } : {}),
+      ...(localLlmModelOverride ? { model: localLlmModelOverride } : {}),
+      ...(localLlmApiKeyOverride ? { apiKey: localLlmApiKeyOverride } : {}),
+    };
+
     try {
       const promptProbe = await request("POST", "/local-llm/prompt", {
-        body: { userPrompt: "UAT ping", store: false },
+        body: promptBody,
         expectedStatuses: [200, 500],
         timeoutMs: 30000,
       });
 
       if (promptProbe.status === 200) {
+        if (strictOverrideMode) {
+          return {
+            message: `Local LLM prompt endpoint succeeded with override endpoint/model (${localLlmEndpointOverride || "configured"}, ${localLlmModelOverride || "default"})`,
+          };
+        }
         return { message: "Local LLM prompt endpoint succeeded (200)" };
+      }
+      if (strictOverrideMode) {
+        throw new Error(
+          `Local LLM prompt endpoint returned 500 while override mode is enabled (${localLlmEndpointOverride || "configured endpoint"})`,
+        );
       }
       return { status: "warn", message: "Local LLM prompt endpoint returned 500 (likely endpoint/model availability)" };
     } catch (error) {
+      if (strictOverrideMode) {
+        throw error;
+      }
       return {
         status: "warn",
         message: `Local LLM prompt probe failed (${String(error instanceof Error ? error.message : error)})`,
@@ -397,7 +538,22 @@ function printFinalSummary() {
   );
 }
 
-await runUat();
-writeReport();
-printFinalSummary();
+try {
+  await bootstrapAuth();
+  if (disableExistingSources) {
+    await snapshotAndDisableSources();
+  }
+  await runUat();
+} finally {
+  if (disableExistingSources) {
+    await restoreSources().catch((error) => {
+      console.warn(`UAT source restore failed: ${String(error instanceof Error ? error.message : error)}`);
+    });
+  }
+  await logoutAuthIfNeeded().catch((error) => {
+    console.warn(`UAT auth cleanup failed: ${String(error instanceof Error ? error.message : error)}`);
+  });
+  writeReport();
+  printFinalSummary();
+}
 process.exitCode = summary.totals.fail > 0 ? 1 : 0;

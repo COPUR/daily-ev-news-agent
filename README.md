@@ -86,6 +86,7 @@ Optional overrides:
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
+- Gitpod + ChatGPT Atlas UAT shortcut: `cd nodejs && GITPOD_WORKSPACE_URL=https://<workspace>.gitpod.io ATLAS_API_KEY=... npm run test:uat:gitpod:atlas`.
 - Note: CI sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
 
 ## Migration documents

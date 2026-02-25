@@ -1669,6 +1669,7 @@ export function createApiRouter() {
       const maxTokens = body.maxTokens != null ? Number(body.maxTokens) : undefined;
       const endpointUrl = body.endpointUrl != null ? String(body.endpointUrl) : undefined;
       const model = body.model != null ? String(body.model) : undefined;
+      const apiKey = body.apiKey != null ? String(body.apiKey) : undefined;
       const label = body.label != null ? String(body.label) : null;
 
       const article = articleId && Number.isFinite(articleId)
@@ -1688,6 +1689,7 @@ export function createApiRouter() {
       try {
         const result = await localChatCompletion({
           endpointUrl,
+          apiKey,
           model,
           messages,
           temperature,

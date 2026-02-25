@@ -130,6 +130,15 @@ Workflow UAT (API + dashboard + pipeline + newsletter surface):
 npm run test:uat
 ```
 
+Gitpod + ChatGPT Atlas UAT:
+
+```bash
+GITPOD_WORKSPACE_URL=https://<workspace-id>.gitpod.io \
+ATLAS_API_KEY=... \
+ATLAS_MODEL=gpt-4o-mini \
+npm run test:uat:gitpod:atlas
+```
+
 Report output: `.runtime/uat-workflows-report.json`.
 
 ## Docker

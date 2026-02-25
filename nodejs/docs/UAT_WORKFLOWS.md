@@ -74,11 +74,33 @@ Optional flags:
 ```bash
 UAT_BASE_URL=http://127.0.0.1:8000 \
 UAT_PIPELINE_TIMEOUT_SEC=240 \
+UAT_DISABLE_EXISTING_SOURCES=false \
+UAT_AUTH_BEARER_TOKEN=... \
+UAT_AUTH_USERNAME=internal-admin \
+UAT_AUTH_PASSWORD=... \
+UAT_LOCAL_LLM_ENDPOINT_URL=http://127.0.0.1:8081/v1/chat/completions \
+UAT_LOCAL_LLM_MODEL=local-model \
+UAT_LOCAL_LLM_API_KEY=... \
 UAT_ALLOW_DRAFT_MUTATION=true \
 UAT_ALLOW_CONFIG_MUTATION=false \
 UAT_STRICT_DOC_PARITY=false \
 npm run test:uat
 ```
+
+Gitpod + ChatGPT Atlas shortcut:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+GITPOD_WORKSPACE_URL=https://<workspace-id>.gitpod.io \
+ATLAS_API_KEY=... \
+ATLAS_MODEL=gpt-4o-mini \
+npm run test:uat:gitpod:atlas
+```
+
+Notes:
+- `test:uat:gitpod:atlas` auto-targets `/proxy/8000` when a plain Gitpod workspace URL is provided.
+- It enables `UAT_DISABLE_EXISTING_SOURCES=true` by default, then restores source state after the run.
+- Pass `UAT_AUTH_BEARER_TOKEN` or `UAT_AUTH_USERNAME` + `UAT_AUTH_PASSWORD` when `/system/*` endpoints require internal auth.
 
 Generated report:
 - `nodejs/.runtime/uat-workflows-report.json`
