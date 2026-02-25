@@ -14,15 +14,18 @@
     "test": "vitest run",
     "test:node-only": "vitest run --config vitest.node-only.config.ts",
     "test:tdd:news-date": "vitest run --config vitest.news-date-policy.config.ts",
+    "test:tdd:cpo-engine": "vitest run --config vitest.cpo-engine.config.ts",
     "test:uat": "node scripts/runUatWorkflows.mjs",
     "test:uat:gitpod:atlas": "node scripts/runUatGitpodAtlas.mjs",
+    "atlas:prompt": "node scripts/promptLocalAtlas.mjs",
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev --name init",
     "prisma:push": "prisma db push",
     "prisma:seed": "tsx prisma/seed.ts",
     "seed": "tsx prisma/seed.ts",
-    "run:pipeline": "tsx src/scripts/runPipelineOnce.ts"
+    "run:pipeline": "tsx src/scripts/runPipelineOnce.ts",
+    "run:cpo-review": "tsx src/scripts/reviewCpoPricing.ts"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",

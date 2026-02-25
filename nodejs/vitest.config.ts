@@ -10,6 +10,8 @@ export default defineConfig({
       "**/public/**",
       "**/prisma/**",
     ],
+    coverage: {
+      reportsDirectory: "coverage/full-suite",
+    },
   },
 });
-

@@ -428,6 +428,29 @@ th {
   align-items: center;
 }
 
+.cpo-source-toolbar {
+  margin: 0.45rem 0 0.75rem;
+}
+
+#cpoSourceSearchFilter {
+  flex: 1 1 320px;
+  min-width: 220px;
+}
+
+#cpoSourceFilterSummary {
+  margin-left: auto;
+}
+
+.cpo-source-editor-card {
+  width: min(920px, calc(100vw - 2.2rem));
+}
+
+.cpo-source-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+
 tbody tr:hover,
 tr:hover td {
   background: #f5f8ff;
@@ -976,6 +999,31 @@ mark {
   gap: 0.65rem;
 }
 
+.llm-editor-grid {
+  align-items: start;
+}
+
+#llmEditorStats {
+  margin: 0.55rem 0 0.85rem;
+}
+
+#llmEditorChunkIndex {
+  min-width: 230px;
+}
+
+#llmEditorSourceInput,
+#llmEditorChunkPreview {
+  width: 100%;
+  min-height: 340px;
+  font-family: "IBM Plex Mono", "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.83rem;
+  line-height: 1.44;
+}
+
+#llmEditorChunkPreview {
+  background: rgba(250, 252, 255, 0.95);
+}
+
 .chat-thread {
   display: flex;
   flex-direction: column;
@@ -1075,6 +1123,10 @@ canvas {
   }
 
   .nl-editor-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cpo-source-editor-grid {
     grid-template-columns: 1fr;
   }
 

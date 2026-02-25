@@ -74,7 +74,7 @@ Optional flags:
 ```bash
 UAT_BASE_URL=http://127.0.0.1:8000 \
 UAT_PIPELINE_TIMEOUT_SEC=240 \
-UAT_DISABLE_EXISTING_SOURCES=false \
+UAT_DISABLE_EXISTING_SOURCES=true \
 UAT_AUTH_BEARER_TOKEN=... \
 UAT_AUTH_USERNAME=internal-admin \
 UAT_AUTH_PASSWORD=... \
@@ -97,7 +97,15 @@ ATLAS_MODEL=gpt-4o-mini \
 npm run test:uat:gitpod:atlas
 ```
 
+Prompt helper for local ChatGPT Atlas (through `/local-llm/prompt`):
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+npm run atlas:prompt -- --prompt "Run Gitpod UAT and return only shell commands."
+```
+
 Notes:
+- `test:uat` defaults to `UAT_DISABLE_EXISTING_SOURCES=true` for deterministic local/Gitpod runs.
 - `test:uat:gitpod:atlas` auto-targets `/proxy/8000` when a plain Gitpod workspace URL is provided.
 - It enables `UAT_DISABLE_EXISTING_SOURCES=true` by default, then restores source state after the run.
 - Pass `UAT_AUTH_BEARER_TOKEN` or `UAT_AUTH_USERNAME` + `UAT_AUTH_PASSWORD` when `/system/*` endpoints require internal auth.
@@ -139,5 +147,5 @@ The following remain manual (or environment-gated) by design:
 
 ## 6) Documentation Parity Note
 
-`docs/RUNBOOK.md` documents `POST /pipeline/runs/<run_id>/recover`, but current API routing does not expose this endpoint in `nodejs/src/routes/api.ts`.
-The automated suite records this as a parity warning (or fail if `UAT_STRICT_DOC_PARITY=true`).
+`POST /pipeline/runs/<run_id>/recover` is implemented in `nodejs/src/routes/api.ts`.
+UAT case `UAT-011` validates route reachability by probing a non-existent run id.

@@ -1,0 +1,111 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const scheduledTasks: Array<{
+  expression: string;
+  callback: () => Promise<void> | void;
+  options: { timezone?: string };
+  task: { stop: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> };
+}> = [];
+
+const cronScheduleMock = vi.fn((expression: string, callback: () => Promise<void> | void, options: { timezone?: string }) => {
+  const task = {
+    stop: vi.fn(),
+    destroy: vi.fn(),
+  };
+  scheduledTasks.push({ expression, callback, options, task });
+  return task;
+});
+
+const cronValidateMock = vi.fn((expression: string) => {
+  const normalized = String(expression || "").trim();
+  return /^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(normalized);
+});
+
+const runPipelineMock = vi.fn(async () => {});
+const runCpoPipelineFromSourcesMock = vi.fn(async () => ({ skipped: false }));
+
+vi.mock("node-cron", () => ({
+  default: {
+    schedule: cronScheduleMock,
+    validate: cronValidateMock,
+  },
+  schedule: cronScheduleMock,
+  validate: cronValidateMock,
+}));
+
+vi.mock("../src/services/pipeline.js", () => ({
+  runPipeline: runPipelineMock,
+}));
+
+vi.mock("../src/services/cpoPricingEngine/pipelineSourcesRunner.js", () => ({
+  runCpoPipelineFromSourceConfigs: runCpoPipelineFromSourcesMock,
+}));
+
+describe("scheduler jobs", () => {
+  beforeEach(() => {
+    scheduledTasks.length = 0;
+    cronScheduleMock.mockClear();
+    cronValidateMock.mockClear();
+    runPipelineMock.mockClear();
+    runCpoPipelineFromSourcesMock.mockClear();
+    vi.resetModules();
+  });
+
+  it("starts and registers daily + hourly CPO jobs", async () => {
+    const scheduler = await import("../src/services/scheduler.js");
+    scheduler.startScheduler();
+
+    const jobs = scheduler.listSchedulerJobs();
+    expect(jobs.map((job) => job.id)).toEqual(["cpo_sources_hourly", "daily_pipeline"]);
+
+    const cpoJob = jobs.find((job) => job.id === "cpo_sources_hourly");
+    expect(cpoJob?.expression).toBe("0 * * * *");
+    expect(cpoJob?.enabled).toBe(true);
+    expect(cpoJob?.scheduled).toBe(true);
+
+    expect(cronScheduleMock).toHaveBeenCalledTimes(2);
+    scheduler.stopScheduler();
+  });
+
+  it("updates job expression and enabled flag with validation", async () => {
+    const scheduler = await import("../src/services/scheduler.js");
+    scheduler.startScheduler();
+
+    const updated = scheduler.updateSchedulerJob("cpo_sources_hourly", {
+      expression: "15 * * * *",
+      enabled: false,
+    });
+    expect(updated.expression).toBe("15 * * * *");
+    expect(updated.enabled).toBe(false);
+    expect(updated.scheduled).toBe(false);
+
+    expect(() =>
+      scheduler.updateSchedulerJob("cpo_sources_hourly", {
+        expression: "invalid",
+      }),
+    ).toThrow(/invalid cron expression/i);
+
+    scheduler.stopScheduler();
+  });
+
+  it("runs a scheduler job manually and records runtime status", async () => {
+    const scheduler = await import("../src/services/scheduler.js");
+    scheduler.startScheduler();
+
+    const result = await scheduler.runSchedulerJobNow("cpo_sources_hourly");
+    expect(result.skipped).toBe(false);
+    expect(runCpoPipelineFromSourcesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        allowEmptyPlan: true,
+        triggeredBy: "scheduler:cpo_sources_hourly",
+      }),
+    );
+
+    const cpoJob = scheduler.listSchedulerJobs().find((job) => job.id === "cpo_sources_hourly");
+    expect(cpoJob?.lastRunAt).toBeTruthy();
+    expect(cpoJob?.lastSuccessAt).toBeTruthy();
+    expect(cpoJob?.lastDurationMs).not.toBeNull();
+
+    scheduler.stopScheduler();
+  });
+});

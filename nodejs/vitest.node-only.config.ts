@@ -7,6 +7,7 @@ export default defineConfig({
       enabled: true,
       provider: "v8",
       reporter: ["text", "json-summary"],
+      reportsDirectory: "coverage/node-only",
       include: ["src/utils/nodeOnlyGuard.ts"],
       thresholds: {
         lines: 93,

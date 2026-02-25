@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "updatedAt": "2026-02-25T00:00:00Z",
+  "defaultEnabled": false,
+  "enabledCpoKeys": [
+    "solarsarj",
+    "zes"
+  ],
+  "disabledCpoKeys": [],
+  "keyAliases": {
+    "solar-sarj": "solarsarj"
+  },
+  "overrides": {
+    "solarsarj": {
+      "cpoName": "SolarŞarj",
+      "sourceType": "official",
+      "targetUrlHint": "https://solarsarj.org/fiyatlar/"
+    },
+    "zes": {
+      "cpoName": "ZES",
+      "sourceType": "official",
+      "targetUrlHint": "https://zes.net/tr/fiyatlandirma"
+    }
+  }
+}

@@ -26,8 +26,15 @@ import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { newsletterStore } from "../services/newsletterStore.js";
 import { generateArticleVariant } from "../services/articleVariants.js";
 import { clearSecret, listConfig, listSecrets, setSecret, updateConfig } from "../services/runtimeAdmin.js";
-import { schedulerStatus } from "../services/scheduler.js";
+import {
+  listSchedulerJobs,
+  runSchedulerJobNow,
+  schedulerStatus,
+  updateSchedulerJob,
+  type SchedulerJobId,
+} from "../services/scheduler.js";
 import { localChatCompletion } from "../services/localLlm.js";
+import { runHuggingFacePrompt } from "../services/huggingface.js";
 import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
 import { ingestionWindowBoundsUtc } from "../services/newsDatePolicy.js";
 import {
@@ -35,6 +42,7 @@ import {
   authorizeRequest as authorizeInternalRequest,
   logout as logoutInternalUser,
 } from "../services/internalAuth.js";
+import { createCpoPricingEngineRouter } from "./cpoPricingEngine.js";
 
 function parseArticle(article: any) {
   return {
@@ -72,6 +80,13 @@ function httpError(error: unknown) {
   const lower = message.toLowerCase();
   const fallbackStatus = lower.includes("not found") ? 404 : 400;
   return { statusCode: fallbackStatus, message, code };
+}
+
+function createApiError(statusCode: number, message: string, code?: string) {
+  const error = new Error(message) as Error & { statusCode?: number; code?: string };
+  error.statusCode = statusCode;
+  if (code) error.code = code;
+  return error;
 }
 
 function sendError(reply: Response, error: unknown) {
@@ -196,6 +211,26 @@ function buildArticleContext(article: any) {
   return parts.join("\n\n");
 }
 
+type LocalPromptProvider = "local" | "huggingface";
+
+function parseLocalPromptProvider(value: unknown): LocalPromptProvider {
+  const raw = String(value ?? "").trim().toLowerCase();
+  return raw === "huggingface" ? "huggingface" : "local";
+}
+
+function buildSingleTurnPrompt(messages: Array<{ role: "system" | "user" | "assistant"; content: string }>): string {
+  return messages
+    .map((message) => `${String(message.role || "").toUpperCase()}:\n${String(message.content || "")}`)
+    .join("\n\n")
+    .trim();
+}
+
+function parseSchedulerJobId(value: unknown): SchedulerJobId {
+  const id = String(value || "").trim().toLowerCase();
+  if (id === "daily_pipeline" || id === "cpo_sources_hourly") return id;
+  throw createApiError(400, `Unsupported scheduler job id: ${id || "<empty>"}`, "invalid_scheduler_job");
+}
+
 async function timedProbe<T>(fn: () => Promise<T>) {
   const startedAt = Date.now();
   try {
@@ -216,6 +251,8 @@ async function timedProbe<T>(fn: () => Promise<T>) {
 
 export function createApiRouter() {
   const router = Router();
+
+  router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
 
   router.get("/health", (_, reply) => {
     reply.json({ status: "ok", app: "Daily EV News Agent Node (Express)", utcTime: new Date().toISOString() });
@@ -918,6 +955,55 @@ export function createApiRouter() {
         message: "secured business endpoint reached",
         token: context,
       });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/scheduler/jobs", (_request, reply) => {
+    const status = schedulerStatus();
+    const items = listSchedulerJobs();
+    reply.json({
+      startedAt: status.startedAt,
+      timezone: status.timezone,
+      total: items.length,
+      items,
+    });
+  });
+
+  router.put("/scheduler/jobs/:jobId", async (request, reply) => {
+    try {
+      const jobId = parseSchedulerJobId(request.params.jobId);
+      const expressionRaw = (request.body as any)?.expression;
+      const enabledRaw = (request.body as any)?.enabled;
+      const patch: { expression?: string; enabled?: boolean } = {};
+      if (expressionRaw !== undefined) patch.expression = String(expressionRaw || "").trim();
+      if (enabledRaw !== undefined) {
+        const enabled = parseBooleanQuery(enabledRaw);
+        if (enabled === undefined) {
+          throw createApiError(400, "enabled must be a boolean-like value", "invalid_scheduler_enabled");
+        }
+        patch.enabled = enabled;
+      }
+      if (patch.expression === undefined && patch.enabled === undefined) {
+        throw createApiError(
+          400,
+          "At least one of expression or enabled must be provided.",
+          "scheduler_patch_required",
+        );
+      }
+      const item = updateSchedulerJob(jobId, patch);
+      reply.json(item);
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/scheduler/jobs/:jobId/run", async (request, reply) => {
+    try {
+      const jobId = parseSchedulerJobId(request.params.jobId);
+      const result = await runSchedulerJobNow(jobId);
+      reply.json(result);
     } catch (error) {
       sendError(reply, error);
     }
@@ -1658,7 +1744,7 @@ export function createApiRouter() {
       const store = body.store == null ? true : Boolean(body.store);
 
       const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
-      const userPrompt = String(body.userPrompt ?? "").trim();
+      const userPrompt = String(body.userPrompt ?? body.prompt ?? "").trim();
       if (!userPrompt) {
         return reply.status(400).json({ detail: "userPrompt is required" });
       }
@@ -1671,6 +1757,7 @@ export function createApiRouter() {
       const model = body.model != null ? String(body.model) : undefined;
       const apiKey = body.apiKey != null ? String(body.apiKey) : undefined;
       const label = body.label != null ? String(body.label) : null;
+      const provider = parseLocalPromptProvider(body.provider);
 
       const article = articleId && Number.isFinite(articleId)
         ? await prisma.article.findUnique({ where: { id: articleId } })
@@ -1687,14 +1774,76 @@ export function createApiRouter() {
 
       const startedAt = Date.now();
       try {
-        const result = await localChatCompletion({
-          endpointUrl,
-          apiKey,
-          model,
-          messages,
-          temperature,
-          maxTokens,
-        });
+        const result =
+          provider === "huggingface"
+            ? await (async () => {
+              const modelId = String(model || env.HUGGINGFACE_MODEL_ID || "").trim();
+              const hfApiKey = String(apiKey || env.HUGGINGFACE_API_KEY || "").trim();
+              if (!modelId) {
+                throw createApiError(400, "Hugging Face model is required", "hf_model_missing");
+              }
+              if (!hfApiKey) {
+                throw createApiError(
+                  400,
+                  "HUGGINGFACE_API_KEY is missing. Set it in Config & Secrets or choose provider=local.",
+                  "hf_api_key_missing",
+                );
+              }
+
+              const prompt = buildSingleTurnPrompt(messages);
+              const output = await runHuggingFacePrompt({
+                apiKey: hfApiKey,
+                modelId,
+                prompt,
+                timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
+                endpointUrl: String(endpointUrl || env.HUGGINGFACE_ENDPOINT_URL || "").trim() || undefined,
+                temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : env.HUGGINGFACE_TEMPERATURE,
+                topP: env.HUGGINGFACE_TOP_P,
+                topK: env.HUGGINGFACE_TOP_K,
+                minP: env.HUGGINGFACE_MIN_P,
+                maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? Math.floor(maxTokens) : undefined,
+              });
+              const durationMs = Date.now() - startedAt;
+
+              return {
+                endpointUrl: String(endpointUrl || env.HUGGINGFACE_ENDPOINT_URL || "https://router.huggingface.co"),
+                model: modelId,
+                durationMs,
+                request: {
+                  provider: "huggingface",
+                  model: modelId,
+                  endpointUrl: String(endpointUrl || env.HUGGINGFACE_ENDPOINT_URL || "").trim() || null,
+                  prompt,
+                  temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : env.HUGGINGFACE_TEMPERATURE,
+                  maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? Math.floor(maxTokens) : null,
+                },
+                response: {
+                  provider: "huggingface",
+                  content: output,
+                },
+                content: output,
+                reasoning: null as string | null,
+              };
+            })()
+            : await localChatCompletion({
+              endpointUrl,
+              apiKey,
+              model,
+              messages,
+              temperature,
+              maxTokens,
+            }).catch((error: unknown) => {
+              const message = String(error instanceof Error ? error.message : error);
+              if (/econnrefused|connect\s+refused|connection\s+refused/i.test(message)) {
+                const target = String(endpointUrl || env.LOCAL_LLM_BASE_URL || "").trim() || "LOCAL_LLM_BASE_URL";
+                throw createApiError(
+                  503,
+                  `Local model endpoint is unreachable at ${target}. Start your local model server, or switch provider to huggingface with HUGGINGFACE_API_KEY.`,
+                  "local_llm_unreachable",
+                );
+              }
+              throw error;
+            });
 
         const durationMs = result.durationMs ?? (Date.now() - startedAt);
 
@@ -1722,6 +1871,8 @@ export function createApiRouter() {
 
         reply.json({
           run: run ? { id: run.id, createdAt: run.createdAt } : null,
+          provider,
+          model: result.model,
           output: { content: result.content, reasoning: result.reasoning },
           durationMs,
           article: article ? { id: article.id, title: article.title, url: article.url } : null,
@@ -1729,21 +1880,28 @@ export function createApiRouter() {
       } catch (error) {
         const message = String(error instanceof Error ? error.message : error);
         const durationMs = Date.now() - startedAt;
+        const normalizedError = httpError(error);
         const run = store
           ? await prisma.localLlmPromptRun.create({
             data: {
               articleId: article ? article.id : null,
               label,
               status: "error",
-              errorMessage: String(redactSensitive(message)),
-              endpointUrl: String(endpointUrl || env.LOCAL_LLM_BASE_URL || ""),
-              model: String(model || env.LOCAL_LLM_MODEL || ""),
+              errorMessage: String(redactSensitive(normalizedError.message || message)),
+              endpointUrl:
+                provider === "huggingface"
+                  ? String(endpointUrl || env.HUGGINGFACE_ENDPOINT_URL || "https://router.huggingface.co")
+                  : String(endpointUrl || env.LOCAL_LLM_BASE_URL || ""),
+              model:
+                provider === "huggingface"
+                  ? String(model || env.HUGGINGFACE_MODEL_ID || "")
+                  : String(model || env.LOCAL_LLM_MODEL || ""),
               systemPrompt: systemPrompt.trim() || null,
               userPrompt,
               includeArticleContext,
               temperature: typeof temperature === "number" && Number.isFinite(temperature) ? temperature : null,
               maxTokens: typeof maxTokens === "number" && Number.isFinite(maxTokens) ? Math.floor(maxTokens) : null,
-              requestJson: stringifyJson(redactSensitive({ messages })),
+              requestJson: stringifyJson(redactSensitive({ provider, messages })),
               responseJson: null,
               responseText: null,
               durationMs,
@@ -1751,8 +1909,9 @@ export function createApiRouter() {
           })
           : null;
 
-        return reply.status(500).json({
-          detail: String(redactSensitive(message)),
+        return reply.status(normalizedError.statusCode || 500).json({
+          detail: String(redactSensitive(normalizedError.message || message)),
+          ...(normalizedError.code ? { code: normalizedError.code } : {}),
           run: run ? { id: run.id, createdAt: run.createdAt } : null,
           durationMs,
         });
@@ -1847,6 +2006,7 @@ export function createApiRouter() {
       const body = (request.body ?? {}) as any;
       const articleId = body.articleId != null && body.articleId !== "" ? Number(body.articleId) : null;
       const includeArticleContext = body.includeArticleContext == null ? true : Boolean(body.includeArticleContext);
+      const provider = parseLocalPromptProvider(body.provider);
 
       const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
       const titleRaw = body.title != null ? String(body.title).trim() : "";
@@ -1856,8 +2016,16 @@ export function createApiRouter() {
         ? await prisma.article.findUnique({ where: { id: articleId } })
         : null;
 
-      const endpointUrl = body.endpointUrl != null ? String(body.endpointUrl) : env.LOCAL_LLM_BASE_URL;
-      const model = body.model != null ? String(body.model) : env.LOCAL_LLM_MODEL;
+      const endpointUrl = body.endpointUrl != null
+        ? String(body.endpointUrl)
+        : provider === "huggingface"
+          ? String(env.HUGGINGFACE_ENDPOINT_URL || "https://router.huggingface.co/v1")
+          : String(env.LOCAL_LLM_BASE_URL || "");
+      const model = body.model != null
+        ? String(body.model)
+        : provider === "huggingface"
+          ? String(env.HUGGINGFACE_MODEL_ID || "")
+          : String(env.LOCAL_LLM_MODEL || "");
 
       const title = titleRaw || (article ? `Chat: ${truncateText(article.title, 64)}` : "Local LLM Chat");
       const session = await prisma.localLlmChatSession.create({
@@ -2007,6 +2175,10 @@ export function createApiRouter() {
 
       const completion = await localChatCompletion({
         endpointUrl: session.endpointUrl,
+        apiKey:
+          String(session.endpointUrl || "").toLowerCase().includes("huggingface.co")
+            ? String(env.HUGGINGFACE_API_KEY || "")
+            : undefined,
         model: session.model,
         messages,
         temperature,
@@ -2181,6 +2353,80 @@ export function createApiRouter() {
       selectedArticles,
       newsletter,
     });
+  });
+
+  router.post("/pipeline/runs/:runId/recover", async (request, reply) => {
+    try {
+      const failedRun = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+      if (!failedRun) {
+        return reply.status(400).json({
+          detail: `Pipeline run not found for recovery: ${request.params.runId}`,
+          code: "pipeline_run_not_found",
+        });
+      }
+      if (failedRun.status !== RunStatus.failed) {
+        return reply.status(409).json({
+          detail: `Only failed runs can be recovered (run ${failedRun.id} is ${failedRun.status}).`,
+          code: "pipeline_run_not_failed",
+        });
+      }
+
+      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
+      const recoveredAt = new Date().toISOString();
+      const recoveryReason = "manual_recover_endpoint";
+      const outcome = await runPipeline({
+        trigger: RunTrigger.api,
+        // Recovery should re-run now, regardless of source polling intervals.
+        respectPolling: false,
+        forcePost: Boolean(body.forcePost),
+        outputLanguage: body.outputLanguage,
+        runId: crypto.randomUUID(),
+      });
+
+      const summary = parseJson<Record<string, unknown>>(failedRun.summaryJson, {});
+      const existingRecovery =
+        summary.recovery && typeof summary.recovery === "object" && !Array.isArray(summary.recovery)
+          ? (summary.recovery as Record<string, unknown>)
+          : {};
+
+      await prisma.pipelineRun.update({
+        where: { id: failedRun.id },
+        data: {
+          summaryJson: stringifyJson({
+            ...summary,
+            recovery: {
+              ...existingRecovery,
+              recoveredByRunId: outcome.runId,
+              recoveredAt,
+              recoveryReason,
+            },
+          }),
+        },
+      });
+
+      await prisma.pipelineLog.create({
+        data: {
+          runId: failedRun.id,
+          level: "info",
+          step: "run",
+          message: "Run recovered via /pipeline/runs/:runId/recover endpoint.",
+          payloadJson: stringifyJson({
+            recoveryReason,
+            recoveredAt,
+            recoveredByRunId: outcome.runId,
+          }),
+        },
+      });
+
+      return reply.json({
+        recoveredFromRunId: failedRun.id,
+        recoveredAt,
+        recoveryReason,
+        run: outcome,
+      });
+    } catch (error) {
+      return sendError(reply, error);
+    }
   });
 
   router.get("/pipeline/runs/:runId/logs/page", async (request, reply) => {

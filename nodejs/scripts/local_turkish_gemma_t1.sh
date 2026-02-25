@@ -31,11 +31,11 @@ Commands:
 
 Config (env vars):
   MODEL_ID       Hugging Face model id (default: ytu-ce-cosmos/Turkish-Gemma-9b-T1)
-  PORT           Server port (default: 8081)
+  PORT           Server port (default: 11434)
   HOST           Server host (default: 127.0.0.1)
   BASE_OUTTYPE   GGUF outtype for HF->GGUF conversion (default: auto; chooses q8_0 if disk is tight)
   QUANT          Quantization type for llama-quantize (default: Q4_K_M)
-  CTX_SIZE       Context size (default: 4096)
+  CTX_SIZE       Context size (default: 8192)
   GPU_LAYERS     GPU layers to offload (default: 999)
   ALLOW_REQUANTIZE  If BASE_OUTTYPE is already quantized (e.g. q8_0), allow llama-quantize to requantize (default: 0)
   REASONING_BUDGET  llama-server thinking budget (-1 unlimited, 0 disables thinking). Default: 0
@@ -48,11 +48,11 @@ EOF
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_DIR="${ROOT_DIR}/.runtime"
 MODEL_ID="${MODEL_ID:-ytu-ce-cosmos/Turkish-Gemma-9b-T1}"
-PORT="${PORT:-8081}"
+PORT="${PORT:-11434}"
 HOST="${HOST:-127.0.0.1}"
 BASE_OUTTYPE="${BASE_OUTTYPE:-auto}"
 QUANT="${QUANT:-Q4_K_M}"
-CTX_SIZE="${CTX_SIZE:-4096}"
+CTX_SIZE="${CTX_SIZE:-8192}"
 GPU_LAYERS="${GPU_LAYERS:-999}"
 ALLOW_REQUANTIZE="${ALLOW_REQUANTIZE:-0}"
 REASONING_BUDGET="${REASONING_BUDGET:-0}"

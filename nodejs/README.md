@@ -24,7 +24,7 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Newsletter lifecycle in local NoSQL document store:
   document-level `draft -> authorized -> posted`, plus `manual_posted` and `deleted`,
   with per-language variant `post_status` flow `draft -> preauth -> authorized -> posted`.
-- Dashboard tabs: overview, sources, news, observability, newsletter, config/secrets, logs.
+- Dashboard tabs: overview, sources, news, local LLM, LLM Editor (reactive long-text chunking), observability, newsletter, config/secrets, logs.
 
 ## Pattern-based crawler modules (non-n8n)
 Inspired by tool/workflow patterns but implemented as code services:
@@ -53,6 +53,19 @@ npm run dev
 Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
+
+## Local ytu model for large news (3+ pages)
+
+Start the local Turkish Gemma endpoint with larger context:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+PORT=11434 HOST=127.0.0.1 QUANT=Q8_0 CTX_SIZE=8192 REASONING_BUDGET=0 ./scripts/local_turkish_gemma_t1.sh start
+```
+
+Dashboard workflow:
+- `LLM Editor` tab: paste long text, review live token/chunk stats, apply chunk to Local LLM.
+- `Local LLM` tab: use provider `local` + model `ytu-ce-cosmos/Turkish-Gemma-9b-T1 (local)`.
 
 ## One-off pipeline run
 
@@ -137,6 +150,21 @@ GITPOD_WORKSPACE_URL=https://<workspace-id>.gitpod.io \
 ATLAS_API_KEY=... \
 ATLAS_MODEL=gpt-4o-mini \
 npm run test:uat:gitpod:atlas
+```
+
+Prompt local ChatGPT Atlas from CLI:
+
+```bash
+npm run atlas:prompt -- --prompt "Run Gitpod UAT and return only the exact shell commands."
+```
+
+Optional Atlas overrides (sent through `/local-llm/prompt`):
+
+```bash
+ATLAS_API_KEY=... \
+ATLAS_MODEL=gpt-4o-mini \
+ATLAS_ENDPOINT_URL=https://api.openai.com/v1/chat/completions \
+npm run atlas:prompt -- --label "atlas-uat" --json --prompt "Analyze latest UAT report and propose fixes."
 ```
 
 Report output: `.runtime/uat-workflows-report.json`.

@@ -51,9 +51,9 @@ const schema = z.object({
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
   // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
   LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
-  LOCAL_LLM_MODEL: z.string().default("llama3.1:8b"),
+  LOCAL_LLM_MODEL: z.string().default("ytu-ce-cosmos/Turkish-Gemma-9b-T1"),
   LOCAL_LLM_API_KEY: z.string().optional(),
-  LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(120),
+  LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(300),
   XAI_API_KEY: z.string().optional(),
   XAI_BASE_URL: z.string().default("https://api.x.ai/v1"),
   XAI_MODEL: z.string().default("grok-4-0709"),
@@ -85,6 +85,15 @@ const schema = z.object({
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
 
   NEWSLETTER_NOSQL_PATH: z.string().default("./.runtime/newsletter_documents.json"),
+  CPO_PRICING_NOSQL_PATH: z.string().default("./.runtime/cpo_pricing_engine.json"),
+  CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_2026-02-25.csv"),
+  CPO_SCRAPER_ENABLEMENT_PATH: z.string().default("./config/cpo-scraper-enablement.json"),
+  CPO_ENGINE_INSTANCE_ID: z.string().optional(),
+  CPO_ENGINE_SHARD_COUNT: z.coerce.number().default(1),
+  CPO_ENGINE_SHARD_INDEX: z.coerce.number().default(0),
+  CPO_PIPELINE_LOCK_ENABLED: z.string().default("true"),
+  CPO_PIPELINE_LOCK_TTL_MS: z.coerce.number().default(600000),
+  CPO_PIPELINE_LOCK_NAME: z.string().default("cpo_pricing_pipeline_sources"),
   SUPPORTED_SCRAPE_LANGUAGES_CSV: z
     .string()
     .default("en,tr,zh,ru,uk,fr,de,es,it,pt,nl,pl,sv,no,fi,da,cs,ro,hu,el,bg,sr,hr,sk,sl,et,lv,lt"),
@@ -108,6 +117,7 @@ function parseBooleanFlag(value: unknown, fallback: boolean): boolean {
 
 const secretsAuthEnabled = parseBooleanFlag(parsed.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH, true);
 const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK, true);
+const cpoPipelineLockEnabled = parseBooleanFlag(parsed.CPO_PIPELINE_LOCK_ENABLED, true);
 
 export const env = {
   ...parsed,
@@ -115,6 +125,7 @@ export const env = {
   VERBOSE_LOGS: verboseLogs,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
+  CPO_PIPELINE_LOCK_ENABLED: cpoPipelineLockEnabled,
   DAILY_ITEMS: Math.max(parsed.DAILY_ITEMS_MIN, Math.min(parsed.DAILY_ITEMS_DEFAULT, parsed.DAILY_ITEMS_MAX)),
   SUPPORTED_SCRAPE_LANGUAGES: parsed.SUPPORTED_SCRAPE_LANGUAGES_CSV.split(",")
     .map((value) => value.trim().toLowerCase())

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   coercePublishedAt,
+  ingestionWindowEpochBoundsUtc,
   ingestionWindowBoundsUtc,
   ingestionWindowUtc,
   isoDateUtc,
@@ -39,6 +40,20 @@ describe("newsDatePolicy", () => {
     expect(ingestionWindowUtc(now, 3)).toEqual({ startDate: "2026-02-15", endDate: "2026-02-18" });
   });
 
+  it("converts date-only window metadata to UTC epoch bounds", () => {
+    const bounds = ingestionWindowEpochBoundsUtc({ startDate: "2026-02-15", endDate: "2026-02-18" });
+    expect(bounds).toEqual({
+      startInclusiveEpochMs: Date.parse("2026-02-15T00:00:00.000Z"),
+      endExclusiveEpochMs: Date.parse("2026-02-19T00:00:00.000Z"),
+    });
+  });
+
+  it("rejects invalid ingestion windows when building epoch bounds", () => {
+    expect(ingestionWindowEpochBoundsUtc({ startDate: "2026-02-18", endDate: "2026-02-17" })).toBeNull();
+    expect(ingestionWindowEpochBoundsUtc({ startDate: "invalid", endDate: "2026-02-18" })).toBeNull();
+    expect(ingestionWindowEpochBoundsUtc({ startDate: "2026-02-30", endDate: "2026-03-01" })).toBeNull();
+  });
+
   it("accepts only publishedAt values within the inclusive date window", () => {
     const window = { startDate: "2026-02-15", endDate: "2026-02-18" };
 
@@ -46,6 +61,30 @@ describe("newsDatePolicy", () => {
     expect(isWithinIngestionWindow(new Date("2026-02-18T23:59:59.000Z"), window)).toBe(true);
     expect(isWithinIngestionWindow(new Date("2026-02-14T23:59:59.000Z"), window)).toBe(false);
     expect(isWithinIngestionWindow(new Date("2026-02-19T00:00:00.000Z"), window)).toBe(false);
+  });
+
+  it("returns false for invalid timestamps or malformed window metadata", () => {
+    expect(
+      isWithinIngestionWindow(new Date("invalid"), {
+        startDate: "2026-02-15",
+        endDate: "2026-02-18",
+      }),
+    ).toBe(false);
+    expect(
+      isWithinIngestionWindow(new Date("2026-02-16T12:00:00.000Z"), {
+        startDate: "invalid",
+        endDate: "2026-02-18",
+      }),
+    ).toBe(false);
+  });
+
+  it("evaluates far-east and far-west publication timestamps consistently via UTC epoch", () => {
+    const window = { startDate: "2026-02-22", endDate: "2026-02-25" };
+    const farEast = new Date("2026-02-22T00:30:00+14:00"); // UTC: 2026-02-21T10:30:00Z
+    const farWest = new Date("2026-02-21T23:30:00-12:00"); // UTC: 2026-02-22T11:30:00Z
+
+    expect(isWithinIngestionWindow(farEast, window)).toBe(false);
+    expect(isWithinIngestionWindow(farWest, window)).toBe(true);
   });
 
   it("detects pagination-like list URLs", () => {

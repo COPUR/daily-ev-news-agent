@@ -7,7 +7,50 @@ function resolveApiBase(locationLike) {
   return `${origin}${prefix}`;
 }
 
-const API = resolveApiBase(window.location);
+function normalizeApiBase(raw) {
+  const text = String(raw || "").trim().replace(/\/+$/, "");
+  if (!text) return "";
+  if (/^https?:\/\//i.test(text)) return text;
+  if (text.startsWith("//")) return `${window.location.protocol}${text}`;
+  if (text.startsWith("/")) return `${window.location.origin}${text}`;
+  return `http://${text}`;
+}
+
+function buildApiBaseCandidates(locationLike) {
+  const list = [];
+  const pushUnique = (value) => {
+    const normalized = normalizeApiBase(value);
+    if (!normalized) return;
+    if (!list.includes(normalized)) list.push(normalized);
+  };
+
+  pushUnique(resolveApiBase(locationLike));
+
+  try {
+    const params = new URLSearchParams(String(locationLike?.search || ""));
+    pushUnique(params.get("apiBase"));
+  } catch {
+    // ignore invalid search params
+  }
+
+  const stored = (() => {
+    try {
+      return window.localStorage.getItem("dashboardApiBaseOverride");
+    } catch {
+      return "";
+    }
+  })();
+  pushUnique(stored);
+
+  // Fallback for desktop/webview launches where dashboard origin differs from backend origin.
+  pushUnique("http://127.0.0.1:8000");
+  pushUnique("http://localhost:8000");
+
+  return list;
+}
+
+const API_CANDIDATES = buildApiBaseCandidates(window.location);
+let API = API_CANDIDATES[0] || resolveApiBase(window.location);
 const INTERNAL_AUTH_SESSION_KEY = "dailyEvInternalAuthSession";
 
 function loadInternalAuthSession() {
@@ -26,6 +69,18 @@ function loadInternalAuthSession() {
 }
 
 const initialInternalAuth = loadInternalAuthSession();
+const LOCAL_LLM_PROVIDER_DEFAULT_MODEL = {
+  local: "ytu-ce-cosmos/Turkish-Gemma-9b-T1",
+  huggingface: "ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1",
+};
+const LLM_EDITOR_PRESET_3_PAGES = {
+  maxInputTokens: 7000,
+  overlapTokens: 400,
+  outputTokens: 1400,
+  temperature: 0.2,
+};
+const LLM_EDITOR_WORDS_PER_TOKEN = 0.72;
+const LLM_EDITOR_CHARS_PER_PAGE = 2500;
 
 const state = {
   selectedArticleId: null,
@@ -47,6 +102,14 @@ const state = {
   activePipelineRun: null,
   sourcesCache: [],
   xUsersCache: [],
+  cpoSourceConfigs: [],
+  cpoLatestResults: [],
+  cpoNotifications: [],
+  cpoSchedulerJobs: [],
+  llmEditor: {
+    chunks: [],
+    selectedChunkIndex: 0,
+  },
   taxonomyGroups: [],
   taxonomyPacks: [],
   internalAuth: {
@@ -66,6 +129,8 @@ const state = {
     localRuns: { limit: 50, offset: 0, sortBy: "createdAt", sortDir: "desc" },
     localSessions: { limit: 50, offset: 0, sortBy: "updatedAt", sortDir: "desc" },
     versions: { limit: 50, offset: 0, sortBy: "at", sortDir: "desc" },
+    cpoResults: { limit: 50, offset: 0, sortBy: "cpoName", sortDir: "asc" },
+    cpoNotifications: { limit: 50, offset: 0, sortBy: "createdAt", sortDir: "desc" },
   },
 };
 
@@ -112,28 +177,45 @@ function activateTab(tabName) {
 
 for (const tab of tabs) {
   tab.addEventListener("click", async () => {
-    const tabName = tab.dataset.tab;
-    activateTab(tabName);
-    if (tabName === "newsletter") {
-      await refreshNewsletter();
-    }
-    if (tabName === "versions") {
-      await refreshVersionStudio();
-    }
-    if (tabName === "xusers") {
-      await refreshXUsers();
-    }
-    if (tabName === "news") {
-      await refreshNews();
-    }
-    if (tabName === "news-tr") {
-      await refreshTurkishNews();
-    }
-    if (tabName === "local-llm") {
-      await refreshLocalLlm();
-    }
-    if (tabName === "newsletter-tr") {
-      await refreshNewsletterTr();
+    try {
+      const tabName = tab.dataset.tab;
+      activateTab(tabName);
+      if (tabName === "newsletter") {
+        await refreshNewsletter();
+      }
+      if (tabName === "versions") {
+        await refreshVersionStudio();
+      }
+      if (tabName === "xusers") {
+        await refreshXUsers();
+      }
+      if (tabName === "cpo-sources") {
+        await refreshCpoSources();
+      }
+      if (tabName === "cpo-results") {
+        await refreshCpoResults();
+      }
+      if (tabName === "cpo-pipeline") {
+        await Promise.all([refreshCpoPipelinePlan(), refreshCpoSchedulerJobs()]);
+      }
+      if (tabName === "news") {
+        await refreshNews();
+      }
+      if (tabName === "news-tr") {
+        await refreshTurkishNews();
+      }
+      if (tabName === "local-llm") {
+        await refreshLocalLlm();
+      }
+      if (tabName === "llm-editor") {
+        await refreshLlmEditor();
+      }
+      if (tabName === "newsletter-tr") {
+        await refreshNewsletterTr();
+      }
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error("tab_refresh_failed", String(error instanceof Error ? error.message : error));
     }
   });
 }
@@ -239,9 +321,13 @@ async function fetchJson(path, options = {}) {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
   const normalizedPath = String(path || "");
-  const targetUrl = /^https?:\/\//i.test(normalizedPath)
-    ? normalizedPath
-    : `${API}${normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`}`;
+  const absolutePath = /^https?:\/\//i.test(normalizedPath);
+  const relativePath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
+  const candidates = absolutePath
+    ? [normalizedPath]
+    : [...new Set([API, ...API_CANDIDATES])]
+      .filter(Boolean)
+      .map((base) => `${base}${relativePath}`);
   const headers = {
     "Content-Type": "application/json",
     ...(fetchOptions.headers || {}),
@@ -251,25 +337,60 @@ async function fetchJson(path, options = {}) {
   }
 
   try {
-    const response = await fetch(targetUrl, {
-      headers,
-      signal: controller.signal,
-      ...fetchOptions,
-    });
-    if (!response.ok) {
-      const payload = await response.text();
-      if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
-        clearInternalAuthSession();
+    let lastError = null;
+    for (let index = 0; index < candidates.length; index += 1) {
+      const targetUrl = candidates[index];
+      try {
+        const response = await fetch(targetUrl, {
+          headers,
+          signal: controller.signal,
+          ...fetchOptions,
+        });
+        if (!response.ok) {
+          const payload = await response.text();
+          if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
+            clearInternalAuthSession();
+          }
+          const staleGitpodEnvironment = /environment not found/i.test(payload);
+          const hint = staleGitpodEnvironment
+            ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
+            : response.status === 401 && isInternalProtectedPath(normalizedPath)
+              ? " (Authenticate from the Config & Secrets tab to access internal config/secrets APIs.)"
+              : "";
+          const error = new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
+          const canFallback = !absolutePath && index < candidates.length - 1 && [404, 503].includes(response.status);
+          if (canFallback) {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+
+        if (!absolutePath) {
+          const matchedBase = targetUrl.slice(0, targetUrl.length - relativePath.length);
+          if (matchedBase && matchedBase !== API) {
+            API = matchedBase;
+            try {
+              window.localStorage.setItem("dashboardApiBaseOverride", matchedBase);
+            } catch {
+              // ignore storage errors
+            }
+          }
+        }
+        return response.status === 204 ? null : response.json();
+      } catch (error) {
+        const networkLike =
+          error instanceof TypeError
+          || /load failed|failed to fetch|networkerror/i.test(String(error instanceof Error ? error.message : error));
+        const canFallback = !absolutePath && index < candidates.length - 1 && networkLike;
+        if (canFallback) {
+          lastError = error;
+          continue;
+        }
+        throw error;
       }
-      const staleGitpodEnvironment = /environment not found/i.test(payload);
-      const hint = staleGitpodEnvironment
-        ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
-        : response.status === 401 && isInternalProtectedPath(normalizedPath)
-          ? " (Authenticate from the Config & Secrets tab to access internal config/secrets APIs.)"
-        : "";
-      throw new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
     }
-    return response.status === 204 ? null : response.json();
+    throw lastError || new Error(`Unable to reach API for ${normalizedPath}`);
   } finally {
     window.clearTimeout(timer);
   }
@@ -364,6 +485,75 @@ function renderPager(key, page, options = {}) {
       </div>
     </div>
   `;
+}
+
+function parseLeadingPrice(value) {
+  const text = String(value || "");
+  const match = text.match(/(\d+(?:[.,]\d+)?)/);
+  if (!match) return null;
+  const parsed = Number(match[1].replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function normalizeSortValue(value) {
+  if (value == null) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  const text = String(value).trim();
+  if (!text) return null;
+  if (/^-?\d+(?:[.,]\d+)?$/.test(text)) {
+    const numeric = Number(text.replace(",", "."));
+    if (Number.isFinite(numeric)) return numeric;
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(text) || /t\d{2}:\d{2}/i.test(text)) {
+    const ts = Date.parse(text);
+    if (!Number.isNaN(ts)) return ts;
+  }
+  return text.toLocaleLowerCase("tr-TR");
+}
+
+function compareSortValues(left, right) {
+  const a = normalizeSortValue(left);
+  const b = normalizeSortValue(right);
+  if (a == null && b == null) return 0;
+  if (a == null) return 1;
+  if (b == null) return -1;
+  if (typeof a === "number" && typeof b === "number") return a - b;
+  return String(a).localeCompare(String(b), "tr-TR", { numeric: true, sensitivity: "base" });
+}
+
+function sortAndPaginateRows(items, tableKey, sortAccessors, fallbackSortBy, fallbackSortDir = "asc") {
+  const table = getTableState(tableKey);
+  if (!sortAccessors[table.sortBy]) {
+    table.sortBy = fallbackSortBy;
+    table.sortDir = fallbackSortDir;
+  }
+  const accessor = sortAccessors[table.sortBy] || sortAccessors[fallbackSortBy];
+  const dir = table.sortDir === "asc" ? 1 : -1;
+  const sorted = [...items].sort((left, right) => {
+    const diff = compareSortValues(accessor(left), accessor(right));
+    if (diff !== 0) return diff * dir;
+    const leftId = String(left?.id || left?.cpoKey || left?.tenantId || "");
+    const rightId = String(right?.id || right?.cpoKey || right?.tenantId || "");
+    return leftId.localeCompare(rightId, "tr-TR", { numeric: true, sensitivity: "base" });
+  });
+
+  const total = sorted.length;
+  const limit = Math.max(1, Math.floor(Number(table.limit) || 50));
+  let offset = Math.max(0, Math.floor(Number(table.offset) || 0));
+  if (offset >= total && total > 0) {
+    offset = Math.floor((total - 1) / limit) * limit;
+    table.offset = offset;
+  }
+
+  return {
+    items: sorted.slice(offset, offset + limit),
+    page: {
+      total,
+      limit,
+      offset,
+    },
+  };
 }
 
 function truncateText(value, max = 120) {
@@ -1907,6 +2097,219 @@ async function refreshLocalLlm() {
   ]);
 }
 
+function llmEditorTokenEstimateFromWords(wordCount) {
+  if (!Number.isFinite(Number(wordCount)) || Number(wordCount) <= 0) return 0;
+  return Math.ceil(Number(wordCount) / LLM_EDITOR_WORDS_PER_TOKEN);
+}
+
+function llmEditorWordCount(text) {
+  const words = String(text || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return words.length;
+}
+
+function llmEditorTokenEstimate(text) {
+  return llmEditorTokenEstimateFromWords(llmEditorWordCount(text));
+}
+
+function getLlmEditorSettings() {
+  const maxInputTokens = clampNumber(document.getElementById("llmEditorMaxInputTokens")?.value ?? "", 500, 8192);
+  const overlapTokens = clampNumber(document.getElementById("llmEditorOverlapTokens")?.value ?? "", 0, 4000);
+  const outputTokens = clampNumber(document.getElementById("llmEditorOutputTokens")?.value ?? "", 128, 4096);
+  const temperature = clampNumber(document.getElementById("llmEditorTemperature")?.value ?? "", 0, 2);
+  return {
+    maxInputTokens: Math.floor(maxInputTokens),
+    overlapTokens: Math.floor(overlapTokens),
+    outputTokens: Math.floor(outputTokens),
+    temperature,
+  };
+}
+
+function buildLlmEditorChunks(sourceText, settings) {
+  const words = String(sourceText || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!words.length) return [];
+
+  const maxWords = Math.max(120, Math.floor(settings.maxInputTokens * LLM_EDITOR_WORDS_PER_TOKEN));
+  const overlapWords = Math.max(
+    0,
+    Math.min(maxWords - 40, Math.floor(settings.overlapTokens * LLM_EDITOR_WORDS_PER_TOKEN)),
+  );
+  const stepWords = Math.max(40, maxWords - overlapWords);
+
+  const chunks = [];
+  for (let start = 0; start < words.length; start += stepWords) {
+    const end = Math.min(words.length, start + maxWords);
+    const chunkWords = words.slice(start, end);
+    const text = chunkWords.join(" ");
+    chunks.push({
+      index: chunks.length,
+      startWord: start + 1,
+      endWord: end,
+      wordCount: chunkWords.length,
+      tokenEstimate: llmEditorTokenEstimateFromWords(chunkWords.length),
+      text,
+    });
+    if (end >= words.length) break;
+  }
+  return chunks;
+}
+
+function renderLlmEditorStats(sourceText, chunks, settings) {
+  const root = document.getElementById("llmEditorStats");
+  if (!root) return;
+
+  const chars = String(sourceText || "").length;
+  const words = llmEditorWordCount(sourceText);
+  const tokens = llmEditorTokenEstimateFromWords(words);
+  const pages = chars ? Math.ceil(chars / LLM_EDITOR_CHARS_PER_PAGE) : 0;
+  const selectedChunk = chunks[state.llmEditor.selectedChunkIndex] || null;
+
+  root.innerHTML = `
+    <div class="card"><strong>Chars</strong><div>${chars.toLocaleString()}</div></div>
+    <div class="card"><strong>Words</strong><div>${words.toLocaleString()}</div></div>
+    <div class="card"><strong>Est. Tokens</strong><div>${tokens.toLocaleString()}</div></div>
+    <div class="card"><strong>Est. Pages</strong><div>${pages.toLocaleString()}</div></div>
+    <div class="card"><strong>Chunks</strong><div>${chunks.length.toLocaleString()}</div></div>
+    <div class="card"><strong>Selected</strong><div>${selectedChunk ? `${selectedChunk.index + 1}/${chunks.length}` : "0/0"}</div></div>
+    <div class="card"><strong>Input Budget</strong><div>${settings.maxInputTokens.toLocaleString()}</div></div>
+    <div class="card"><strong>Output Budget</strong><div>${settings.outputTokens.toLocaleString()}</div></div>
+  `;
+}
+
+function renderLlmEditorChunkPreview() {
+  const previewEl = document.getElementById("llmEditorChunkPreview");
+  if (!previewEl) return;
+  const chunk = state.llmEditor.chunks[state.llmEditor.selectedChunkIndex] || null;
+  if (!chunk) {
+    previewEl.value = "";
+    return;
+  }
+  const header = `Chunk ${chunk.index + 1}/${state.llmEditor.chunks.length} | words:${chunk.wordCount} | estTokens:${chunk.tokenEstimate} | wordRange:${chunk.startWord}-${chunk.endWord}`;
+  previewEl.value = `${header}\n\n${chunk.text}`;
+}
+
+async function refreshLlmEditor() {
+  const sourceInput = document.getElementById("llmEditorSourceInput");
+  const chunkSelect = document.getElementById("llmEditorChunkIndex");
+  if (!sourceInput || !chunkSelect) return;
+
+  const sourceText = String(sourceInput.value || "");
+  const settings = getLlmEditorSettings();
+  const chunks = buildLlmEditorChunks(sourceText, settings);
+  state.llmEditor.chunks = chunks;
+
+  const currentIndex = clampNumber(state.llmEditor.selectedChunkIndex, 0, Math.max(0, chunks.length - 1));
+  state.llmEditor.selectedChunkIndex = chunks.length ? currentIndex : 0;
+
+  chunkSelect.innerHTML = chunks.length
+    ? chunks.map((chunk) => (
+      `<option value="${chunk.index}">Chunk ${chunk.index + 1}/${chunks.length} · ${chunk.tokenEstimate} tok · w${chunk.startWord}-${chunk.endWord}</option>`
+    )).join("")
+    : `<option value="0">No chunks</option>`;
+  chunkSelect.disabled = chunks.length <= 1;
+  chunkSelect.value = String(state.llmEditor.selectedChunkIndex);
+
+  renderLlmEditorStats(sourceText, chunks, settings);
+  renderLlmEditorChunkPreview();
+}
+
+function composeLlmEditorUserPrompt(chunk, totalChunks) {
+  const chunkLabel = `Chunk ${chunk.index + 1}/${totalChunks}`;
+  return [
+    "Task: Rewrite the source text into a Turkish daily EV briefing.",
+    "Output format:",
+    "- Short headline",
+    "- 5-8 bullets with concrete facts",
+    "- 'Neden onemli?' section (2-3 sentences)",
+    "- 'Kaynak ozeti' section (1-2 sentences)",
+    "",
+    "Rules:",
+    "- Use only facts in source text.",
+    "- No hallucination, no fabricated numbers.",
+    "- Keep wording concise and newsroom-ready.",
+    "",
+    `${chunkLabel} follows between SOURCE_TEXT_START and SOURCE_TEXT_END.`,
+    "SOURCE_TEXT_START",
+    chunk.text,
+    "SOURCE_TEXT_END",
+  ].join("\n");
+}
+
+async function applyLlmEditorToLocalLlm({ openLocalTab = false } = {}) {
+  const statusEl = document.getElementById("llmEditorApplyStatus");
+  await refreshLlmEditor();
+
+  const settings = getLlmEditorSettings();
+  const chunk = state.llmEditor.chunks[state.llmEditor.selectedChunkIndex] || null;
+  if (!chunk) {
+    if (statusEl) statusEl.textContent = "Paste source text first.";
+    return;
+  }
+
+  const providerSelect = document.getElementById("localLlmProviderSelect");
+  const modelSelect = document.getElementById("localLlmModelSelect");
+  const includeContext = document.getElementById("localLlmIncludeContext");
+  const temperatureInput = document.getElementById("localLlmTemperatureInput");
+  const maxTokensInput = document.getElementById("localLlmMaxTokensInput");
+  const systemPromptInput = document.getElementById("localLlmSystemPromptInput");
+  const userPromptInput = document.getElementById("localLlmUserPromptInput");
+  const labelInput = document.getElementById("localLlmRunLabelInput");
+  const localStatusEl = document.getElementById("localLlmPromptStatus");
+
+  if (providerSelect) {
+    providerSelect.value = "local";
+    providerSelect.dispatchEvent(new Event("change"));
+  }
+  if (modelSelect) {
+    const localYtuOption = Array.from(modelSelect.options || []).find((option) =>
+      String(option.value || "") === "ytu-ce-cosmos/Turkish-Gemma-9b-T1" && String(option.dataset.provider || "") === "local",
+    );
+    modelSelect.value = localYtuOption ? String(localYtuOption.value) : "ytu-ce-cosmos/Turkish-Gemma-9b-T1";
+    modelSelect.dispatchEvent(new Event("change"));
+  }
+  if (includeContext) includeContext.checked = false;
+  if (temperatureInput) temperatureInput.value = String(settings.temperature);
+  if (maxTokensInput) maxTokensInput.value = String(settings.outputTokens);
+  if (labelInput) labelInput.value = `llm-editor-chunk-${chunk.index + 1}-of-${state.llmEditor.chunks.length}`;
+  if (systemPromptInput) {
+    systemPromptInput.value = [
+      "You are an EV/SDV/Battery Turkish newsroom editor.",
+      "Summarize only the provided source text.",
+      "Be accurate, concise, and factual.",
+    ].join(" ");
+  }
+  if (userPromptInput) {
+    userPromptInput.value = composeLlmEditorUserPrompt(chunk, state.llmEditor.chunks.length);
+  }
+  if (localStatusEl) {
+    localStatusEl.textContent = `Prepared from LLM Editor: chunk ${chunk.index + 1}/${state.llmEditor.chunks.length}`;
+  }
+  if (statusEl) {
+    statusEl.textContent = `Applied chunk ${chunk.index + 1}/${state.llmEditor.chunks.length} (${chunk.tokenEstimate} est. input tokens).`;
+  }
+
+  if (openLocalTab) {
+    activateTab("local-llm");
+    await refreshLocalLlm();
+  }
+}
+
+function setLlmEditorPreset3Pages() {
+  const maxInputEl = document.getElementById("llmEditorMaxInputTokens");
+  const overlapEl = document.getElementById("llmEditorOverlapTokens");
+  const outputEl = document.getElementById("llmEditorOutputTokens");
+  const tempEl = document.getElementById("llmEditorTemperature");
+  if (maxInputEl) maxInputEl.value = String(LLM_EDITOR_PRESET_3_PAGES.maxInputTokens);
+  if (overlapEl) overlapEl.value = String(LLM_EDITOR_PRESET_3_PAGES.overlapTokens);
+  if (outputEl) outputEl.value = String(LLM_EDITOR_PRESET_3_PAGES.outputTokens);
+  if (tempEl) tempEl.value = String(LLM_EDITOR_PRESET_3_PAGES.temperature);
+}
+
 async function loadLocalLlmArticle(articleId) {
   const root = document.getElementById("localLlmArticleContext");
   if (!root) return;
@@ -1998,6 +2401,8 @@ async function sendLocalLlmPrompt() {
   const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
   const articleId = articleIdRaw ? Number(articleIdRaw) : null;
 
+  const provider = String(document.getElementById("localLlmProviderSelect")?.value || "local").trim().toLowerCase();
+  const model = String(document.getElementById("localLlmModelSelect")?.value || "").trim();
   const includeContext = Boolean(document.getElementById("localLlmIncludeContext")?.checked);
   const label = document.getElementById("localLlmRunLabelInput")?.value?.trim?.() || "";
   const systemPrompt = document.getElementById("localLlmSystemPromptInput")?.value ?? "";
@@ -2016,6 +2421,8 @@ async function sendLocalLlmPrompt() {
         articleId: Number.isFinite(articleId) ? articleId : null,
         includeArticleContext: includeContext,
         label: label || null,
+        provider,
+        model: model || undefined,
         systemPrompt,
         userPrompt,
         temperature: Number.isFinite(temperature) ? temperature : undefined,
@@ -2052,6 +2459,8 @@ async function createLocalLlmSession() {
   const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
   const articleId = articleIdRaw ? Number(articleIdRaw) : null;
   const includeContext = Boolean(document.getElementById("localLlmIncludeContext")?.checked);
+  const provider = String(document.getElementById("localLlmProviderSelect")?.value || "local").trim().toLowerCase();
+  const model = String(document.getElementById("localLlmModelSelect")?.value || "").trim();
   const systemPrompt = document.getElementById("localLlmSystemPromptInput")?.value ?? "";
 
   if (btn) btn.disabled = true;
@@ -2062,6 +2471,8 @@ async function createLocalLlmSession() {
         articleId: Number.isFinite(articleId) ? articleId : null,
         includeArticleContext: includeContext,
         systemPrompt,
+        provider,
+        model: model || undefined,
       }),
     });
     const session = payload.session || null;
@@ -2676,6 +3087,35 @@ function bindNewsActions() {
 }
 
 function bindLocalLlmActions() {
+  const providerSelect = document.getElementById("localLlmProviderSelect");
+  const modelSelect = document.getElementById("localLlmModelSelect");
+  const syncModelForProvider = () => {
+    const provider = String(providerSelect?.value || "local").trim().toLowerCase();
+    if (!modelSelect) return;
+    const options = Array.from(modelSelect.options || []);
+    const preferred = LOCAL_LLM_PROVIDER_DEFAULT_MODEL[provider] || LOCAL_LLM_PROVIDER_DEFAULT_MODEL.local;
+    const preferredOption = options.find((option) =>
+      String(option.value || "") === preferred && String(option.dataset.provider || "") === provider,
+    );
+    const providerOption = options.find((option) => String(option.dataset.provider || "") === provider);
+    const fallbackOption = options[0] || null;
+    const nextOption = preferredOption || providerOption || fallbackOption;
+    if (nextOption) {
+      modelSelect.value = String(nextOption.value || "");
+    }
+  };
+  const syncProviderForModel = () => {
+    if (!providerSelect || !modelSelect) return;
+    const selectedOption = modelSelect.options?.[modelSelect.selectedIndex] || null;
+    const taggedProvider = selectedOption?.dataset?.provider ? String(selectedOption.dataset.provider) : "";
+    if (taggedProvider === "local" || taggedProvider === "huggingface") {
+      providerSelect.value = taggedProvider;
+      return;
+    }
+    const model = String(modelSelect.value || "").trim();
+    providerSelect.value = model.includes("/") ? "huggingface" : "local";
+  };
+
   document.getElementById("localLlmLoadArticleBtn")?.addEventListener("click", async () => {
     const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
     const articleId = raw ? Number(raw) : null;
@@ -2697,6 +3137,41 @@ function bindLocalLlmActions() {
 
   document.getElementById("localLlmSendPromptBtn")?.addEventListener("click", sendLocalLlmPrompt);
   document.getElementById("localLlmCreateSessionBtn")?.addEventListener("click", createLocalLlmSession);
+  providerSelect?.addEventListener("change", syncModelForProvider);
+  modelSelect?.addEventListener("change", syncProviderForModel);
+  syncModelForProvider();
+}
+
+function bindLlmEditorActions() {
+  const sourceInput = document.getElementById("llmEditorSourceInput");
+  const chunkSelect = document.getElementById("llmEditorChunkIndex");
+  const presetBtn = document.getElementById("llmEditorPreset3PagesBtn");
+  const applyBtn = document.getElementById("llmEditorApplyToLocalBtn");
+  const openBtn = document.getElementById("llmEditorOpenLocalTabBtn");
+
+  sourceInput?.addEventListener("input", refreshLlmEditor);
+  ["llmEditorMaxInputTokens", "llmEditorOverlapTokens", "llmEditorOutputTokens", "llmEditorTemperature"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", refreshLlmEditor);
+    document.getElementById(id)?.addEventListener("change", refreshLlmEditor);
+  });
+  chunkSelect?.addEventListener("change", () => {
+    state.llmEditor.selectedChunkIndex = clampNumber(chunkSelect.value, 0, Math.max(0, state.llmEditor.chunks.length - 1));
+    renderLlmEditorChunkPreview();
+  });
+
+  presetBtn?.addEventListener("click", async () => {
+    setLlmEditorPreset3Pages();
+    await refreshLlmEditor();
+  });
+  applyBtn?.addEventListener("click", async () => {
+    await applyLlmEditorToLocalLlm({ openLocalTab: false });
+  });
+  openBtn?.addEventListener("click", async () => {
+    await applyLlmEditorToLocalLlm({ openLocalTab: true });
+  });
+
+  setLlmEditorPreset3Pages();
+  refreshLlmEditor();
 }
 
 async function refreshObservability() {
@@ -2803,6 +3278,893 @@ function parseJsonInput(value, fallbackValue) {
   } catch {
     return fallbackValue;
   }
+}
+
+function parseCsvList(value) {
+  return String(value || "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function formatSignedNumber(value, fractionDigits = 2) {
+  if (value == null || Number.isNaN(Number(value))) return "";
+  const number = Number(value);
+  const formatted = number.toLocaleString("tr-TR", {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+  return number > 0 ? `+${formatted}` : formatted;
+}
+
+function cpoStatusChip(status) {
+  const normalized = String(status || "").toLowerCase();
+  const cls = normalized === "success"
+    ? "status-authorized"
+    : normalized === "partial"
+      ? "status-draft"
+      : normalized === "failed"
+        ? "status-deleted"
+        : "status-draft";
+  return `<span class="status-chip ${cls}">${escapeHtml(normalized || "-")}</span>`;
+}
+
+function showCpoSourceEditorModal() {
+  const modal = document.getElementById("cpoSourceEditorModal");
+  modal?.classList.remove("hidden");
+}
+
+function hideCpoSourceEditorModal() {
+  const modal = document.getElementById("cpoSourceEditorModal");
+  modal?.classList.add("hidden");
+}
+
+function getFilteredCpoSourceItems(items = state.cpoSourceConfigs) {
+  const tenantFilter = String(document.getElementById("cpoSourceTenantFilter")?.value || "").trim().toLowerCase();
+  const searchFilter = String(document.getElementById("cpoSourceSearchFilter")?.value || "").trim().toLowerCase();
+  const enabledOnly = Boolean(document.getElementById("cpoSourceEnabledOnly")?.checked);
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    if (enabledOnly && !item?.enabled) return false;
+    if (tenantFilter) {
+      const tenant = String(item?.tenantId || "").toLowerCase();
+      const cpoKey = String(item?.cpoKey || "").toLowerCase();
+      if (!tenant.includes(tenantFilter) && !cpoKey.includes(tenantFilter)) return false;
+    }
+    if (searchFilter) {
+      const haystack = [
+        item?.cpoKey,
+        item?.cpoName,
+        item?.tenantId,
+        item?.scraperKey,
+        item?.sourceType,
+        item?.targetUrlHint,
+      ]
+        .map((value) => String(value || "").toLowerCase())
+        .join(" ");
+      if (!haystack.includes(searchFilter)) return false;
+    }
+    return true;
+  });
+}
+
+function renderCpoSourceFilterSummary(filteredCount, totalCount) {
+  const summary = document.getElementById("cpoSourceFilterSummary");
+  if (!summary) return;
+  summary.textContent = `Showing ${Number(filteredCount || 0)} / ${Number(totalCount || 0)}`;
+}
+
+function populateCpoSourceForm(item) {
+  if (!item) return;
+  document.getElementById("cpoSourceCpoKeyInput").value = String(item.cpoKey || "");
+  document.getElementById("cpoSourceNameInput").value = String(item.cpoName || "");
+  document.getElementById("cpoSourceTenantInput").value = String(item.tenantId || item.cpoKey || "");
+  document.getElementById("cpoSourceEnabledInput").value = item.enabled ? "true" : "false";
+  document.getElementById("cpoSourcePriorityInput").value = String(item.priority ?? 100);
+  document.getElementById("cpoSourceScraperKeyInput").value = String(item.scraperKey || item.cpoKey || "");
+  document.getElementById("cpoSourceTypeInput").value = String(item.sourceType || "official");
+  document.getElementById("cpoSourceTargetUrlInput").value = String(item.targetUrlHint || "");
+  showCpoSourceEditorModal();
+}
+
+function renderCpoSourcesTable(items) {
+  const tableKey = "cpoSources";
+  const root = document.getElementById("cpoSourcesTable");
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = "<p class=\"muted\">No CPO source configuration found.</p>";
+    return;
+  }
+
+  const formatScrapeTargetCell = (value) => {
+    const text = String(value || "").trim();
+    if (!text) return "<span class=\"muted\">To be found</span>";
+    const label = text.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    return `<a href="${escapeHtml(text)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
+  };
+
+  const sortAccessors = {
+    priority: (item) => Number(item.priority || 0),
+    tenantId: (item) => String(item.tenantId || ""),
+    cpoKey: (item) => String(item.cpoKey || ""),
+    cpoName: (item) => String(item.cpoName || ""),
+    enabled: (item) => (item.enabled ? 1 : 0),
+    scraperKey: (item) => String(item.scraperKey || ""),
+    sourceType: (item) => String(item.sourceType || ""),
+    targetUrlHint: (item) => String(item.targetUrlHint || ""),
+    lastRunStatus: (item) => String(item.lastRunStatus || ""),
+    lastRunAt: (item) => Date.parse(String(item.lastRunAt || "")) || 0,
+    actions: (item) => String(item.cpoKey || ""),
+  };
+  const { items: pagedItems, page } = sortAndPaginateRows(items, tableKey, sortAccessors, "priority", "asc");
+  const defaultSortDir = {
+    priority: "asc",
+    tenantId: "asc",
+    cpoKey: "asc",
+    cpoName: "asc",
+    enabled: "desc",
+    scraperKey: "asc",
+    sourceType: "asc",
+    targetUrlHint: "asc",
+    lastRunStatus: "asc",
+    lastRunAt: "desc",
+    actions: "asc",
+  };
+
+  const body = pagedItems
+    .map((item) => `
+      <tr>
+        <td class="mono">${escapeHtml(String(item.priority ?? ""))}</td>
+        <td class="mono">${escapeHtml(String(item.tenantId || ""))}</td>
+        <td class="mono">${escapeHtml(String(item.cpoKey || ""))}</td>
+        <td>${escapeHtml(String(item.cpoName || ""))}</td>
+        <td>
+          <label class="inline-check">
+            <input
+              type="checkbox"
+              data-cpo-source-enabled-checkbox
+              data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}"
+              ${item.enabled ? "checked" : ""}
+            />
+            <span>${item.enabled ? "enabled" : "disabled"}</span>
+          </label>
+        </td>
+        <td class="mono">${escapeHtml(String(item.scraperKey || ""))}</td>
+        <td>${escapeHtml(String(item.sourceType || ""))}</td>
+        <td>${formatScrapeTargetCell(item.targetUrlHint)}</td>
+        <td>${item.lastRunStatus ? cpoStatusChip(item.lastRunStatus) : "-"}</td>
+        <td>${item.lastRunAt ? escapeHtml(formatDateTime(item.lastRunAt)) : "-"}</td>
+        <td>
+          <div class="row table-actions">
+            <button type="button" data-cpo-source-action="edit" data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}">Edit</button>
+            <button type="button" data-cpo-source-action="apply-enabled" data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}">Apply</button>
+          </div>
+        </td>
+      </tr>
+    `)
+    .join("");
+
+  root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "CPO source configs" })}
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="priority" class="th-sort">priority${sortArrow(tableKey, "priority")}</th>
+            <th data-sort="tenantId" class="th-sort">tenant${sortArrow(tableKey, "tenantId")}</th>
+            <th data-sort="cpoKey" class="th-sort">cpo key${sortArrow(tableKey, "cpoKey")}</th>
+            <th data-sort="cpoName" class="th-sort">name${sortArrow(tableKey, "cpoName")}</th>
+            <th data-sort="enabled" class="th-sort">enabled${sortArrow(tableKey, "enabled")}</th>
+            <th data-sort="scraperKey" class="th-sort">scraper key${sortArrow(tableKey, "scraperKey")}</th>
+            <th data-sort="sourceType" class="th-sort">source type${sortArrow(tableKey, "sourceType")}</th>
+            <th data-sort="targetUrlHint" class="th-sort">pricing page / api${sortArrow(tableKey, "targetUrlHint")}</th>
+            <th data-sort="lastRunStatus" class="th-sort">last status${sortArrow(tableKey, "lastRunStatus")}</th>
+            <th data-sort="lastRunAt" class="th-sort">last run${sortArrow(tableKey, "lastRunAt")}</th>
+            <th data-sort="actions" class="th-sort">actions${sortArrow(tableKey, "actions")}</th>
+          </tr>
+        </thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, defaultSortDir[column] || "asc");
+      renderCpoSourcesTable(getFilteredCpoSourceItems());
+    });
+  });
+
+  root.querySelectorAll(`button[data-page-prev="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset - table.limit);
+      renderCpoSourcesTable(getFilteredCpoSourceItems());
+    });
+  });
+  root.querySelectorAll(`button[data-page-next="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset + table.limit);
+      renderCpoSourcesTable(getFilteredCpoSourceItems());
+    });
+  });
+
+  root.querySelector("table")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-cpo-source-action]");
+    if (!button) return;
+    const cpoKey = String(button.dataset.cpoKey || "").trim().toLowerCase();
+    if (!cpoKey) return;
+    const action = String(button.dataset.cpoSourceAction || "");
+    const item = state.cpoSourceConfigs.find((row) => String(row.cpoKey || "").toLowerCase() === cpoKey);
+    if (!item) return;
+
+    if (action === "edit") {
+      populateCpoSourceForm(item);
+      return;
+    }
+
+    if (action === "apply-enabled") {
+      const row = button.closest("tr");
+      const checkbox = row?.querySelector("input[data-cpo-source-enabled-checkbox]");
+      const enabled = Boolean(checkbox?.checked);
+      const originalLabel = button.textContent || "Apply";
+      button.disabled = true;
+      button.textContent = "Applying...";
+      try {
+        await fetchJson(`/cpo-pricing-engine/source-configs/${encodeURIComponent(cpoKey)}`, {
+          method: "PUT",
+          body: JSON.stringify({ enabled }),
+        });
+      } finally {
+        if (button.isConnected) {
+          button.disabled = false;
+          button.textContent = originalLabel;
+        }
+      }
+      await Promise.all([refreshCpoSources(), refreshCpoPipelinePlan()]);
+      return;
+    }
+  });
+}
+
+async function refreshCpoSources() {
+  const query = new URLSearchParams({
+    includeDisabled: "true",
+  });
+  const payload = await fetchJson(`/cpo-pricing-engine/source-configs?${query.toString()}`);
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  state.cpoSourceConfigs = items;
+  const filtered = getFilteredCpoSourceItems(items);
+  renderCpoSourceFilterSummary(filtered.length, items.length);
+  renderCpoSourcesTable(filtered);
+}
+
+function renderCpoSchedulerJobsTable(items) {
+  const root = document.getElementById("cpoSchedulerJobsTable");
+  if (!root) return;
+  if (!Array.isArray(items) || !items.length) {
+    root.innerHTML = "<p class=\"muted\">No scheduler jobs found.</p>";
+    return;
+  }
+  root.innerHTML = `
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>job</th>
+            <th>cron (UTC)</th>
+            <th>enabled</th>
+            <th>running</th>
+            <th>last run</th>
+            <th>last success</th>
+            <th>last duration</th>
+            <th>last error</th>
+            <th>actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((item) => `
+            <tr data-scheduler-job-id="${escapeHtml(String(item.id || ""))}">
+              <td>
+                <strong>${escapeHtml(String(item.label || item.id || ""))}</strong>
+                <div class="muted mono">${escapeHtml(String(item.id || ""))}</div>
+                <div class="muted">${escapeHtml(String(item.description || ""))}</div>
+              </td>
+              <td>
+                <input data-scheduler-expression value="${escapeHtml(String(item.expression || ""))}" />
+              </td>
+              <td>
+                <label class="inline-check">
+                  <input type="checkbox" data-scheduler-enabled ${item.enabled ? "checked" : ""} />
+                  <span>${item.enabled ? "enabled" : "disabled"}</span>
+                </label>
+              </td>
+              <td>
+                ${item.running ? `<span class="status-chip status-draft">running</span>` : `<span class="status-chip status-authorized">idle</span>`}
+                <div class="muted">${item.scheduled ? "scheduled" : "not scheduled"}</div>
+              </td>
+              <td class="mono">${item.lastRunAt ? escapeHtml(formatDateTime(item.lastRunAt)) : "-"}</td>
+              <td class="mono">${item.lastSuccessAt ? escapeHtml(formatDateTime(item.lastSuccessAt)) : "-"}</td>
+              <td class="mono">${item.lastDurationMs == null ? "-" : `${escapeHtml(String(item.lastDurationMs))}ms`}</td>
+              <td>${escapeHtml(String(item.lastError || "-"))}</td>
+              <td>
+                <div class="row table-actions">
+                  <button type="button" data-scheduler-action="apply">Apply</button>
+                  <button type="button" data-scheduler-action="run-now">Run Now</button>
+                </div>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelector("table")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-scheduler-action]");
+    if (!button) return;
+    const action = String(button.dataset.schedulerAction || "").trim();
+    const row = button.closest("tr[data-scheduler-job-id]");
+    const jobId = String(row?.dataset.schedulerJobId || "").trim();
+    if (!jobId) return;
+    const statusEl = document.getElementById("cpoSchedulerJobsStatus");
+    if (action === "apply") {
+      const expression = String(row?.querySelector("input[data-scheduler-expression]")?.value || "").trim();
+      const enabled = Boolean(row?.querySelector("input[data-scheduler-enabled]")?.checked);
+      button.disabled = true;
+      try {
+        if (statusEl) statusEl.textContent = `Updating ${jobId}...`;
+        await fetchJson(`/scheduler/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ expression, enabled }),
+        });
+        if (statusEl) statusEl.textContent = `Updated ${jobId}.`;
+      } catch (error) {
+        if (statusEl) statusEl.textContent = `Update failed: ${String(error)}`;
+      } finally {
+        button.disabled = false;
+      }
+      await refreshCpoSchedulerJobs();
+      return;
+    }
+    if (action === "run-now") {
+      button.disabled = true;
+      try {
+        if (statusEl) statusEl.textContent = `Running ${jobId}...`;
+        await fetchJson(`/scheduler/jobs/${encodeURIComponent(jobId)}/run`, {
+          method: "POST",
+        });
+        if (statusEl) statusEl.textContent = `Run completed for ${jobId}.`;
+      } catch (error) {
+        if (statusEl) statusEl.textContent = `Run failed: ${String(error)}`;
+      } finally {
+        button.disabled = false;
+      }
+      await refreshCpoSchedulerJobs();
+      if (jobId === "cpo_sources_hourly") {
+        await Promise.all([refreshCpoSources(), refreshCpoPipelinePlan(), refreshCpoResults()]);
+      }
+      return;
+    }
+  });
+}
+
+async function refreshCpoSchedulerJobs() {
+  const statusEl = document.getElementById("cpoSchedulerJobsStatus");
+  try {
+    if (statusEl) statusEl.textContent = "Loading scheduler jobs...";
+    const payload = await fetchJson("/scheduler/jobs");
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    state.cpoSchedulerJobs = items;
+    renderCpoSchedulerJobsTable(items);
+    if (statusEl) statusEl.textContent = `Scheduler jobs: ${items.length}`;
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Failed to load scheduler jobs: ${String(error)}`;
+    renderCpoSchedulerJobsTable([]);
+  }
+}
+
+function renderCpoPipelinePlan(plan) {
+  const root = document.getElementById("cpoPipelinePlanSummary");
+  if (!root) return;
+  const tenants = Array.isArray(plan?.tenants) ? plan.tenants : [];
+  const sourceConfigs = Array.isArray(plan?.sourceConfigs) ? plan.sourceConfigs : [];
+  const tenantRows = tenants.length
+    ? tenants.map((tenant) => `
+      <tr>
+        <td class="mono">${escapeHtml(String(tenant.tenantId || ""))}</td>
+        <td>${escapeHtml(String((tenant.cpoKeys || []).join(", ")))}</td>
+        <td class="mono">${escapeHtml(String((tenant.cpoKeys || []).length))}</td>
+      </tr>
+    `).join("")
+    : `<tr><td colspan="3" class="muted">No enabled source in plan.</td></tr>`;
+
+  root.innerHTML = `
+    <div class="cards x-preview-cards">
+      <div class="card"><strong>Enabled Sources</strong><div>${escapeHtml(String(plan?.totalEnabledSources || 0))}</div></div>
+      <div class="card"><strong>Tenants</strong><div>${escapeHtml(String(tenants.length))}</div></div>
+      <div class="card"><strong>Generated At</strong><div>${escapeHtml(formatDateTime(plan?.generatedAt || ""))}</div></div>
+    </div>
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th>tenant</th>
+            <th>cpo keys</th>
+            <th>count</th>
+          </tr>
+        </thead>
+        <tbody>${tenantRows}</tbody>
+      </table>
+    </div>
+    <details>
+      <summary>Source configs in plan (${sourceConfigs.length})</summary>
+      ${renderJsonPre(sourceConfigs)}
+    </details>
+  `;
+}
+
+async function refreshCpoPipelinePlan() {
+  const tenantIds = parseCsvList(document.getElementById("cpoPipelineTenantIdsInput")?.value || "");
+  const cpoKeys = parseCsvList(document.getElementById("cpoPipelineCpoKeysInput")?.value || "");
+  const query = new URLSearchParams({
+    includeDisabled: "false",
+  });
+  if (tenantIds.length) query.set("tenantIds", tenantIds.join(","));
+  if (cpoKeys.length) query.set("cpoKeys", cpoKeys.join(","));
+  const plan = await fetchJson(`/cpo-pricing-engine/pipeline/sources/plan?${query.toString()}`);
+  renderCpoPipelinePlan(plan);
+}
+
+function renderCpoPipelineRunResult(payload) {
+  const tenantRoot = document.getElementById("cpoPipelineTenantResults");
+  const sourceRoot = document.getElementById("cpoPipelineSourceResults");
+  const rawRoot = document.getElementById("cpoPipelineRawOutput");
+  const run = payload?.run || {};
+  const tenantRows = Array.isArray(run.tenants) ? run.tenants : [];
+  const sourceRows = Array.isArray(run.sources) ? run.sources : [];
+
+  if (tenantRoot) {
+    tenantRoot.innerHTML = tenantRows.length
+      ? `<div class="table"><table>
+          <thead><tr><th>tenant</th><th>requested</th><th>scraped</th><th>persisted</th><th>failed</th><th>partial</th><th>notifications</th><th>changed lines</th><th>net delta (TL/kWh)</th></tr></thead>
+          <tbody>
+            ${tenantRows.map((row) => `
+              <tr>
+                <td class="mono">${escapeHtml(String(row.tenantId || ""))}</td>
+                <td class="mono">${escapeHtml(String(row.requested || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.scraped || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.persisted || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.failed || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.partial || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.notifications || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.changedLines || 0))}</td>
+                <td class="mono">${escapeHtml(formatSignedNumber(row.netDeltaTlPerKwh || 0))}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table></div>`
+      : "<p class=\"muted\">No tenant summary.</p>";
+  }
+
+  if (sourceRoot) {
+    sourceRoot.innerHTML = sourceRows.length
+      ? `<div class="table"><table>
+          <thead><tr><th>tenant</th><th>cpo</th><th>status</th><th>persisted</th><th>notifications</th><th>changed lines</th><th>max %</th><th>net delta</th><th>error</th></tr></thead>
+          <tbody>
+            ${sourceRows.map((row) => `
+              <tr>
+                <td class="mono">${escapeHtml(String(row.tenantId || ""))}</td>
+                <td class="mono">${escapeHtml(String(row.cpoKey || ""))}</td>
+                <td>${cpoStatusChip(row.status)}</td>
+                <td class="mono">${row.persisted ? "yes" : "no"}</td>
+                <td class="mono">${escapeHtml(String(row.notifications || 0))}</td>
+                <td class="mono">${escapeHtml(String(row.changedLines || 0))}</td>
+                <td class="mono">${row.maxAbsoluteDeltaPercent == null ? "-" : `${formatSignedNumber(row.maxAbsoluteDeltaPercent)}%`}</td>
+                <td class="mono">${escapeHtml(formatSignedNumber(row.netDeltaTlPerKwh || 0))}</td>
+                <td>${escapeHtml(String(row.error || ""))}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table></div>`
+      : "<p class=\"muted\">No source summary.</p>";
+  }
+
+  if (rawRoot) {
+    rawRoot.value = JSON.stringify(payload, null, 2);
+  }
+}
+
+async function runCpoPipelineFromSources() {
+  const runBtn = document.getElementById("cpoPipelineRunBtn");
+  const statusEl = document.getElementById("cpoPipelineRunStatus");
+  const tenantIds = parseCsvList(document.getElementById("cpoPipelineTenantIdsInput")?.value || "");
+  const cpoKeys = parseCsvList(document.getElementById("cpoPipelineCpoKeysInput")?.value || "");
+  const scraperConcurrency = clampNumber(document.getElementById("cpoPipelineScraperConcurrencyInput")?.value || 4, 1, 32);
+  const aggregatorConcurrency = clampNumber(document.getElementById("cpoPipelineAggregatorConcurrencyInput")?.value || 2, 1, 16);
+  const timeoutMs = clampNumber(document.getElementById("cpoPipelineTimeoutInput")?.value || 120000, 5000, 900000);
+  const strictInvariants = Boolean(document.getElementById("cpoPipelineStrictInput")?.checked);
+
+  if (runBtn) runBtn.disabled = true;
+  if (statusEl) statusEl.textContent = "Running CPO pricing pipeline...";
+  try {
+    const payload = await fetchJson("/cpo-pricing-engine/pipeline/sources/run", {
+      method: "POST",
+      timeoutMs,
+      body: JSON.stringify({
+        tenantIds,
+        cpoKeys,
+        scraperConcurrency,
+        aggregatorConcurrency,
+        timeoutMs,
+        strictInvariants,
+      }),
+    });
+    renderCpoPipelineRunResult(payload);
+    if (statusEl) {
+      const run = payload?.run || {};
+      statusEl.textContent = `Completed: requested=${run.totalRequested || 0} persisted=${run.totalPersisted || 0} failed=${run.totalFailed || 0}`;
+    }
+    await Promise.all([refreshCpoSources(), refreshCpoResults(), refreshCpoPipelinePlan()]);
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Pipeline failed: ${String(error instanceof Error ? error.message : error)}`;
+  } finally {
+    if (runBtn) runBtn.disabled = false;
+  }
+}
+
+function showCpoResultModal(title, bodyHtml) {
+  const modal = document.getElementById("cpoResultModal");
+  const titleEl = document.getElementById("cpoResultModalTitle");
+  const bodyEl = document.getElementById("cpoResultModalBody");
+  if (!modal || !bodyEl) return;
+  if (titleEl) titleEl.textContent = String(title || "CPO Comparison");
+  bodyEl.innerHTML = bodyHtml;
+  modal.classList.remove("hidden");
+}
+
+function hideCpoResultModal() {
+  const modal = document.getElementById("cpoResultModal");
+  const bodyEl = document.getElementById("cpoResultModalBody");
+  modal?.classList.add("hidden");
+  if (bodyEl) bodyEl.innerHTML = "";
+}
+
+function renderCpoResultsTable(items) {
+  const tableKey = "cpoResults";
+  const root = document.getElementById("cpoResultsTable");
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = "<p class=\"muted\">No CPO result data available.</p>";
+    return;
+  }
+
+  const formatPricingUrlCell = (value) => {
+    const text = String(value || "").trim();
+    if (!text) return "<span class=\"muted\">To be found</span>";
+    const label = text.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    return `<a href="${escapeHtml(text)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
+  };
+
+  const formatPriceCell = (value, unit) => {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) return "-";
+    const formatted = new Intl.NumberFormat("tr-TR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(number);
+    return `${formatted} ${escapeHtml(String(unit || "TL/kWh"))}`;
+  };
+
+  const sortAccessors = {
+    cpoName: (item) => `${String(item.cpoName || "")} ${String(item.cpoKey || "")}`.trim(),
+    legalNameShort: (item) => String(item.legalNameShort || ""),
+    pricingUrl: (item) => String(item.pricingUrl || ""),
+    productName: (item) => String(item.productName || ""),
+    productCategory: (item) => String(item.productCategory || ""),
+    productDescription: (item) => String(item.productDescription || ""),
+    priceTlPerKwh: (item) => Number(item.priceTlPerKwh ?? Number.NaN),
+    notesSummary: (item) => String(item.notesSummary || ""),
+    status: (item) => `${item.enabled ? "1" : "0"} ${String(item.lastRunStatus || "")}`,
+    actions: (item) => `${String(item.cpoKey || "")}:${String(item.productId || "")}`,
+  };
+  const { items: pagedItems, page } = sortAndPaginateRows(items, tableKey, sortAccessors, "cpoName", "asc");
+  const defaultSortDir = {
+    cpoName: "asc",
+    legalNameShort: "asc",
+    pricingUrl: "asc",
+    productName: "asc",
+    productCategory: "asc",
+    productDescription: "asc",
+    priceTlPerKwh: "asc",
+    notesSummary: "asc",
+    status: "desc",
+    actions: "asc",
+  };
+
+  root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "CPO results" })}
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="cpoName" class="th-sort">Operatör / Marka${sortArrow(tableKey, "cpoName")}</th>
+            <th data-sort="legalNameShort" class="th-sort">Legal Unvan (kısaltılmış)${sortArrow(tableKey, "legalNameShort")}</th>
+            <th data-sort="pricingUrl" class="th-sort">Fiyatlandırma URL${sortArrow(tableKey, "pricingUrl")}</th>
+            <th data-sort="productName" class="th-sort">Product${sortArrow(tableKey, "productName")}</th>
+            <th data-sort="productCategory" class="th-sort">Category${sortArrow(tableKey, "productCategory")}</th>
+            <th data-sort="productDescription" class="th-sort">Product Description${sortArrow(tableKey, "productDescription")}</th>
+            <th data-sort="priceTlPerKwh" class="th-sort">Fiyat / Birim${sortArrow(tableKey, "priceTlPerKwh")}</th>
+            <th data-sort="notesSummary" class="th-sort">Notlar / Ek Ücretler${sortArrow(tableKey, "notesSummary")}</th>
+            <th data-sort="status" class="th-sort">Durum${sortArrow(tableKey, "status")}</th>
+            <th data-sort="actions" class="th-sort">actions${sortArrow(tableKey, "actions")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${pagedItems.map((item) => `
+            <tr>
+              <td>
+                <strong>${escapeHtml(String(item.cpoName || ""))}</strong>
+                <div class="muted mono">${escapeHtml(String(item.cpoKey || ""))}</div>
+              </td>
+              <td>${escapeHtml(String(item.legalNameShort || "-"))}</td>
+              <td>${formatPricingUrlCell(item.pricingUrl)}</td>
+              <td>
+                <strong>${escapeHtml(String(item.productName || "-"))}</strong>
+                <div class="muted mono">${escapeHtml(String(item.productId || ""))}</div>
+              </td>
+              <td>
+                ${escapeHtml(String(item.productCategory || "-"))}
+                <div class="muted">${escapeHtml(String(item.categoryName || "-"))}</div>
+              </td>
+              <td>${escapeHtml(String(item.productDescription || "-"))}</td>
+              <td class="mono">${formatPriceCell(item.priceTlPerKwh, item.unit)}</td>
+              <td>${escapeHtml(String(item.notesSummary || "-"))}</td>
+              <td>
+                ${item.enabled ? `<span class="status-chip status-authorized">enabled</span>` : `<span class="status-chip status-deleted">disabled</span>`}
+                <div>${item.lastRunStatus ? cpoStatusChip(item.lastRunStatus) : "-"}</div>
+              </td>
+              <td><button type="button" data-cpo-result-action="comparison" data-cpo-key="${escapeHtml(item.cpoKey)}">Latest Comparison</button></td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, defaultSortDir[column] || "asc");
+      renderCpoResultsTable(state.cpoLatestResults || []);
+    });
+  });
+
+  root.querySelectorAll(`button[data-page-prev="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset - table.limit);
+      renderCpoResultsTable(state.cpoLatestResults || []);
+    });
+  });
+  root.querySelectorAll(`button[data-page-next="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset + table.limit);
+      renderCpoResultsTable(state.cpoLatestResults || []);
+    });
+  });
+
+  root.querySelector("table")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-cpo-result-action]");
+    if (!button) return;
+    const action = String(button.dataset.cpoResultAction || "");
+    const cpoKey = String(button.dataset.cpoKey || "").trim().toLowerCase();
+    if (action !== "comparison" || !cpoKey) return;
+    showCpoResultModal(`${cpoKey} - Latest Comparison`, "<p class=\"muted\">Loading comparison...</p>");
+    try {
+      const data = await fetchJson(`/cpo-pricing-engine/cpos/${encodeURIComponent(cpoKey)}/comparison/latest`);
+      showCpoResultModal(`${cpoKey} - Latest Comparison`, renderJsonPre(data));
+    } catch (error) {
+      showCpoResultModal(`${cpoKey} - Latest Comparison`, `<p class="muted">Comparison fetch failed: ${escapeHtml(String(error))}</p>`);
+    }
+  });
+}
+
+function renderCpoNotificationsTable(items) {
+  const tableKey = "cpoNotifications";
+  const root = document.getElementById("cpoNotificationsTable");
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = "<p class=\"muted\">No open notifications.</p>";
+    return;
+  }
+
+  const sortAccessors = {
+    createdAt: (item) => Date.parse(String(item.createdAt || "")) || 0,
+    cpoKey: (item) => String(item.cpoKey || ""),
+    level: (item) => String(item.level || ""),
+    title: (item) => String(item.title || ""),
+    message: (item) => String(item.message || ""),
+    action: (item) => String(item.id || ""),
+  };
+  const { items: pagedItems, page } = sortAndPaginateRows(items, tableKey, sortAccessors, "createdAt", "desc");
+  const defaultSortDir = {
+    createdAt: "desc",
+    cpoKey: "asc",
+    level: "asc",
+    title: "asc",
+    message: "asc",
+    action: "asc",
+  };
+
+  root.innerHTML = `
+    ${renderPager(tableKey, page, { label: "Open notifications" })}
+    <div class="table">
+      <table>
+        <thead>
+          <tr>
+            <th data-sort="createdAt" class="th-sort">created${sortArrow(tableKey, "createdAt")}</th>
+            <th data-sort="cpoKey" class="th-sort">cpo${sortArrow(tableKey, "cpoKey")}</th>
+            <th data-sort="level" class="th-sort">level${sortArrow(tableKey, "level")}</th>
+            <th data-sort="title" class="th-sort">title${sortArrow(tableKey, "title")}</th>
+            <th data-sort="message" class="th-sort">message${sortArrow(tableKey, "message")}</th>
+            <th data-sort="action" class="th-sort">action${sortArrow(tableKey, "action")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${pagedItems.map((item) => `
+            <tr>
+              <td class="mono">${escapeHtml(formatDateTime(item.createdAt))}</td>
+              <td class="mono">${escapeHtml(String(item.cpoKey || ""))}</td>
+              <td>${escapeHtml(String(item.level || ""))}</td>
+              <td>${escapeHtml(String(item.title || ""))}</td>
+              <td>${escapeHtml(String(item.message || ""))}</td>
+              <td><button type="button" data-cpo-notification-ack="${escapeHtml(String(item.id || ""))}">Acknowledge</button></td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  root.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const column = th.getAttribute("data-sort");
+      if (!column) return;
+      setTableSort(tableKey, column, defaultSortDir[column] || "asc");
+      renderCpoNotificationsTable(state.cpoNotifications || []);
+    });
+  });
+
+  root.querySelectorAll(`button[data-page-prev="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset - table.limit);
+      renderCpoNotificationsTable(state.cpoNotifications || []);
+    });
+  });
+  root.querySelectorAll(`button[data-page-next="${tableKey}"]`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const table = getTableState(tableKey);
+      setTableOffset(tableKey, table.offset + table.limit);
+      renderCpoNotificationsTable(state.cpoNotifications || []);
+    });
+  });
+
+  root.querySelector("table")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-cpo-notification-ack]");
+    if (!button) return;
+    const notificationId = String(button.dataset.cpoNotificationAck || "").trim();
+    if (!notificationId) return;
+    await fetchJson(`/cpo-pricing-engine/notifications/${encodeURIComponent(notificationId)}/ack`, {
+      method: "POST",
+    });
+    await refreshCpoResults();
+  });
+}
+
+async function refreshCpoResults() {
+  const tenantId = document.getElementById("cpoResultsTenantFilter")?.value?.trim?.() || "";
+  const cpoFilter = parseCsvList(document.getElementById("cpoResultsCpoFilter")?.value || "");
+  const includeDisabled = Boolean(document.getElementById("cpoResultsIncludeDisabled")?.checked);
+
+  const query = new URLSearchParams({
+    includeDisabled: includeDisabled ? "true" : "false",
+  });
+  if (tenantId) query.set("tenantId", tenantId);
+  if (cpoFilter.length) query.set("cpoKeys", cpoFilter.join(","));
+  const latest = await fetchJson(`/cpo-pricing-engine/results/latest?${query.toString()}`);
+  const resultItems = Array.isArray(latest?.items) ? latest.items : [];
+  state.cpoLatestResults = resultItems;
+  renderCpoResultsTable(resultItems);
+
+  const notificationsQuery = new URLSearchParams({
+    includeAcknowledged: "false",
+  });
+  if (cpoFilter.length === 1) notificationsQuery.set("cpoKey", cpoFilter[0]);
+  const notificationsPayload = await fetchJson(`/cpo-pricing-engine/notifications?${notificationsQuery.toString()}`);
+  let notifications = Array.isArray(notificationsPayload?.items) ? notificationsPayload.items : [];
+  if (tenantId) {
+    const allowedCpos = new Set(resultItems.map((item) => String(item.cpoKey || "").toLowerCase()));
+    notifications = notifications.filter((item) => allowedCpos.has(String(item.cpoKey || "").toLowerCase()));
+  }
+  state.cpoNotifications = notifications;
+  renderCpoNotificationsTable(notifications);
+}
+
+function bindCpoSourceActions() {
+  const cpoKeyInput = document.getElementById("cpoSourceCpoKeyInput");
+  const tenantInput = document.getElementById("cpoSourceTenantInput");
+  const syncTenantFromCpo = () => {
+    const cpoKey = String(cpoKeyInput?.value || "").trim().toLowerCase();
+    if (tenantInput) {
+      tenantInput.value = cpoKey;
+    }
+  };
+  cpoKeyInput?.addEventListener("input", syncTenantFromCpo);
+  syncTenantFromCpo();
+
+  document.getElementById("cpoSourceOpenEditorBtn")?.addEventListener("click", () => {
+    document.getElementById("cpoSourceCpoKeyInput").value = "";
+    document.getElementById("cpoSourceNameInput").value = "";
+    document.getElementById("cpoSourceTenantInput").value = "";
+    document.getElementById("cpoSourceEnabledInput").value = "true";
+    document.getElementById("cpoSourcePriorityInput").value = "100";
+    document.getElementById("cpoSourceScraperKeyInput").value = "";
+    document.getElementById("cpoSourceTypeInput").value = "official";
+    document.getElementById("cpoSourceTargetUrlInput").value = "";
+    showCpoSourceEditorModal();
+  });
+
+  ["cpoSourceTenantFilter", "cpoSourceSearchFilter"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", () => {
+      const filtered = getFilteredCpoSourceItems();
+      renderCpoSourceFilterSummary(filtered.length, state.cpoSourceConfigs.length);
+      renderCpoSourcesTable(filtered);
+    });
+  });
+  document.getElementById("cpoSourceEnabledOnly")?.addEventListener("change", () => {
+    const filtered = getFilteredCpoSourceItems();
+    renderCpoSourceFilterSummary(filtered.length, state.cpoSourceConfigs.length);
+    renderCpoSourcesTable(filtered);
+  });
+
+  document.getElementById("cpoSourceRefreshBtn")?.addEventListener("click", async () => {
+    await refreshCpoSources();
+    await refreshCpoPipelinePlan();
+  });
+  document.getElementById("cpoSourceApplyBtn")?.addEventListener("click", async () => {
+    const cpoKey = document.getElementById("cpoSourceCpoKeyInput")?.value?.trim?.()?.toLowerCase();
+    if (!cpoKey) return;
+    const payload = {
+      cpoName: document.getElementById("cpoSourceNameInput")?.value?.trim?.() || undefined,
+      enabled: (document.getElementById("cpoSourceEnabledInput")?.value || "true") === "true",
+      priority: clampNumber(document.getElementById("cpoSourcePriorityInput")?.value || 100, 0, 100000),
+      scraperKey: document.getElementById("cpoSourceScraperKeyInput")?.value?.trim?.()?.toLowerCase() || undefined,
+      sourceType: document.getElementById("cpoSourceTypeInput")?.value || undefined,
+      targetUrlHint: document.getElementById("cpoSourceTargetUrlInput")?.value?.trim?.() || null,
+    };
+    await fetchJson(`/cpo-pricing-engine/source-configs/${encodeURIComponent(cpoKey)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+    await Promise.all([refreshCpoSources(), refreshCpoPipelinePlan(), refreshCpoResults()]);
+    hideCpoSourceEditorModal();
+  });
+}
+
+function bindCpoPipelineActions() {
+  document.getElementById("cpoPipelinePlanBtn")?.addEventListener("click", refreshCpoPipelinePlan);
+  document.getElementById("cpoPipelineRunBtn")?.addEventListener("click", runCpoPipelineFromSources);
+  document.getElementById("cpoSchedulerJobsRefreshBtn")?.addEventListener("click", refreshCpoSchedulerJobs);
+}
+
+function bindCpoResultActions() {
+  document.getElementById("cpoResultsRefreshBtn")?.addEventListener("click", refreshCpoResults);
 }
 
 function bindSourceActions() {
@@ -4194,6 +5556,14 @@ document.getElementById("pipelineModalClose")?.addEventListener("click", hidePip
 document.querySelectorAll("[data-close-modal=\"true\"]").forEach((el) => {
   el.addEventListener("click", hidePipelineModal);
 });
+document.getElementById("cpoResultModalClose")?.addEventListener("click", hideCpoResultModal);
+document.querySelectorAll("[data-close-cpo-result-modal=\"true\"]").forEach((el) => {
+  el.addEventListener("click", hideCpoResultModal);
+});
+document.getElementById("cpoSourceEditorModalClose")?.addEventListener("click", hideCpoSourceEditorModal);
+document.querySelectorAll("[data-close-cpo-source-editor-modal=\"true\"]").forEach((el) => {
+  el.addEventListener("click", hideCpoSourceEditorModal);
+});
 
 document.getElementById("refreshNewsletter").addEventListener("click", refreshNewsletter);
 document.getElementById("newsletterStatus").addEventListener("change", refreshNewsletter);
@@ -4210,7 +5580,11 @@ document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs)
 async function bootstrap() {
   bindNewsActions();
   bindLocalLlmActions();
+  bindLlmEditorActions();
   bindSourceActions();
+  bindCpoSourceActions();
+  bindCpoPipelineActions();
+  bindCpoResultActions();
   bindXUserActions();
   bindAdminActions();
   bindVersionStudioActions();
@@ -4222,20 +5596,39 @@ async function bootstrap() {
     state.taxonomyPacks = [];
   }
   await updateHealth();
-  await Promise.all([
-    refreshOverview(),
-    refreshSources(),
-    refreshXUsers(),
-    refreshNews(),
-    refreshTurkishNews(),
-    refreshLocalLlm(),
-    refreshObservability(),
-    refreshConfig(),
-    refreshLogs(),
-    refreshNewsletter(),
-    refreshNewsletterTr(),
-    refreshVersionStudio(),
-  ]);
+  const bootstrapTasks = [
+    ["overview", refreshOverview()],
+    ["sources", refreshSources()],
+    ["cpo-sources", refreshCpoSources()],
+    ["cpo-pipeline", refreshCpoPipelinePlan()],
+    ["cpo-scheduler-jobs", refreshCpoSchedulerJobs()],
+    ["cpo-results", refreshCpoResults()],
+    ["xusers", refreshXUsers()],
+    ["news", refreshNews()],
+    ["news-tr", refreshTurkishNews()],
+    ["local-llm", refreshLocalLlm()],
+    ["llm-editor", refreshLlmEditor()],
+    ["observability", refreshObservability()],
+    ["config", refreshConfig()],
+    ["logs", refreshLogs()],
+    ["newsletter", refreshNewsletter()],
+    ["newsletter-tr", refreshNewsletterTr()],
+    ["versions", refreshVersionStudio()],
+  ];
+  const settled = await Promise.allSettled(bootstrapTasks.map((item) => item[1]));
+  const failures = settled
+    .map((result, index) => ({ result, label: bootstrapTasks[index][0] }))
+    .filter((item) => item.result.status === "rejected");
+  if (failures.length) {
+    // eslint-disable-next-line no-console
+    console.error(
+      "dashboard_bootstrap_partial_failure",
+      failures.map((item) => ({
+        area: item.label,
+        error: String(item.result.reason || "unknown_error"),
+      })),
+    );
+  }
 }
 
 bootstrap().catch((error) => {

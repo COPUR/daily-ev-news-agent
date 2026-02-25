@@ -25,5 +25,26 @@ describe("scrape publishedAt parser", () => {
     expect(parsed).not.toBeNull();
     expect(parsed?.toISOString()).toBe("2026-02-16T09:49:08.000Z");
   });
-});
 
+  it("parses far-east timezone offsets (+14:00) as absolute UTC instants", () => {
+    const html = `
+      <html><head>
+        <meta property="article:published_time" content="2026-02-22T00:30:00+14:00" />
+      </head><body></body></html>
+    `;
+    const parsed = parsePublishedAtFromArticleHtml(html, "https://example.com/far-east");
+    expect(parsed).not.toBeNull();
+    expect(parsed?.toISOString()).toBe("2026-02-21T10:30:00.000Z");
+  });
+
+  it("parses far-west timezone offsets (-12:00) as absolute UTC instants", () => {
+    const html = `
+      <html><head>
+        <meta property="article:published_time" content="2026-02-21T23:45:00-12:00" />
+      </head><body></body></html>
+    `;
+    const parsed = parsePublishedAtFromArticleHtml(html, "https://example.com/far-west");
+    expect(parsed).not.toBeNull();
+    expect(parsed?.toISOString()).toBe("2026-02-22T11:45:00.000Z");
+  });
+});

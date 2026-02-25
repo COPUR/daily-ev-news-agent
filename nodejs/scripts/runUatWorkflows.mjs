@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 
 const baseUrl = String(process.env.UAT_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 const requestTimeoutMs = clampNumber(process.env.UAT_REQUEST_TIMEOUT_MS, 1000, 120000, 20000);
@@ -7,13 +8,16 @@ const pipelineTimeoutSec = clampNumber(process.env.UAT_PIPELINE_TIMEOUT_SEC, 30,
 const allowDraftMutation = parseBool(process.env.UAT_ALLOW_DRAFT_MUTATION, false);
 const allowConfigMutation = parseBool(process.env.UAT_ALLOW_CONFIG_MUTATION, false);
 const strictDocParity = parseBool(process.env.UAT_STRICT_DOC_PARITY, false);
-const disableExistingSources = parseBool(process.env.UAT_DISABLE_EXISTING_SOURCES, false);
+const disableExistingSources = parseBool(process.env.UAT_DISABLE_EXISTING_SOURCES, true);
 const authBearerToken = String(process.env.UAT_AUTH_BEARER_TOKEN || "").trim();
-const authUsername = String(process.env.UAT_AUTH_USERNAME || "").trim();
-const authPassword = String(process.env.UAT_AUTH_PASSWORD || "");
+const authUsername = String(process.env.UAT_AUTH_USERNAME || process.env.INTERNAL_AUTH_USERNAME || "").trim();
+const authPassword = String(process.env.UAT_AUTH_PASSWORD || process.env.INTERNAL_AUTH_PASSWORD || "");
 const localLlmEndpointOverride = String(process.env.UAT_LOCAL_LLM_ENDPOINT_URL || "").trim();
 const localLlmModelOverride = String(process.env.UAT_LOCAL_LLM_MODEL || "").trim();
 const localLlmApiKeyOverride = String(process.env.UAT_LOCAL_LLM_API_KEY || process.env.OPENAI_API_KEY || "").trim();
+const autoStartMockLocalLlm = parseBool(process.env.UAT_AUTO_START_MOCK_LOCAL_LLM, true);
+const mockLocalLlmHost = String(process.env.UAT_MOCK_LLM_HOST || "127.0.0.1").trim() || "127.0.0.1";
+const mockLocalLlmPort = clampNumber(process.env.UAT_MOCK_LLM_PORT, 1024, 65535, 8081);
 const reportPath = String(
   process.env.UAT_REPORT_PATH || path.resolve(process.cwd(), ".runtime/uat-workflows-report.json"),
 );
@@ -24,6 +28,7 @@ const summary = {
   settings: {
     disableExistingSources,
     authMode: authBearerToken ? "bearer" : authUsername && authPassword ? "username_password" : "none",
+    autoStartMockLocalLlm,
     localLlmOverride: {
       endpointUrl: localLlmEndpointOverride || null,
       model: localLlmModelOverride || null,
@@ -37,6 +42,10 @@ const summary = {
 let runtimeBearerToken = authBearerToken;
 let authenticatedDuringRun = false;
 let sourceStateSnapshot = [];
+let runtimeLocalLlmEndpoint = localLlmEndpointOverride;
+let runtimeLocalLlmModel = localLlmModelOverride;
+let runtimeLocalLlmApiKey = localLlmApiKeyOverride;
+let mockLocalLlmProcess = null;
 
 function clampNumber(raw, min, max, fallback) {
   const parsed = Number(raw);
@@ -52,6 +61,23 @@ function parseBool(raw, fallback) {
   return fallback;
 }
 
+function normalizeBaseUrl(value) {
+  return String(value || "").trim().replace(/\/+$/, "");
+}
+
+function errorCodeOf(response) {
+  return String(response?.json?.code || "").trim();
+}
+
+function updateLocalLlmSettingsSummary() {
+  summary.settings.localLlmOverride = {
+    endpointUrl: runtimeLocalLlmEndpoint || null,
+    model: runtimeLocalLlmModel || null,
+    apiKeyConfigured: Boolean(runtimeLocalLlmApiKey),
+    autoMockStarted: Boolean(mockLocalLlmProcess),
+  };
+}
+
 function trimText(value, max = 350) {
   const text = String(value ?? "");
   if (text.length <= max) return text;
@@ -64,6 +90,113 @@ function assert(condition, message) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function canReachUrl(url, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { method: "GET", signal: controller.signal });
+    return response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function localLlmReady(baseUrl) {
+  const root = normalizeBaseUrl(baseUrl);
+  if (!root) return false;
+  for (const endpoint of ["/health", "/v1/models", "/api/tags"]) {
+    if (await canReachUrl(`${root}${endpoint}`)) return true;
+  }
+  return false;
+}
+
+async function waitFor(condition, timeoutMs, intervalMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt <= timeoutMs) {
+    if (await condition()) return true;
+    await sleep(intervalMs);
+  }
+  return false;
+}
+
+async function ensureLocalLlmRuntime() {
+  if (runtimeLocalLlmEndpoint || runtimeLocalLlmModel || runtimeLocalLlmApiKey) {
+    updateLocalLlmSettingsSummary();
+    return;
+  }
+  if (!autoStartMockLocalLlm) {
+    updateLocalLlmSettingsSummary();
+    return;
+  }
+
+  const base = normalizeBaseUrl(`http://${mockLocalLlmHost}:${mockLocalLlmPort}`);
+  if (await localLlmReady(base)) {
+    runtimeLocalLlmEndpoint = base;
+    runtimeLocalLlmModel = "local-model";
+    updateLocalLlmSettingsSummary();
+    console.log(`UAT local LLM detected at ${base}`);
+    return;
+  }
+
+  const mockScript = path.resolve(process.cwd(), "scripts/mock-local-llm.mjs");
+  mockLocalLlmProcess = spawn(process.execPath, [mockScript], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      MOCK_LLM_HOST: mockLocalLlmHost,
+      MOCK_LLM_PORT: String(mockLocalLlmPort),
+    },
+    stdio: "ignore",
+  });
+
+  const ready = await waitFor(() => localLlmReady(base), 8000, 250);
+  if (ready) {
+    runtimeLocalLlmEndpoint = base;
+    runtimeLocalLlmModel = "local-model";
+    updateLocalLlmSettingsSummary();
+    console.log(`UAT local LLM mock started at ${base}`);
+    return;
+  }
+
+  try {
+    mockLocalLlmProcess.kill("SIGTERM");
+  } catch {
+    // noop
+  }
+  mockLocalLlmProcess = null;
+  updateLocalLlmSettingsSummary();
+  console.warn(`UAT local LLM mock failed to start at ${base}`);
+}
+
+async function cleanupLocalLlmRuntime() {
+  if (!mockLocalLlmProcess) return;
+  const child = mockLocalLlmProcess;
+  mockLocalLlmProcess = null;
+  await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // noop
+      }
+      resolve();
+    }, 2000);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+  updateLocalLlmSettingsSummary();
 }
 
 async function request(method, endpoint, options = {}) {
@@ -408,6 +541,19 @@ async function runUat() {
   await runCase("UAT-008", "Runtime Config and Secrets Read", async () => {
     const config = await request("GET", "/system/config", { expectedStatuses: [200, 401, 403, 503] });
     if (isAuthGuardStatus(config.status)) {
+      const code = errorCodeOf(config);
+      if (config.status === 503 && code === "auth_unconfigured") {
+        return {
+          status: "skip",
+          message: "Runtime system endpoints are gated, but internal auth is not configured in this runtime",
+        };
+      }
+      if ((config.status === 401 || config.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+        return {
+          status: "skip",
+          message: "Runtime system endpoints require admin auth (set UAT_AUTH_USERNAME/UAT_AUTH_PASSWORD to validate)",
+        };
+      }
       return {
         status: "warn",
         message: `Runtime system endpoints require admin auth or are unconfigured (GET /system/config -> ${config.status})`,
@@ -418,6 +564,19 @@ async function runUat() {
 
     const secrets = await request("GET", "/system/secrets", { expectedStatuses: [200, 401, 403, 503] });
     if (isAuthGuardStatus(secrets.status)) {
+      const code = errorCodeOf(secrets);
+      if (secrets.status === 503 && code === "auth_unconfigured") {
+        return {
+          status: "skip",
+          message: "Runtime secrets endpoint is gated, but internal auth is not configured in this runtime",
+        };
+      }
+      if ((secrets.status === 401 || secrets.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+        return {
+          status: "skip",
+          message: "Runtime secrets endpoint requires admin auth (set UAT_AUTH_USERNAME/UAT_AUTH_PASSWORD to validate)",
+        };
+      }
       return {
         status: "warn",
         message: `Runtime system secrets endpoint is gated (GET /system/secrets -> ${secrets.status})`,
@@ -436,6 +595,13 @@ async function runUat() {
 
     const config = await request("GET", "/system/config", { expectedStatuses: [200, 401, 403, 503] });
     if (isAuthGuardStatus(config.status)) {
+      const code = errorCodeOf(config);
+      if (config.status === 503 && code === "auth_unconfigured") {
+        return { status: "skip", message: "Runtime config update skipped (internal auth is unconfigured)" };
+      }
+      if ((config.status === 401 || config.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+        return { status: "skip", message: "Runtime config update skipped (admin auth credentials not provided)" };
+      }
       return { status: "warn", message: `Runtime config update skipped (GET /system/config -> ${config.status})` };
     }
     const logLevel = (Array.isArray(config.json) ? config.json : []).find((item) => item?.key === "LOG_LEVEL");
@@ -447,6 +613,13 @@ async function runUat() {
       expectedStatuses: [200, 401, 403, 503],
     });
     if (isAuthGuardStatus(updated.status)) {
+      const code = errorCodeOf(updated);
+      if (updated.status === 503 && code === "auth_unconfigured") {
+        return { status: "skip", message: "Runtime config update skipped (internal auth is unconfigured)" };
+      }
+      if ((updated.status === 401 || updated.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+        return { status: "skip", message: "Runtime config update skipped (admin auth credentials not provided)" };
+      }
       return { status: "warn", message: `Runtime config update skipped (PUT /system/config/LOG_LEVEL -> ${updated.status})` };
     }
     assert(String(updated.json?.value || "") === currentValue, "No-op LOG_LEVEL update did not persist expected value");
@@ -461,13 +634,13 @@ async function runUat() {
     const sessions = await request("GET", "/local-llm/sessions/page?limit=5");
     assert(Array.isArray(sessions.json?.items), "/local-llm/sessions/page did not return items[]");
 
-    const strictOverrideMode = Boolean(localLlmEndpointOverride || localLlmModelOverride || localLlmApiKeyOverride);
+    const strictOverrideMode = Boolean(runtimeLocalLlmEndpoint || runtimeLocalLlmModel || runtimeLocalLlmApiKey);
     const promptBody = {
       userPrompt: "UAT ping",
       store: false,
-      ...(localLlmEndpointOverride ? { endpointUrl: localLlmEndpointOverride } : {}),
-      ...(localLlmModelOverride ? { model: localLlmModelOverride } : {}),
-      ...(localLlmApiKeyOverride ? { apiKey: localLlmApiKeyOverride } : {}),
+      ...(runtimeLocalLlmEndpoint ? { endpointUrl: runtimeLocalLlmEndpoint } : {}),
+      ...(runtimeLocalLlmModel ? { model: runtimeLocalLlmModel } : {}),
+      ...(runtimeLocalLlmApiKey ? { apiKey: runtimeLocalLlmApiKey } : {}),
     };
 
     try {
@@ -480,14 +653,14 @@ async function runUat() {
       if (promptProbe.status === 200) {
         if (strictOverrideMode) {
           return {
-            message: `Local LLM prompt endpoint succeeded with override endpoint/model (${localLlmEndpointOverride || "configured"}, ${localLlmModelOverride || "default"})`,
+            message: `Local LLM prompt endpoint succeeded with override endpoint/model (${runtimeLocalLlmEndpoint || "configured"}, ${runtimeLocalLlmModel || "default"})`,
           };
         }
         return { message: "Local LLM prompt endpoint succeeded (200)" };
       }
       if (strictOverrideMode) {
         throw new Error(
-          `Local LLM prompt endpoint returned 500 while override mode is enabled (${localLlmEndpointOverride || "configured endpoint"})`,
+          `Local LLM prompt endpoint returned 500 while override mode is enabled (${runtimeLocalLlmEndpoint || "configured endpoint"})`,
         );
       }
       return { status: "warn", message: "Local LLM prompt endpoint returned 500 (likely endpoint/model availability)" };
@@ -540,6 +713,7 @@ function printFinalSummary() {
 
 try {
   await bootstrapAuth();
+  await ensureLocalLlmRuntime();
   if (disableExistingSources) {
     await snapshotAndDisableSources();
   }
@@ -552,6 +726,9 @@ try {
   }
   await logoutAuthIfNeeded().catch((error) => {
     console.warn(`UAT auth cleanup failed: ${String(error instanceof Error ? error.message : error)}`);
+  });
+  await cleanupLocalLlmRuntime().catch((error) => {
+    console.warn(`UAT local LLM cleanup failed: ${String(error instanceof Error ? error.message : error)}`);
   });
   writeReport();
   printFinalSummary();

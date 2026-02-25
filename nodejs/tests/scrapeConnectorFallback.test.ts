@@ -157,4 +157,76 @@ describe("scrape connector fallback behavior", () => {
     expect(result.records).toHaveLength(0);
     expect(result.warnings.some((item) => item.startsWith("list_page_skipped:https://deeplearning.ai/the-batch/page/2"))).toBe(true);
   });
+
+  it("does not emit early_stop warning when threshold is reached at end of list", async () => {
+    const inWindow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const outOfRange = new Date("2000-01-01T00:00:00.000Z");
+    const links = [
+      { href: "https://example.com/news/1", title: "newest", publishedAt: inWindow },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        href: `https://example.com/news/old-${index + 1}`,
+        title: `old ${index + 1}`,
+        publishedAt: outOfRange,
+      })),
+    ];
+
+    urlRetrievalToolMock.mockResolvedValue({
+      response: links,
+      url: "https://example.com/news",
+      blocked: false,
+      blockedReason: null,
+    });
+
+    const result = await fetchScrape(
+      {
+        listUrls: ["https://example.com/news"],
+        articleLinkSelector: "a[href]",
+        sameDomainOnly: true,
+        linkLimit: 25,
+        resolveArticleDates: false,
+        stopAfterOutOfRangeStreak: 8,
+      },
+      "Example Scrape",
+    );
+
+    expect(result.records).toHaveLength(9);
+    expect(result.warnings.some((item) => item.startsWith("early_stop:"))).toBe(false);
+  });
+
+  it("emits early_stop warning when threshold truncates remaining candidates", async () => {
+    const inWindow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const outOfRange = new Date("2000-01-01T00:00:00.000Z");
+    const links = [
+      { href: "https://example.com/news/1", title: "newest", publishedAt: inWindow },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        href: `https://example.com/news/old-${index + 1}`,
+        title: `old ${index + 1}`,
+        publishedAt: outOfRange,
+      })),
+      { href: "https://example.com/news/late-in-window", title: "late in window", publishedAt: inWindow },
+    ];
+
+    urlRetrievalToolMock.mockResolvedValue({
+      response: links,
+      url: "https://example.com/news",
+      blocked: false,
+      blockedReason: null,
+    });
+
+    const result = await fetchScrape(
+      {
+        listUrls: ["https://example.com/news"],
+        articleLinkSelector: "a[href]",
+        sameDomainOnly: true,
+        linkLimit: 25,
+        resolveArticleDates: false,
+        stopAfterOutOfRangeStreak: 8,
+      },
+      "Example Scrape",
+    );
+
+    expect(result.warnings.some((item) => item.startsWith("early_stop:"))).toBe(true);
+    expect(result.records).toHaveLength(9);
+    expect(result.records.some((item) => item.url === "https://example.com/news/late-in-window")).toBe(false);
+  });
 });

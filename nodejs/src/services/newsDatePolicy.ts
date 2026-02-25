@@ -2,6 +2,8 @@ export function isoDateUtc(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export function ingestionWindowBoundsUtc(now: Date, daysBack: number): {
   startInclusive: Date;
   endExclusive: Date;
@@ -9,8 +11,8 @@ export function ingestionWindowBoundsUtc(now: Date, daysBack: number): {
   endDate: string;
 } {
   const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const startInclusive = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * 24 * 60 * 60 * 1000);
-  const endExclusive = new Date(midnightUtc.getTime() + 24 * 60 * 60 * 1000);
+  const startInclusive = new Date(midnightUtc.getTime() - Math.max(0, Math.floor(daysBack)) * DAY_MS);
+  const endExclusive = new Date(midnightUtc.getTime() + DAY_MS);
   return {
     startInclusive,
     endExclusive,
@@ -24,9 +26,42 @@ export function ingestionWindowUtc(now: Date, daysBack: number): { startDate: st
   return { startDate: bounds.startDate, endDate: bounds.endDate };
 }
 
+function parseIsoDateToEpochUtc(dateOnly: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateOnly || "").trim());
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const epoch = Date.UTC(year, month - 1, day);
+
+  const probe = new Date(epoch);
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
+    return null;
+  }
+  return epoch;
+}
+
+export function ingestionWindowEpochBoundsUtc(window: { startDate: string; endDate: string }): {
+  startInclusiveEpochMs: number;
+  endExclusiveEpochMs: number;
+} | null {
+  const startInclusiveEpochMs = parseIsoDateToEpochUtc(window.startDate);
+  const endEpochMs = parseIsoDateToEpochUtc(window.endDate);
+  if (startInclusiveEpochMs == null || endEpochMs == null) return null;
+
+  const endExclusiveEpochMs = endEpochMs + DAY_MS;
+  if (endExclusiveEpochMs <= startInclusiveEpochMs) return null;
+  return { startInclusiveEpochMs, endExclusiveEpochMs };
+}
+
 export function isWithinIngestionWindow(publishedAt: Date, window: { startDate: string; endDate: string }): boolean {
-  const date = isoDateUtc(publishedAt);
-  return date >= window.startDate && date <= window.endDate;
+  const publishedAtEpochMs = publishedAt.getTime();
+  if (!Number.isFinite(publishedAtEpochMs)) return false;
+
+  const bounds = ingestionWindowEpochBoundsUtc(window);
+  if (!bounds) return false;
+  return publishedAtEpochMs >= bounds.startInclusiveEpochMs && publishedAtEpochMs < bounds.endExclusiveEpochMs;
 }
 
 export function isPaginationLikeUrl(rawUrl: string): boolean {

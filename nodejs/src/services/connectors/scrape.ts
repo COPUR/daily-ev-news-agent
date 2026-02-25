@@ -4,7 +4,7 @@ import { env } from "../../config/env.js";
 import * as cheerio from "cheerio";
 import { fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
 import { discoverFeedCandidatesFromHtml, fetchRss } from "./rss.js";
-import { ingestionWindowUtc, isoDateUtc, isPaginationLikeTitle, isPaginationLikeUrl } from "../newsDatePolicy.js";
+import { ingestionWindowBoundsUtc, ingestionWindowUtc, isPaginationLikeTitle, isPaginationLikeUrl } from "../newsDatePolicy.js";
 
 export interface OutOfRangeEarlyStopState {
   // We only start counting out-of-range streaks after seeing at least one item
@@ -17,17 +17,18 @@ export interface OutOfRangeEarlyStopState {
 
 export function updateOutOfRangeEarlyStopState(args: {
   state: OutOfRangeEarlyStopState;
-  dateOnly: string;
-  windowStartDate: string;
+  publishedAtEpochMs: number;
+  windowStartEpochMs: number;
   threshold: number;
 }): OutOfRangeEarlyStopState {
-  const { state, dateOnly, windowStartDate, threshold } = args;
+  const { state, publishedAtEpochMs, windowStartEpochMs, threshold } = args;
   if (state.stopped) return state;
+  if (!Number.isFinite(publishedAtEpochMs) || !Number.isFinite(windowStartEpochMs)) return state;
 
   let sawInOrAfterWindowStart = state.sawInOrAfterWindowStart;
   let outOfRangeStreak = state.outOfRangeStreak;
 
-  if (dateOnly >= windowStartDate) {
+  if (publishedAtEpochMs >= windowStartEpochMs) {
     sawInOrAfterWindowStart = true;
     outOfRangeStreak = 0;
   } else if (sawInOrAfterWindowStart) {
@@ -44,6 +45,16 @@ export function updateOutOfRangeEarlyStopState(args: {
 function parsePublishedCandidate(raw: string): Date | null {
   const value = String(raw || "").trim();
   if (!value) return null;
+
+  // If a timezone is explicitly present, preserve that absolute instant.
+  // (Examples: +14:00, -12:00, Z, GMT, UTC)
+  const hasExplicitTimezone =
+    /(?:[zZ]|[+\-](?:2[0-3]|[01]\d):?[0-5]\d)\s*$/.test(value) ||
+    /\b(?:gmt|utc)\b/i.test(value);
+  if (hasExplicitTimezone) {
+    const parsedWithTimezone = new Date(value);
+    if (Number.isFinite(parsedWithTimezone.getTime())) return parsedWithTimezone;
+  }
 
   // Robust numeric parser for: 2026-02-12 18:04:01, 2026/02/12, 2026年2月12日
   const numeric = value.match(
@@ -245,6 +256,7 @@ export async function fetchScrape(
   const records: ConnectorResult["records"] = [];
   const now = new Date();
   const window = ingestionWindowUtc(now, env.INGEST_LOOKBACK_DAYS);
+  const windowBounds = ingestionWindowBoundsUtc(now, env.INGEST_LOOKBACK_DAYS);
 
   if (!listUrls.length) {
     return { records: [], warnings: [], errors: ["Missing listUrls scrape config"] };
@@ -365,11 +377,10 @@ export async function fetchScrape(
           continue;
         }
 
-        const dateOnly = isoDateUtc(link.publishedAt);
         earlyStopState = updateOutOfRangeEarlyStopState({
           state: earlyStopState,
-          dateOnly,
-          windowStartDate: window.startDate,
+          publishedAtEpochMs: link.publishedAt.getTime(),
+          windowStartEpochMs: windowBounds.startInclusive.getTime(),
           threshold: stopAfterOutOfRangeStreak,
         });
         if (earlyStopState.stopped) break;
@@ -378,9 +389,10 @@ export async function fetchScrape(
       if (earlyStopState.stopped) break;
     }
 
-    if (earlyStopState.stopped) {
+    const earlyStopTruncatedList = earlyStopState.stopped && links.length < responseLinks.length;
+    if (earlyStopTruncatedList) {
       warnings.push(
-        `early_stop:out_of_range_streak:${earlyStopState.outOfRangeStreak}:threshold:${stopAfterOutOfRangeStreak}:window:${window.startDate}..${window.endDate}`,
+        `early_stop:out_of_range_streak:${earlyStopState.outOfRangeStreak}:threshold:${stopAfterOutOfRangeStreak}:window:${window.startDate}..${window.endDate}:window_epoch:${windowBounds.startInclusive.getTime()}..${windowBounds.endExclusive.getTime()}`,
       );
     }
 

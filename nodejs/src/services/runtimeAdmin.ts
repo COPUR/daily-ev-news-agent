@@ -59,6 +59,13 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "INTERNAL_AUTH_AUDIENCE", type: "string", description: "JWT audience claim for internal auth tokens" },
   { key: "SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH", type: "bool", description: "Require Bearer auth for config/secrets endpoints" },
   { key: "NEWSLETTER_NOSQL_PATH", type: "string", description: "Newsletter NoSQL file path" },
+  { key: "CPO_PRICING_NOSQL_PATH", type: "string", description: "CPO pricing engine NoSQL file path" },
+  { key: "CPO_ENGINE_INSTANCE_ID", type: "string", description: "Optional replica instance id for CPO shard logs/coordination" },
+  { key: "CPO_ENGINE_SHARD_COUNT", type: "int", description: "Total CPO shard count across running replicas" },
+  { key: "CPO_ENGINE_SHARD_INDEX", type: "int", description: "Current replica CPO shard index [0..count-1]" },
+  { key: "CPO_PIPELINE_LOCK_ENABLED", type: "bool", description: "Enable distributed lease guard for CPO pipeline runs" },
+  { key: "CPO_PIPELINE_LOCK_TTL_MS", type: "int", description: "Lease TTL in ms for CPO pipeline run coordination" },
+  { key: "CPO_PIPELINE_LOCK_NAME", type: "string", description: "Distributed lease name base for CPO pipeline run coordination" },
   { key: "SUPPORTED_SCRAPE_LANGUAGES_CSV", type: "string", description: "Supported scrape languages" },
 ];
 

@@ -27,6 +27,17 @@ Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
 
+For long local-news prompts (3+ pages), run local ytu model with larger context:
+
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+PORT=11434 HOST=127.0.0.1 QUANT=Q8_0 CTX_SIZE=8192 REASONING_BUDGET=0 ./scripts/local_turkish_gemma_t1.sh start
+```
+
+Then in dashboard:
+- `LLM Editor` tab: paste long text and use chunking.
+- `Local LLM` tab: provider `local`, model `ytu-ce-cosmos/Turkish-Gemma-9b-T1 (local)`.
+
 ## Local run (Docker)
 
 ```bash

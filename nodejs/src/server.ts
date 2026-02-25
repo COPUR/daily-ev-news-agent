@@ -96,12 +96,23 @@ app.use((request, reply, next) => {
   next();
 });
 
-app.use(express.static(path.resolve(process.cwd(), "public")));
+const staticRoot = path.resolve(process.cwd(), "public");
+const apiRouter = createApiRouter();
+
+// Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.
+app.use(express.static(staticRoot));
+app.use("/api", express.static(staticRoot));
+
 app.get("/", (_request, reply) => {
   reply.redirect("/dashboard/");
 });
+app.get("/api", (_request, reply) => {
+  reply.redirect("/api/dashboard/");
+});
 
-app.use(createApiRouter());
+// API is exposed on both / and /api to keep dashboard fetches working in proxied environments.
+app.use(apiRouter);
+app.use("/api", apiRouter);
 
 let server: http.Server | null = null;
 

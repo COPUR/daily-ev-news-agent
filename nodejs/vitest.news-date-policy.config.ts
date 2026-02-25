@@ -7,6 +7,7 @@ export default defineConfig({
       enabled: true,
       provider: "v8",
       reporter: ["text", "json-summary"],
+      reportsDirectory: "coverage/news-date-policy",
       include: ["src/services/newsDatePolicy.ts"],
       thresholds: {
         lines: 95,

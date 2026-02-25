@@ -15,6 +15,8 @@ RUN npx prisma generate
 COPY tsconfig.json ./
 COPY src ./src
 COPY public ./public
+COPY config ./config
+COPY data ./data
 RUN npm run build
 
 FROM node:20-bookworm-slim
@@ -29,6 +31,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/public ./public
+COPY --from=build /app/config ./config
+COPY --from=build /app/data ./data
 COPY package.json ./
 
 # Remove bundled npm CLI from runtime image to eliminate npm-toolchain CVEs.
