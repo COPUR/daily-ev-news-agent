@@ -147,9 +147,11 @@ Security defaults (CMMI-aligned operational controls):
   - `INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK=true` blocks public IPs (loopback/private ranges only).
 - Security headers and `Cache-Control: no-store` are applied for internal auth/config/secrets routes.
 - Auth failures return `WWW-Authenticate` (401) and `Retry-After` (429 when available) to standardize client handling.
+- Secrets are stored in DB-backed runtime records (encrypted at rest) and listed with masked previews only.
+- Configure `RUNTIME_SECRETS_MASTER_KEY` in environment (shell/secret manager, not `.env`) to enable decrypt/hydrate on boot.
 
-Changes are persisted to `.env`.
-Long-lived modules may require restart after updates.
+Config updates are persisted to `.env`.
+Secret updates are persisted to the `RuntimeSecret` DB table and loaded into runtime memory.
 
 ## 7) Pipeline Runtime Detail
 

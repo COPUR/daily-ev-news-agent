@@ -29,6 +29,25 @@ This project follows practical, testable principles for local-first operation.
 - Release workflow publishes multi-arch images to GHCR.
 - Repository hygiene enforces Node-only artifacts (no Python sources/caches/virtualenvs).
 
+## 6) Development guardrail: secrets recipe
+Use this recipe for all credentials and sensitive values:
+
+1. Define only non-secret defaults in `.env.example`.
+2. Do not store real secrets in local `.env`. Manage secrets via runtime API (`/system/secrets`) and store them masked in the DB; never in source or env files.
+3. Protect secret/config APIs with internal auth:
+   - `SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH=true`
+   - short-lived JWT with DB-backed token lifecycle (`jti`, revoke, expiry)
+   - private-network restriction for internal routes where enabled
+4. Never print secrets in logs; only log key names/metadata.
+5. Never return secret plaintext from secret list/read APIs; return masked/redacted values only.
+6. Rotate immediately if a token/key is exposed (chat, commit, CI log, screenshot, issue).
+7. Revoke old tokens after rotation and confirm dependent services recover.
+8. Enforce scanning and prevention in CI:
+   - gitleaks must pass
+   - principles verification must pass (`node scripts/verify_principles.mjs`)
+9. Keep production secrets out of developer machines when possible; use least privilege and short TTLs.
+10. If unsure whether data is secret, treat it as secret until reviewed.
+
 ## Automated verification
 - Run locally: `node scripts/verify_principles.mjs`
 - CI also runs this check in `.github/workflows/ci.yml`.

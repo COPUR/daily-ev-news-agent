@@ -9,7 +9,7 @@ Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and AP
 - Respect `robots.txt` and site terms. Use a polite `USER_AGENT` and rate limiting (`REQUEST_RATE_LIMIT_SECONDS`).
 - Do not bypass paywalls or authentication.
 - X/Twitter ingestion and posting use the official API. If tokens are not configured, the connector is disabled and surfaced as unconfigured in `/health/verbose`.
-- Never hardcode secrets in code or commit them. Use `.env` locally or the dashboard "Config & Secrets" panel (values are masked when listed).
+- Never hardcode secrets in code or commit them. Manage secrets via the dashboard "Config & Secrets" panel (`/system/secrets`) with DB-backed storage and masked previews; do not persist real secrets in `.env` files.
 
 ## Local run (without Docker)
 

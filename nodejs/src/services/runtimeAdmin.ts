@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { env } from "../config/env.js";
+import { prisma } from "../db/client.js";
+import { logger } from "../utils/logger.js";
 
 type ConfigSpec = {
   key: string;
@@ -73,6 +76,23 @@ const SECRET_KEYS = [
   "INTERNAL_AUTH_PASSWORD_HASH",
   "INTERNAL_AUTH_JWT_SECRET",
 ] as const;
+
+type SecretKey = (typeof SECRET_KEYS)[number];
+
+const SECRET_KEY_SET = new Set<string>(SECRET_KEYS);
+const SECRET_ENVELOPE_VERSION = "v1";
+const SECRET_ALGORITHM = "aes-256-gcm";
+const SECRET_IV_BYTES = 12;
+
+let runtimeSecretTableEnsured = false;
+let runtimeSecretsHydrated = false;
+
+function asSecretKey(key: string): SecretKey {
+  if (!SECRET_KEY_SET.has(key)) {
+    throw new Error(`unsupported secret key: ${key}`);
+  }
+  return key as SecretKey;
+}
 
 function envPath() {
   return path.resolve(process.cwd(), ".env");
@@ -147,6 +167,129 @@ function mask(value?: string | null) {
   return `${value.slice(0, 3)}***${value.slice(-2)}`;
 }
 
+function resolveSecretMasterKey(required: true): Buffer;
+function resolveSecretMasterKey(required: false): Buffer | null;
+function resolveSecretMasterKey(required: boolean): Buffer | null {
+  const raw = String(process.env.RUNTIME_SECRETS_MASTER_KEY ?? "").trim();
+  if (!raw) {
+    if (required) {
+      throw new Error(
+        "RUNTIME_SECRETS_MASTER_KEY is required for DB-backed secret storage. " +
+          "Set it as an environment variable (not in .env files).",
+      );
+    }
+    return null;
+  }
+  return createHash("sha256").update(raw).digest();
+}
+
+function encryptSecretValue(plainText: string, key: Buffer): string {
+  const iv = randomBytes(SECRET_IV_BYTES);
+  const cipher = createCipheriv(SECRET_ALGORITHM, key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, "utf8"), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return [
+    SECRET_ENVELOPE_VERSION,
+    iv.toString("base64url"),
+    authTag.toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join(".");
+}
+
+function decryptSecretValue(payload: string, key: Buffer): string {
+  const [version, ivB64, authTagB64, encryptedB64] = String(payload || "").split(".");
+  if (!version || !ivB64 || !authTagB64 || !encryptedB64 || version !== SECRET_ENVELOPE_VERSION) {
+    throw new Error("invalid runtime secret envelope");
+  }
+  const iv = Buffer.from(ivB64, "base64url");
+  const authTag = Buffer.from(authTagB64, "base64url");
+  const encrypted = Buffer.from(encryptedB64, "base64url");
+  const decipher = createDecipheriv(SECRET_ALGORITHM, key, iv);
+  decipher.setAuthTag(authTag);
+  const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+  return plain.toString("utf8");
+}
+
+function setRuntimeSecretValue(key: SecretKey, value: string | undefined) {
+  if (!value) {
+    delete process.env[key];
+    (env as Record<string, unknown>)[key] = undefined;
+    return;
+  }
+  process.env[key] = value;
+  (env as Record<string, unknown>)[key] = value;
+}
+
+function stripSecretFromEnvFile(secretKey: SecretKey) {
+  const map = loadEnvFileMap();
+  if (!map.has(secretKey)) return;
+  map.delete(secretKey);
+  persistEnvMap(map);
+}
+
+async function ensureRuntimeSecretTable() {
+  if (runtimeSecretTableEnsured) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "RuntimeSecret" (
+      "key" TEXT NOT NULL PRIMARY KEY,
+      "encryptedValue" TEXT NOT NULL,
+      "maskedPreview" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL
+    );
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "RuntimeSecret_updatedAt_idx"
+    ON "RuntimeSecret" ("updatedAt");
+  `);
+  runtimeSecretTableEnsured = true;
+}
+
+export async function hydrateRuntimeSecretsFromDb(force = false) {
+  if (runtimeSecretsHydrated && !force) {
+    return { loaded: 0, failed: 0, skipped: true };
+  }
+  await ensureRuntimeSecretTable();
+  const rows = await prisma.runtimeSecret.findMany();
+  if (rows.length === 0) {
+    runtimeSecretsHydrated = true;
+    return { loaded: 0, failed: 0, skipped: false };
+  }
+
+  const key = resolveSecretMasterKey(false);
+  if (!key) {
+    logger.warn(
+      { count: rows.length },
+      "runtime_secrets_hydration_skipped_missing_master_key",
+    );
+    runtimeSecretsHydrated = true;
+    return { loaded: 0, failed: rows.length, skipped: true };
+  }
+
+  let loaded = 0;
+  let failed = 0;
+  for (const row of rows) {
+    if (!SECRET_KEY_SET.has(row.key)) continue;
+    try {
+      const plainText = decryptSecretValue(row.encryptedValue, key);
+      setRuntimeSecretValue(row.key as SecretKey, plainText);
+      loaded += 1;
+    } catch (error) {
+      failed += 1;
+      logger.error(
+        {
+          key: row.key,
+          error: String(error instanceof Error ? error.message : error),
+        },
+        "runtime_secret_decrypt_failed",
+      );
+    }
+  }
+  runtimeSecretsHydrated = true;
+  logger.info({ loaded, failed }, "runtime_secrets_hydrated");
+  return { loaded, failed, skipped: false };
+}
+
 export function listConfig() {
   const map = loadEnvFileMap();
   return CONFIG_SPECS.map((spec) => ({
@@ -167,6 +310,7 @@ export function updateConfig(key: string, value: string) {
   map.set(key, normalized);
   persistEnvMap(map);
   process.env[key] = normalized;
+  (env as Record<string, unknown>)[key] = normalized;
 
   return {
     key,
@@ -177,37 +321,57 @@ export function updateConfig(key: string, value: string) {
   };
 }
 
-export function listSecrets() {
-  const map = loadEnvFileMap();
+export async function listSecrets() {
+  await ensureRuntimeSecretTable();
+  const rows = await prisma.runtimeSecret.findMany({
+    where: { key: { in: [...SECRET_KEYS] } },
+  });
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+
   return SECRET_KEYS.map((key) => {
-    const value = process.env[key] || map.get(key) || "";
+    const row = byKey.get(key);
+    if (row) {
+      return {
+        key,
+        configured: true,
+        maskedPreview: row.maskedPreview || null,
+      };
+    }
+    const fallback = String(process.env[key] || (env as Record<string, unknown>)[key] || "");
     return {
       key,
-      configured: Boolean(value),
-      maskedPreview: mask(value),
+      configured: Boolean(fallback),
+      maskedPreview: mask(fallback),
     };
   });
 }
 
-export function setSecret(key: string, value: string) {
-  if (!SECRET_KEYS.includes(key as (typeof SECRET_KEYS)[number])) throw new Error(`unsupported secret key: ${key}`);
-  if (!value.trim()) throw new Error("secret value cannot be empty");
+export async function setSecret(key: string, value: string) {
+  const secretKey = asSecretKey(key);
+  const normalized = value.trim();
+  if (!normalized) throw new Error("secret value cannot be empty");
 
-  const map = loadEnvFileMap();
-  map.set(key, value.trim());
-  persistEnvMap(map);
-  process.env[key] = value.trim();
+  await ensureRuntimeSecretTable();
+  const masterKey = resolveSecretMasterKey(true);
+  const encryptedValue = encryptSecretValue(normalized, masterKey);
+  const maskedPreview = mask(normalized);
 
-  return { key, configured: true, maskedPreview: mask(value.trim()) };
+  await prisma.runtimeSecret.upsert({
+    where: { key: secretKey },
+    create: { key: secretKey, encryptedValue, maskedPreview },
+    update: { encryptedValue, maskedPreview },
+  });
+
+  stripSecretFromEnvFile(secretKey);
+  setRuntimeSecretValue(secretKey, normalized);
+  return { key: secretKey, configured: true, maskedPreview };
 }
 
-export function clearSecret(key: string) {
-  if (!SECRET_KEYS.includes(key as (typeof SECRET_KEYS)[number])) throw new Error(`unsupported secret key: ${key}`);
-
-  const map = loadEnvFileMap();
-  map.delete(key);
-  persistEnvMap(map);
-  delete process.env[key];
-
-  return { key, configured: false, maskedPreview: null };
+export async function clearSecret(key: string) {
+  const secretKey = asSecretKey(key);
+  await ensureRuntimeSecretTable();
+  await prisma.runtimeSecret.deleteMany({ where: { key: secretKey } });
+  stripSecretFromEnvFile(secretKey);
+  setRuntimeSecretValue(secretKey, undefined);
+  return { key: secretKey, configured: false, maskedPreview: null };
 }

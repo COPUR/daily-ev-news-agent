@@ -10,6 +10,7 @@ const schema = z.object({
   APP_PORT: z.coerce.number().default(8000),
   DATABASE_URL: z.string().default("file:./data/ev_news_node.db"),
   LOG_LEVEL: z.string().default("verbose"),
+  RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
 
   USER_AGENT: z.string().default("DailyEVNewsAgentNode/1.0 (+local-first)"),
   REQUEST_TIMEOUT_SECONDS: z.coerce.number().default(25),

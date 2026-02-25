@@ -939,13 +939,13 @@ export function createApiRouter() {
 
   router.get("/system/secrets", async (request, reply) => {
     if (!(await requireSecretAdminAccess(request, reply))) return;
-    reply.json(listSecrets());
+    reply.json(await listSecrets());
   });
 
   router.put("/system/secrets/:key", async (request, reply) => {
     if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
-      reply.json(setSecret(request.params.key, String(request.body?.value ?? "")));
+      reply.json(await setSecret(request.params.key, String(request.body?.value ?? "")));
     } catch (error) {
       sendError(reply, error);
     }
@@ -954,7 +954,7 @@ export function createApiRouter() {
   router.delete("/system/secrets/:key", async (request, reply) => {
     if (!(await requireSecretAdminAccess(request, reply))) return;
     try {
-      reply.json(clearSecret(request.params.key));
+      reply.json(await clearSecret(request.params.key));
     } catch (error) {
       sendError(reply, error);
     }

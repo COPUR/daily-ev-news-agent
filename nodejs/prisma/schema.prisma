@@ -261,6 +261,20 @@ model InternalAuthToken {
   @@index([expiresAt])
 }
 
+// Runtime secret store:
+// - plaintext is never returned by APIs
+// - values are encrypted at rest (requires RUNTIME_SECRETS_MASTER_KEY at runtime)
+// - maskedPreview is used for admin UI listing
+model RuntimeSecret {
+  key           String   @id
+  encryptedValue String
+  maskedPreview String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([updatedAt])
+}
+
 // Stores the newsletter workflow document as JSON (local-first, indexed by status/date).
 // This replaces the previous file-based store and supports version governance in the UI.
 model NewsletterDocumentRecord {

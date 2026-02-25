@@ -1,8 +1,10 @@
 import { prisma } from "../db/client.js";
 import { runPipeline } from "../services/pipeline.js";
+import { hydrateRuntimeSecretsFromDb } from "../services/runtimeAdmin.js";
 
 async function main() {
   await prisma.$connect();
+  await hydrateRuntimeSecretsFromDb();
   const outcome = await runPipeline({ forcePost: false });
   // eslint-disable-next-line no-console
   console.log(JSON.stringify(outcome, null, 2));

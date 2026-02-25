@@ -11,6 +11,7 @@ import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
 import { recoverStalePipelineRuns } from "./services/pipeline.js";
+import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -117,6 +118,10 @@ function listenAsync() {
 async function bootstrap() {
   try {
     await prisma.$connect();
+    const hydratedSecrets = await hydrateRuntimeSecretsFromDb();
+    if (hydratedSecrets.loaded > 0 || hydratedSecrets.failed > 0) {
+      logger.info(hydratedSecrets, "runtime_secret_bootstrap");
+    }
     const recovered = await recoverStalePipelineRuns();
     if (recovered.recovered > 0) {
       logger.warn(recovered, "stale_pipeline_runs_recovered");

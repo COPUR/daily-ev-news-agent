@@ -61,10 +61,24 @@ async function ensureInternalAuthTable() {
     CREATE INDEX IF NOT EXISTS "InternalAuthToken_expiresAt_idx"
     ON "InternalAuthToken" ("expiresAt");
   `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "RuntimeSecret" (
+      "key" TEXT NOT NULL PRIMARY KEY,
+      "encryptedValue" TEXT NOT NULL,
+      "maskedPreview" TEXT,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" DATETIME NOT NULL
+    );
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "RuntimeSecret_updatedAt_idx"
+    ON "RuntimeSecret" ("updatedAt");
+  `);
 }
 
 async function clearDb() {
   await prisma.internalAuthToken.deleteMany();
+  await prisma.runtimeSecret.deleteMany();
 }
 
 beforeAll(async () => {
@@ -87,6 +101,8 @@ beforeAll(async () => {
   process.env.INTERNAL_AUTH_ISSUER = "daily-ev-news-agent.test";
   process.env.INTERNAL_AUTH_AUDIENCE = "internal-api-test";
   process.env.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH = "true";
+  process.env.RUNTIME_SECRETS_MASTER_KEY = "test-runtime-secrets-master-key-for-internal-auth-api";
+  process.env.TWITTER_ACCESS_TOKEN_SECRET = "";
 
   vi.resetModules();
   prisma = (await import("../src/db/client.js")).prisma;
@@ -192,6 +208,51 @@ describe("Internal JWT lifecycle API", () => {
       where: { username: "internal-admin", tokenActive: true },
     });
     expect(activeCount).toBe(1);
+  });
+
+  it("stores runtime secrets in DB with masked preview and encrypted payload", async () => {
+    const authRes = await request(app)
+      .post("/authenticate")
+      .send({ username: "internal-admin", password: "Passw0rd!123" });
+    expect(authRes.status).toBe(200);
+    const token = String(authRes.body?.token || "");
+
+    const setRes = await request(app)
+      .put("/system/secrets/TWITTER_ACCESS_TOKEN_SECRET")
+      .set("Authorization", `Bearer ${token}`)
+      .send({ value: "super-secret-token-value-123456" });
+    expect(setRes.status).toBe(200);
+    expect(setRes.body?.configured).toBe(true);
+    expect(setRes.body?.maskedPreview).toBe("sup***56");
+
+    const row = await prisma.runtimeSecret.findUnique({
+      where: { key: "TWITTER_ACCESS_TOKEN_SECRET" },
+    });
+    expect(row).toBeTruthy();
+    expect(String(row.maskedPreview)).toBe("sup***56");
+    expect(String(row.encryptedValue || "")).toContain(".");
+    expect(String(row.encryptedValue || "")).not.toContain("super-secret-token-value-123456");
+
+    const listRes = await request(app)
+      .get("/system/secrets")
+      .set("Authorization", `Bearer ${token}`);
+    expect(listRes.status).toBe(200);
+    const listed = (Array.isArray(listRes.body) ? listRes.body : []).find(
+      (item: any) => item.key === "TWITTER_ACCESS_TOKEN_SECRET",
+    );
+    expect(listed?.configured).toBe(true);
+    expect(listed?.maskedPreview).toBe("sup***56");
+
+    const clearRes = await request(app)
+      .delete("/system/secrets/TWITTER_ACCESS_TOKEN_SECRET")
+      .set("Authorization", `Bearer ${token}`);
+    expect(clearRes.status).toBe(200);
+    expect(clearRes.body?.configured).toBe(false);
+
+    const deleted = await prisma.runtimeSecret.findUnique({
+      where: { key: "TWITTER_ACCESS_TOKEN_SECRET" },
+    });
+    expect(deleted).toBeNull();
   });
 
   it("locks authentication after repeated failed attempts", async () => {

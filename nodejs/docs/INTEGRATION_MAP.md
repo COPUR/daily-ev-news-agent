@@ -63,7 +63,7 @@ flowchart LR
 | `/newsletter/documents/:id/refine` | `refineWithChatbot` | OpenAI/Ollama/HuggingFace/xAI (based on provider) |
 | `/newsletter/documents/:id/post-to-x` | `postDocumentToX` | X post create+verify API |
 | `/health/verbose` | `timedProbe` checks | DB, scheduler, newsletter store, LLM endpoints, X, Serper |
-| `/system/config`, `/system/secrets` | runtime admin | `.env` persistence |
+| `/system/config`, `/system/secrets` | runtime admin | config in `.env`; secrets in DB (`RuntimeSecret`) |
 
 ## 5) Integration Error and Recovery Paths
 
