@@ -22,6 +22,8 @@ Jobs:
    - `npm test`
    - `npm run test:node-only` (Node-only guard, >=93% coverage)
    - `npm run build`
+   - UAT workflow smoke (`npm run test:uat`) against local app + local LLM mock
+   - sources are disabled before UAT in CI to keep pipeline timing deterministic
 2. `docker-build`
    - builds Node image from `nodejs/Dockerfile`
 3. `compose-smoke`
@@ -42,11 +44,12 @@ Behavior:
 From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
 
 ```bash
-npm install
+npm ci
 npm run prisma:generate
 npm run prisma:push
 npm test
 npm run build
+npm run test:uat
 ```
 
 From repo root:

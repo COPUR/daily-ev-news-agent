@@ -82,7 +82,7 @@ Optional overrides:
 
 ## CI/CD
 - GitHub Actions workflows:
-  - `CI`: installs Node deps, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:node-only` (>=93% coverage), `npm run build`, Docker build, and compose smoke.
+  - `CI`: uses Node 20 + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:node-only` (>=93% coverage), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).

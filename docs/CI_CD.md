@@ -12,13 +12,18 @@ Triggers:
 
 Stages:
 1. **Quality (Node 20)**
-   - Install Node dependencies
+   - Install Node dependencies (`npm ci`) with npm cache
    - `node ../scripts/verify_principles.mjs`
    - `npm run prisma:generate`
    - `npm run prisma:push`
    - `npm test`
    - `npm run test:node-only` (Node-only guard suite with minimum 93% coverage)
    - `npm run build`
+   - UAT workflow smoke:
+     - starts local LLM mock (`node scripts/mock-local-llm.mjs`)
+     - starts app (`npm run start`)
+     - disables existing sources for deterministic pipeline timing
+     - runs `npm run test:uat`
 2. **Docker Build**
    - Build Node image from `./nodejs/Dockerfile`
 3. **Compose Smoke**
@@ -52,3 +57,4 @@ Image:
 - `make ci-local`
 - `make compose-smoke`
 - `cd nodejs && npm run test:node-only`
+- `cd nodejs && npm run test:uat`
