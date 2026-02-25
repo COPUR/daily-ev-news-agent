@@ -4,33 +4,45 @@ This document records the latest manual smoke run and the operational updates re
 
 ## Latest Smoke Run
 
-- Date (UTC): `2026-02-20`
-- Branch: `codex/2026-trend-signal-enhancements`
+- Date (UTC): `2026-02-25`
+- Branch: `master`
 - Scope:
-  - Prisma client/schema sync
-  - Build
-  - Targeted tests
+  - Docker compose smoke
+  - Full regression tests
+  - Automated UAT workflow suite
   - Runtime API and dashboard route checks
 
-Commands executed from `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
+### Results Summary
+
+- Compose smoke (`make compose-smoke`): `FAILED` on this host because Docker daemon was unavailable (`/var/run/docker.sock` not reachable).
+- Regression:
+  - `npm test` => `127 passed`, `1 skipped`
+  - `npm run test:node-only` => `5 passed`, coverage `100%`
+- UAT (`npm run test:uat` against live local app):
+  - `pass=8`, `warn=1`, `fail=0`, `skip=2`
+  - report: `nodejs/.runtime/uat-workflows-report.json`
+- Runtime smoke checks:
+  - `GET /health` => `200`
+  - `GET /health/verbose?probe=false` => `200`
+  - `GET /dashboard/` => `200`
+
+### Commands Used
+
+From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
 
 ```bash
-npm run prisma:generate
-npm run prisma:push
-npm run build
-npm run test -- tests/localLlmCompatibility.test.ts tests/scrapeConnectorFallback.test.ts
-APP_PORT=18080 npm run start
+npm test
+npm run test:node-only
+node scripts/mock-local-llm.mjs
+SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH=false INTERNAL_AUTH_JWT_SECRET='uat_internal_auth_secret_12345678901234567890' \
+LOCAL_LLM_BASE_URL=http://127.0.0.1:8081 LOCAL_LLM_MODEL=local-model \
+OLLAMA_BASE_URL=http://127.0.0.1:8081 OLLAMA_MODEL=local-model \
+npm run dev
+npm run test:uat
 ```
 
-Runtime checks (while app is running):
-
-- `GET /health` => `200`
-- `GET /dashboard/` => `200`
-- Dashboard HTML asset refs use proxy-safe relative paths:
-  - `./style.css`
-  - `./app.js`
-- `GET /articles/109` => `200`
-- `POST /local-llm/prompt` => `500` with `ECONNREFUSED 127.0.0.1:8081` (expected when local model server is not running)
+Operational note for deterministic UAT pipeline timing:
+- existing sources were snapshotted, temporarily disabled, and restored after UAT (state file: `nodejs/.runtime/uat-source-state.json` during run).
 
 ## Necessary Repo Updates
 
