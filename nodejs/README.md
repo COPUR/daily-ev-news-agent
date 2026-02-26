@@ -16,6 +16,8 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - 2026 taxonomy packs for Reasoning Models + Physical AI (NVIDIA/Tesla/OpenAI/General) with per-source signal scoring.
 - Enrichment: full-text extraction, key facts, optional related links via Serper.
 - Enrichment persists `signalsJson`, `jargonScore`, `trendPack`, and `is2026Trend`.
+- Content domain boundary: normalization + enrichment run through `src/services/content/application.ts` with invariant checks.
+- Article status transitions are guarded by content invariants (`new/duplicate/ignored/selected`) and invalid transitions are rejected.
 - Dedup: URL normalization + title similarity + SimHash + embedding cosine.
 - Ranking: preserves existing entity/topic priority while boosting 2026 trend/jargon signals.
 - Priority order baseline:
@@ -81,6 +83,29 @@ curl -X POST http://localhost:8000/pipeline/run/async \
   -d '{"outputLanguage":"tr","forcePost":false}'
 ```
 
+## Dummy data + admin bootstrap (guardrail-safe)
+
+This seeds dummy sources/articles and initializes internal admin auth secrets through encrypted runtime secret storage.
+
+```bash
+RUNTIME_SECRETS_MASTER_KEY='replace-with-secret-manager-value' \
+INIT_ADMIN_PASSWORD='ChangeMe!123' \
+npm run init:dummy-admin -- --articles=60 --admin-username=internal-admin
+```
+
+Guardrails:
+- Script does not write secret files.
+- Script does not print plaintext secret values.
+- `INTERNAL_AUTH_PASSWORD_HASH` and `INTERNAL_AUTH_JWT_SECRET` are persisted via `RuntimeSecret` encryption.
+
+## CPO catalog sanitization (guardrail-safe)
+
+The tracked EPDK catalog CSV is publish-safe (contact/tax columns removed). Re-apply sanitization after catalog refresh:
+
+```bash
+npm run sanitize:cpo-catalog
+```
+
 ## 2026 Trend Config
 
 `Source.configJson` now supports:
@@ -110,6 +135,7 @@ Ingestion keeps raw items and marks low-signal normalized articles as `ignored` 
   - `trendPack=...` (single or comma-separated)
   - `is2026Trend=true|false`
   - `jargonMin` / `jargonMax`
+- `PATCH /articles/:articleId/status` now enforces content transition invariants and returns `409` for invalid transitions.
 
 Dashboard additions:
 - Sources tab: `Test Scrape + Signals`.
@@ -136,6 +162,18 @@ npm test
 ```
 
 Current suite includes URL normalization and dedup clustering tests.
+
+Service-level TDD coverage guards (CI-enforced):
+
+```bash
+npm run test:tdd:services
+```
+
+Boundary checklist guardrail (route/repository and cross-domain repository coupling):
+
+```bash
+npm run boundary:checklist
+```
 
 Workflow UAT (API + dashboard + pipeline + newsletter surface):
 
@@ -189,6 +227,7 @@ cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
 ## Roadmap and migration docs
 - `docs/README.md`
 - `docs/ARCHITECTURE_UML.md`
+- `docs/API_CATALOGUE.md`
 - `docs/INTEGRATION_MAP.md`
 - `docs/DEPENDENCY_MAP.md`
 - `docs/IMPLEMENTATION_DOCUMENTATION.md`
@@ -196,5 +235,8 @@ cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
 - `docs/RUNTIME_OPERATIONS.md`
 - `docs/DEPLOYMENT_GUIDE.md`
 - `docs/CI_CD.md`
+- `docs/SECURITY_ARCHITECTURE_UML.md`
+- `docs/SECURITY_RBAC_TOKEN_MANAGEMENT.md`
+- `docs/diagrams/README.md`
 - `docs/NODE_MIGRATION_ROADMAP.md`
 - `docs/NODE_MIGRATION_PLAN.md`

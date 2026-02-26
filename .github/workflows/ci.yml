@@ -36,17 +36,35 @@ jobs:
       - name: Verify principles
         run: node ../scripts/verify_principles.mjs
 
+      - name: Verify migration guardrails
+        run: node ../scripts/check_migration_guardrails.mjs
+
+      - name: Verify dependency guardrails
+        run: node ../scripts/check_dependency_guardrails.mjs
+
+      - name: Verify architecture boundaries
+        run: node ../scripts/check_architecture_boundaries.mjs
+
+      - name: Verify boundary checklist
+        run: node ../scripts/check_boundary_checklist.mjs
+
+      - name: Verify DDD/Hex guardrails
+        run: node ../scripts/check_ddd_hex_guardrails.mjs
+
       - name: Prisma generate
         run: npm run prisma:generate
 
       - name: Prisma push
         run: npm run prisma:push
 
+      - name: NoSQL migration smoke
+        run: npm run migrate:nosql:smoke -- --dedup-run-id=dedup_legacy_sql_bootstrap_ci
+
       - name: Test
         run: npm test
 
-      - name: Node-only guard (>=93% coverage)
-        run: npm run test:node-only
+      - name: Service TDD coverage guards
+        run: npm run test:tdd:services
 
       - name: Build
         run: npm run build

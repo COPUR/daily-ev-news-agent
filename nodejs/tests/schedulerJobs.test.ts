@@ -108,4 +108,29 @@ describe("scheduler jobs", () => {
 
     scheduler.stopScheduler();
   });
+
+  it("dispatches scheduler command/events instead of invoking job directly", async () => {
+    const scheduler = await import("../src/services/scheduler.js");
+    scheduler.startScheduler();
+
+    const seenTopics: string[] = [];
+    const stopDispatch = scheduler.onSchedulerEvent("scheduler.command.dispatched", (event) => {
+      seenTopics.push(event.topic);
+      expect(event.jobId).toBe("cpo_sources_hourly");
+    });
+    const stopCompleted = scheduler.onSchedulerEvent("scheduler.job.completed", (event) => {
+      seenTopics.push(event.topic);
+      expect(event.payload.skipped).toBe(false);
+    });
+
+    const result = await scheduler.dispatchSchedulerJobNow("cpo_sources_hourly");
+    stopDispatch();
+    stopCompleted();
+
+    expect(result.skipped).toBe(false);
+    expect(seenTopics).toEqual(["scheduler.command.dispatched", "scheduler.job.completed"]);
+    expect(scheduler.listSchedulerEvents("cpo_sources_hourly").length).toBeGreaterThanOrEqual(2);
+
+    scheduler.stopScheduler();
+  });
 });

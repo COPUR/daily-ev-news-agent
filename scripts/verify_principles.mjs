@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -80,6 +81,7 @@ const PYTHON_DIRECTORY_NAMES = new Set([
 
 const PYTHON_SCAN_IGNORED_DIRECTORIES = new Set([
   ".git",
+  ".runtime",
   "node_modules",
   "dist",
   "coverage",
@@ -144,6 +146,21 @@ function checkWorkflowStandards(errors) {
   if (!ci.includes("node ../scripts/verify_principles.mjs")) {
     errors.push("CI workflow must run Node principles verification");
   }
+  if (!ci.includes("node ../scripts/check_migration_guardrails.mjs")) {
+    errors.push("CI workflow must run migration guardrail verification");
+  }
+  if (!ci.includes("node ../scripts/check_dependency_guardrails.mjs")) {
+    errors.push("CI workflow must run dependency guardrail verification");
+  }
+  if (!ci.includes("node ../scripts/check_architecture_boundaries.mjs")) {
+    errors.push("CI workflow must run architecture boundary verification");
+  }
+  if (!ci.includes("node ../scripts/check_boundary_checklist.mjs")) {
+    errors.push("CI workflow must run boundary checklist verification");
+  }
+  if (!ci.includes("node ../scripts/check_ddd_hex_guardrails.mjs")) {
+    errors.push("CI workflow must run DDD/Hex guardrail verification");
+  }
   if (!ci.includes("npm test")) {
     errors.push("CI workflow must run Node tests");
   }
@@ -160,6 +177,78 @@ function checkWorkflowStandards(errors) {
   }
   if (!release.includes("context: ./nodejs")) {
     errors.push("Release workflow should build from ./nodejs");
+  }
+}
+
+function checkDependencyGuardrails(errors) {
+  const scriptPath = path.join(ROOT, "scripts", "check_dependency_guardrails.mjs");
+  if (!fs.existsSync(scriptPath)) {
+    errors.push("Missing dependency guardrail script: scripts/check_dependency_guardrails.mjs");
+    return;
+  }
+  const result = spawnSync(process.execPath, [scriptPath, "--silent"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  });
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || "").trim();
+    const stdout = String(result.stdout || "").trim();
+    const details = [stderr, stdout].filter(Boolean).join(" | ");
+    errors.push(`Dependency guardrail check failed${details ? `: ${details}` : ""}`);
+  }
+}
+
+function checkArchitectureBoundaries(errors) {
+  const scriptPath = path.join(ROOT, "scripts", "check_architecture_boundaries.mjs");
+  if (!fs.existsSync(scriptPath)) {
+    errors.push("Missing architecture boundary script: scripts/check_architecture_boundaries.mjs");
+    return;
+  }
+  const result = spawnSync(process.execPath, [scriptPath, "--silent"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  });
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || "").trim();
+    const stdout = String(result.stdout || "").trim();
+    const details = [stderr, stdout].filter(Boolean).join(" | ");
+    errors.push(`Architecture boundary check failed${details ? `: ${details}` : ""}`);
+  }
+}
+
+function checkBoundaryChecklist(errors) {
+  const scriptPath = path.join(ROOT, "scripts", "check_boundary_checklist.mjs");
+  if (!fs.existsSync(scriptPath)) {
+    errors.push("Missing boundary checklist script: scripts/check_boundary_checklist.mjs");
+    return;
+  }
+  const result = spawnSync(process.execPath, [scriptPath, "--silent"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  });
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || "").trim();
+    const stdout = String(result.stdout || "").trim();
+    const details = [stderr, stdout].filter(Boolean).join(" | ");
+    errors.push(`Boundary checklist check failed${details ? `: ${details}` : ""}`);
+  }
+}
+
+function checkDddHexGuardrails(errors) {
+  const scriptPath = path.join(ROOT, "scripts", "check_ddd_hex_guardrails.mjs");
+  if (!fs.existsSync(scriptPath)) {
+    errors.push("Missing DDD/Hex guardrail script: scripts/check_ddd_hex_guardrails.mjs");
+    return;
+  }
+  const result = spawnSync(process.execPath, [scriptPath, "--silent"], {
+    cwd: ROOT,
+    encoding: "utf-8",
+  });
+  if (result.status !== 0) {
+    const stderr = String(result.stderr || "").trim();
+    const stdout = String(result.stdout || "").trim();
+    const details = [stderr, stdout].filter(Boolean).join(" | ");
+    errors.push(`DDD/Hex guardrail check failed${details ? `: ${details}` : ""}`);
   }
 }
 
@@ -243,6 +332,10 @@ function runChecks() {
   checkEnvExample(errors);
   checkComposeFiles(errors);
   checkWorkflowStandards(errors);
+  checkDependencyGuardrails(errors);
+  checkArchitectureBoundaries(errors);
+  checkBoundaryChecklist(errors);
+  checkDddHexGuardrails(errors);
   checkNoPythonArtifacts(errors);
   checkNoHardcodedSecrets(errors);
   return errors;

@@ -1,5 +1,12 @@
 import axios from "axios";
 import { env } from "../config/env.js";
+import {
+  assertPolicyAllowed,
+  buildPromptPolicyAudit,
+  buildResponsePolicyAudit,
+  createLlmPolicyAuditSnapshot,
+  type LlmPolicyAuditSnapshot,
+} from "./llmGateway/policy.js";
 
 export type LocalLlmChatMessage = {
   role: "system" | "user" | "assistant";
@@ -119,6 +126,7 @@ export async function localChatCompletion(args: {
   response: unknown;
   content: string;
   reasoning: string | null;
+  policyAudit: LlmPolicyAuditSnapshot;
 }> {
   const endpointUrl = normalizeBaseUrl(args.endpointUrl || env.LOCAL_LLM_BASE_URL);
   const requestedModel = String(args.model || "").trim();
@@ -130,6 +138,12 @@ export async function localChatCompletion(args: {
   const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : env.LOCAL_LLM_TIMEOUT_SECONDS * 1000;
   const apiKey = String(args.apiKey || env.LOCAL_LLM_API_KEY || "").trim();
   const endpoints = resolveChatCompletionEndpoints(endpointUrl);
+  const promptText = args.messages
+    .map((item) => `${String(item.role || "").toUpperCase()}: ${String(item.content || "")}`)
+    .join("\n\n")
+    .trim();
+  const promptAudit = buildPromptPolicyAudit({ text: promptText });
+  assertPolicyAllowed(promptAudit);
 
   const startedAt = Date.now();
   let lastError: unknown = null;
@@ -170,15 +184,39 @@ export async function localChatCompletion(args: {
       if (!finalContent) {
         throw new Error("empty chat completion response");
       }
+      const responseAudit = buildResponsePolicyAudit({ text: finalContent });
+      assertPolicyAllowed(responseAudit);
+      const requestSnapshot = {
+        url: target.url,
+        headers: apiKey ? { Authorization: "[REDACTED]" } : {},
+        body: requestBody,
+      };
+      const policyAudit = createLlmPolicyAuditSnapshot({
+        useCase: "local_llm.chat_completion",
+        provider: target.kind,
+        model,
+        endpointUrl: target.url,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload: requestSnapshot,
+        responsePayload: response.data,
+        metadata: {
+          endpointBase: endpointUrl,
+          endpointKind: target.kind,
+          endpointCandidates: endpoints.length,
+        },
+      });
 
       return {
         endpointUrl,
         model,
         durationMs: Date.now() - startedAt,
-        request: { url: target.url, headers: apiKey ? { Authorization: "[REDACTED]" } : {}, body: requestBody },
+        request: requestSnapshot,
         response: response.data,
         content: finalContent,
         reasoning: trimmedReasoning || null,
+        policyAudit,
       };
     } catch (error) {
       lastError = error;

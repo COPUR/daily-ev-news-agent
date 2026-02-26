@@ -1,19 +1,41 @@
 import { reviewSolarsarjPricing } from "./solarsarj.js";
 import { reviewZesPricing } from "./zes.js";
 import { reviewGenericCpoPricing } from "./generic.js";
+import { listKnownCpoParserKeys, reviewKnownCpoPricingByKey } from "./known.js";
 import type { CpoPricingReviewResult } from "./types.js";
 import { buildCpoSourceConfigSeeds } from "../cpoPricingEngine/sourceCatalog.js";
 import { logger } from "../../utils/logger.js";
 
 type CpoReviewer = () => Promise<CpoPricingReviewResult>;
 
-const canonicalReviewers: Record<string, CpoReviewer> = {
+const canonicalReviewersBase: Record<string, CpoReviewer> = {
   solarsarj: reviewSolarsarjPricing,
   zes: reviewZesPricing,
 };
 
+const knownCanonicalReviewers: Record<string, CpoReviewer> = Object.fromEntries(
+  listKnownCpoParserKeys().map((key) => [key, () => reviewKnownCpoPricingByKey(key)]),
+);
+
+const canonicalReviewers: Record<string, CpoReviewer> = {
+  ...canonicalReviewersBase,
+  ...knownCanonicalReviewers,
+};
+
 const reviewerAliases: Record<string, string> = {
   "solar-sarj": "solarsarj",
+  "eşarj": "esarj",
+  "e-power": "epower",
+  "e power": "epower",
+  "petrol ofisi e-power": "epower",
+  "aksa şarj": "aksasarj",
+  "aksa sarj": "aksasarj",
+  "şarjet": "sarjet",
+  "sarjet": "sarjet",
+  "otojet": "sarjet",
+  "tunçmatik": "tuncmatik",
+  "tuncmatik": "tuncmatik",
+  "sharz.net": "sharznet",
 };
 
 function normalizeReviewerKey(raw: string): string {

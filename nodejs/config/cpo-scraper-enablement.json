@@ -1,14 +1,38 @@
 {
   "version": 1,
-  "updatedAt": "2026-02-25T00:00:00Z",
+  "updatedAt": "2026-02-26T00:00:00Z",
   "defaultEnabled": false,
   "enabledCpoKeys": [
     "solarsarj",
-    "zes"
+    "zes",
+    "trugo",
+    "esarj",
+    "shell",
+    "epower",
+    "aksasarj",
+    "sarjet",
+    "voltrun",
+    "tuncmatik",
+    "mycharge",
+    "sharznet",
+    "beefull",
+    "tamsarj",
+    "evbee",
+    "tesla"
   ],
   "disabledCpoKeys": [],
   "keyAliases": {
-    "solar-sarj": "solarsarj"
+    "solar-sarj": "solarsarj",
+    "eşarj": "esarj",
+    "e-power": "epower",
+    "e power": "epower",
+    "petrol ofisi e-power": "epower",
+    "aksa şarj": "aksasarj",
+    "aksa sarj": "aksasarj",
+    "şarjet": "sarjet",
+    "otojet": "sarjet",
+    "tunçmatik": "tuncmatik",
+    "sharz.net": "sharznet"
   },
   "overrides": {
     "solarsarj": {
@@ -20,6 +44,76 @@
       "cpoName": "ZES",
       "sourceType": "official",
       "targetUrlHint": "https://zes.net/tr/fiyatlandirma"
+    },
+    "trugo": {
+      "cpoName": "Trugo",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.trugo.com.tr/price"
+    },
+    "esarj": {
+      "cpoName": "Eşarj",
+      "sourceType": "official",
+      "targetUrlHint": "https://esarj.com/fiyatlandirma"
+    },
+    "shell": {
+      "cpoName": "Shell Recharge",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.shell.com.tr/suruculer/shell-recharge-turkiye/fiyat-tarifesi.html"
+    },
+    "epower": {
+      "cpoName": "Petrol Ofisi e-POwer",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.petrolofisi.com.tr/urun-ve-hizmetler/e-power"
+    },
+    "aksasarj": {
+      "cpoName": "Aksa Şarj",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.aksasarj.com.tr/tr/ucretler"
+    },
+    "sarjet": {
+      "cpoName": "Şarjet",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.oto-jet.com.tr/fiyatlarimiz.html"
+    },
+    "voltrun": {
+      "cpoName": "Voltrun",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.voltrun.com/voltrun-uyelik-tarife/"
+    },
+    "tuncmatik": {
+      "cpoName": "Tunçmatik CHARGE",
+      "sourceType": "official",
+      "targetUrlHint": "https://tuncmatikcharge.com/fiyatlar/"
+    },
+    "mycharge": {
+      "cpoName": "MyCharge",
+      "sourceType": "official",
+      "targetUrlHint": "https://mycharge.com.tr/tarifeler/"
+    },
+    "sharznet": {
+      "cpoName": "Sharz.net",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.sharz.net/tarifeler"
+    },
+    "beefull": {
+      "cpoName": "beefull",
+      "sourceType": "official",
+      "targetUrlHint": "https://beefull.com/fiyatlar"
+    },
+    "tamsarj": {
+      "cpoName": "TAMŞARJ",
+      "sourceType": "official",
+      "targetUrlHint": "https://tam-sarj.com/tarifeler"
+    },
+    "evbee": {
+      "cpoName": "evbee",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.ev-bee.com/sabit-sarj-istasyonlari-fiyat-listesi"
+    },
+    "tesla": {
+      "cpoName": "Tesla Supercharger",
+      "sourceType": "official",
+      "targetUrlHint": "https://www.tesla.com/tr_tr/support/charging/supercharger/fees"
     }
   }
 }

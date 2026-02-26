@@ -132,11 +132,14 @@ describe("Internal JWT lifecycle API", () => {
   it("protects config/secrets routes when internal auth is required", async () => {
     const configRes = await request(app).get("/system/config");
     const secretsRes = await request(app).get("/system/secrets");
+    const policyRes = await request(app).get("/auth/policy");
 
     expect(configRes.status).toBe(401);
     expect(configRes.body?.code).toBe("auth_required");
     expect(secretsRes.status).toBe(401);
     expect(secretsRes.body?.code).toBe("auth_required");
+    expect(policyRes.status).toBe(401);
+    expect(policyRes.body?.code).toBe("auth_required");
   });
 
   it("rejects authentication attempts from non-private client IPs", async () => {
@@ -165,6 +168,11 @@ describe("Internal JWT lifecycle API", () => {
     const configOk = await request(app).get("/system/config").set("Authorization", `Bearer ${token}`);
     expect(configOk.status).toBe(200);
     expect(Array.isArray(configOk.body)).toBe(true);
+
+    const policyOk = await request(app).get("/auth/policy").set("Authorization", `Bearer ${token}`);
+    expect(policyOk.status).toBe(200);
+    expect(policyOk.body?.tokenTtlSeconds).toBe(900);
+    expect(policyOk.body?.singleActiveSessionPerUser).toBe(true);
 
     const tokenRow = await prisma.internalAuthToken.findFirst({
       where: { username: "internal-admin", tokenActive: true },

@@ -7,15 +7,18 @@ This document maps all runtime integrations for the Node.js implementation, incl
 ```mermaid
 flowchart LR
     Browser["Dashboard Browser"] --> API["Express API\n(src/routes/api.ts)"]
+    Browser --> IdP["Keycloak IdP\n(OAuth2.1 + PKCE)"]
     CLI["CLI / Scripts\n(src/scripts/runPipelineOnce.ts)"] --> API
     Cron["node-cron Scheduler\n(src/services/scheduler.ts)"] --> API
 
     API --> Pipeline["Pipeline Service\n(src/services/pipeline.ts)"]
     API --> Newsletter["Newsletter Store\n(src/services/newsletterStore.ts)"]
     API --> RuntimeAdmin["Runtime Admin\n(src/services/runtimeAdmin.ts)"]
+    API --> IdP
 
     Pipeline --> DB["SQLite via Prisma"]
     Newsletter --> NoSQL["Newsletter NoSQL JSON\n.runtime/newsletter_documents.json"]
+    RuntimeAdmin --> RuntimeSecret["RuntimeSecret table\n(encrypted secrets)"]
 
     Pipeline --> RSS["RSS Feeds"]
     Pipeline --> Web["Website Pages\n(HTML/JS scrape)"]
@@ -38,6 +41,7 @@ flowchart LR
 | CLI | Node script | `npm run run:pipeline` | One-off pipeline execution |
 | Scheduler | In-process cron | `startScheduler()` | Daily automatic pipeline trigger |
 | API callers | HTTP/JSON | `/pipeline/*`, `/sources/*`, `/newsletter/*` | Manual/automation control |
+| Admin auth clients | HTTP/JSON | `/authenticate`, `/logout`, `/auth/policy` | Internal token lifecycle and policy inspection |
 
 ## 3) Outbound Integration Map
 
@@ -53,6 +57,7 @@ flowchart LR
 | Ollama generation/refine | `postGeneration.ts`, `newsletterRefine.ts` | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `llm.ollama` | Falls back when unavailable |
 | Serper related links | `enrichment.ts` | `SERPER_API_KEY`, `SERPER_ENDPOINT` | `integration.serper` | Optional enrichment skipped silently on failure |
 | X post API | `xPublisher.ts` | `TWITTER_*` + `TWITTER_BEARER_TOKEN` | `integration.x.post` | Returns error; document remains authorized draft |
+| OAuth2.1 / OIDC JWKS | `src/security/oauthDpop.ts` | `OAUTH2_ISSUER_URL`, `OAUTH2_AUDIENCE`, `OAUTH2_JWKS_URI` | `security.oauth2` (middleware logs) | DPoP/JWT rejects with 401/403 and structured reason |
 
 ## 4) API-to-Integration Route Map
 
@@ -64,6 +69,7 @@ flowchart LR
 | `/newsletter/documents/:id/post-to-x` | `postDocumentToX` | X post create+verify API |
 | `/health/verbose` | `timedProbe` checks | DB, scheduler, newsletter store, LLM endpoints, X, Serper |
 | `/system/config`, `/system/secrets` | runtime admin | config in `.env`; secrets in DB (`RuntimeSecret`) |
+| `/authenticate`, `/logout`, `/auth/policy` | internal auth boundary | DB-backed token/session lifecycle |
 
 ## 5) Integration Error and Recovery Paths
 
@@ -107,3 +113,4 @@ sequenceDiagram
 - User-agent is configurable (`USER_AGENT`) and rate limiting is applied via `REQUEST_RATE_LIMIT_SECONDS`.
 - No paywall/auth bypass logic is implemented.
 - Secrets are not returned in plain text from `/system/secrets`.
+- Runtime bootstrap scripts should persist secrets via `RuntimeSecret` storage and must avoid plaintext secret logs.

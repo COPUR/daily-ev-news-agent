@@ -10,6 +10,8 @@ For field-level lineage and transformation details, see `DATA_JOURNEY.md`.
 flowchart LR
     User["Operator / Editor"] --> Dashboard["Web Dashboard (/dashboard/)"]
     Dashboard --> API["Express API (src/routes/api.ts)"]
+    Dashboard --> IdP["Keycloak IdP (OAuth2.1 + PKCE)"]
+    API --> IdP
     Scheduler["node-cron Scheduler"] --> API
     API --> Pipeline["Pipeline Orchestrator (src/services/pipeline.ts)"]
     Pipeline --> Connectors["Connectors: RSS / Scrape / X / Grok"]
@@ -20,6 +22,7 @@ flowchart LR
     PostGen --> NewsletterStore["Newsletter NoSQL Store (.runtime/newsletter_documents.json)"]
     API --> NewsletterStore
     API --> RuntimeAdmin["Runtime Config + Secret Admin"]
+    RuntimeAdmin --> RuntimeSecret["RuntimeSecret (encrypted DB secrets)"]
     Pipeline --> DB["SQLite via Prisma"]
     API --> DB
     PostGen --> LLMs["OpenAI / Ollama / Hugging Face / xAI"]
@@ -371,62 +374,28 @@ sequenceDiagram
     end
 ```
 
-## 8) API Surface (Current)
+## 8) API Surface
 
-Grouped by responsibility:
+The full, route-level API inventory is maintained in:
 
-- Health/Status
-  - `GET /health`
-  - `GET /health/verbose`
+- `API_CATALOGUE.md`
 
-- Runtime Admin
-  - `GET /system/config`
-  - `PUT /system/config/:key`
-  - `GET /system/secrets`
-  - `PUT /system/secrets/:key`
-  - `DELETE /system/secrets/:key`
+Coverage in the catalogue includes:
 
-- Sources
-  - `GET /sources`
-  - `GET /sources/health`
-  - `POST /sources`
-  - `PUT /sources/:sourceId`
-  - `POST /sources/:sourceId/toggle`
-  - `DELETE /sources/:sourceId`
-
-- News/Clusters
-  - `GET /articles/page`
-  - `PATCH /articles/:articleId/status`
-  - `GET /clusters/:clusterId`
-
-- Pipeline
-  - `POST /pipeline/run`
-  - `POST /pipeline/run/async`
-  - `GET /pipeline/runs/page`
-  - `GET /pipeline/runs/:runId/logs/page`
-
-- Observability
-  - `GET /system/logs/recent`
-  - `GET /system/metrics`
-  - `GET /system/recovery`
-  - `GET /stats`
-
-- Daily Posts
-  - `GET /posts/latest`
-  - `GET /posts/:postDate`
-
-- Newsletter Workflow
-  - `GET /newsletter/documents/latest`
-  - `GET /newsletter/documents/page`
-  - `GET /newsletter/documents/:documentId`
-  - `GET /newsletter/documents/:documentId/versions`
-  - `POST /newsletter/documents/:documentId/save-draft`
-  - `POST /newsletter/documents/:documentId/refine`
-  - `POST /newsletter/documents/:documentId/authorize`
-  - `POST /newsletter/documents/:documentId/post-to-x`
-  - `POST /newsletter/documents/:documentId/manual-posted`
-  - `POST /newsletter/documents/:documentId/delete`
-  - `POST /newsletter/documents/:documentId/rollback`
+1. Root and `/api` mount behavior
+2. Security modes (`legacy internal auth` vs `OAuth2.1 + DPoP`)
+3. Route groups across all active modules:
+   - health
+   - platform admin/runtime control
+   - sources/taxonomy/x preview
+   - articles/variants/clusters
+   - pipeline runs
+   - system observability
+   - posts/stats
+   - newsletter lifecycle
+   - local-llm
+   - dedup engine
+   - cpo pricing engine
 
 ## 9) Design Notes and Constraints
 
@@ -436,7 +405,19 @@ Grouped by responsibility:
 - Safety:
   - scraping respects robots checks in scrape connector
   - blocked/bot-protection signals are detected and persisted
+- Security:
+  - OAuth2.1 + PKCE + DPoP and RBAC model are documented in `SECURITY_RBAC_TOKEN_MANAGEMENT.md`
+  - security trust boundaries and flows are documented in `SECURITY_ARCHITECTURE_UML.md`
 - Deterministic source traceability:
   - citation tokens (`[A1]`, `[A2]`, ...) are preserved and validated
 - Polymorphic ingestion:
   - source type strategy (`rss/scrape/x/grok`) controlled by DB configuration
+
+## 10) UML and PUML Sources
+
+Mermaid views in this document have PlantUML source companions for non-Mermaid tooling:
+
+1. `diagrams/architecture-system-context.puml`
+2. `diagrams/architecture-system-context.uml`
+3. `diagrams/security-auth-flow.puml`
+4. `diagrams/security-auth-flow.uml`

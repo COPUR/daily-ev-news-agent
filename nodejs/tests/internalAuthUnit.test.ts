@@ -192,6 +192,17 @@ describe("internalAuth service unit coverage", () => {
     const ok = await mod.authenticate("internal-admin", "Passw0rd!123");
     expect(ok.expiresInSeconds).toBe(86_400);
 
+    const policy = mod.tokenSessionPolicy();
+    expect(policy.tokenTtlSeconds).toBe(86_400);
+    expect(policy.maxFailedAttempts).toBe(1);
+    expect(policy.lockoutSeconds).toBe(5);
+    expect(policy.minResponseMs).toBe(0);
+    expect(policy.rateLimitWindowSeconds).toBe(10);
+    expect(policy.rateLimitMaxRequests).toBe(1);
+    expect(policy.rateLimitBlockSeconds).toBe(10);
+    expect(policy.jwtAlgorithm).toBe("HS256");
+    expect(policy.singleActiveSessionPerUser).toBe(true);
+
     await expect(mod.authenticate("internal-admin", "wrong")).rejects.toMatchObject({ code: "auth_invalid_credentials" });
   });
 

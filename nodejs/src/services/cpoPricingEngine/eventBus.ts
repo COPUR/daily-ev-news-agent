@@ -1,15 +1,30 @@
-export interface EngineEventEnvelope<TPayload> {
-  topic: string;
-  key: string;
-  payload: TPayload;
-  offset: number;
-  publishedAt: string;
+import {
+  createCanonicalEventEnvelope,
+  type CanonicalEventEnvelope,
+} from "../eventing/envelope.js";
+import { env } from "../../config/env.js";
+import { formatError } from "../../utils/errors.js";
+import { logger } from "../../utils/logger.js";
+import { eventOutboxRepository } from "../eventing/outbox.js";
+
+export interface EngineEventEnvelope<TPayload> extends CanonicalEventEnvelope<TPayload, string> {}
+
+export interface EnginePublishOptions {
+  aggregateId?: string;
+  correlationId?: string;
+  version?: number;
+}
+
+export interface EngineSubscriptionIdempotencyOptions {
+  enabled?: boolean;
+  maxTrackedKeys?: number;
 }
 
 export interface EngineSubscriptionOptions<TPayload> {
   topic: string;
   groupId: string;
   concurrency?: number;
+  idempotency?: EngineSubscriptionIdempotencyOptions;
   handler: (event: EngineEventEnvelope<TPayload>) => Promise<void> | void;
 }
 
@@ -17,6 +32,9 @@ interface InternalSubscription {
   topic: string;
   groupId: string;
   concurrency: number;
+  idempotencyEnabled: boolean;
+  maxTrackedKeys: number;
+  processedKeys: Set<string>;
   queue: EngineEventEnvelope<unknown>[];
   active: number;
   handler: (event: EngineEventEnvelope<unknown>) => Promise<void> | void;
@@ -26,6 +44,28 @@ function normalizeText(raw: string): string {
   return String(raw || "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizePositiveInt(raw: number | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(Math.floor(parsed), max));
+}
+
+function eventIdempotencyKey(event: EngineEventEnvelope<unknown>): string {
+  return normalizeText((event as any).idempotencyKey || event.eventId || event.id || "");
+}
+
+function rememberProcessedKey(subscription: InternalSubscription, keyRaw: string): void {
+  if (!subscription.idempotencyEnabled) return;
+  const key = normalizeText(keyRaw);
+  if (!key) return;
+  subscription.processedKeys.add(key);
+  while (subscription.processedKeys.size > subscription.maxTrackedKeys) {
+    const first = subscription.processedKeys.values().next().value;
+    if (!first) break;
+    subscription.processedKeys.delete(first);
+  }
 }
 
 export class InMemoryKafkaLikeEventBus {
@@ -51,10 +91,15 @@ export class InMemoryKafkaLikeEventBus {
     }
 
     const concurrency = Math.max(1, Math.floor(Number(options.concurrency || 1)));
+    const idempotencyEnabled = options.idempotency?.enabled !== false;
+    const maxTrackedKeys = normalizePositiveInt(options.idempotency?.maxTrackedKeys, 10_000, 100, 1_000_000);
     const subscription: InternalSubscription = {
       topic,
       groupId,
       concurrency,
+      idempotencyEnabled,
+      maxTrackedKeys,
+      processedKeys: new Set<string>(),
       queue: [],
       active: 0,
       handler: options.handler as (event: EngineEventEnvelope<unknown>) => Promise<void> | void,
@@ -67,7 +112,12 @@ export class InMemoryKafkaLikeEventBus {
     };
   }
 
-  async publish<TPayload>(topicRaw: string, keyRaw: string, payload: TPayload): Promise<EngineEventEnvelope<TPayload>> {
+  async publish<TPayload>(
+    topicRaw: string,
+    keyRaw: string,
+    payload: TPayload,
+    options?: EnginePublishOptions,
+  ): Promise<EngineEventEnvelope<TPayload>> {
     const topic = normalizeText(topicRaw);
     const key = normalizeText(keyRaw) || "default";
     if (!topic) {
@@ -76,22 +126,78 @@ export class InMemoryKafkaLikeEventBus {
 
     const offset = (this.offsetByTopic.get(topic) || 0) + 1;
     this.offsetByTopic.set(topic, offset);
-    const envelope: EngineEventEnvelope<TPayload> = {
+    const envelope: EngineEventEnvelope<TPayload> = createCanonicalEventEnvelope({
       topic,
       key,
       payload,
       offset,
-      publishedAt: new Date().toISOString(),
-    };
+      aggregateId: options?.aggregateId ?? key,
+      correlationId: options?.correlationId ?? key,
+      version: options?.version,
+      eventIdPrefix: "cpo_evt_",
+    });
 
+    await this.enqueueOutboxIfEnabled(envelope);
+    this.dispatchToSubscriptions(envelope as unknown as EngineEventEnvelope<unknown>);
+    return envelope;
+  }
+
+  async publishEnvelope<TPayload>(envelopeRaw: EngineEventEnvelope<TPayload>): Promise<EngineEventEnvelope<TPayload>> {
+    const topic = normalizeText(envelopeRaw.topic);
+    if (!topic) {
+      throw new Error("topic is required.");
+    }
+    const key = normalizeText(envelopeRaw.key) || "default";
+    const normalized: EngineEventEnvelope<TPayload> = createCanonicalEventEnvelope({
+      topic,
+      key,
+      payload: envelopeRaw.payload,
+      offset: normalizePositiveInt(envelopeRaw.offset, 1, 1, Number.MAX_SAFE_INTEGER),
+      aggregateId: normalizeText(envelopeRaw.aggregateId) || key,
+      correlationId: normalizeText(envelopeRaw.correlationId) || normalizeText(envelopeRaw.aggregateId) || key,
+      version: envelopeRaw.version,
+      occurredAt: envelopeRaw.occurredAt,
+      eventId: normalizeText(envelopeRaw.eventId || envelopeRaw.id),
+      idempotencyKey: normalizeText((envelopeRaw as any).idempotencyKey || envelopeRaw.eventId || envelopeRaw.id),
+      eventIdPrefix: "cpo_evt_",
+    });
+    const currentOffset = this.offsetByTopic.get(topic) || 0;
+    this.offsetByTopic.set(topic, Math.max(currentOffset, normalized.offset));
+
+    await this.enqueueOutboxIfEnabled(normalized);
+    this.dispatchToSubscriptions(normalized as unknown as EngineEventEnvelope<unknown>);
+    return normalized;
+  }
+
+  private async enqueueOutboxIfEnabled<TPayload>(envelope: EngineEventEnvelope<TPayload>): Promise<void> {
+    if (!env.EVENT_OUTBOX_ENABLED) return;
+    try {
+      await eventOutboxRepository.enqueue(envelope, {
+        source: "cpo_pricing_engine.event_bus",
+      });
+    } catch (error) {
+      const payload = {
+        topic: envelope.topic,
+        key: envelope.key,
+        eventId: envelope.eventId,
+        idempotencyKey: (envelope as any).idempotencyKey || envelope.eventId,
+        error: formatError(error),
+      };
+      if (env.EVENT_OUTBOX_STRICT) {
+        logger.error(payload, "cpo_event_outbox_enqueue_failed");
+        throw error;
+      }
+      logger.warn(payload, "cpo_event_outbox_enqueue_failed");
+    }
+  }
+
+  private dispatchToSubscriptions(envelope: EngineEventEnvelope<unknown>): void {
     for (const subscription of this.subscriptions.values()) {
-      if (subscription.topic !== topic) continue;
+      if (subscription.topic !== envelope.topic) continue;
       subscription.queue.push(envelope as unknown as EngineEventEnvelope<unknown>);
       this.queuedCount += 1;
       this.pump(subscription);
     }
-
-    return envelope;
   }
 
   async waitForIdle(timeoutMs = 30_000): Promise<void> {
@@ -112,11 +218,19 @@ export class InMemoryKafkaLikeEventBus {
   private pump(subscription: InternalSubscription) {
     while (subscription.active < subscription.concurrency && subscription.queue.length > 0) {
       const event = subscription.queue.shift() as EngineEventEnvelope<unknown>;
-      subscription.active += 1;
       this.queuedCount -= 1;
+      const idempotencyKey = eventIdempotencyKey(event);
+      if (subscription.idempotencyEnabled && idempotencyKey && subscription.processedKeys.has(idempotencyKey)) {
+        this.flushIdle();
+        continue;
+      }
+      subscription.active += 1;
       this.activeCount += 1;
 
       Promise.resolve(subscription.handler(event))
+        .then(() => {
+          rememberProcessedKey(subscription, idempotencyKey);
+        })
         .catch(() => undefined)
         .finally(() => {
           subscription.active -= 1;

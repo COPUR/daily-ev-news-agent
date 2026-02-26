@@ -17,10 +17,15 @@ Triggers:
 Jobs:
 1. `quality`
    - `node ../scripts/verify_principles.mjs`
+   - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + NoSQL/messaging policy)
+   - `node ../scripts/check_architecture_boundaries.mjs`
+   - `node ../scripts/check_boundary_checklist.mjs`
+   - `node ../scripts/check_ddd_hex_guardrails.mjs`
    - `npm run prisma:generate`
    - `npm run prisma:push`
+   - `npm run migrate:nosql:smoke -- --dedup-run-id=dedup_legacy_sql_bootstrap_ci`
    - `npm test`
-   - `npm run test:node-only` (Node-only guard, >=93% coverage)
+   - `npm run test:tdd:services` (service-level TDD/coverage guards)
    - `npm run build`
    - UAT workflow smoke (`npm run test:uat`) against local app + local LLM mock
    - sources are disabled before UAT in CI to keep pipeline timing deterministic
@@ -45,8 +50,14 @@ From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
 
 ```bash
 npm ci
+npm run deps:guardrails
+npm run arch:guardrails
+npm run boundary:checklist
+npm run ddd:guardrails
+npm run test:tdd:services
 npm run prisma:generate
 npm run prisma:push
+npm run migrate:nosql:smoke
 npm test
 npm run build
 npm run test:uat
@@ -56,6 +67,12 @@ From repo root:
 
 ```bash
 make verify-principles
+make verify-migration
+make verify-migration-local
 make ci-local
 make compose-smoke
 ```
+
+Notes:
+- `make verify-migration` is strict and should match CI/release behavior.
+- `make verify-migration-local` allows populated local `.env` files for developer workflows.

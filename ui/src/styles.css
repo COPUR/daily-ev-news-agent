@@ -1,0 +1,107 @@
+:root {
+  --bg: #f4efe6;
+  --ink: #1f1f1f;
+  --muted: #5f6368;
+  --accent: #0f766e;
+  --accent-ink: #ecfeff;
+  --warn: #c2410c;
+  --surface: #fffef9;
+  --line: #d4ccc0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 15% 15%, #efe3d4 0, transparent 30%),
+    radial-gradient(circle at 90% 10%, #d8efe9 0, transparent 25%),
+    var(--bg);
+}
+
+main {
+  max-width: 980px;
+  margin: 2.5rem auto;
+  padding: 1.2rem;
+}
+
+h1 {
+  margin: 0 0 0.6rem;
+  font-size: 1.8rem;
+  letter-spacing: 0.01em;
+}
+
+p,
+li {
+  color: var(--muted);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 1rem;
+  margin: 0 0 1rem;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+button,
+.button-link {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 10px;
+  padding: 0.55rem 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+
+code,
+pre {
+  font-family: "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+}
+
+pre {
+  background: #111827;
+  color: #d1fae5;
+  border-radius: 12px;
+  padding: 0.9rem;
+  overflow: auto;
+  max-height: 320px;
+}
+
+.status-ok {
+  color: #166534;
+}
+
+.status-warn {
+  color: var(--warn);
+}
+
+.small {
+  font-size: 0.88rem;
+}
+
+@media (max-width: 700px) {
+  main {
+    margin: 1rem auto;
+  }
+}

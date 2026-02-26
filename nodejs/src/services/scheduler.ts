@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import cron, { type ScheduledTask } from "node-cron";
 import { RunTrigger } from "@prisma/client";
 import { env } from "../config/env.js";
@@ -48,6 +49,23 @@ export type SchedulerJobExecutionResult = {
   reason: string | null;
 };
 
+export type SchedulerCommandTopic = "scheduler.job.run.requested";
+export type SchedulerEventTopic =
+  | "scheduler.command.dispatched"
+  | "scheduler.job.completed"
+  | "scheduler.job.skipped"
+  | "scheduler.job.failed";
+
+export type SchedulerEventEnvelope = {
+  eventId: string;
+  topic: SchedulerEventTopic;
+  commandId: string;
+  jobId: SchedulerJobId;
+  trigger: SchedulerRunTrigger;
+  at: string;
+  payload: Record<string, unknown>;
+};
+
 function normalizeCronExpression(value: string): string {
   return String(value || "")
     .replace(/\s+/g, " ")
@@ -60,6 +78,54 @@ function dailyPipelineExpression(): string {
 
 const jobMap = new Map<SchedulerJobId, SchedulerJobDescriptor>();
 let startedAtIso: string | null = null;
+const schedulerSubscribers = new Map<SchedulerEventTopic, Set<(event: SchedulerEventEnvelope) => Promise<void> | void>>();
+const schedulerEventJournal: SchedulerEventEnvelope[] = [];
+const SCHEDULER_EVENT_JOURNAL_MAX = 200;
+
+function appendSchedulerEvent(event: SchedulerEventEnvelope) {
+  schedulerEventJournal.push(event);
+  if (schedulerEventJournal.length > SCHEDULER_EVENT_JOURNAL_MAX) {
+    schedulerEventJournal.splice(0, schedulerEventJournal.length - SCHEDULER_EVENT_JOURNAL_MAX);
+  }
+}
+
+async function publishSchedulerEvent(
+  topic: SchedulerEventTopic,
+  input: {
+    commandId: string;
+    jobId: SchedulerJobId;
+    trigger: SchedulerRunTrigger;
+    payload: Record<string, unknown>;
+  },
+) {
+  const event: SchedulerEventEnvelope = {
+    eventId: randomUUID(),
+    topic,
+    commandId: input.commandId,
+    jobId: input.jobId,
+    trigger: input.trigger,
+    at: new Date().toISOString(),
+    payload: input.payload,
+  };
+  appendSchedulerEvent(event);
+  const handlers = schedulerSubscribers.get(topic);
+  if (!handlers || handlers.size === 0) return;
+  for (const handler of handlers) {
+    try {
+      await handler(event);
+    } catch (error) {
+      logger.warn(
+        {
+          topic,
+          eventId: event.eventId,
+          jobId: event.jobId,
+          error: formatError(error),
+        },
+        "scheduler_event_handler_failed",
+      );
+    }
+  }
+}
 
 function toStatus(job: SchedulerJobDescriptor): SchedulerJobStatus {
   return {
@@ -104,7 +170,7 @@ function scheduleJobTask(job: SchedulerJobDescriptor) {
     job.expression,
     async () => {
       try {
-        await executeSchedulerJob(job.id, "cron");
+        await dispatchSchedulerJobNow(job.id, { trigger: "cron" });
       } catch (error) {
         logger.error({ jobId: job.id, error: formatError(error) }, "scheduler_job_cron_failed");
       }
@@ -179,6 +245,70 @@ async function executeSchedulerJob(jobId: SchedulerJobId, trigger: SchedulerRunT
     throw error;
   } finally {
     job.running = false;
+  }
+}
+
+async function dispatchSchedulerJobCommand(
+  jobId: SchedulerJobId,
+  trigger: SchedulerRunTrigger,
+): Promise<SchedulerJobExecutionResult> {
+  const commandId = randomUUID();
+  const requestedAt = new Date().toISOString();
+  logger.info(
+    {
+      commandId,
+      topic: "scheduler.job.run.requested",
+      jobId,
+      trigger,
+      requestedAt,
+    },
+    "scheduler_command_dispatched",
+  );
+  await publishSchedulerEvent("scheduler.command.dispatched", {
+    commandId,
+    jobId,
+    trigger,
+    payload: {
+      commandTopic: "scheduler.job.run.requested",
+      requestedAt,
+    },
+  });
+
+  try {
+    const result = await executeSchedulerJob(jobId, trigger);
+    const payload: Record<string, unknown> = {
+      skipped: result.skipped,
+      reason: result.reason,
+      durationMs: result.job.lastDurationMs,
+      finishedAt: new Date().toISOString(),
+    };
+    if (result.skipped) {
+      await publishSchedulerEvent("scheduler.job.skipped", {
+        commandId,
+        jobId,
+        trigger,
+        payload,
+      });
+    } else {
+      await publishSchedulerEvent("scheduler.job.completed", {
+        commandId,
+        jobId,
+        trigger,
+        payload,
+      });
+    }
+    return result;
+  } catch (error) {
+    await publishSchedulerEvent("scheduler.job.failed", {
+      commandId,
+      jobId,
+      trigger,
+      payload: {
+        error: error instanceof Error ? error.message : String(error),
+        finishedAt: new Date().toISOString(),
+      },
+    });
+    throw error;
   }
 }
 
@@ -308,9 +438,38 @@ export function updateSchedulerJob(
   return toStatus(job);
 }
 
-export async function runSchedulerJobNow(jobId: SchedulerJobId): Promise<SchedulerJobExecutionResult> {
+export function onSchedulerEvent(
+  topic: SchedulerEventTopic,
+  handler: (event: SchedulerEventEnvelope) => Promise<void> | void,
+): () => void {
+  const existing = schedulerSubscribers.get(topic) || new Set<(event: SchedulerEventEnvelope) => Promise<void> | void>();
+  existing.add(handler);
+  schedulerSubscribers.set(topic, existing);
+  return () => {
+    const current = schedulerSubscribers.get(topic);
+    if (!current) return;
+    current.delete(handler);
+    if (current.size === 0) {
+      schedulerSubscribers.delete(topic);
+    }
+  };
+}
+
+export function listSchedulerEvents(jobId?: SchedulerJobId): SchedulerEventEnvelope[] {
+  if (!jobId) return [...schedulerEventJournal];
+  return schedulerEventJournal.filter((item) => item.jobId === jobId);
+}
+
+export async function dispatchSchedulerJobNow(
+  jobId: SchedulerJobId,
+  options?: { trigger?: SchedulerRunTrigger },
+): Promise<SchedulerJobExecutionResult> {
   ensureJobsInitialized();
-  return executeSchedulerJob(jobId, "manual");
+  return dispatchSchedulerJobCommand(jobId, options?.trigger || "manual");
+}
+
+export async function runSchedulerJobNow(jobId: SchedulerJobId): Promise<SchedulerJobExecutionResult> {
+  return dispatchSchedulerJobNow(jobId, { trigger: "manual" });
 }
 
 export function schedulerStatus() {

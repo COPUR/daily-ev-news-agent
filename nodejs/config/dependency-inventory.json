@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "runtimeDependencies": [
+    {
+      "name": "@mozilla/readability",
+      "owner": "content",
+      "usage": [
+        "src/services/retrievalTools.ts"
+      ],
+      "rationale": "Readable article extraction for enrichment and scrape fallback."
+    },
+    {
+      "name": "@prisma/client",
+      "owner": "platform",
+      "usage": [
+        "src/db/client.ts",
+        "src/services/**/prisma*.ts"
+      ],
+      "rationale": "Runtime DB adapter for transitional relational aggregates and metadata."
+    },
+    {
+      "name": "amqplib",
+      "owner": "eventing",
+      "usage": [
+        "src/services/eventing/broker.ts"
+      ],
+      "rationale": "RabbitMQ transport adapter for outbox dispatcher."
+    },
+    {
+      "name": "axios",
+      "owner": "integration",
+      "usage": [
+        "src/services/connectors/*.ts",
+        "src/services/llmGateway/strategies.ts",
+        "src/services/xPublisher.ts"
+      ],
+      "rationale": "HTTP client for connectors and provider adapters."
+    },
+    {
+      "name": "cheerio",
+      "owner": "ingestion",
+      "usage": [
+        "src/services/connectors/scrape.ts",
+        "src/services/retrievalTools.ts"
+      ],
+      "rationale": "HTML parsing for scrape connectors."
+    },
+    {
+      "name": "cors",
+      "owner": "platform",
+      "usage": [
+        "src/server.ts"
+      ],
+      "rationale": "HTTP CORS middleware."
+    },
+    {
+      "name": "dotenv",
+      "owner": "platform",
+      "usage": [
+        "src/server.ts",
+        "src/config/env.ts"
+      ],
+      "rationale": "Environment bootstrap for local runtime."
+    },
+    {
+      "name": "express",
+      "owner": "platform",
+      "usage": [
+        "src/server.ts",
+        "src/routes/*.ts"
+      ],
+      "rationale": "API and dashboard HTTP runtime."
+    },
+    {
+      "name": "jose",
+      "owner": "security",
+      "usage": [
+        "src/security/oauthDpop.ts"
+      ],
+      "rationale": "JWT/JWK verification for OAuth2.1 DPoP-bound API tokens."
+    },
+    {
+      "name": "jsdom",
+      "owner": "content",
+      "usage": [
+        "src/services/retrievalTools.ts"
+      ],
+      "rationale": "DOM emulation for readability extraction."
+    },
+    {
+      "name": "kafkajs",
+      "owner": "eventing",
+      "usage": [
+        "src/services/eventing/broker.ts"
+      ],
+      "rationale": "Kafka transport adapter for outbox dispatcher."
+    },
+    {
+      "name": "node-cron",
+      "owner": "platform-admin",
+      "usage": [
+        "src/services/scheduler.ts"
+      ],
+      "rationale": "Job scheduling for pipeline orchestration."
+    },
+    {
+      "name": "openai",
+      "owner": "llm-gateway",
+      "usage": [
+        "src/services/llmGateway/strategies.ts"
+      ],
+      "rationale": "OpenAI provider SDK."
+    },
+    {
+      "name": "pino",
+      "owner": "platform",
+      "usage": [
+        "src/utils/logger.ts"
+      ],
+      "rationale": "Structured runtime logging."
+    },
+    {
+      "name": "playwright",
+      "owner": "ingestion",
+      "usage": [
+        "src/services/connectors/scrape.ts"
+      ],
+      "rationale": "Optional JS-rendered scraping for dynamic pages."
+    },
+    {
+      "name": "rss-parser",
+      "owner": "ingestion",
+      "usage": [
+        "src/services/connectors/rss.ts"
+      ],
+      "rationale": "RSS feed parsing."
+    },
+    {
+      "name": "zod",
+      "owner": "platform",
+      "usage": [
+        "src/config/env.ts",
+        "src/services/**/types.ts"
+      ],
+      "rationale": "Runtime schema validation."
+    }
+  ],
+  "devDependencies": [
+    {
+      "name": "@types/amqplib",
+      "owner": "eventing",
+      "usage": [
+        "type-check"
+      ],
+      "rationale": "Type definitions for RabbitMQ adapter."
+    },
+    {
+      "name": "@types/cors",
+      "owner": "platform",
+      "usage": [
+        "type-check"
+      ],
+      "rationale": "Type definitions for CORS middleware."
+    },
+    {
+      "name": "@types/express",
+      "owner": "platform",
+      "usage": [
+        "type-check"
+      ],
+      "rationale": "Type definitions for Express routes and app."
+    },
+    {
+      "name": "@types/jsdom",
+      "owner": "content",
+      "usage": [
+        "type-check"
+      ],
+      "rationale": "Type definitions for JSDOM integration."
+    },
+    {
+      "name": "@types/node",
+      "owner": "platform",
+      "usage": [
+        "type-check"
+      ],
+      "rationale": "Node.js runtime type definitions."
+    },
+    {
+      "name": "@types/supertest",
+      "owner": "qa",
+      "usage": [
+        "tests"
+      ],
+      "rationale": "Type definitions for API integration tests."
+    },
+    {
+      "name": "@vitest/coverage-v8",
+      "owner": "qa",
+      "usage": [
+        "tests"
+      ],
+      "rationale": "Coverage provider for Vitest guard suites."
+    },
+    {
+      "name": "prisma",
+      "owner": "platform",
+      "usage": [
+        "prisma/*",
+        "npm run prisma:*"
+      ],
+      "rationale": "Schema/migrate/generate CLI tooling."
+    },
+    {
+      "name": "supertest",
+      "owner": "qa",
+      "usage": [
+        "tests/*Api*.test.ts"
+      ],
+      "rationale": "HTTP integration testing."
+    },
+    {
+      "name": "tsx",
+      "owner": "platform",
+      "usage": [
+        "dev runtime",
+        "scripts"
+      ],
+      "rationale": "TypeScript runner for local dev and maintenance scripts."
+    },
+    {
+      "name": "typescript",
+      "owner": "platform",
+      "usage": [
+        "npm run build"
+      ],
+      "rationale": "Compiler and type-check pipeline."
+    },
+    {
+      "name": "vitest",
+      "owner": "qa",
+      "usage": [
+        "npm test",
+        "coverage guards"
+      ],
+      "rationale": "Unit/integration test framework."
+    }
+  ]
+}

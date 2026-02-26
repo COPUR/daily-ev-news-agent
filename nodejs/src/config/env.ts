@@ -8,6 +8,8 @@ const schema = z.object({
   APP_NAME: z.string().default("Daily EV News Agent (Node)"),
   APP_HOST: z.string().default("0.0.0.0"),
   APP_PORT: z.coerce.number().default(8000),
+  CORS_ALLOWED_ORIGINS_CSV: z.string().default("*"),
+  SERVE_DASHBOARD_STATIC: z.string().default("true"),
   DATABASE_URL: z.string().default("file:./data/ev_news_node.db"),
   LOG_LEVEL: z.string().default("verbose"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
@@ -51,7 +53,7 @@ const schema = z.object({
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
   // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
   LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
-  LOCAL_LLM_MODEL: z.string().default("ytu-ce-cosmos/Turkish-Gemma-9b-T1"),
+  LOCAL_LLM_MODEL: z.string().default("phi4:latest"),
   LOCAL_LLM_API_KEY: z.string().optional(),
   LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(300),
   XAI_API_KEY: z.string().optional(),
@@ -83,8 +85,19 @@ const schema = z.object({
   INTERNAL_AUTH_ISSUER: z.string().default("daily-ev-news-agent.internal"),
   INTERNAL_AUTH_AUDIENCE: z.string().default("internal-api"),
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
+  OAUTH2_DPOP_ENABLED: z.string().default("false"),
+  OAUTH2_ISSUER_URL: z.string().optional(),
+  OAUTH2_AUDIENCE: z.string().optional(),
+  OAUTH2_REQUIRED_SCOPES_CSV: z.string().default(""),
+  OAUTH2_JWKS_URI: z.string().optional(),
+  OAUTH2_JWKS_JSON: z.string().optional(),
+  OAUTH2_BYPASS_PATHS_CSV: z.string().default("/health,/health/verbose"),
+  OAUTH2_CLOCK_SKEW_SECONDS: z.coerce.number().default(90),
+  OAUTH2_DPOP_MAX_IAT_AGE_SECONDS: z.coerce.number().default(120),
+  OAUTH2_DPOP_REPLAY_TTL_SECONDS: z.coerce.number().default(300),
 
   NEWSLETTER_NOSQL_PATH: z.string().default("./.runtime/newsletter_documents.json"),
+  DEDUP_ENGINE_NOSQL_PATH: z.string().default("./.runtime/dedup_engine.json"),
   CPO_PRICING_NOSQL_PATH: z.string().default("./.runtime/cpo_pricing_engine.json"),
   CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_2026-02-25.csv"),
   CPO_SCRAPER_ENABLEMENT_PATH: z.string().default("./config/cpo-scraper-enablement.json"),
@@ -94,6 +107,28 @@ const schema = z.object({
   CPO_PIPELINE_LOCK_ENABLED: z.string().default("true"),
   CPO_PIPELINE_LOCK_TTL_MS: z.coerce.number().default(600000),
   CPO_PIPELINE_LOCK_NAME: z.string().default("cpo_pricing_pipeline_sources"),
+  EVENT_OUTBOX_ENABLED: z.string().default("true"),
+  EVENT_OUTBOX_STRICT: z.string().default("false"),
+  EVENT_OUTBOX_MAX_ATTEMPTS: z.coerce.number().default(8),
+  EVENT_OUTBOX_BATCH_SIZE: z.coerce.number().default(50),
+  EVENT_OUTBOX_POLL_INTERVAL_MS: z.coerce.number().default(2000),
+  EVENT_OUTBOX_RETRY_BASE_MS: z.coerce.number().default(2000),
+  EVENT_OUTBOX_RETRY_MAX_MS: z.coerce.number().default(60000),
+  EVENT_OUTBOX_CLAIM_TTL_MS: z.coerce.number().default(60000),
+  EVENT_OUTBOX_DISPATCHER_ENABLED: z.string().default("true"),
+  EVENT_BROKER_PROVIDER: z.enum(["kafka", "rabbitmq"]).default("kafka"),
+  EVENT_BROKER_ROUTING_MODE: z.enum(["fixed", "policy"]).default("policy"),
+  EVENT_BROKER_GUARDRAIL_MODE: z.enum(["warn", "strict"]).default("warn"),
+  EVENT_BROKER_RABBITMQ_TOPICS_CSV: z.string().default(""),
+  EVENT_BROKER_KAFKA_TOPICS_CSV: z.string().default(""),
+  EVENT_GUARDRAIL_NOSQL_ONLY: z.string().default("true"),
+  EVENTING_NOSQL_PATH: z.string().default("./.runtime/eventing_engine.json"),
+  KAFKA_BROKERS_CSV: z.string().default("127.0.0.1:9092"),
+  KAFKA_CLIENT_ID: z.string().default("daily-ev-news-agent-node"),
+  KAFKA_TOPIC_PREFIX: z.string().default(""),
+  RABBITMQ_URL: z.string().default("amqp://127.0.0.1:5672"),
+  RABBITMQ_EXCHANGE: z.string().default("eventing.topic"),
+  RABBITMQ_ROUTING_PREFIX: z.string().default(""),
   SUPPORTED_SCRAPE_LANGUAGES_CSV: z
     .string()
     .default("en,tr,zh,ru,uk,fr,de,es,it,pt,nl,pl,sv,no,fi,da,cs,ro,hu,el,bg,sr,hr,sk,sl,et,lv,lt"),
@@ -117,15 +152,42 @@ function parseBooleanFlag(value: unknown, fallback: boolean): boolean {
 
 const secretsAuthEnabled = parseBooleanFlag(parsed.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH, true);
 const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK, true);
+const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, true);
+const oauth2DpopEnabled = parseBooleanFlag(parsed.OAUTH2_DPOP_ENABLED, false);
 const cpoPipelineLockEnabled = parseBooleanFlag(parsed.CPO_PIPELINE_LOCK_ENABLED, true);
+const eventOutboxEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_ENABLED, true);
+const eventOutboxStrict = parseBooleanFlag(parsed.EVENT_OUTBOX_STRICT, false);
+const eventOutboxDispatcherEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_DISPATCHER_ENABLED, true);
+const eventGuardrailNoSqlOnly = parseBooleanFlag(parsed.EVENT_GUARDRAIL_NOSQL_ONLY, true);
 
 export const env = {
   ...parsed,
   LOG_LEVEL_RESOLVED: resolvedLogLevel,
   VERBOSE_LOGS: verboseLogs,
+  CORS_ALLOWED_ORIGINS: parsed.CORS_ALLOWED_ORIGINS_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
+  SERVE_DASHBOARD_STATIC: serveDashboardStatic,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
+  OAUTH2_DPOP_ENABLED: oauth2DpopEnabled,
+  OAUTH2_REQUIRED_SCOPES: parsed.OAUTH2_REQUIRED_SCOPES_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
+  OAUTH2_BYPASS_PATHS: parsed.OAUTH2_BYPASS_PATHS_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
   CPO_PIPELINE_LOCK_ENABLED: cpoPipelineLockEnabled,
+  EVENT_OUTBOX_ENABLED: eventOutboxEnabled,
+  EVENT_OUTBOX_STRICT: eventOutboxStrict,
+  EVENT_OUTBOX_DISPATCHER_ENABLED: eventOutboxDispatcherEnabled,
+  EVENT_GUARDRAIL_NOSQL_ONLY: eventGuardrailNoSqlOnly,
+  EVENT_BROKER_RABBITMQ_TOPICS: parsed.EVENT_BROKER_RABBITMQ_TOPICS_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
+  EVENT_BROKER_KAFKA_TOPICS: parsed.EVENT_BROKER_KAFKA_TOPICS_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
   DAILY_ITEMS: Math.max(parsed.DAILY_ITEMS_MIN, Math.min(parsed.DAILY_ITEMS_DEFAULT, parsed.DAILY_ITEMS_MAX)),
   SUPPORTED_SCRAPE_LANGUAGES: parsed.SUPPORTED_SCRAPE_LANGUAGES_CSV.split(",")
     .map((value) => value.trim().toLowerCase())

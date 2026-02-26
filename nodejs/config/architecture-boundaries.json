@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "forbiddenCrossDomainImports": [
+    {
+      "fromPrefix": "nodejs/src/services/",
+      "toPrefix": "nodejs/src/routes/",
+      "reason": "Services must not depend on HTTP route/controller layer."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/cpoPricingEngine/",
+      "toPrefix": "nodejs/src/services/dedupEngine/",
+      "reason": "CPO Pricing bounded context must stay isolated from Dedup bounded context."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/dedupEngine/",
+      "toPrefix": "nodejs/src/services/cpoPricingEngine/",
+      "reason": "Dedup bounded context must stay isolated from CPO Pricing bounded context."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/eventing/",
+      "toPrefix": "nodejs/src/services/cpoPricingEngine/",
+      "reason": "Eventing is an infrastructure domain and must not depend on CPO domain internals."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/eventing/",
+      "toPrefix": "nodejs/src/services/dedupEngine/",
+      "reason": "Eventing is an infrastructure domain and must not depend on Dedup domain internals."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/",
+      "toPrefix": "nodejs/src/services/newsletterStore.ts",
+      "reason": "Routes must use the newsletter application service boundary, not newsletterStore directly."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/localLlm.ts",
+      "toPrefix": "nodejs/src/services/huggingface.ts",
+      "reason": "Local LLM route must call provider strategies via llmGateway, not Hugging Face adapter directly."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/localLlm.ts",
+      "toPrefix": "nodejs/src/services/localLlm.ts",
+      "reason": "Local LLM route must call provider strategies via llmGateway, not local model adapter directly."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/postGeneration.ts",
+      "toPrefix": "nodejs/src/services/huggingface.ts",
+      "reason": "Post generation must use llmGateway provider strategy boundary."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/articleVariants.ts",
+      "toPrefix": "nodejs/src/services/huggingface.ts",
+      "reason": "Article variants must use llmGateway provider strategy boundary."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/articleVariants.ts",
+      "toPrefix": "nodejs/src/services/localLlm.ts",
+      "reason": "Article variants must use llmGateway provider strategy boundary."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/newsletterRefine.ts",
+      "toPrefix": "nodejs/src/services/huggingface.ts",
+      "reason": "Newsletter refine must use llmGateway provider strategy boundary."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/platformAdmin.ts",
+      "toPrefix": "nodejs/src/services/internalAuth.ts",
+      "reason": "Platform admin route must use the platformAdmin service boundary, not internal auth primitives."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/platformAdmin.ts",
+      "toPrefix": "nodejs/src/services/runtimeAdmin.ts",
+      "reason": "Platform admin route must use the platformAdmin service boundary, not runtime admin primitives."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/platformAdmin.ts",
+      "toPrefix": "nodejs/src/services/scheduler.ts",
+      "reason": "Platform admin route must dispatch scheduler commands via platformAdmin service boundary."
+    }
+  ],
+  "allowedImportCycles": [],
+  "allowedDedupPrismaImporters": [
+    "nodejs/src/services/dedupEngine/index.ts",
+    "nodejs/src/services/dedupEngine/prismaGateway.ts"
+  ]
+}

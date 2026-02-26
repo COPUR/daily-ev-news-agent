@@ -12,10 +12,20 @@ import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
 import { recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
+import { startEventOutboxDispatcher, stopEventOutboxDispatcher } from "./services/eventing/outbox.js";
 
 const app = express();
 app.disable("x-powered-by");
-app.use(cors({ origin: true, credentials: true }));
+const allowAllCorsOrigins = env.CORS_ALLOWED_ORIGINS.includes("*");
+app.use(cors({
+  origin(origin, callback) {
+    if (allowAllCorsOrigins) return callback(null, true);
+    if (!origin) return callback(null, true);
+    if (env.CORS_ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+    return callback(null, false);
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -99,16 +109,26 @@ app.use((request, reply, next) => {
 const staticRoot = path.resolve(process.cwd(), "public");
 const apiRouter = createApiRouter();
 
-// Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.
-app.use(express.static(staticRoot));
-app.use("/api", express.static(staticRoot));
+if (env.SERVE_DASHBOARD_STATIC) {
+  // Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.
+  app.use(express.static(staticRoot));
+  app.use("/api", express.static(staticRoot));
 
-app.get("/", (_request, reply) => {
-  reply.redirect("/dashboard/");
-});
-app.get("/api", (_request, reply) => {
-  reply.redirect("/api/dashboard/");
-});
+  app.get("/", (_request, reply) => {
+    reply.redirect("/dashboard/");
+  });
+  app.get("/api", (_request, reply) => {
+    reply.redirect("/api/dashboard/");
+  });
+} else {
+  app.get("/", (_request, reply) => {
+    reply.json({
+      status: "ok",
+      detail: "UI is served by a separate SPA service.",
+      apiBase: "/api",
+    });
+  });
+}
 
 // API is exposed on both / and /api to keep dashboard fetches working in proxied environments.
 app.use(apiRouter);
@@ -138,6 +158,8 @@ async function bootstrap() {
       logger.warn(recovered, "stale_pipeline_runs_recovered");
     }
     startScheduler();
+    const outboxDispatcherStatus = startEventOutboxDispatcher();
+    logger.info(outboxDispatcherStatus, "event_outbox_dispatcher_bootstrap");
 
     await listenAsync();
     logger.info({ host: env.APP_HOST, port: env.APP_PORT }, "server_started");
@@ -148,6 +170,7 @@ async function bootstrap() {
 }
 
 async function shutdown() {
+  await stopEventOutboxDispatcher();
   stopScheduler();
   if (server) {
     await new Promise<void>((resolve, reject) => {

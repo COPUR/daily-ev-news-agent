@@ -1,9 +1,6 @@
-import axios from "axios";
-import OpenAI from "openai";
 import type { Article } from "@prisma/client";
 import { env } from "../config/env.js";
-import { runHuggingFacePrompt } from "./huggingface.js";
-import { localChatCompletion } from "./localLlm.js";
+import { llmGatewayService } from "./llmGateway/index.js";
 
 export type ArticleVariantOutput = {
   title: string;
@@ -156,58 +153,6 @@ export function parseTurkishLocalLlmOutput(raw: string, fallbackTitle: string, a
   return { title, summary: summary.trim() };
 }
 
-async function callHuggingFace(prompt: string): Promise<string> {
-  if (!env.HUGGINGFACE_API_KEY) {
-    throw new ArticleVariantError("HUGGINGFACE_API_KEY is missing");
-  }
-  return runHuggingFacePrompt({
-    apiKey: env.HUGGINGFACE_API_KEY,
-    modelId: env.HUGGINGFACE_MODEL_ID,
-    endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
-    prompt,
-    timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
-    temperature: env.HUGGINGFACE_TEMPERATURE,
-    topP: env.HUGGINGFACE_TOP_P,
-    topK: env.HUGGINGFACE_TOP_K,
-    minP: env.HUGGINGFACE_MIN_P,
-    maxTokens: 800,
-  });
-}
-
-async function callOpenAI(prompt: string): Promise<string> {
-  if (!env.OPENAI_API_KEY) {
-    throw new ArticleVariantError("OPENAI_API_KEY is missing");
-  }
-  const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-  const response = await client.chat.completions.create({
-    model: env.OPENAI_MODEL,
-    temperature: 0.2,
-    messages: [{ role: "user", content: prompt }],
-  });
-  return String(response.choices[0]?.message?.content || "");
-}
-
-async function callOllama(prompt: string): Promise<string> {
-  const response = await axios.post(
-    `${env.OLLAMA_BASE_URL.replace(/\/$/, "")}/api/generate`,
-    { model: env.OLLAMA_MODEL, prompt, stream: false, format: "json" },
-    { timeout: env.REQUEST_TIMEOUT_SECONDS * 1000 },
-  );
-  return String(response.data?.response || "");
-}
-
-async function callLocalLlm(prompt: string): Promise<string> {
-  const completion = await localChatCompletion({
-    endpointUrl: env.LOCAL_LLM_BASE_URL,
-    model: env.LOCAL_LLM_MODEL,
-    messages: [{ role: "user", content: prompt }],
-    temperature: 0.6,
-    maxTokens: 1200,
-    timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
-  });
-  return String(completion.content || "");
-}
-
 export async function generateArticleVariant(args: {
   article: Article;
   sourceLanguage: string;
@@ -246,12 +191,60 @@ export async function generateArticleVariant(args: {
     article_id: args.article.id,
     article_url: args.article.url,
   };
+  const policyAudits: Record<string, unknown>[] = [];
 
-  const tryProvider = async (which: "local_llm" | "huggingface" | "openai" | "ollama"): Promise<{ used: string; raw: string }> => {
-    if (which === "local_llm") return { used: "local_llm", raw: await callLocalLlm(localTurkishPrompt) };
-    if (which === "huggingface") return { used: "huggingface", raw: await callHuggingFace(prompt) };
-    if (which === "openai") return { used: "openai", raw: await callOpenAI(prompt) };
-    return { used: "ollama", raw: await callOllama(prompt) };
+  const tryProvider = async (
+    which: "local_llm" | "huggingface" | "openai" | "xai" | "ollama",
+    activePrompt: string,
+  ): Promise<{
+    used: "local_llm" | "huggingface" | "openai" | "xai" | "ollama";
+    raw: string;
+    model: string;
+    endpointUrl: string | null;
+    policyAudit: Record<string, unknown> | null;
+  }> => {
+    if (which === "local_llm") {
+      const completion = await llmGatewayService.runChat({
+        provider: "local",
+        endpointUrl: env.LOCAL_LLM_BASE_URL,
+        model: env.LOCAL_LLM_MODEL,
+        messages: [{ role: "user", content: localTurkishPrompt }],
+        temperature: 0.6,
+        maxTokens: 1200,
+        timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
+      });
+      return {
+        used: "local_llm",
+        raw: String(completion.content || ""),
+        model: completion.model,
+        endpointUrl: completion.endpointUrl,
+        policyAudit: completion.policyAudit ? (completion.policyAudit as unknown as Record<string, unknown>) : null,
+      };
+    }
+
+    const completion = await llmGatewayService.runPrompt({
+      provider: which,
+      prompt: activePrompt,
+      timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+      temperature: which === "huggingface" ? env.HUGGINGFACE_TEMPERATURE : 0.2,
+      maxTokens: which === "huggingface" ? 800 : undefined,
+      ...(which === "huggingface"
+        ? {
+            endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
+            topP: env.HUGGINGFACE_TOP_P,
+            topK: env.HUGGINGFACE_TOP_K,
+            minP: env.HUGGINGFACE_MIN_P,
+          }
+        : {}),
+      ...(which === "ollama" ? { format: "json" as const } : {}),
+    });
+    return {
+      used: which,
+      raw: String(completion.content || ""),
+      model: completion.model,
+      endpointUrl: completion.endpointUrl,
+      policyAudit: completion.policyAudit ? (completion.policyAudit as unknown as Record<string, unknown>) : null,
+    };
   };
 
   const retryPrompt = [
@@ -261,15 +254,16 @@ export async function generateArticleVariant(args: {
     "No explanations, no extra keys, no code fences.",
   ].join("\n\n");
 
-  const parseWithRetry = async (raw: string, providerUsed: string) => {
+  const parseWithRetry = async (raw: string, providerUsed: "huggingface" | "openai" | "xai" | "ollama") => {
     let parsed = parseVariantJson(raw);
     if (parsed) return { parsed, raw };
 
     // retry once with stricter instruction
-    let raw2 = raw;
-    if (providerUsed === "huggingface") raw2 = await callHuggingFace(retryPrompt);
-    else if (providerUsed === "openai") raw2 = await callOpenAI(retryPrompt);
-    else raw2 = await callOllama(retryPrompt);
+    const retried = await tryProvider(providerUsed, retryPrompt);
+    if (retried.policyAudit) {
+      policyAudits.push(retried.policyAudit);
+    }
+    const raw2 = retried.raw;
 
     parsed = parseVariantJson(raw2);
     if (parsed) return { parsed, raw: raw2 };
@@ -277,7 +271,7 @@ export async function generateArticleVariant(args: {
   };
 
   let lastError: unknown = null;
-  const chain: Array<"local_llm" | "huggingface" | "openai" | "ollama"> = [];
+  const chain: Array<"local_llm" | "huggingface" | "openai" | "xai" | "ollama"> = [];
   const targetLanguage = String(args.targetLanguage || "").trim().toLowerCase();
   const localConfigured = Boolean(String(env.LOCAL_LLM_BASE_URL || "").trim());
   if (targetLanguage === "tr" && localConfigured) {
@@ -288,12 +282,15 @@ export async function generateArticleVariant(args: {
     if (env.OPENAI_API_KEY) chain.push("openai");
   } else if (provider === "openai") {
     chain.push("openai");
+  } else if (provider === "xai") {
+    chain.push("xai");
   } else if (provider === "ollama") {
     chain.push("ollama");
   } else {
     // Keep local-first Turkish conversion usable even if LLM_PROVIDER is not configured.
     if (!chain.length) {
       if (env.OPENAI_API_KEY) chain.push("openai");
+      else if (env.XAI_API_KEY) chain.push("xai");
       else if (env.HUGGINGFACE_API_KEY) chain.push("huggingface");
       else if (String(env.OLLAMA_BASE_URL || "").trim()) chain.push("ollama");
     }
@@ -304,7 +301,10 @@ export async function generateArticleVariant(args: {
 
   for (const which of chain) {
     try {
-      const { used, raw } = await tryProvider(which);
+      const { used, raw, model, endpointUrl, policyAudit } = await tryProvider(which, prompt);
+      if (policyAudit) {
+        policyAudits.push(policyAudit);
+      }
       if (used === "local_llm") {
         const parsed = parseTurkishLocalLlmOutput(raw, args.article.title, args.article.url);
         if (!parsed) {
@@ -313,7 +313,7 @@ export async function generateArticleVariant(args: {
         return {
           provider: used,
           request,
-          response: { raw },
+          response: { raw, model, endpoint_url: endpointUrl, policy_audits: policyAudits },
           output: parsed,
         };
       }
@@ -325,7 +325,7 @@ export async function generateArticleVariant(args: {
       return {
         provider: used,
         request,
-        response: { raw: parsedAttempt.raw },
+        response: { raw: parsedAttempt.raw, model, endpoint_url: endpointUrl, policy_audits: policyAudits },
         output: parsedAttempt.parsed,
       };
     } catch (error) {

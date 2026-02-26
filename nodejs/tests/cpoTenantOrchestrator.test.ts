@@ -273,4 +273,65 @@ describe("CpoPricingTenantOrchestrator", () => {
     expect(result.totalPersisted).toBe(1);
     expect(result.totalNotifications).toBe(1);
   });
+
+  it("creates missing tenant summaries during event handling and ignores non-array cpoKeys", async () => {
+    let tenantReads = 0;
+    const dynamicTenant = {
+      get tenantId() {
+        tenantReads += 1;
+        return tenantReads === 1 ? " " : "tenant-dynamic";
+      },
+      cpoKeys: ["cpo-1"],
+    };
+
+    const port = {
+      async reviewSingleForScrape(_tenantId: string, cpoKey: string) {
+        return {
+          cpoKey,
+          status: "success" as const,
+          review: review(cpoKey),
+          invariantViolations: [],
+          ingestResult: null,
+          comparison: null,
+          notifications: [],
+        };
+      },
+      async persistReviewedPayload(input: { review: CpoPricingReviewResult; invariantViolations: CpoInvariantViolation[] }) {
+        const ingestResult: CpoPricingIngestResult = {
+          cpoKey: input.review.cpoKey,
+          reviewEventId: `review-${input.review.cpoKey}`,
+          previousPricingSnapshotId: "pricing-old",
+          previousPolicySnapshotId: "policy-old",
+          pricingSnapshotId: "pricing-new",
+          policySnapshotId: "policy-new",
+          pricingChanged: false,
+          policyChanged: false,
+          invariantViolations: [],
+        };
+        return {
+          ingestResult,
+          comparison: comparisonEnvelope(input.review.cpoKey, false).comparison,
+          notifications: [],
+        };
+      },
+    };
+
+    const orchestrator = new CpoPricingTenantOrchestrator(port);
+    const result = await orchestrator.run({
+      tenants: [
+        dynamicTenant as unknown as { tenantId: string; cpoKeys: string[] },
+        { tenantId: "tenant-static", cpoKeys: ("not-an-array" as unknown) as string[] },
+      ],
+      scraperConcurrency: 1,
+      aggregatorConcurrency: 1,
+    });
+
+    const dynamic = result.tenants.find((item) => item.tenantId === "tenant-dynamic");
+    const staticTenant = result.tenants.find((item) => item.tenantId === "tenant-static");
+    expect(dynamic?.requested).toBe(0);
+    expect(dynamic?.persisted).toBe(1);
+    expect(staticTenant?.requested).toBe(0);
+    expect(result.totalRequested).toBe(0);
+    expect(result.totalPersisted).toBe(1);
+  });
 });

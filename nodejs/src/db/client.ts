@@ -1,7 +1,7 @@
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
-import { redactSensitive } from "../utils/redact.js";
+import { sanitizePrismaParamsForLog } from "../utils/dbLogRedaction.js";
 
 function clampLogText(value: unknown, max = 2000): string {
   const text = String(value ?? "");
@@ -24,7 +24,7 @@ const prisma = new PrismaClient({
 
 if (env.VERBOSE_LOGS) {
   prisma.$on("query", (event: Prisma.QueryEvent) => {
-    const safeParams = redactSensitive(event.params);
+    const safeParams = sanitizePrismaParamsForLog(event.params);
     logger.debug(
       {
         target: event.target,

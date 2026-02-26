@@ -9,7 +9,12 @@ This folder contains the active, implementation-level documentation for the Node
   - Component design
   - Use cases
   - UML diagrams (class, state, sequence)
-  - API surface map
+  - Architecture and diagram source map
+
+- `API_CATALOGUE.md`
+  - Route-level endpoint inventory
+  - Root and `/api` mount behavior
+  - Auth mode and protected-route mapping
 
 - `INTEGRATION_MAP.md`
   - Inbound/outbound integration boundaries
@@ -39,6 +44,22 @@ This folder contains the active, implementation-level documentation for the Node
   - Scheduler and pipeline execution model
   - Health, observability, logs, and runbooks
   - Runtime config and secrets operations
+
+- `SECURITY_RBAC_TOKEN_MANAGEMENT.md`
+  - OAuth2.1 + PKCE + DPoP API security model
+  - RBAC role/scope policy matrix
+  - Token lifecycle management controls
+  - Keycloak and operational security notes
+
+- `SECURITY_ARCHITECTURE_UML.md`
+  - Security context and trust boundaries
+  - OAuth2.1 + PKCE + DPoP sequence flow
+  - Internal admin secret lifecycle sequence
+  - Guardrail-aligned secret handling notes
+
+- `diagrams/`
+  - PlantUML sources (`.puml` and `.uml`) for architecture/security diagrams
+  - Compatible with non-Mermaid renderers and offline diagram generation
 
 - `DEPLOYMENT_GUIDE.md`
   - Local and container deployment models

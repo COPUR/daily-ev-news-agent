@@ -66,6 +66,20 @@ One-off pipeline:
 npm run run:pipeline
 ```
 
+Guardrail-aligned dummy seed + admin bootstrap:
+
+```bash
+RUNTIME_SECRETS_MASTER_KEY='replace-with-secret-manager-value' \
+INIT_ADMIN_PASSWORD='ChangeMe!123' \
+npm run init:dummy-admin -- --articles=36 --admin-username=internal-admin
+```
+
+Bootstrap script behavior:
+
+1. Seeds dummy sources/raw items/articles and optional pipeline run logs.
+2. Persists internal auth password hash and JWT secret via encrypted `RuntimeSecret` records.
+3. Avoids local secret-file writes and plaintext secret output.
+
 ## 4) Health and Observability
 
 ### 4.1 Health Endpoints
@@ -124,6 +138,7 @@ Internal auth lifecycle (private-only API):
 - `POST /authenticate` with `{ username, password }`
 - `POST /logout` with `Authorization: Bearer <token>`
 - `GET /business` with `Authorization: Bearer <token>` (secured smoke endpoint)
+- `GET /auth/policy` with `Authorization: Bearer <token>` (token/session policy snapshot)
 
 Secrets:
 

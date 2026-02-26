@@ -45,9 +45,20 @@ Use this recipe for all credentials and sensitive values:
 8. Enforce scanning and prevention in CI:
    - gitleaks must pass
    - principles verification must pass (`node scripts/verify_principles.mjs`)
+   - dependency guardrail verification must pass (`node scripts/check_dependency_guardrails.mjs`)
+     - allowlist + forbidden packages + dependency inventory + NoSQL/messaging policy checks
+   - architecture boundary verification must pass (`node scripts/check_architecture_boundaries.mjs`)
+   - boundary checklist verification must pass (`node scripts/check_boundary_checklist.mjs`)
+   - DDD/Hex anti-pattern verification must pass (`node scripts/check_ddd_hex_guardrails.mjs`)
 9. Keep production secrets out of developer machines when possible; use least privilege and short TTLs.
 10. If unsure whether data is secret, treat it as secret until reviewed.
 
 ## Automated verification
 - Run locally: `node scripts/verify_principles.mjs`
+- Strict migration guardrails (CI/release parity): `node scripts/check_migration_guardrails.mjs`
+- Local development mode (non-blocking for local `.env`): `node scripts/check_migration_guardrails.mjs --allow-local-env`
+- Run dependency guardrails locally: `node scripts/check_dependency_guardrails.mjs`
+- Run architecture boundary guardrails locally: `node scripts/check_architecture_boundaries.mjs`
+- Run boundary checklist locally: `node scripts/check_boundary_checklist.mjs`
+- Run DDD/Hex anti-pattern guardrails locally: `node scripts/check_ddd_hex_guardrails.mjs`
 - CI also runs this check in `.github/workflows/ci.yml`.

@@ -162,6 +162,10 @@ body {
   box-shadow: var(--shadow-xl);
 }
 
+.news-detail-modal-card {
+  width: min(1320px, calc(100vw - 2rem));
+}
+
 .modal-header {
   justify-content: space-between;
   align-items: flex-start;
@@ -673,6 +677,25 @@ article {
 
 .panel-section {
   margin-top: 0.8rem;
+}
+
+#newsDetailModalBody .news-detail-sections {
+  display: flex;
+  gap: 0.8rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0 0.25rem;
+  margin-top: 0.75rem;
+}
+
+#newsDetailModalBody .news-detail-card {
+  margin-top: 0;
+  min-width: 360px;
+  flex: 0 0 auto;
+}
+
+#newsDetailModalBody .news-detail-card-wide {
+  min-width: 620px;
 }
 
 .title-wrap a {

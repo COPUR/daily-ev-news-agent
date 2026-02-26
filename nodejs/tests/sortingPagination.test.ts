@@ -368,6 +368,38 @@ describe("Backend sorting & pagination (native)", () => {
     expect(page2.body.items[0].title).toBe("Middle story");
   });
 
+  it("hides duplicate-status rows when hideDuplicates=true", async () => {
+    const sourceA = await prisma.source.findUnique({ where: { name: "Source A" }, select: { id: true } });
+    expect(sourceA?.id).toBeTruthy();
+    const duplicate = await prisma.article.create({
+      data: {
+        sourceId: Number(sourceA!.id),
+        title: "Earlier story duplicate",
+        url: "https://example.com/earlier?utm_source=test",
+        normalizedUrl: "https://example.com/earlier",
+        publishedAt: new Date("2026-02-11T10:30:00Z"),
+        summary: "Earlier duplicate",
+        topic: "EV",
+        status: "duplicate",
+      },
+    });
+
+    try {
+      const allRows = await request(app).get("/articles/page?limit=10&offset=0&sortBy=publishedAt&sortDir=asc&includeAllDates=true");
+      expect(allRows.status).toBe(200);
+      expect(allRows.body.items.some((item: any) => Number(item.id) === duplicate.id)).toBe(true);
+
+      const filtered = await request(app).get(
+        "/articles/page?limit=10&offset=0&sortBy=publishedAt&sortDir=asc&includeAllDates=true&hideDuplicates=true",
+      );
+      expect(filtered.status).toBe(200);
+      expect(filtered.body.items.some((item: any) => Number(item.id) === duplicate.id)).toBe(false);
+      expect(filtered.body.total).toBe(allRows.body.total - 1);
+    } finally {
+      await prisma.article.delete({ where: { id: duplicate.id } });
+    }
+  });
+
   it("sorts sources by lastFetchedAt descending", async () => {
     const res = await request(app).get("/sources/page?limit=10&offset=0&sortBy=lastFetchedAt&sortDir=desc");
     expect(res.status).toBe(200);

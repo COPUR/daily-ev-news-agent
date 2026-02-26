@@ -14,10 +14,15 @@ Stages:
 1. **Quality (Node 20)**
    - Install Node dependencies (`npm ci`) with npm cache
    - `node ../scripts/verify_principles.mjs`
+   - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + NoSQL/messaging policy)
+   - `node ../scripts/check_architecture_boundaries.mjs`
+   - `node ../scripts/check_boundary_checklist.mjs`
+   - `node ../scripts/check_ddd_hex_guardrails.mjs`
    - `npm run prisma:generate`
    - `npm run prisma:push`
+   - `npm run migrate:nosql:smoke -- --dedup-run-id=dedup_legacy_sql_bootstrap_ci`
    - `npm test`
-   - `npm run test:node-only` (Node-only guard suite with minimum 93% coverage)
+   - `npm run test:tdd:services` (service-level TDD/coverage guards)
    - `npm run build`
    - UAT workflow smoke:
      - starts local LLM mock (`node scripts/mock-local-llm.mjs`)
@@ -52,9 +57,21 @@ Image:
 
 ## Local equivalents
 - `make verify-principles`
+- `make verify-migration` (strict; CI/release parity)
+- `make verify-migration-local` (developer mode; allows populated local `.env`)
+- `make verify-dependencies`
+- `make verify-architecture`
+- `make verify-boundary-checklist`
+- `make verify-ddd-hex`
 - `make test`
 - `make build`
 - `make ci-local`
 - `make compose-smoke`
+- `cd nodejs && npm run arch:guardrails`
+- `cd nodejs && npm run deps:guardrails`
+- `cd nodejs && npm run boundary:checklist`
+- `cd nodejs && npm run ddd:guardrails`
 - `cd nodejs && npm run test:node-only`
+- `cd nodejs && npm run test:tdd:services`
+- `cd nodejs && npm run migrate:nosql:smoke`
 - `cd nodejs && npm run test:uat`

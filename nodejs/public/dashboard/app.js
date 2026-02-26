@@ -70,7 +70,7 @@ function loadInternalAuthSession() {
 
 const initialInternalAuth = loadInternalAuthSession();
 const LOCAL_LLM_PROVIDER_DEFAULT_MODEL = {
-  local: "ytu-ce-cosmos/Turkish-Gemma-9b-T1",
+  local: "phi4:latest",
   huggingface: "ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1",
 };
 const LLM_EDITOR_PRESET_3_PAGES = {
@@ -103,6 +103,7 @@ const state = {
   sourcesCache: [],
   xUsersCache: [],
   cpoSourceConfigs: [],
+  cpoSourceEnabledDraft: {},
   cpoLatestResults: [],
   cpoNotifications: [],
   cpoSchedulerJobs: [],
@@ -256,9 +257,15 @@ function renderInternalAuthStatus(message) {
 function syncInternalAuthUi() {
   const loginBtn = document.getElementById("internalAuthLoginBtn");
   const logoutBtn = document.getElementById("internalAuthLogoutBtn");
+  const protectedActionButtons = ["configUpdateBtn", "secretSetBtn", "secretClearBtn"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
   const hasToken = Boolean(state.internalAuth.token);
   if (loginBtn) loginBtn.disabled = false;
   if (logoutBtn) logoutBtn.disabled = !hasToken;
+  protectedActionButtons.forEach((button) => {
+    button.disabled = !hasToken;
+  });
 
   if (!hasToken) {
     renderInternalAuthStatus("Not authenticated for internal config/secrets API.");
@@ -1589,28 +1596,64 @@ async function refreshNews() {
     offset: String(table.offset),
     sortBy: String(table.sortBy || "publishedAt"),
     sortDir: String(table.sortDir || "desc"),
+    hideDuplicates: "true",
   });
   if (trendPack) query.set("trendPack", trendPack);
   if (trendFlag) query.set("is2026Trend", trendFlag);
   if (jargonMin) query.set("jargonMin", jargonMin);
   if (jargonMax) query.set("jargonMax", jargonMax);
   const page = await fetchJson(`/articles/page?${query.toString()}`);
-  renderArticlesTable(page.items || [], page);
-
   const items = Array.isArray(page.items) ? page.items : [];
-  if (!items.length) {
-    const detail = document.getElementById("newsDetail");
-    if (detail) detail.innerHTML = "<p class=\"muted\">No articles yet.</p>";
+  const dedupeResult = dedupeNewsRowsByUrl(items);
+  const rows = dedupeResult.rows;
+  const pageView = {
+    ...page,
+    hiddenDuplicatesOnPage: dedupeResult.removed,
+    sourcePageItems: items.length,
+  };
+
+  if (!rows.length) {
+    renderArticlesTable(rows, pageView);
+    hideNewsDetailModal();
     state.selectedArticleId = null;
+    const articleIdInput = document.getElementById("newsArticleIdInput");
+    if (articleIdInput) articleIdInput.value = "";
     return;
   }
 
-  const candidate = state.selectedArticleId && items.some((row) => Number(row.id) === Number(state.selectedArticleId))
+  const candidate = state.selectedArticleId && rows.some((row) => Number(row.id) === Number(state.selectedArticleId))
     ? Number(state.selectedArticleId)
-    : Number(items[0].id);
+    : Number(rows[0].id);
   state.selectedArticleId = candidate;
-  document.getElementById("newsArticleIdInput").value = String(candidate);
-  await showArticleDetail(candidate);
+  const articleIdInput = document.getElementById("newsArticleIdInput");
+  if (articleIdInput) articleIdInput.value = String(candidate);
+  renderArticlesTable(rows, pageView);
+}
+
+function dedupeNewsRowsByUrl(items) {
+  const rows = Array.isArray(items) ? items : [];
+  const output = [];
+  const seen = new Set();
+  let removed = 0;
+
+  for (const row of rows) {
+    const normalizedUrl = String(row?.normalizedUrl || "").trim().toLowerCase();
+    const rawUrl = String(row?.url || "").trim().toLowerCase();
+    const compactUrl = rawUrl ? rawUrl.replace(/[?#].*$/, "") : "";
+    const key = normalizedUrl || compactUrl || `id:${String(row?.id || "")}`;
+    if (!key) {
+      output.push(row);
+      continue;
+    }
+    if (seen.has(key)) {
+      removed += 1;
+      continue;
+    }
+    seen.add(key);
+    output.push(row);
+  }
+
+  return { rows: output, removed };
 }
 
 function renderArticlesTable(items, page) {
@@ -1623,9 +1666,14 @@ function renderArticlesTable(items, page) {
   }
 
   const tableKey = "news";
+  const hiddenDuplicatesOnPage = Number(page?.hiddenDuplicatesOnPage || 0);
+  const dedupeNote = hiddenDuplicatesOnPage > 0
+    ? `<p class="muted small">Hidden duplicate URLs on this page: ${hiddenDuplicatesOnPage}</p>`
+    : "";
 
   root.innerHTML = `
     ${renderPager(tableKey, page, { label: "Articles" })}
+    ${dedupeNote}
     <div class="table">
       <table>
         <thead>
@@ -1725,10 +1773,23 @@ function renderArticlesTable(items, page) {
   });
 }
 
+function showNewsDetailModal() {
+  const modal = document.getElementById("newsDetailModal");
+  modal?.classList.remove("hidden");
+}
+
+function hideNewsDetailModal() {
+  const modal = document.getElementById("newsDetailModal");
+  const body = document.getElementById("newsDetailModalBody");
+  modal?.classList.add("hidden");
+  if (body) body.innerHTML = "<p class=\"muted\">Select an article to view full details.</p>";
+}
+
 async function showArticleDetail(articleId) {
-  const root = document.getElementById("newsDetail");
+  const root = document.getElementById("newsDetailModalBody");
   if (!root) return;
   root.innerHTML = "<p class=\"muted\">Loading article...</p>";
+  showNewsDetailModal();
 
   try {
     const payload = await fetchJson(`/articles/${encodeURIComponent(articleId)}`);
@@ -1778,62 +1839,64 @@ async function showArticleDetail(articleId) {
         <span>signalDecision</span><span>${signalAccepted === false ? escapeHtml(signalSkipReason || "rejected") : "accepted"}</span>
       </div>
 
-      <div class="panel-section">
-        <h4>Summary</h4>
-        <p>${escapeHtml(article.summary || "")}</p>
-      </div>
-
-      <div class="panel-section">
-        <div class="row article-text-toolbar">
-          <h4>Full Text</h4>
-          <span class="muted small">${escapeHtml(extractionStatus)}</span>
+      <div class="news-detail-sections">
+        <div class="panel-section news-detail-card">
+          <h4>Summary</h4>
+          <p>${escapeHtml(article.summary || "")}</p>
         </div>
-        ${fullTextChars
-          ? `<textarea class="article-textarea" rows="18" readonly>${escapeHtml(fullText)}</textarea>`
-          : `<p class="muted">Full text is not available yet. Use <strong>${escapeHtml(enrichButtonLabel)}</strong> to fetch it. If the source blocks scraping, the retrieval reason will appear under Extracted Facts.</p>`
-        }
+
+        <div class="panel-section news-detail-card news-detail-card-wide">
+          <div class="row article-text-toolbar">
+            <h4>Full Text</h4>
+            <span class="muted small">${escapeHtml(extractionStatus)}</span>
+          </div>
+          ${fullTextChars
+            ? `<textarea class="article-textarea" rows="18" readonly>${escapeHtml(fullText)}</textarea>`
+            : `<p class="muted">Full text is not available yet. Use <strong>${escapeHtml(enrichButtonLabel)}</strong> to fetch it. If the source blocks scraping, the retrieval reason will appear under Extracted Facts.</p>`
+          }
+        </div>
+
+        <details class="panel-section news-detail-card">
+          <summary>Extracted Facts</summary>
+          ${renderJsonPre(article.extractedFactsJson || null)}
+        </details>
+
+        <details class="panel-section news-detail-card">
+          <summary>Entities</summary>
+          ${renderJsonPre(article.entitiesJson || null)}
+        </details>
+
+        <details class="panel-section news-detail-card">
+          <summary>Signal Metadata</summary>
+          ${renderJsonPre(article.signalsJson || null)}
+        </details>
+
+        <details class="panel-section news-detail-card">
+          <summary>Related Links</summary>
+          ${relatedLinks.length ? `<ul>${relatedLinks.map((link) => `<li><a href="${escapeHtml(link.url)}" target="_blank" rel="noreferrer">${escapeHtml(link.title || link.url)}</a></li>`).join("")}</ul>` : "<p class=\"muted\">None</p>"}
+        </details>
+
+        <details class="panel-section news-detail-card">
+          <summary>Raw Ingested Payload</summary>
+          ${rawItem ? renderJsonPre(rawItem.rawPayload) : "<p class=\"muted\">No raw item linked.</p>"}
+        </details>
+
+        <details class="panel-section news-detail-card">
+          <summary>Variants</summary>
+          ${variants.length
+            ? `<div class="table"><table>
+                <tr><th>uuid</th><th>language</th><th>provider</th><th>updated</th></tr>
+                ${variants.map((v) => `<tr>
+                  <td><button class="nl-link-btn" data-open-variant="${escapeHtml(String(v.id || ""))}">${escapeHtml(String(v.id || ""))}</button></td>
+                  <td>${escapeHtml(String(v.language || ""))}</td>
+                  <td>${escapeHtml(String(v.provider || ""))}</td>
+                  <td>${escapeHtml(formatDateTime(v.updatedAt))}</td>
+                </tr>`).join("")}
+              </table></div>`
+            : "<p class=\"muted\">No variants.</p>"
+          }
+        </details>
       </div>
-
-      <details class="panel-section">
-        <summary>Extracted Facts</summary>
-        ${renderJsonPre(article.extractedFactsJson || null)}
-      </details>
-
-      <details class="panel-section">
-        <summary>Entities</summary>
-        ${renderJsonPre(article.entitiesJson || null)}
-      </details>
-
-      <details class="panel-section">
-        <summary>Signal Metadata</summary>
-        ${renderJsonPre(article.signalsJson || null)}
-      </details>
-
-      <details class="panel-section">
-        <summary>Related Links</summary>
-        ${relatedLinks.length ? `<ul>${relatedLinks.map((link) => `<li><a href="${escapeHtml(link.url)}" target="_blank" rel="noreferrer">${escapeHtml(link.title || link.url)}</a></li>`).join("")}</ul>` : "<p class=\"muted\">None</p>"}
-      </details>
-
-      <details class="panel-section">
-        <summary>Raw Ingested Payload</summary>
-        ${rawItem ? renderJsonPre(rawItem.rawPayload) : "<p class=\"muted\">No raw item linked.</p>"}
-      </details>
-
-      <details class="panel-section">
-        <summary>Variants</summary>
-        ${variants.length
-          ? `<div class="table"><table>
-              <tr><th>uuid</th><th>language</th><th>provider</th><th>updated</th></tr>
-              ${variants.map((v) => `<tr>
-                <td><button class="nl-link-btn" data-open-variant="${escapeHtml(String(v.id || ""))}">${escapeHtml(String(v.id || ""))}</button></td>
-                <td>${escapeHtml(String(v.language || ""))}</td>
-                <td>${escapeHtml(String(v.provider || ""))}</td>
-                <td>${escapeHtml(formatDateTime(v.updatedAt))}</td>
-              </tr>`).join("")}
-            </table></div>`
-          : "<p class=\"muted\">No variants.</p>"
-        }
-      </details>
     `;
 
     root.querySelectorAll("button[data-open-variant]").forEach((button) => {
@@ -2266,10 +2329,11 @@ async function applyLlmEditorToLocalLlm({ openLocalTab = false } = {}) {
     providerSelect.dispatchEvent(new Event("change"));
   }
   if (modelSelect) {
-    const localYtuOption = Array.from(modelSelect.options || []).find((option) =>
-      String(option.value || "") === "ytu-ce-cosmos/Turkish-Gemma-9b-T1" && String(option.dataset.provider || "") === "local",
+    const localDefaultOption = Array.from(modelSelect.options || []).find((option) =>
+      String(option.value || "") === LOCAL_LLM_PROVIDER_DEFAULT_MODEL.local
+      && String(option.dataset.provider || "") === "local",
     );
-    modelSelect.value = localYtuOption ? String(localYtuOption.value) : "ytu-ce-cosmos/Turkish-Gemma-9b-T1";
+    modelSelect.value = localDefaultOption ? String(localDefaultOption.value) : LOCAL_LLM_PROVIDER_DEFAULT_MODEL.local;
     modelSelect.dispatchEvent(new Event("change"));
   }
   if (includeContext) includeContext.checked = false;
@@ -2427,7 +2491,7 @@ async function sendLocalLlmPrompt() {
         userPrompt,
         temperature: Number.isFinite(temperature) ? temperature : undefined,
         maxTokens: Number.isFinite(maxTokens) ? Math.floor(maxTokens) : undefined,
-        store: true,
+        store: false,
       }),
     });
 
@@ -3181,14 +3245,21 @@ async function refreshObservability() {
 
 async function refreshConfig() {
   syncInternalAuthUi();
+  const hasToken = Boolean(state.internalAuth.token);
+  const configRoot = document.getElementById("configTable");
+  const secretsRoot = document.getElementById("secretsTable");
+  if (!hasToken) {
+    const hint = "Authenticate from Internal Auth to load config/secrets.";
+    if (configRoot) configRoot.innerHTML = `<p class="muted">${escapeHtml(hint)}</p>`;
+    if (secretsRoot) secretsRoot.innerHTML = `<p class="muted">${escapeHtml(hint)}</p>`;
+    return;
+  }
   try {
     const [configs, secrets] = await Promise.all([fetchJson("/system/config"), fetchJson("/system/secrets")]);
     renderTable("configTable", configs);
     renderTable("secretsTable", secrets);
   } catch (error) {
     const message = String(error instanceof Error ? error.message : error);
-    const configRoot = document.getElementById("configTable");
-    const secretsRoot = document.getElementById("secretsTable");
     if (configRoot) configRoot.innerHTML = `<p class="muted">${escapeHtml(message)}</p>`;
     if (secretsRoot) secretsRoot.innerHTML = `<p class="muted">${escapeHtml(message)}</p>`;
   }
@@ -3353,6 +3424,55 @@ function renderCpoSourceFilterSummary(filteredCount, totalCount) {
   summary.textContent = `Showing ${Number(filteredCount || 0)} / ${Number(totalCount || 0)}`;
 }
 
+function normalizeCpoKey(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function getCpoSourceDraftEnabled(cpoKey, fallbackValue) {
+  const key = normalizeCpoKey(cpoKey);
+  if (key && Object.prototype.hasOwnProperty.call(state.cpoSourceEnabledDraft || {}, key)) {
+    return Boolean(state.cpoSourceEnabledDraft[key]);
+  }
+  return Boolean(fallbackValue);
+}
+
+function getCpoSourcePendingEnabledChanges(items = state.cpoSourceConfigs) {
+  if (!Array.isArray(items) || !items.length) return [];
+  return items
+    .map((item) => {
+      const cpoKey = normalizeCpoKey(item?.cpoKey);
+      if (!cpoKey) return null;
+      const originalEnabled = Boolean(item.enabled);
+      const enabled = getCpoSourceDraftEnabled(cpoKey, originalEnabled);
+      if (enabled === originalEnabled) return null;
+      return { cpoKey, enabled };
+    })
+    .filter(Boolean);
+}
+
+function reconcileCpoSourceEnabledDraft(items = state.cpoSourceConfigs) {
+  const currentDraft = state.cpoSourceEnabledDraft || {};
+  const nextDraft = {};
+  for (const item of Array.isArray(items) ? items : []) {
+    const cpoKey = normalizeCpoKey(item?.cpoKey);
+    if (!cpoKey) continue;
+    if (!Object.prototype.hasOwnProperty.call(currentDraft, cpoKey)) continue;
+    const draftEnabled = Boolean(currentDraft[cpoKey]);
+    if (draftEnabled !== Boolean(item.enabled)) {
+      nextDraft[cpoKey] = draftEnabled;
+    }
+  }
+  state.cpoSourceEnabledDraft = nextDraft;
+}
+
+function renderCpoSourceEnabledSaveState() {
+  const saveBtn = document.getElementById("cpoSourceTableSaveBtn");
+  if (!saveBtn) return;
+  const pendingCount = getCpoSourcePendingEnabledChanges().length;
+  saveBtn.disabled = pendingCount === 0;
+  saveBtn.textContent = pendingCount ? `Save Enabled (${pendingCount})` : "Save Enabled";
+}
+
 function populateCpoSourceForm(item) {
   if (!item) return;
   document.getElementById("cpoSourceCpoKeyInput").value = String(item.cpoKey || "");
@@ -3372,6 +3492,7 @@ function renderCpoSourcesTable(items) {
   if (!root) return;
   if (!items.length) {
     root.innerHTML = "<p class=\"muted\">No CPO source configuration found.</p>";
+    renderCpoSourceEnabledSaveState();
     return;
   }
 
@@ -3387,7 +3508,7 @@ function renderCpoSourcesTable(items) {
     tenantId: (item) => String(item.tenantId || ""),
     cpoKey: (item) => String(item.cpoKey || ""),
     cpoName: (item) => String(item.cpoName || ""),
-    enabled: (item) => (item.enabled ? 1 : 0),
+    enabled: (item) => (getCpoSourceDraftEnabled(item.cpoKey, item.enabled) ? 1 : 0),
     scraperKey: (item) => String(item.scraperKey || ""),
     sourceType: (item) => String(item.sourceType || ""),
     targetUrlHint: (item) => String(item.targetUrlHint || ""),
@@ -3411,23 +3532,26 @@ function renderCpoSourcesTable(items) {
   };
 
   const body = pagedItems
-    .map((item) => `
-      <tr>
+    .map((item) => {
+      const cpoKey = normalizeCpoKey(item.cpoKey);
+      const enabled = getCpoSourceDraftEnabled(cpoKey, item.enabled);
+      const dirtyEnabled = enabled !== Boolean(item.enabled);
+      return `
+      <tr data-cpo-key="${escapeHtml(cpoKey)}" data-cpo-source-dirty-enabled="${dirtyEnabled ? "true" : "false"}">
+        <td>
+          <input
+            type="checkbox"
+            data-cpo-source-enabled-checkbox
+            data-cpo-key="${escapeHtml(cpoKey)}"
+            data-original-enabled="${item.enabled ? "true" : "false"}"
+            aria-label="Enable ${escapeHtml(String(item.cpoName || item.cpoKey || cpoKey))}"
+            ${enabled ? "checked" : ""}
+          />
+        </td>
         <td class="mono">${escapeHtml(String(item.priority ?? ""))}</td>
         <td class="mono">${escapeHtml(String(item.tenantId || ""))}</td>
         <td class="mono">${escapeHtml(String(item.cpoKey || ""))}</td>
         <td>${escapeHtml(String(item.cpoName || ""))}</td>
-        <td>
-          <label class="inline-check">
-            <input
-              type="checkbox"
-              data-cpo-source-enabled-checkbox
-              data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}"
-              ${item.enabled ? "checked" : ""}
-            />
-            <span>${item.enabled ? "enabled" : "disabled"}</span>
-          </label>
-        </td>
         <td class="mono">${escapeHtml(String(item.scraperKey || ""))}</td>
         <td>${escapeHtml(String(item.sourceType || ""))}</td>
         <td>${formatScrapeTargetCell(item.targetUrlHint)}</td>
@@ -3436,11 +3560,11 @@ function renderCpoSourcesTable(items) {
         <td>
           <div class="row table-actions">
             <button type="button" data-cpo-source-action="edit" data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}">Edit</button>
-            <button type="button" data-cpo-source-action="apply-enabled" data-cpo-key="${escapeHtml(String(item.cpoKey || ""))}">Apply</button>
           </div>
         </td>
       </tr>
-    `)
+    `;
+    })
     .join("");
 
   root.innerHTML = `
@@ -3449,11 +3573,11 @@ function renderCpoSourcesTable(items) {
       <table>
         <thead>
           <tr>
+            <th data-sort="enabled" class="th-sort">enabled${sortArrow(tableKey, "enabled")}</th>
             <th data-sort="priority" class="th-sort">priority${sortArrow(tableKey, "priority")}</th>
             <th data-sort="tenantId" class="th-sort">tenant${sortArrow(tableKey, "tenantId")}</th>
             <th data-sort="cpoKey" class="th-sort">cpo key${sortArrow(tableKey, "cpoKey")}</th>
             <th data-sort="cpoName" class="th-sort">name${sortArrow(tableKey, "cpoName")}</th>
-            <th data-sort="enabled" class="th-sort">enabled${sortArrow(tableKey, "enabled")}</th>
             <th data-sort="scraperKey" class="th-sort">scraper key${sortArrow(tableKey, "scraperKey")}</th>
             <th data-sort="sourceType" class="th-sort">source type${sortArrow(tableKey, "sourceType")}</th>
             <th data-sort="targetUrlHint" class="th-sort">pricing page / api${sortArrow(tableKey, "targetUrlHint")}</th>
@@ -3466,6 +3590,7 @@ function renderCpoSourcesTable(items) {
       </table>
     </div>
   `;
+  renderCpoSourceEnabledSaveState();
 
   root.querySelectorAll("th[data-sort]").forEach((th) => {
     th.addEventListener("click", () => {
@@ -3491,39 +3616,35 @@ function renderCpoSourcesTable(items) {
     });
   });
 
-  root.querySelector("table")?.addEventListener("click", async (event) => {
+  const table = root.querySelector("table");
+  table?.addEventListener("change", (event) => {
+    const checkbox = event.target.closest("input[data-cpo-source-enabled-checkbox]");
+    if (!checkbox) return;
+    const cpoKey = normalizeCpoKey(checkbox.dataset.cpoKey);
+    if (!cpoKey) return;
+    const originalEnabled = checkbox.dataset.originalEnabled === "true";
+    const enabled = Boolean(checkbox.checked);
+    if (enabled === originalEnabled) {
+      delete state.cpoSourceEnabledDraft[cpoKey];
+    } else {
+      state.cpoSourceEnabledDraft[cpoKey] = enabled;
+    }
+    const row = checkbox.closest("tr");
+    if (row) row.dataset.cpoSourceDirtyEnabled = enabled !== originalEnabled ? "true" : "false";
+    renderCpoSourceEnabledSaveState();
+  });
+
+  table?.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-cpo-source-action]");
     if (!button) return;
-    const cpoKey = String(button.dataset.cpoKey || "").trim().toLowerCase();
+    const cpoKey = normalizeCpoKey(button.dataset.cpoKey);
     if (!cpoKey) return;
     const action = String(button.dataset.cpoSourceAction || "");
-    const item = state.cpoSourceConfigs.find((row) => String(row.cpoKey || "").toLowerCase() === cpoKey);
+    const item = state.cpoSourceConfigs.find((row) => normalizeCpoKey(row.cpoKey) === cpoKey);
     if (!item) return;
 
     if (action === "edit") {
       populateCpoSourceForm(item);
-      return;
-    }
-
-    if (action === "apply-enabled") {
-      const row = button.closest("tr");
-      const checkbox = row?.querySelector("input[data-cpo-source-enabled-checkbox]");
-      const enabled = Boolean(checkbox?.checked);
-      const originalLabel = button.textContent || "Apply";
-      button.disabled = true;
-      button.textContent = "Applying...";
-      try {
-        await fetchJson(`/cpo-pricing-engine/source-configs/${encodeURIComponent(cpoKey)}`, {
-          method: "PUT",
-          body: JSON.stringify({ enabled }),
-        });
-      } finally {
-        if (button.isConnected) {
-          button.disabled = false;
-          button.textContent = originalLabel;
-        }
-      }
-      await Promise.all([refreshCpoSources(), refreshCpoPipelinePlan()]);
       return;
     }
   });
@@ -3536,9 +3657,11 @@ async function refreshCpoSources() {
   const payload = await fetchJson(`/cpo-pricing-engine/source-configs?${query.toString()}`);
   const items = Array.isArray(payload?.items) ? payload.items : [];
   state.cpoSourceConfigs = items;
+  reconcileCpoSourceEnabledDraft(items);
   const filtered = getFilteredCpoSourceItems(items);
   renderCpoSourceFilterSummary(filtered.length, items.length);
   renderCpoSourcesTable(filtered);
+  renderCpoSourceEnabledSaveState();
 }
 
 function renderCpoSchedulerJobsTable(items) {
@@ -4136,6 +4259,49 @@ function bindCpoSourceActions() {
   document.getElementById("cpoSourceRefreshBtn")?.addEventListener("click", async () => {
     await refreshCpoSources();
     await refreshCpoPipelinePlan();
+  });
+  document.getElementById("cpoSourceTableSaveBtn")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const statusEl = document.getElementById("cpoSourceTableSaveStatus");
+    const pendingChanges = getCpoSourcePendingEnabledChanges();
+    if (!pendingChanges.length) {
+      if (statusEl) statusEl.textContent = "No enabled changes to save.";
+      renderCpoSourceEnabledSaveState();
+      return;
+    }
+
+    if (button instanceof HTMLButtonElement) {
+      button.disabled = true;
+    }
+    try {
+      const failures = [];
+      if (statusEl) statusEl.textContent = `Saving ${pendingChanges.length} source update${pendingChanges.length === 1 ? "" : "s"}...`;
+
+      for (const item of pendingChanges) {
+        try {
+          await fetchJson(`/cpo-pricing-engine/source-configs/${encodeURIComponent(item.cpoKey)}`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled: item.enabled }),
+          });
+        } catch (error) {
+          failures.push(item.cpoKey);
+        }
+      }
+
+      if (statusEl) {
+        const savedCount = pendingChanges.length - failures.length;
+        if (failures.length) {
+          statusEl.textContent = `Saved ${savedCount}/${pendingChanges.length}. Failed: ${failures.join(", ")}.`;
+        } else {
+          statusEl.textContent = `Saved ${savedCount} source update${savedCount === 1 ? "" : "s"}.`;
+        }
+      }
+      await Promise.all([refreshCpoSources(), refreshCpoPipelinePlan(), refreshCpoResults()]);
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Save failed: ${String(error)}`;
+    } finally {
+      renderCpoSourceEnabledSaveState();
+    }
   });
   document.getElementById("cpoSourceApplyBtn")?.addEventListener("click", async () => {
     const cpoKey = document.getElementById("cpoSourceCpoKeyInput")?.value?.trim?.()?.toLowerCase();
@@ -5552,6 +5718,17 @@ document.getElementById("pipelineHideBtn")?.addEventListener("click", () => {
   setPipelinePanelVisible(false);
 });
 
+document.getElementById("newsDetailModalClose")?.addEventListener("click", hideNewsDetailModal);
+document.querySelectorAll("[data-close-news-detail-modal=\"true\"]").forEach((el) => {
+  el.addEventListener("click", hideNewsDetailModal);
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const modal = document.getElementById("newsDetailModal");
+  if (modal && !modal.classList.contains("hidden")) {
+    hideNewsDetailModal();
+  }
+});
 document.getElementById("pipelineModalClose")?.addEventListener("click", hidePipelineModal);
 document.querySelectorAll("[data-close-modal=\"true\"]").forEach((el) => {
   el.addEventListener("click", hidePipelineModal);

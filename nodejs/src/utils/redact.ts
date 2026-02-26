@@ -13,6 +13,8 @@ function isSensitiveKey(key: string) {
 const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
 const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const BASE64ISH_RE = /^[A-Za-z0-9%+/_=-]{32,}$/;
+const SCRYPT_HASH_RE = /^scrypt\$[A-Za-z0-9+/=_-]+\$[A-Za-z0-9+/=_-]+$/;
+const RUNTIME_SECRET_ENVELOPE_RE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 function looksLikeUrl(value: string) {
   return /^https?:\/\//i.test(value) || /^www\./i.test(value);
@@ -26,6 +28,8 @@ function looksLikeSecretValue(value: string) {
   if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) return false;
   // Common hash digests (md5/sha1/sha256) are frequently used as non-secret identifiers/dedupe keys.
   if (/^[0-9a-f]{32}$/i.test(v) || /^[0-9a-f]{40}$/i.test(v) || /^[0-9a-f]{64}$/i.test(v)) return false;
+  if (SCRYPT_HASH_RE.test(v)) return true;
+  if (RUNTIME_SECRET_ENVELOPE_RE.test(v)) return true;
   if (KNOWN_TOKEN_RE.test(v)) return true;
   if (JWT_RE.test(v) && v.length >= 60) return true;
   // Long, no-whitespace, base64-ish blobs (includes URL-encoded bearer tokens) are likely secrets.

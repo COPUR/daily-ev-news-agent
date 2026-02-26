@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "scanRoots": [
+    "nodejs/src/routes",
+    "nodejs/src/services"
+  ],
+  "ignorePathParts": [
+    "node_modules",
+    ".runtime",
+    "dist",
+    "coverage"
+  ],
+  "forbiddenDirectoryNames": [
+    "helper",
+    "helpers",
+    "util",
+    "utils"
+  ],
+  "forbiddenFileNameRegexes": [
+    "(?:^|/)(?:helper|helpers|util|utils)\\.(?:ts|tsx|js|mjs|cjs)$",
+    "(?:^|/).*(?:Helper|Helpers|Util|Utils)\\.(?:ts|tsx|js|mjs|cjs)$"
+  ],
+  "importRules": [
+    {
+      "id": "no_helper_imports_in_domains",
+      "description": "DDD/Hex domains must not import helper/helper-like modules.",
+      "scopePrefixes": [
+        "nodejs/src/routes/",
+        "nodejs/src/services/"
+      ],
+      "forbiddenImportRegexes": [
+        "(?:^|/)(?:helper|helpers)(?:/|$)"
+      ],
+      "allowImporters": []
+    },
+    {
+      "id": "no_new_utils_imports_in_domains",
+      "description": "Generic utils imports are legacy; new domain files must not add them.",
+      "scopePrefixes": [
+        "nodejs/src/routes/",
+        "nodejs/src/services/"
+      ],
+      "requireRelativeImport": true,
+      "forbiddenImportRegexes": [
+        "(?:^|/)(?:util|utils)(?:/|$)"
+      ],
+      "allowImporters": [
+        "nodejs/src/routes/api.ts",
+        "nodejs/src/routes/cpoPricingEngine.ts",
+        "nodejs/src/routes/health.ts",
+        "nodejs/src/routes/http.ts",
+        "nodejs/src/routes/sources.ts",
+        "nodejs/src/services/connectors/grok.ts",
+        "nodejs/src/services/connectors/x.ts",
+        "nodejs/src/services/cpoPricing/generic.ts",
+        "nodejs/src/services/cpoPricing/index.ts",
+        "nodejs/src/services/cpoPricing/solarsarj.ts",
+        "nodejs/src/services/cpoPricing/zes.ts",
+        "nodejs/src/services/cpoPricingEngine/eventBus.ts",
+        "nodejs/src/services/cpoPricingEngine/pipelineSourcesRunner.ts",
+        "nodejs/src/services/cpoPricingEngine/service.ts",
+        "nodejs/src/services/cpoPricingEngine/sourceCatalog.ts",
+        "nodejs/src/services/dedupEngine/domain.ts",
+        "nodejs/src/services/dedupEngine/eventBus.ts",
+        "nodejs/src/services/dedupEngine/service.ts",
+        "nodejs/src/services/enrichment.ts",
+        "nodejs/src/services/eventing/broker.ts",
+        "nodejs/src/services/eventing/outbox.ts",
+        "nodejs/src/services/extraction.ts",
+        "nodejs/src/services/internalAuth.ts",
+        "nodejs/src/services/newsletterStore.ts",
+        "nodejs/src/services/pipeline.ts",
+        "nodejs/src/services/postGeneration.ts",
+        "nodejs/src/services/ranking.ts",
+        "nodejs/src/services/retrievalTools.ts",
+        "nodejs/src/services/runtimeAdmin.ts",
+        "nodejs/src/services/runtimeLease.ts",
+        "nodejs/src/services/scheduler.ts",
+        "nodejs/src/services/taxonomy.ts"
+      ]
+    }
+  ]
+}

@@ -44,6 +44,32 @@ export type InternalAuthContext = {
   expiresAt: string;
 };
 
+export type InternalAuthAuthenticateResult = {
+  token: string;
+  tokenType: "Bearer";
+  expiresInSeconds: number;
+  issuedAt: string;
+  expiresAt: string;
+};
+
+export type InternalAuthTokenSessionPolicy = {
+  tokenTtlSeconds: number;
+  maxFailedAttempts: number;
+  lockoutSeconds: number;
+  minResponseMs: number;
+  rateLimitWindowSeconds: number;
+  rateLimitMaxRequests: number;
+  rateLimitBlockSeconds: number;
+  requirePrivateNetwork: boolean;
+  issuer: string;
+  audience: string;
+  jwtAlgorithm: "HS256";
+  singleActiveSessionPerUser: true;
+  revokePreviousTokenOnAuthenticate: true;
+  revokeTokenOnLogout: true;
+  validateTokenHashAgainstStore: true;
+};
+
 export class InternalAuthError extends Error {
   statusCode: number;
   code: string;
@@ -387,6 +413,30 @@ function loadConfig(): InternalAuthConfig {
   };
 }
 
+function toTokenSessionPolicy(config: InternalAuthConfig): InternalAuthTokenSessionPolicy {
+  return {
+    tokenTtlSeconds: config.tokenTtlSeconds,
+    maxFailedAttempts: config.maxFailedAttempts,
+    lockoutSeconds: config.lockoutSeconds,
+    minResponseMs: config.minResponseMs,
+    rateLimitWindowSeconds: config.rateLimitWindowSeconds,
+    rateLimitMaxRequests: config.rateLimitMaxRequests,
+    rateLimitBlockSeconds: config.rateLimitBlockSeconds,
+    requirePrivateNetwork: config.requirePrivateNetwork,
+    issuer: config.issuer,
+    audience: config.audience,
+    jwtAlgorithm: "HS256",
+    singleActiveSessionPerUser: true,
+    revokePreviousTokenOnAuthenticate: true,
+    revokeTokenOnLogout: true,
+    validateTokenHashAgainstStore: true,
+  };
+}
+
+export function tokenSessionPolicy(): InternalAuthTokenSessionPolicy {
+  return toTokenSessionPolicy(loadConfig());
+}
+
 function verifyPasswordAgainstConfig(password: string, config: InternalAuthConfig): boolean {
   if (config.passwordHash) {
     const parts = config.passwordHash.split("$");
@@ -484,7 +534,11 @@ function parseBearerToken(request: Request): string {
   return token;
 }
 
-export async function authenticate(username: string, password: string, request?: Request) {
+export async function authenticate(
+  username: string,
+  password: string,
+  request?: Request,
+): Promise<InternalAuthAuthenticateResult> {
   const startedAtMs = Date.now();
   const config = loadConfig();
   const metadata = extractRequestMetadata(request);

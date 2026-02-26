@@ -1,4 +1,12 @@
 import axios from "axios";
+import {
+  LlmPolicyViolationError,
+  assertPolicyAllowed,
+  buildPromptPolicyAudit,
+  buildResponsePolicyAudit,
+  createLlmPolicyAuditSnapshot,
+  type LlmPolicyAuditSnapshot,
+} from "./llmGateway/policy.js";
 
 type InferenceProviderMap = Record<string, { status?: string }>;
 
@@ -110,7 +118,38 @@ export async function runHuggingFacePrompt(args: {
   topK?: number;
   minP?: number;
   maxTokens?: number;
+  useCase?: string;
+  auditSink?: (snapshot: LlmPolicyAuditSnapshot) => void;
 }): Promise<string> {
+  const startedAt = Date.now();
+  const promptAudit = buildPromptPolicyAudit({ text: args.prompt });
+  assertPolicyAllowed(promptAudit);
+
+  const emitAudit = (context: {
+    provider: string;
+    endpointUrl: string;
+    requestPayload: unknown;
+    responsePayload: unknown;
+    outputText: string;
+  }): string => {
+    const responseAudit = buildResponsePolicyAudit({ text: context.outputText });
+    assertPolicyAllowed(responseAudit);
+    if (args.auditSink) {
+      args.auditSink(createLlmPolicyAuditSnapshot({
+        useCase: String(args.useCase || "huggingface.prompt"),
+        provider: context.provider,
+        model: args.modelId,
+        endpointUrl: context.endpointUrl,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload: context.requestPayload,
+        responsePayload: context.responsePayload,
+      }));
+    }
+    return context.outputText;
+  };
+
   const headers = {
     Authorization: `Bearer ${args.apiKey}`,
     "Content-Type": "application/json",
@@ -138,46 +177,61 @@ export async function runHuggingFacePrompt(args: {
 
     const endpointCall = async (candidate: { kind: "chat" | "text"; url: string }) => {
       if (candidate.kind === "chat") {
+        const requestPayload = {
+          model: args.modelId,
+          messages: [{ role: "user", content: args.prompt }],
+          temperature,
+          max_tokens: maxTokens,
+          ...(typeof topP === "number" ? { top_p: topP } : {}),
+          ...(typeof topK === "number" ? { top_k: topK } : {}),
+          ...(typeof minP === "number" ? { min_p: minP } : {}),
+        };
         const response = await axios.post(
           candidate.url,
-          {
-            model: args.modelId,
-            messages: [{ role: "user", content: args.prompt }],
-            temperature,
-            max_tokens: maxTokens,
-            ...(typeof topP === "number" ? { top_p: topP } : {}),
-            ...(typeof topK === "number" ? { top_k: topK } : {}),
-            ...(typeof minP === "number" ? { min_p: minP } : {}),
-          },
+          requestPayload,
           { timeout: args.timeoutMs, headers },
         );
         const content = extractChatCompletionContent(response.data);
         if (content && content.trim()) {
-          return content;
+          return emitAudit({
+            provider: "huggingface_chat_endpoint",
+            endpointUrl: candidate.url,
+            requestPayload,
+            responsePayload: response.data,
+            outputText: content,
+          });
         }
         throw new Error("empty chat completion response");
       }
 
+      const requestPayload = {
+        inputs: args.prompt,
+        parameters: {
+          temperature,
+          ...(typeof topP === "number" ? { top_p: topP } : {}),
+          ...(typeof topK === "number" ? { top_k: topK } : {}),
+          ...(typeof minP === "number" ? { min_p: minP } : {}),
+          do_sample: true,
+          max_new_tokens: maxTokens,
+          return_full_text: false,
+        },
+        options: {
+          wait_for_model: true,
+        },
+      };
       const response = await axios.post(
         candidate.url,
-        {
-          inputs: args.prompt,
-          parameters: {
-            temperature,
-            ...(typeof topP === "number" ? { top_p: topP } : {}),
-            ...(typeof topK === "number" ? { top_k: topK } : {}),
-            ...(typeof minP === "number" ? { min_p: minP } : {}),
-            do_sample: true,
-            max_new_tokens: maxTokens,
-            return_full_text: false,
-          },
-          options: {
-            wait_for_model: true,
-          },
-        },
+        requestPayload,
         { timeout: args.timeoutMs, headers },
       );
-      return extractHuggingFaceGeneratedText(response.data);
+      const outputText = extractHuggingFaceGeneratedText(response.data);
+      return emitAudit({
+        provider: "huggingface_text_endpoint",
+        endpointUrl: candidate.url,
+        requestPayload,
+        responsePayload: response.data,
+        outputText,
+      });
     };
 
     let endpointError: unknown = null;
@@ -185,6 +239,9 @@ export async function runHuggingFacePrompt(args: {
       try {
         return await endpointCall(candidate);
       } catch (error) {
+        if (error instanceof LlmPolicyViolationError) {
+          throw error;
+        }
         endpointError = error;
       }
     }
@@ -208,10 +265,25 @@ export async function runHuggingFacePrompt(args: {
       );
       const content = extractChatCompletionContent(response.data);
       if (content && content.trim()) {
-        return content;
+        return emitAudit({
+          provider: `huggingface_router:${provider}`,
+          endpointUrl: providerChatEndpoint(provider),
+          requestPayload: {
+            model: args.modelId,
+            messages: [{ role: "user", content: args.prompt }],
+            temperature,
+            max_tokens: maxTokens,
+            ...(typeof topP === "number" ? { top_p: topP } : {}),
+          },
+          responsePayload: response.data,
+          outputText: content,
+        });
       }
       throw new Error("empty chat completion response");
     } catch (error) {
+      if (error instanceof LlmPolicyViolationError) {
+        throw error;
+      }
       if (axios.isAxiosError(error)) {
         const detail = normalizeError(error.response?.data || error.message);
         throw new Error(detail || "unknown provider chat completion error");
@@ -240,8 +312,32 @@ export async function runHuggingFacePrompt(args: {
       },
       { timeout: args.timeoutMs, headers },
     );
-    return extractHuggingFaceGeneratedText(response.data);
+    const outputText = extractHuggingFaceGeneratedText(response.data);
+    return emitAudit({
+      provider: "huggingface_fallback_inference",
+      endpointUrl: inferenceFallbackEndpoint(args.modelId),
+      requestPayload: {
+        inputs: args.prompt,
+        parameters: {
+          temperature,
+          ...(typeof topP === "number" ? { top_p: topP } : {}),
+          ...(typeof topK === "number" ? { top_k: topK } : {}),
+          ...(typeof minP === "number" ? { min_p: minP } : {}),
+          do_sample: true,
+          max_new_tokens: maxTokens,
+          return_full_text: false,
+        },
+        options: {
+          wait_for_model: true,
+        },
+      },
+      responsePayload: response.data,
+      outputText,
+    });
   } catch (error) {
+    if (error instanceof LlmPolicyViolationError) {
+      throw error;
+    }
     if (axios.isAxiosError(error)) {
       const detail = normalizeError(error.response?.data || error.message);
       throw new Error(detail || "unknown hf-inference error");

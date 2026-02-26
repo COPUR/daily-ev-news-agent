@@ -27,6 +27,29 @@ Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
 
+## Decoupled SPA + Keycloak (OAuth2.1 + PKCE + DPoP)
+
+UI is now available as a separate SPA microservice in `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/ui`.
+
+1. Start Keycloak + UI:
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
+docker compose -f docker-compose.auth-ui.yml up --build
+```
+2. Start API with DPoP protection enabled:
+```bash
+cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cp .env.example .env
+export OAUTH2_DPOP_ENABLED=true
+export OAUTH2_ISSUER_URL=http://127.0.0.1:8080/realms/daily-ev
+export OAUTH2_AUDIENCE=daily-ev-api
+export SERVE_DASHBOARD_STATIC=false
+npm run dev
+```
+3. Open SPA: [http://localhost:5173](http://localhost:5173)
+
+Implemented lifecycle manager: SPA `ApiTokenManager` handles callback token capture, storage, expiry checks, refresh-token renewal, DPoP proof injection, nonce retries, and 401 retry with refresh.
+
 For long local-news prompts (3+ pages), run local ytu model with larger context:
 
 ```bash
@@ -93,16 +116,21 @@ Optional overrides:
 
 ## CI/CD
 - GitHub Actions workflows:
-  - `CI`: uses Node 20 + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:node-only` (>=93% coverage), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
+- `CI`: uses Node 20 + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:tdd:services` (service coverage guards), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
 - Gitpod + ChatGPT Atlas UAT shortcut: `cd nodejs && GITPOD_WORKSPACE_URL=https://<workspace>.gitpod.io ATLAS_API_KEY=... npm run test:uat:gitpod:atlas`.
 - Note: CI sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
+- Dependency guardrail check: `node scripts/check_dependency_guardrails.mjs` (enforces allowlist + forbidden dependency policy + inventory/policy coverage from `nodejs/config/dependency-inventory.json`).
+- Architecture boundary check: `node scripts/check_architecture_boundaries.mjs` (enforces low-coupling domain boundaries).
+- Boundary checklist check: `node scripts/check_boundary_checklist.mjs` (blocks route->repository and cross-domain repository coupling).
+- DDD/Hex anti-pattern guardrail check: `node scripts/check_ddd_hex_guardrails.mjs` (blocks new generic `utils/helpers` anti-patterns inside bounded contexts).
 
 ## Migration documents
 - Node docs index: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/README.md`
 - Node architecture and UML: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/ARCHITECTURE_UML.md`
+- Node API catalogue: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/API_CATALOGUE.md`
 - Node integration map: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/INTEGRATION_MAP.md`
 - Node dependency map: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPENDENCY_MAP.md`
 - Node implementation documentation: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`
@@ -110,8 +138,13 @@ Optional overrides:
 - Node runtime operations: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/RUNTIME_OPERATIONS.md`
 - Node deployment guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/DEPLOYMENT_GUIDE.md`
 - Node CI/CD guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/CI_CD.md`
+- Node security RBAC/token guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/SECURITY_RBAC_TOKEN_MANAGEMENT.md`
+- Node security architecture UML: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/SECURITY_ARCHITECTURE_UML.md`
+- Node diagram sources (PlantUML): `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/diagrams/README.md`
 - Node runbook: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/README.md`
 - Node UAT workflow inventory: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/UAT_WORKFLOWS.md`
+- CPO pricing engine implementation guide: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
+- DDD + hexagonal microservices refactor plan: `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md`
 
 ## Dashboard URL
 - Start API/server with `npm run dev` in `/nodejs`

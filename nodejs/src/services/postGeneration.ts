@@ -1,10 +1,8 @@
-import axios from "axios";
-import OpenAI from "openai";
 import type { Article } from "@prisma/client";
 import { env } from "../config/env.js";
 import type { CitationReference, DailyPostGenerated } from "../types/domain.js";
 import { parseJson } from "../utils/json.js";
-import { runHuggingFacePrompt } from "./huggingface.js";
+import { llmGatewayService, type LlmGatewayProvider } from "./llmGateway/index.js";
 
 function buildCitationCatalog(articles: Article[]): CitationReference[] {
   return articles.map((article, idx) => ({
@@ -123,95 +121,37 @@ export async function generateDailyPost(articles: Article[], language: "en" | "t
   const prompt = buildPrompt(articles, catalog, language);
 
   try {
-    if (env.LLM_PROVIDER === "openai" && env.OPENAI_API_KEY) {
-      const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-      const response = await client.chat.completions.create({
-        model: env.OPENAI_MODEL,
-        temperature: 0.2,
-        messages: [{ role: "user", content: prompt }],
-      });
-      const parsed = parseModelJson(response.choices[0]?.message?.content ?? "");
-      if (parsed) {
-        const covered = ensureCitationCoverage(parsed.content_markdown, parsed.content_text, catalog, language);
-        return {
-          headline: parsed.headline,
-          markdown: covered.markdown,
-          text: covered.text,
-          provider: "openai",
-          promptSnapshot: { language, prompt, citation_catalog: catalog },
-          citationCatalog: catalog,
-        };
-      }
-    }
+    const configured = String(env.LLM_PROVIDER || "").trim().toLowerCase();
+    const provider = (["openai", "xai", "ollama", "huggingface"].includes(configured)
+      ? configured
+      : null) as LlmGatewayProvider | null;
 
-    if (env.LLM_PROVIDER === "xai" && env.XAI_API_KEY) {
-      const client = new OpenAI({ apiKey: env.XAI_API_KEY, baseURL: env.XAI_BASE_URL });
-      const response = await client.chat.completions.create({
-        model: env.XAI_MODEL,
-        temperature: 0.2,
-        messages: [{ role: "user", content: prompt }],
-      });
-      const parsed = parseModelJson(response.choices[0]?.message?.content ?? "");
-      if (parsed) {
-        const covered = ensureCitationCoverage(parsed.content_markdown, parsed.content_text, catalog, language);
-        return {
-          headline: parsed.headline,
-          markdown: covered.markdown,
-          text: covered.text,
-          provider: "xai",
-          promptSnapshot: { language, prompt, citation_catalog: catalog },
-          citationCatalog: catalog,
-        };
-      }
-    }
-
-    if (env.LLM_PROVIDER === "ollama") {
-      const response = await axios.post(
-        `${env.OLLAMA_BASE_URL.replace(/\/$/, "")}/api/generate`,
-        {
-          model: env.OLLAMA_MODEL,
-          prompt,
-          stream: false,
-          format: "json",
-        },
-        { timeout: env.REQUEST_TIMEOUT_SECONDS * 1000 },
-      );
-      const parsed = parseModelJson(String(response.data?.response ?? ""));
-      if (parsed) {
-        const covered = ensureCitationCoverage(parsed.content_markdown, parsed.content_text, catalog, language);
-        return {
-          headline: parsed.headline,
-          markdown: covered.markdown,
-          text: covered.text,
-          provider: "ollama",
-          promptSnapshot: { language, prompt, citation_catalog: catalog },
-          citationCatalog: catalog,
-        };
-      }
-    }
-
-    if (env.LLM_PROVIDER === "huggingface") {
-      if (!env.HUGGINGFACE_API_KEY) {
-        throw new Error("HUGGINGFACE_API_KEY is missing");
-      }
-      const raw = await runHuggingFacePrompt({
-        apiKey: env.HUGGINGFACE_API_KEY,
-        modelId: env.HUGGINGFACE_MODEL_ID,
+    if (provider) {
+      const completion = await llmGatewayService.runPrompt({
+        provider,
         prompt,
         timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+        temperature: provider === "huggingface" ? env.HUGGINGFACE_TEMPERATURE : 0.2,
         maxTokens: 1400,
-        temperature: 0.2,
+        ...(provider === "ollama" ? { format: "json" as const } : {}),
       });
 
-      const parsed = parseModelJson(raw);
+      const parsed = parseModelJson(completion.content);
       if (parsed) {
         const covered = ensureCitationCoverage(parsed.content_markdown, parsed.content_text, catalog, language);
         return {
           headline: parsed.headline,
           markdown: covered.markdown,
           text: covered.text,
-          provider: "huggingface",
-          promptSnapshot: { language, prompt, citation_catalog: catalog, model: env.HUGGINGFACE_MODEL_ID },
+          provider: completion.provider,
+          promptSnapshot: {
+            language,
+            prompt,
+            citation_catalog: catalog,
+            model: completion.model,
+            endpoint_url: completion.endpointUrl,
+            policy_audit: completion.policyAudit ?? null,
+          },
           citationCatalog: catalog,
         };
       }

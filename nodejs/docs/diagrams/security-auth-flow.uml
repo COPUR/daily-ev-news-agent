@@ -1,0 +1,36 @@
+@startuml
+title Security Auth Flow - OAuth2.1 + DPoP and Legacy Internal Auth [UML Alias]
+skinparam shadowing false
+
+actor User
+participant "SPA UI" as SPA
+participant "Legacy Dashboard" as Dashboard
+participant "Keycloak IdP" as IdP
+participant "Node API" as API
+database "SQLite\n(InternalAuthSession + RuntimeSecret)" as DB
+collections "DPoP Replay Cache\n(in-memory TTL)" as Replay
+
+group OAuth2.1 + PKCE + DPoP mode
+  User -> SPA : Login/Register
+  SPA -> SPA : Generate PKCE + DPoP keypair
+  SPA -> IdP : Authorization code request
+  IdP --> SPA : Authorization code
+  SPA -> IdP : Token exchange + DPoP proof
+  IdP --> SPA : Access token (cnf.jkt) + refresh token
+  SPA -> API : Authorization: DPoP <token>\nDPoP: <proof>
+  API -> IdP : Verify JWT via JWKS
+  API -> Replay : Enforce jti replay TTL
+  API --> SPA : Protected API response
+end
+
+group Legacy internal auth mode
+  User -> Dashboard : Enter internal credentials
+  Dashboard -> API : POST /authenticate
+  API -> DB : Verify hash + issue short-lived JWT
+  API --> Dashboard : Bearer token
+  Dashboard -> API : GET/PUT /system/config* (Bearer)
+  API -> DB : Authorize token session/jti
+  API --> Dashboard : Masked config/secret metadata
+end
+
+@enduml

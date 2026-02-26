@@ -1,0 +1,406 @@
+import axios from "axios";
+import OpenAI from "openai";
+import { env } from "../../config/env.js";
+import { runHuggingFacePrompt } from "../huggingface.js";
+import { localChatCompletion } from "../localLlm.js";
+import type { LlmProviderStrategyPort } from "./ports.js";
+import type { LlmGatewayChatRequest, LlmGatewayMessage, LlmGatewayPromptRequest, LlmGatewayProvider, LlmGatewayResponse } from "./types.js";
+import {
+  assertPolicyAllowed,
+  buildPromptPolicyAudit,
+  buildResponsePolicyAudit,
+  createLlmPolicyAuditSnapshot,
+  type LlmPolicyAuditSnapshot,
+} from "./policy.js";
+
+function asNonEmptyString(value: unknown): string | null {
+  const normalized = String(value ?? "").trim();
+  return normalized || null;
+}
+
+function asNumber(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return value;
+}
+
+function openAiContent(data: unknown): string {
+  const choices = (data as any)?.choices;
+  const content = choices?.[0]?.message?.content;
+  if (typeof content === "string" && content.trim()) return content;
+  return "";
+}
+
+function openAiReasoning(data: unknown): string | null {
+  const raw = (data as any)?.choices?.[0]?.message?.reasoning_content;
+  return typeof raw === "string" && raw.trim() ? raw : null;
+}
+
+function ollamaContent(data: unknown): string {
+  const messageContent = (data as any)?.message?.content;
+  if (typeof messageContent === "string" && messageContent.trim()) return messageContent;
+  const response = (data as any)?.response;
+  if (typeof response === "string" && response.trim()) return response;
+  return "";
+}
+
+function ollamaReasoning(data: unknown): string | null {
+  const raw = (data as any)?.message?.reasoning ?? (data as any)?.thinking;
+  return typeof raw === "string" && raw.trim() ? raw : null;
+}
+
+export function buildSingleTurnPrompt(messages: LlmGatewayMessage[]): string {
+  return messages
+    .map((message) => `${String(message.role || "").toUpperCase()}:\n${String(message.content || "")}`)
+    .join("\n\n")
+    .trim();
+}
+
+function resolveHuggingFaceApiKey(args: { apiKey?: string }): string {
+  const apiKey = asNonEmptyString(args.apiKey) || asNonEmptyString(env.HUGGINGFACE_API_KEY);
+  if (!apiKey) {
+    throw new Error("HUGGINGFACE_API_KEY is missing");
+  }
+  return apiKey;
+}
+
+function resolveModel(provider: LlmGatewayProvider, args: { model?: string }): string {
+  const requested = asNonEmptyString(args.model);
+  if (requested) return requested;
+  if (provider === "openai") return String(env.OPENAI_MODEL || "gpt-4o-mini");
+  if (provider === "xai") return String(env.XAI_MODEL || "grok-2-latest");
+  if (provider === "ollama") return String(env.OLLAMA_MODEL || "llama3.1:8b");
+  if (provider === "huggingface") return String(env.HUGGINGFACE_MODEL_ID || "");
+  return String(env.LOCAL_LLM_MODEL || "");
+}
+
+function resolveTimeoutMs(args: { timeoutMs?: number }): number {
+  return asNumber(args.timeoutMs) ?? (env.REQUEST_TIMEOUT_SECONDS * 1000);
+}
+
+function resolveLocalTimeoutMs(args: { timeoutMs?: number }): number {
+  return asNumber(args.timeoutMs) ?? (env.LOCAL_LLM_TIMEOUT_SECONDS * 1000);
+}
+
+function createLocalStrategy(): LlmProviderStrategyPort {
+  return {
+    provider: "local",
+    async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
+      const message: LlmGatewayMessage = { role: "user", content: String(args.prompt || "") };
+      return this.runChat({
+        provider: "local",
+        messages: [message],
+        endpointUrl: args.endpointUrl,
+        apiKey: args.apiKey,
+        model: args.model,
+        temperature: args.temperature,
+        maxTokens: args.maxTokens,
+        timeoutMs: args.timeoutMs,
+      });
+    },
+    async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
+      const completion = await localChatCompletion({
+        endpointUrl: args.endpointUrl,
+        apiKey: args.apiKey,
+        model: args.model,
+        messages: args.messages,
+        temperature: args.temperature,
+        maxTokens: args.maxTokens,
+        timeoutMs: resolveLocalTimeoutMs(args),
+      });
+      return {
+        provider: "local",
+        endpointUrl: completion.endpointUrl || null,
+        model: completion.model,
+        durationMs: completion.durationMs,
+        request: completion.request,
+        response: completion.response,
+        content: completion.content,
+        reasoning: completion.reasoning,
+        policyAudit: completion.policyAudit,
+      };
+    },
+  };
+}
+
+function createHuggingFaceStrategy(): LlmProviderStrategyPort {
+  return {
+    provider: "huggingface",
+    async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
+      const startedAt = Date.now();
+      const model = resolveModel("huggingface", args);
+      if (!model) {
+        throw new Error("HUGGINGFACE_MODEL_ID is missing");
+      }
+
+      const apiKey = resolveHuggingFaceApiKey(args);
+      const endpointUrl = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.HUGGINGFACE_ENDPOINT_URL);
+      const prompt = String(args.prompt || "");
+      const temperature = asNumber(args.temperature) ?? env.HUGGINGFACE_TEMPERATURE;
+      const maxTokens = asNumber(args.maxTokens) ?? 1400;
+      let policyAudit: LlmPolicyAuditSnapshot | undefined;
+
+      const content = await runHuggingFacePrompt({
+        apiKey,
+        modelId: model,
+        endpointUrl: endpointUrl || undefined,
+        prompt,
+        timeoutMs: resolveTimeoutMs(args),
+        temperature,
+        topP: asNumber(args.topP) ?? env.HUGGINGFACE_TOP_P,
+        topK: asNumber(args.topK) ?? env.HUGGINGFACE_TOP_K,
+        minP: asNumber(args.minP) ?? env.HUGGINGFACE_MIN_P,
+        maxTokens,
+        useCase: "llm_gateway.huggingface.prompt",
+        auditSink: (snapshot) => {
+          policyAudit = snapshot;
+        },
+      });
+
+      return {
+        provider: "huggingface",
+        endpointUrl: endpointUrl || "https://router.huggingface.co",
+        model,
+        durationMs: Date.now() - startedAt,
+        request: {
+          provider: "huggingface",
+          endpointUrl: endpointUrl || null,
+          model,
+          prompt,
+          temperature,
+          maxTokens,
+        },
+        response: { content },
+        content,
+        reasoning: null,
+        policyAudit,
+      };
+    },
+    async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
+      return this.runPrompt({
+        provider: "huggingface",
+        prompt: buildSingleTurnPrompt(args.messages),
+        endpointUrl: args.endpointUrl,
+        apiKey: args.apiKey,
+        model: args.model,
+        temperature: args.temperature,
+        maxTokens: args.maxTokens,
+        timeoutMs: args.timeoutMs,
+        topP: args.topP,
+        topK: args.topK,
+        minP: args.minP,
+      });
+    },
+  };
+}
+
+function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrategyPort {
+  return {
+    provider,
+    async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
+      const message: LlmGatewayMessage = { role: "user", content: String(args.prompt || "") };
+      return this.runChat({
+        provider,
+        messages: [message],
+        endpointUrl: args.endpointUrl,
+        apiKey: args.apiKey,
+        model: args.model,
+        temperature: args.temperature,
+        maxTokens: args.maxTokens,
+        timeoutMs: args.timeoutMs,
+        topP: args.topP,
+      });
+    },
+    async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
+      const startedAt = Date.now();
+      const promptText = buildSingleTurnPrompt(args.messages);
+      const promptAudit = buildPromptPolicyAudit({ text: promptText });
+      assertPolicyAllowed(promptAudit);
+
+      const model = resolveModel(provider, args);
+      const apiKey = asNonEmptyString(args.apiKey) || (
+        provider === "openai" ? asNonEmptyString(env.OPENAI_API_KEY) : asNonEmptyString(env.XAI_API_KEY)
+      );
+      if (!apiKey) {
+        throw new Error(provider === "openai" ? "OPENAI_API_KEY is missing" : "XAI_API_KEY is missing");
+      }
+      const endpointUrl = provider === "xai"
+        ? (asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.XAI_BASE_URL))
+        : asNonEmptyString(args.endpointUrl);
+
+      const client = provider === "xai"
+        ? new OpenAI({ apiKey, baseURL: endpointUrl || env.XAI_BASE_URL })
+        : new OpenAI({ apiKey });
+
+      const response = await client.chat.completions.create({
+        model,
+        messages: args.messages,
+        temperature: asNumber(args.temperature) ?? 0.2,
+        ...(asNumber(args.maxTokens) ? { max_tokens: Math.floor(asNumber(args.maxTokens) as number) } : {}),
+        ...(asNumber(args.topP) ? { top_p: asNumber(args.topP) } : {}),
+      });
+
+      const content = openAiContent(response);
+      if (!content.trim()) {
+        throw new Error(`${provider} returned empty content`);
+      }
+      const responseAudit = buildResponsePolicyAudit({ text: content });
+      assertPolicyAllowed(responseAudit);
+
+      const requestPayload = {
+        provider,
+        endpointUrl: endpointUrl || null,
+        model,
+        messages: args.messages,
+        temperature: asNumber(args.temperature) ?? 0.2,
+        maxTokens: asNumber(args.maxTokens) ?? null,
+        topP: asNumber(args.topP) ?? null,
+      };
+      const policyAudit = createLlmPolicyAuditSnapshot({
+        useCase: `llm_gateway.${provider}.chat`,
+        provider,
+        model,
+        endpointUrl: endpointUrl || null,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload,
+        responsePayload: response,
+      });
+
+      return {
+        provider,
+        endpointUrl: endpointUrl || null,
+        model,
+        durationMs: Date.now() - startedAt,
+        request: requestPayload,
+        response,
+        content,
+        reasoning: openAiReasoning(response),
+        policyAudit,
+      };
+    },
+  };
+}
+
+function createOllamaStrategy(): LlmProviderStrategyPort {
+  return {
+    provider: "ollama",
+    async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
+      const startedAt = Date.now();
+      const promptText = String(args.prompt || "");
+      const promptAudit = buildPromptPolicyAudit({ text: promptText });
+      assertPolicyAllowed(promptAudit);
+      const endpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
+      if (!endpoint) {
+        throw new Error("OLLAMA_BASE_URL is missing");
+      }
+      const model = resolveModel("ollama", args);
+      const requestBody = {
+        model,
+        prompt: promptText,
+        stream: false,
+        ...(args.format === "json" ? { format: "json" } : {}),
+      };
+      const response = await axios.post(
+        `${endpoint.replace(/\/$/, "")}/api/generate`,
+        requestBody,
+        { timeout: resolveTimeoutMs(args) },
+      );
+      const content = ollamaContent(response.data);
+      if (!content.trim()) {
+        throw new Error("ollama returned empty content");
+      }
+      const responseAudit = buildResponsePolicyAudit({ text: content });
+      assertPolicyAllowed(responseAudit);
+      const policyAudit = createLlmPolicyAuditSnapshot({
+        useCase: "llm_gateway.ollama.prompt",
+        provider: "ollama",
+        model,
+        endpointUrl: endpoint,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload: requestBody,
+        responsePayload: response.data,
+      });
+      return {
+        provider: "ollama",
+        endpointUrl: endpoint,
+        model,
+        durationMs: Date.now() - startedAt,
+        request: {
+          provider: "ollama",
+          endpointUrl: endpoint,
+          body: requestBody,
+        },
+        response: response.data,
+        content,
+        reasoning: ollamaReasoning(response.data),
+        policyAudit,
+      };
+    },
+    async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
+      const startedAt = Date.now();
+      const promptText = buildSingleTurnPrompt(args.messages);
+      const promptAudit = buildPromptPolicyAudit({ text: promptText });
+      assertPolicyAllowed(promptAudit);
+      const endpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
+      if (!endpoint) {
+        throw new Error("OLLAMA_BASE_URL is missing");
+      }
+      const model = resolveModel("ollama", args);
+      const requestBody = {
+        model,
+        messages: args.messages,
+        stream: false,
+      };
+      const response = await axios.post(
+        `${endpoint.replace(/\/$/, "")}/api/chat`,
+        requestBody,
+        { timeout: resolveTimeoutMs(args) },
+      );
+      const content = ollamaContent(response.data);
+      if (!content.trim()) {
+        throw new Error("ollama returned empty content");
+      }
+      const responseAudit = buildResponsePolicyAudit({ text: content });
+      assertPolicyAllowed(responseAudit);
+      const policyAudit = createLlmPolicyAuditSnapshot({
+        useCase: "llm_gateway.ollama.chat",
+        provider: "ollama",
+        model,
+        endpointUrl: endpoint,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload: requestBody,
+        responsePayload: response.data,
+      });
+      return {
+        provider: "ollama",
+        endpointUrl: endpoint,
+        model,
+        durationMs: Date.now() - startedAt,
+        request: {
+          provider: "ollama",
+          endpointUrl: endpoint,
+          body: requestBody,
+        },
+        response: response.data,
+        content,
+        reasoning: ollamaReasoning(response.data),
+        policyAudit,
+      };
+    },
+  };
+}
+
+export function createDefaultLlmProviderStrategies(): LlmProviderStrategyPort[] {
+  return [
+    createLocalStrategy(),
+    createHuggingFaceStrategy(),
+    createOpenAiLikeStrategy("openai"),
+    createOpenAiLikeStrategy("xai"),
+    createOllamaStrategy(),
+  ];
+}

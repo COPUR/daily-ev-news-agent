@@ -1,7 +1,7 @@
-import axios from "axios";
 import { env } from "../../config/env.js";
 import type { ConnectorResult } from "../../types/domain.js";
 import { formatError } from "../../utils/errors.js";
+import { llmGatewayService } from "../llmGateway/index.js";
 
 interface GrokItem {
   title: string;
@@ -28,23 +28,16 @@ export async function fetchGrok(
   const prompt = `Return latest EV/SDV/Battery news links as strict JSON array. Fields: title,url,summary,published_at. Query: ${query}. Limit: ${Math.max(1, Math.min(limit, 15))}`;
 
   try {
-    const response = await axios.post(
-      `${env.XAI_BASE_URL.replace(/\/$/, "")}/chat/completions`,
-      {
-        model: env.XAI_MODEL,
-        temperature: 0.1,
-        messages: [{ role: "user", content: prompt }],
-      },
-      {
-        timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
-        headers: {
-          Authorization: `Bearer ${env.XAI_API_KEY}`,
-          "Content-Type": "application/json",
-        },
-      },
-    );
-
-    const content = response.data?.choices?.[0]?.message?.content ?? "[]";
+    const completion = await llmGatewayService.runPrompt({
+      provider: "xai",
+      prompt,
+      temperature: 0.1,
+      timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+      model: env.XAI_MODEL,
+      endpointUrl: env.XAI_BASE_URL,
+      apiKey: env.XAI_API_KEY,
+    });
+    const content = completion.content ?? "[]";
     const start = String(content).indexOf("[");
     const end = String(content).lastIndexOf("]");
     const raw = start >= 0 && end > start ? String(content).slice(start, end + 1) : "[]";

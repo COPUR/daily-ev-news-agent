@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "inventoryFile": "nodejs/config/dependency-inventory.json",
+  "allowedDependencies": [
+    "@mozilla/readability",
+    "@prisma/client",
+    "amqplib",
+    "axios",
+    "cheerio",
+    "cors",
+    "dotenv",
+    "express",
+    "jose",
+    "jsdom",
+    "kafkajs",
+    "node-cron",
+    "openai",
+    "pino",
+    "playwright",
+    "rss-parser",
+    "zod"
+  ],
+  "allowedDevDependencies": [
+    "@types/amqplib",
+    "@types/cors",
+    "@types/express",
+    "@types/jsdom",
+    "@types/node",
+    "@types/supertest",
+    "@vitest/coverage-v8",
+    "prisma",
+    "supertest",
+    "tsx",
+    "typescript",
+    "vitest"
+  ],
+  "requiredDependencies": [
+    "amqplib",
+    "kafkajs",
+    "zod"
+  ],
+  "forbiddenDependencies": [
+    "pg",
+    "mysql",
+    "mysql2",
+    "sqlite3",
+    "better-sqlite3",
+    "sequelize",
+    "typeorm",
+    "knex",
+    "kysely",
+    "drizzle-orm",
+    "mongoose",
+    "bull",
+    "bullmq",
+    "nats",
+    "redis",
+    "ioredis"
+  ],
+  "runtimeUnusedAllowlist": [],
+  "policyGuards": {
+    "noSqlForbiddenDependencies": [
+      "pg",
+      "mysql",
+      "mysql2",
+      "sqlite3",
+      "better-sqlite3",
+      "sequelize",
+      "typeorm",
+      "knex",
+      "kysely",
+      "drizzle-orm",
+      "mongoose"
+    ],
+    "requiredMessagingDependencies": [
+      "amqplib",
+      "kafkajs"
+    ]
+  }
+}

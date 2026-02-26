@@ -112,8 +112,10 @@
           <input id="cpoSourceSearchFilter" placeholder="search cpo/name/url/scraper" />
           <label class="inline-check"><input type="checkbox" id="cpoSourceEnabledOnly" /> Enabled only</label>
           <button id="cpoSourceRefreshBtn" type="button">Refresh Sources</button>
+          <button id="cpoSourceTableSaveBtn" type="button" disabled>Save Enabled</button>
           <button id="cpoSourceOpenEditorBtn" type="button">Open Editor</button>
           <span id="cpoSourceFilterSummary" class="muted"></span>
+          <span id="cpoSourceTableSaveStatus" class="muted"></span>
         </div>
         <div id="cpoSourcesTable"></div>
       </section>
@@ -244,10 +246,7 @@
           <button id="newsFiltersResetBtn" type="button">Reset Filters</button>
         </div>
         <div id="newsClusterDetails"></div>
-        <div class="split-grid">
-          <div id="newsTable"></div>
-          <div id="newsDetail" class="panel sticky-panel"><p class="muted">Select an article to view full details.</p></div>
-        </div>
+        <div id="newsTable"></div>
       </section>
 
       <section id="tab-news-tr" class="tab">
@@ -280,6 +279,7 @@
           </label>
           <label>Model
             <select id="localLlmModelSelect">
+              <option value="phi4:latest" data-provider="local">phi4:latest (local)</option>
               <option value="ytu-ce-cosmos/Turkish-Gemma-9b-T1" data-provider="local">ytu-ce-cosmos/Turkish-Gemma-9b-T1 (local)</option>
               <option value="llama3.1:8b" data-provider="local">llama3.1:8b (local)</option>
               <option value="ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1" data-provider="huggingface">ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1 (huggingface)</option>
@@ -457,6 +457,17 @@
     </main>
 
     <script type="module" src="./app.js"></script>
+
+    <div id="newsDetailModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="newsDetailModalTitle">
+      <div class="modal-backdrop" data-close-news-detail-modal="true"></div>
+      <div class="modal-card news-detail-modal-card">
+        <div class="row modal-header">
+          <h3 id="newsDetailModalTitle">News Detail</h3>
+          <button id="newsDetailModalClose" type="button">Close</button>
+        </div>
+        <div id="newsDetailModalBody"><p class="muted">Select an article to view full details.</p></div>
+      </div>
+    </div>
 
     <div id="pipelineSummaryModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pipelineSummaryTitle">
       <div class="modal-backdrop" data-close-modal="true"></div>

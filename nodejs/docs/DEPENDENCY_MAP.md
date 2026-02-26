@@ -140,3 +140,19 @@ sequenceDiagram
    - `npm test`
    - `npm run run:pipeline`
    - `GET /health/verbose`
+
+## 7) Guardrail Inventory
+
+Machine-readable dependency governance source of truth:
+- `nodejs/config/dependency-guardrails.json`
+- `nodejs/config/dependency-inventory.json`
+
+Validation command:
+- `node scripts/check_dependency_guardrails.mjs`
+
+Enforced by this guardrail:
+- allowlist compliance for runtime/dev dependencies
+- forbidden package blocking (including SQL/ORM families outside approved policy)
+- runtime unused dependency detection
+- dependency inventory coverage (every package mapped to active module usage/rationale)
+- messaging policy guard (`amqplib` + `kafkajs` required)

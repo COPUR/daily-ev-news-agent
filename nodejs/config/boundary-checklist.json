@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "scanRoots": [
+    "nodejs/src/routes",
+    "nodejs/src/services"
+  ],
+  "ignorePathParts": [
+    "node_modules",
+    ".runtime",
+    "dist",
+    "coverage"
+  ],
+  "repositoryFileNameRegexes": [
+    "(?:^|/)(?:repository|prismaAdapter|storeAdapter|prismaGateway)\\.(?:ts|tsx|js|mjs|cjs)$",
+    "(?:^|/)newsletterStore\\.ts$"
+  ],
+  "allowRouteRepositoryImporters": [],
+  "allowCrossDomainRepositoryImporters": []
+}

@@ -1,8 +1,6 @@
-import axios from "axios";
-import OpenAI from "openai";
 import { env } from "../config/env.js";
 import type { CitationReference, JsonRecord } from "../types/domain.js";
-import { runHuggingFacePrompt } from "./huggingface.js";
+import { llmGatewayService } from "./llmGateway/index.js";
 
 export interface RefineSourceArticle {
   citation_id: string;
@@ -398,70 +396,6 @@ function getProviderPromptSnapshot(
   };
 }
 
-async function callHuggingFace(prompt: string): Promise<string> {
-  if (!env.HUGGINGFACE_API_KEY) {
-    throw new NewsletterRefineError("HUGGINGFACE_API_KEY is missing; set it in .env or Config & Secrets");
-  }
-
-  try {
-    return await runHuggingFacePrompt({
-      apiKey: env.HUGGINGFACE_API_KEY,
-      modelId: env.HUGGINGFACE_MODEL_ID,
-      endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
-      prompt,
-      timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
-      maxTokens: 1400,
-      temperature: env.HUGGINGFACE_TEMPERATURE,
-      topP: env.HUGGINGFACE_TOP_P,
-      topK: env.HUGGINGFACE_TOP_K,
-      minP: env.HUGGINGFACE_MIN_P,
-    });
-  } catch (error) {
-    throw new NewsletterRefineError(`Hugging Face request failed: ${String(error instanceof Error ? error.message : error)}`);
-  }
-}
-
-async function callOpenAICompatible(args: { provider: "openai" | "xai"; prompt: string }): Promise<string> {
-  if (args.provider === "openai") {
-    if (!env.OPENAI_API_KEY) {
-      throw new NewsletterRefineError("OPENAI_API_KEY is missing; set it in .env or Config & Secrets");
-    }
-    const client = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-    const response = await client.chat.completions.create({
-      model: env.OPENAI_MODEL,
-      temperature: 0.2,
-      messages: [{ role: "user", content: args.prompt }],
-    });
-    return String(response.choices[0]?.message?.content || "");
-  }
-
-  if (!env.XAI_API_KEY) {
-    throw new NewsletterRefineError("XAI_API_KEY is missing; set it in .env or Config & Secrets");
-  }
-  const client = new OpenAI({ apiKey: env.XAI_API_KEY, baseURL: env.XAI_BASE_URL });
-  const response = await client.chat.completions.create({
-    model: env.XAI_MODEL,
-    temperature: 0.2,
-    messages: [{ role: "user", content: args.prompt }],
-  });
-  return String(response.choices[0]?.message?.content || "");
-}
-
-async function callOllama(prompt: string): Promise<string> {
-  const response = await axios.post(
-    `${env.OLLAMA_BASE_URL.replace(/\/$/, "")}/api/generate`,
-    {
-      model: env.OLLAMA_MODEL,
-      prompt,
-      stream: false,
-      format: "json",
-    },
-    { timeout: env.REQUEST_TIMEOUT_SECONDS * 1000 },
-  );
-
-  return String(response.data?.response || "");
-}
-
 function validateRefineOutput(
   parsed: { headline: string; content_markdown: string; content_text: string },
   args: RefineNewsletterArgs,
@@ -696,7 +630,11 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
   const prompt = buildRefinePrompt(args);
 
   type Provider = "openai" | "xai" | "ollama" | "huggingface";
-  const primary = provider as Provider;
+  const normalizedProvider = String(provider || "").trim().toLowerCase();
+  if (!["openai", "xai", "ollama", "huggingface"].includes(normalizedProvider)) {
+    throw new NewsletterRefineError(`Unsupported LLM provider: ${normalizedProvider || "<empty>"}`);
+  }
+  const primary = normalizedProvider as Provider;
   const providerChain: Array<{ provider: Provider; fallbackFrom?: Provider }> = [{ provider: primary }];
 
   // Fallback: if Hugging Face YTU Turkish fails, try OpenAI if configured.
@@ -706,16 +644,35 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
   }
 
   const runProvider = async (activeProvider: Provider, activePrompt: string) => {
-    if (activeProvider === "openai" || activeProvider === "xai") {
-      return callOpenAICompatible({ provider: activeProvider, prompt: activePrompt });
+    try {
+      const completion = await llmGatewayService.runPrompt({
+        provider: activeProvider,
+        prompt: activePrompt,
+        timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+        temperature: activeProvider === "huggingface" ? env.HUGGINGFACE_TEMPERATURE : 0.2,
+        maxTokens: 1400,
+        ...(activeProvider === "huggingface"
+          ? {
+              endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
+              topP: env.HUGGINGFACE_TOP_P,
+              topK: env.HUGGINGFACE_TOP_K,
+              minP: env.HUGGINGFACE_MIN_P,
+            }
+          : {}),
+        ...(activeProvider === "ollama" ? { format: "json" as const } : {}),
+      });
+      return {
+        raw: String(completion.content || ""),
+        provider: completion.provider,
+        model: completion.model,
+        endpointUrl: completion.endpointUrl,
+        policyAudit: completion.policyAudit ?? null,
+      };
+    } catch (error) {
+      throw new NewsletterRefineError(
+        `Provider request failed (${activeProvider}): ${String(error instanceof Error ? error.message : error)}`,
+      );
     }
-    if (activeProvider === "ollama") {
-      return callOllama(activePrompt);
-    }
-    if (activeProvider === "huggingface") {
-      return callHuggingFace(activePrompt);
-    }
-    throw new NewsletterRefineError(`Unsupported LLM provider: ${activeProvider}`);
   };
 
   const retryPrompt = [
@@ -727,20 +684,35 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
 
   let lastError: unknown = null;
   const providerErrors: Array<{ provider: Provider; message: string }> = [];
+  const policyAudits: JsonRecord[] = [];
   let parsed: { headline: string; content_markdown: string; content_text: string } | null = null;
   let usedProvider: Provider = primary;
   let fallbackFrom: Provider | undefined;
+  let usedModel: string | null = null;
+  let usedEndpointUrl: string | null = null;
 
   for (const entry of providerChain) {
     try {
       usedProvider = entry.provider;
       fallbackFrom = entry.fallbackFrom;
 
-      let rawContent = await runProvider(entry.provider, prompt);
+      let completionResult = await runProvider(entry.provider, prompt);
+      if (completionResult.policyAudit) {
+        policyAudits.push(completionResult.policyAudit as unknown as JsonRecord);
+      }
+      usedModel = completionResult.model || null;
+      usedEndpointUrl = completionResult.endpointUrl || null;
+      let rawContent = completionResult.raw;
       parsed = parseRefineModelJson(rawContent);
 
       if (!parsed) {
-        rawContent = await runProvider(entry.provider, retryPrompt);
+        completionResult = await runProvider(entry.provider, retryPrompt);
+        if (completionResult.policyAudit) {
+          policyAudits.push(completionResult.policyAudit as unknown as JsonRecord);
+        }
+        usedModel = completionResult.model || null;
+        usedEndpointUrl = completionResult.endpointUrl || null;
+        rawContent = completionResult.raw;
         parsed = parseRefineModelJson(rawContent);
       }
 
@@ -805,6 +777,7 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
         provider: "local_repair",
         requested_provider: provider,
         provider_errors: providerErrors,
+        policy_audits: policyAudits,
         ...(compact ? { error_summary: compact } : {}),
       },
     };
@@ -822,6 +795,11 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
     contentMarkdown: covered.markdown,
     contentText: covered.text,
     provider: usedProvider,
-    promptSnapshot: getProviderPromptSnapshot(usedProvider, prompt, args, { fallbackFrom }),
+    promptSnapshot: {
+      ...getProviderPromptSnapshot(usedProvider, prompt, args, { fallbackFrom }),
+      model: usedModel,
+      endpoint_url: usedEndpointUrl,
+      policy_audits: policyAudits,
+    },
   };
 }

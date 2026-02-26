@@ -2,6 +2,9 @@
 
 Last updated: 2026-02-25
 
+Detailed implementation walk-through is documented in:
+- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
+
 ## 1) Goal
 Build a general-purpose CPO pricing microservice that:
 - runs per-CPO pricing scrapers/parsers,
@@ -42,6 +45,10 @@ Single Source of Truth guarantee:
 Source configs are now seeded from an EPDK catalog CSV and an explicit enablement file:
 - Catalog CSV: `nodejs/data/cpo/epdk_licenses_2026-02-25.csv` (183 licenses)
 - Enablement file: `nodejs/config/cpo-scraper-enablement.json`
+
+Guardrail note:
+- Catalog CSV committed in repo is sanitized for publish-safe use.
+- Sanitization command: `cd nodejs && npm run sanitize:cpo-catalog`
 
 Runtime behavior:
 - All catalog CPOs are projected into `cpoSourceConfigs`.

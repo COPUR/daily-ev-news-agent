@@ -1,7 +1,7 @@
 NODE_DIR ?= nodejs
 NPM ?= npm
 
-.PHONY: install prisma-generate prisma-push seed build test verify-principles run run-pipeline ci-local compose-smoke docker-dev docker-prod cluster-up cluster-down uat
+.PHONY: install prisma-generate prisma-push seed build test verify-principles verify-migration verify-migration-local verify-dependencies verify-architecture verify-boundary-checklist verify-ddd-hex run run-pipeline ci-local compose-smoke docker-dev docker-prod cluster-up cluster-down uat
 
 install:
 	cd $(NODE_DIR) && $(NPM) install --no-audit --no-fund
@@ -23,6 +23,24 @@ test:
 
 verify-principles:
 	node scripts/verify_principles.mjs
+
+verify-migration:
+	node scripts/check_migration_guardrails.mjs
+
+verify-migration-local:
+	node scripts/check_migration_guardrails.mjs --allow-local-env
+
+verify-dependencies:
+	node scripts/check_dependency_guardrails.mjs
+
+verify-architecture:
+	node scripts/check_architecture_boundaries.mjs
+
+verify-boundary-checklist:
+	node scripts/check_boundary_checklist.mjs
+
+verify-ddd-hex:
+	node scripts/check_ddd_hex_guardrails.mjs
 
 run:
 	cd $(NODE_DIR) && $(NPM) run dev
