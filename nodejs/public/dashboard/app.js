@@ -1590,21 +1590,24 @@ async function refreshNews() {
   const trendFlag = document.getElementById("newsTrendFlagInput")?.value?.trim?.() || "";
   const jargonMin = document.getElementById("newsJargonMinInput")?.value?.trim?.() || "";
   const jargonMax = document.getElementById("newsJargonMaxInput")?.value?.trim?.() || "";
+  const includeAllDates = Boolean(document.getElementById("newsIncludeAllDatesInput")?.checked);
+  const showDuplicates = Boolean(document.getElementById("newsShowDuplicatesInput")?.checked);
 
   const query = new URLSearchParams({
     limit: String(table.limit),
     offset: String(table.offset),
     sortBy: String(table.sortBy || "publishedAt"),
     sortDir: String(table.sortDir || "desc"),
-    hideDuplicates: "true",
+    hideDuplicates: String(!showDuplicates),
   });
+  if (includeAllDates) query.set("includeAllDates", "true");
   if (trendPack) query.set("trendPack", trendPack);
   if (trendFlag) query.set("is2026Trend", trendFlag);
   if (jargonMin) query.set("jargonMin", jargonMin);
   if (jargonMax) query.set("jargonMax", jargonMax);
   const page = await fetchJson(`/articles/page?${query.toString()}`);
   const items = Array.isArray(page.items) ? page.items : [];
-  const dedupeResult = dedupeNewsRowsByUrl(items);
+  const dedupeResult = showDuplicates ? { rows: items, removed: 0 } : dedupeNewsRowsByUrl(items);
   const rows = dedupeResult.rows;
   const pageView = {
     ...page,
@@ -3131,10 +3134,14 @@ function bindNewsActions() {
   resetFiltersBtn?.addEventListener("click", async () => {
     const trendPackInput = document.getElementById("newsTrendPackInput");
     const trendFlagInput = document.getElementById("newsTrendFlagInput");
+    const includeAllDatesInput = document.getElementById("newsIncludeAllDatesInput");
+    const showDuplicatesInput = document.getElementById("newsShowDuplicatesInput");
     const jargonMinInput = document.getElementById("newsJargonMinInput");
     const jargonMaxInput = document.getElementById("newsJargonMaxInput");
     if (trendPackInput) trendPackInput.value = "";
     if (trendFlagInput) trendFlagInput.value = "";
+    if (includeAllDatesInput) includeAllDatesInput.checked = true;
+    if (showDuplicatesInput) showDuplicatesInput.checked = false;
     if (jargonMinInput) jargonMinInput.value = "";
     if (jargonMaxInput) jargonMaxInput.value = "";
     setTableOffset("news", 0);
@@ -3144,6 +3151,13 @@ function bindNewsActions() {
   ["newsJargonMinInput", "newsJargonMaxInput"].forEach((id) => {
     document.getElementById(id)?.addEventListener("keydown", async (event) => {
       if (event.key !== "Enter") return;
+      setTableOffset("news", 0);
+      await refreshNews();
+    });
+  });
+
+  ["newsIncludeAllDatesInput", "newsShowDuplicatesInput"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", async () => {
       setTableOffset("news", 0);
       await refreshNews();
     });
@@ -5496,7 +5510,8 @@ async function followPipelineRun(runId) {
   const runState = { runId, logOffset: 0, logsSeen: [] };
   state.activePipelineRun = runState;
 
-  const basePollIntervalMs = 900;
+  // Keep the run modal responsive without generating a near-continuous request stream.
+  const basePollIntervalMs = 2500;
   let pollIntervalMs = basePollIntervalMs;
   let lastStatus = "running";
   let consecutiveFailures = 0;

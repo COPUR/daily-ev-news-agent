@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  DEFAULT_DEDUP_DECISION_POLICY,
   buildCandidatesFromRawArticles,
   clusterCandidates,
+  clusterCandidatesWithDecisionSupport,
   contentHash,
+  evaluateDedupPair,
   simhashHex,
 } from "../src/services/dedupEngine/domain.js";
 
@@ -112,6 +115,138 @@ describe("dedup engine domain", () => {
     expect(reasons).toContain("title");
     expect(reasons).toContain("simhash");
     expect(reasons).toContain("embedding");
+  });
+
+  it("returns deterministic verdicts for exact, distinct, and ambiguous pairs", () => {
+    const [exactA, exactB] = buildCandidatesFromRawArticles([
+      {
+        id: 11,
+        normalizedUrl: "https://example.com/same",
+        title: "OpenAI agent workflow update",
+        content: "openai agent workflow update with safety controls",
+        publishedAt: new Date("2026-02-26T03:10:00.000Z"),
+      },
+      {
+        id: 12,
+        normalizedUrl: "https://example.com/same",
+        title: "OpenAI agent workflow update details",
+        content: "openai agent workflow update and policy details",
+        publishedAt: new Date("2026-02-26T03:11:00.000Z"),
+      },
+    ]);
+    expect(evaluateDedupPair(exactA!, exactB!).verdict).toBe("duplicate");
+
+    const [distinctA, distinctB] = buildCandidatesFromRawArticles([
+      {
+        id: 21,
+        normalizedUrl: "https://example.com/a",
+        title: "Battery recycling policy vote",
+        content: "eu parliament votes battery recycling policy",
+        publishedAt: new Date("2026-02-26T03:20:00.000Z"),
+      },
+      {
+        id: 22,
+        normalizedUrl: "https://example.com/b",
+        title: "NVIDIA robotics co-design chip launch",
+        content: "nvidia launches rubin chip for robotics and physical ai",
+        publishedAt: new Date("2026-02-26T03:21:00.000Z"),
+      },
+    ]);
+    expect(evaluateDedupPair(distinctA!, distinctB!).verdict).toBe("not_duplicate");
+
+    const [borderlineA, borderlineB] = buildCandidatesFromRawArticles([
+      {
+        id: 31,
+        normalizedUrl: "https://example.com/c",
+        title: "Tesla supervised FSD testing in Austin",
+        content: "tesla supervised fsd testing continues in austin with employee fleet",
+        publishedAt: new Date("2026-02-26T03:30:00.000Z"),
+      },
+      {
+        id: 32,
+        normalizedUrl: "https://example.com/d",
+        title: "Tesla expands FSD pilot in Austin",
+        content: "tesla expands fsd pilot in austin with supervised rides and safety drivers",
+        publishedAt: new Date("2026-02-26T03:31:00.000Z"),
+      },
+    ]);
+    const borderline = evaluateDedupPair(
+      borderlineA!,
+      borderlineB!,
+      { titleSimilarity: 0.95, simhashDistance: 2, embeddingSimilarity: 0.95 },
+      DEFAULT_DEDUP_DECISION_POLICY,
+    );
+    expect(borderline.verdict).toBe("ambiguous");
+  });
+
+  it("uses AI adjudication only for ambiguous pairs and accepts confident duplicate decisions", async () => {
+    const candidates = buildCandidatesFromRawArticles([
+      {
+        id: 41,
+        normalizedUrl: "https://example.com/e",
+        title: "NVIDIA VLA pilot announced for warehouse robots",
+        content: "nvidia vla pilot announced for warehouse robots with edge deployment plans",
+        publishedAt: new Date("2026-02-26T03:40:00.000Z"),
+      },
+      {
+        id: 42,
+        normalizedUrl: "https://example.com/f",
+        title: "Warehouse robotics pilot uses NVIDIA VLA stack",
+        content: "warehouse robotics pilot uses nvidia vla stack and edge rollout timeline",
+        publishedAt: new Date("2026-02-26T03:41:00.000Z"),
+      },
+    ]);
+    const aiJudge = vi.fn(async () => ({
+      verdict: "duplicate" as const,
+      confidence: 0.93,
+      reason: "same rollout event",
+      provider: "local",
+      model: "phi4:latest",
+    }));
+
+    const clusters = await clusterCandidatesWithDecisionSupport(candidates, {
+      thresholds: { titleSimilarity: 0.95, simhashDistance: 2, embeddingSimilarity: 0.95 },
+      aiJudge,
+    });
+
+    expect(aiJudge).toHaveBeenCalledTimes(1);
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([41, 42]);
+    expect(clusters[0]?.reasons.join(",")).toContain("ai_provider:local");
+  });
+
+  it("keeps deterministic duplicate path authoritative without AI invocation", async () => {
+    const candidates = buildCandidatesFromRawArticles([
+      {
+        id: 51,
+        normalizedUrl: "https://example.com/same-url",
+        title: "OpenAI launches codex spark features",
+        content: "openai launches codex spark features for long horizon tasks",
+        publishedAt: new Date("2026-02-26T03:50:00.000Z"),
+      },
+      {
+        id: 52,
+        normalizedUrl: "https://example.com/same-url",
+        title: "Codex spark features launched by OpenAI",
+        content: "codex spark features launched by openai for agentic workflows",
+        publishedAt: new Date("2026-02-26T03:51:00.000Z"),
+      },
+    ]);
+    const aiJudge = vi.fn(async () => ({
+      verdict: "not_duplicate" as const,
+      confidence: 0.99,
+      reason: "ignored",
+      provider: "openai",
+      model: "gpt-4o-mini",
+    }));
+
+    const clusters = await clusterCandidatesWithDecisionSupport(candidates, {
+      aiJudge,
+    });
+
+    expect(aiJudge).not.toHaveBeenCalled();
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([51, 52]);
   });
 
   it("handles missing primary candidate lookups defensively", () => {

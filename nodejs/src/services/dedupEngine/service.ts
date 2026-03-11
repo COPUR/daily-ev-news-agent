@@ -2,10 +2,13 @@ import crypto from "node:crypto";
 import { logger } from "../../utils/logger.js";
 import {
   buildCandidatesFromRawArticles,
-  clusterCandidates,
+  clusterCandidatesWithDecisionSupport,
+  DEFAULT_DEDUP_DECISION_POLICY,
   DEFAULT_DEDUP_THRESHOLDS,
+  type DedupAiJudge,
   type Candidate,
   type Cluster,
+  type DedupDecisionPolicy,
   type DedupThresholds,
 } from "./domain.js";
 import { InMemoryDedupEventBus } from "./eventBus.js";
@@ -32,13 +35,19 @@ function createRunId(): string {
 
 export class DedupEngineService {
   private readonly bus: InMemoryDedupEventBus;
+  private readonly aiJudge: DedupAiJudge | null;
+  private readonly decisionPolicy: DedupDecisionPolicy;
 
   constructor(
     private readonly gateway: DedupArticleGateway,
     private readonly repository = new DedupEngineNoSqlRepository(),
     eventBus?: InMemoryDedupEventBus,
+    aiJudge: DedupAiJudge | null = null,
+    decisionPolicy: DedupDecisionPolicy = DEFAULT_DEDUP_DECISION_POLICY,
   ) {
     this.bus = eventBus || new InMemoryDedupEventBus();
+    this.aiJudge = aiJudge;
+    this.decisionPolicy = decisionPolicy;
   }
 
   onEvent<TPayload = Record<string, unknown>>(
@@ -77,6 +86,7 @@ export class DedupEngineService {
     options?: {
       trigger?: "pipeline" | "api" | "manual";
       thresholds?: DedupThresholds;
+      decisionPolicy?: DedupDecisionPolicy;
     },
   ): Promise<DedupEngineRunSummary> {
     const runId = createRunId();
@@ -85,6 +95,7 @@ export class DedupEngineService {
     const trigger = normalizeTrigger(options?.trigger || "manual");
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const thresholdConfig = options?.thresholds || DEFAULT_DEDUP_THRESHOLDS;
+    const decisionPolicy = options?.decisionPolicy || this.decisionPolicy;
 
     let candidates: Candidate[] = [];
     let clusters: Cluster[] = [];
@@ -106,7 +117,11 @@ export class DedupEngineService {
         candidateCount: candidates.length,
       });
 
-      clusters = clusterCandidates(candidates, thresholdConfig);
+      clusters = await clusterCandidatesWithDecisionSupport(candidates, {
+        thresholds: thresholdConfig,
+        policy: decisionPolicy,
+        aiJudge: this.aiJudge,
+      });
       await this.bus.publish("dedup.clustering.completed", runId, {
         runId,
         clusterCount: clusters.length,

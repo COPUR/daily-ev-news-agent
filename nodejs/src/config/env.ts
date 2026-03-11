@@ -59,6 +59,13 @@ const schema = z.object({
   XAI_API_KEY: z.string().optional(),
   XAI_BASE_URL: z.string().default("https://api.x.ai/v1"),
   XAI_MODEL: z.string().default("grok-4-0709"),
+  DEDUP_AI_PROVIDER: z.enum(["none", "local", "openai", "ollama"]).default("none"),
+  DEDUP_AI_MODEL: z.string().optional(),
+  DEDUP_AI_ENDPOINT_URL: z.string().optional(),
+  DEDUP_AI_TIMEOUT_SECONDS: z.coerce.number().default(15),
+  DEDUP_AI_MAX_TOKENS: z.coerce.number().default(260),
+  DEDUP_AI_TEMPERATURE: z.coerce.number().default(0),
+  DEDUP_AI_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.72),
 
   TWITTER_BEARER_TOKEN: z.string().optional(),
   TWITTER_API_KEY: z.string().optional(),

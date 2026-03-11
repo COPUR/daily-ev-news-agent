@@ -18,7 +18,7 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Enrichment persists `signalsJson`, `jargonScore`, `trendPack`, and `is2026Trend`.
 - Content domain boundary: normalization + enrichment run through `src/services/content/application.ts` with invariant checks.
 - Article status transitions are guarded by content invariants (`new/duplicate/ignored/selected`) and invalid transitions are rejected.
-- Dedup: URL normalization + title similarity + SimHash + embedding cosine.
+- Dedup: deterministic decision model over URL/title/SimHash/embedding, with optional AI tie-break only for ambiguous pairs.
 - Ranking: preserves existing entity/topic priority while boosting 2026 trend/jargon signals.
 - Priority order baseline:
   `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other`.
@@ -127,6 +127,25 @@ Example:
 ```
 
 Ingestion keeps raw items and marks low-signal normalized articles as `ignored` with explicit skip reasons in metadata.
+
+## Dedup Decision Config
+
+Deterministic dedup is always on and remains the primary authority.  
+Optional AI adjudication is only used when deterministic verdict is `ambiguous`.
+
+`ENV` keys:
+- `DEDUP_AI_PROVIDER=none|local|openai|ollama`
+- `DEDUP_AI_MODEL=...` (optional override)
+- `DEDUP_AI_ENDPOINT_URL=...` (optional override)
+- `DEDUP_AI_TIMEOUT_SECONDS=15`
+- `DEDUP_AI_MAX_TOKENS=260`
+- `DEDUP_AI_TEMPERATURE=0`
+- `DEDUP_AI_CONFIDENCE_THRESHOLD=0.72`
+
+Guardrails:
+- Secrets are not persisted by dedup adjudication.
+- AI prompt payload is sanitized to redact token-like literals.
+- If AI fails or confidence is below threshold, dedup falls back to deterministic result.
 
 ## New API Endpoints
 - `GET /taxonomy/packs` -> list taxonomy groups and packs.
