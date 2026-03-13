@@ -33,7 +33,7 @@ flowchart LR
 
 ## 4) Non-Docker Deployment
 
-From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
+From `$REPO_ROOT/nodejs`:
 
 ```bash
 cp .env.example .env
@@ -66,7 +66,7 @@ Open dashboard:
 Run:
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 cp .env.example .env
 docker compose up --build -d
 ```

@@ -1,13 +1,13 @@
 # Runbook: Start and Operate (Node.js)
 
-Primary runtime is `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`.
+Primary runtime is `$REPO_ROOT/nodejs`.
 
 ## Prerequisites
 - Node.js 20+
 - Docker + Docker Compose (optional)
 
 ## Local start (without Docker)
-1. `cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`
+1. `cd $REPO_ROOT/nodejs`
 2. `cp .env.example .env`
 3. `npm install`
 4. `npm run prisma:generate`
@@ -35,7 +35,7 @@ Primary runtime is `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`
   - `curl -X POST http://localhost:8000/pipeline/run -H 'Content-Type: application/json' -d '{"forcePost":false}'`
   - `curl -X POST http://localhost:8000/pipeline/run/async -H 'Content-Type: application/json' -d '{"forcePost":false,"outputLanguage":"tr"}'`
 - CLI:
-  - `cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs && npm run run:pipeline`
+  - `cd $REPO_ROOT/nodejs && npm run run:pipeline`
 
 ## Recover a failed run
 - API:

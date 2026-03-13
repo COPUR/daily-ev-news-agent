@@ -43,7 +43,7 @@ Important note:
 
 ## 3) Core Commands
 
-From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
+From `$REPO_ROOT/nodejs`:
 
 ```bash
 npm install

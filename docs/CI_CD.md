@@ -13,6 +13,8 @@ Triggers:
 Stages:
 1. **Quality (Node 20)**
    - Install Node dependencies (`npm ci`) with npm cache
+   - `node ../scripts/check_branch_naming.mjs` (enforces branch naming convention)
+   - `node ../scripts/check_repo_hygiene.mjs` (anonymity + security literal leak guard)
    - `node ../scripts/verify_principles.mjs`
    - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + NoSQL/messaging policy)
    - `node ../scripts/check_architecture_boundaries.mjs`
@@ -56,6 +58,8 @@ Image:
 - `ghcr.io/<owner>/daily-ev-news-agent-node`
 
 ## Local equivalents
+- `node scripts/check_branch_naming.mjs <branch-name>`
+- `node scripts/check_repo_hygiene.mjs`
 - `make verify-principles`
 - `make verify-migration` (strict; CI/release parity)
 - `make verify-migration-local` (developer mode; allows populated local `.env`)
@@ -75,3 +79,25 @@ Image:
 - `cd nodejs && npm run test:tdd:services`
 - `cd nodejs && npm run migrate:nosql:smoke`
 - `cd nodejs && npm run test:uat`
+
+## Branch naming standard
+Allowed exact branches:
+- `main`
+- `master`
+- `develop`
+
+Allowed prefixes:
+- `feature/<slug>`
+- `bugfix/<slug>`
+- `hotfix/<slug>`
+- `release/<slug>`
+- `chore/<slug>`
+- `docs/<slug>`
+- `refactor/<slug>`
+- `test/<slug>`
+- `codex/<slug>`
+- `dependabot/<slug>`
+
+Slug format:
+- lowercase segments, numbers allowed, separators: `.`, `_`, `-`, `/`
+- example: `feature/dedup-ai-deterministic-judge`

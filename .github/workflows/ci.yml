@@ -33,6 +33,12 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Enforce branch naming convention
+        run: node ../scripts/check_branch_naming.mjs
+
+      - name: Verify repo hygiene (anonymity + security literals)
+        run: node ../scripts/check_repo_hygiene.mjs
+
       - name: Verify principles
         run: node ../scripts/verify_principles.mjs
 

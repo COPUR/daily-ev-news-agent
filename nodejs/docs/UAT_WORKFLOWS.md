@@ -65,7 +65,7 @@ Automated script:
 Run:
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 npm run test:uat
 ```
 
@@ -90,7 +90,7 @@ npm run test:uat
 Gitpod + ChatGPT Atlas shortcut:
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 GITPOD_WORKSPACE_URL=https://<workspace-id>.gitpod.io \
 ATLAS_API_KEY=... \
 ATLAS_MODEL=gpt-4o-mini \
@@ -100,7 +100,7 @@ npm run test:uat:gitpod:atlas
 Prompt helper for local ChatGPT Atlas (through `/local-llm/prompt`):
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 npm run atlas:prompt -- --prompt "Run Gitpod UAT and return only shell commands."
 ```
 

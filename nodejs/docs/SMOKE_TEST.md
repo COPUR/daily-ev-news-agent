@@ -28,7 +28,7 @@ This document records the latest manual smoke run and the operational updates re
 
 ### Commands Used
 
-From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
+From `$REPO_ROOT/nodejs`:
 
 ```bash
 npm test

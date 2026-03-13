@@ -1,5 +1,4 @@
 import { env } from "../../config/env.js";
-import { logger } from "../../utils/logger.js";
 import { llmGatewayService, type LlmGatewayProvider } from "../llmGateway/index.js";
 import type { Candidate, DedupAiAdjudication, DedupAiJudge, DedupPairDecision } from "./domain.js";
 
@@ -153,6 +152,11 @@ function promptMessages(args: {
   ];
 }
 
+function warn(message: string, payload: Record<string, unknown>) {
+  const detail = JSON.stringify(payload);
+  process.stderr.write(`[dedup-ai] ${message} ${detail}\n`);
+}
+
 export function createConfiguredDedupAiJudge(): DedupAiJudge | null {
   const provider = normalizeProvider((env as Record<string, unknown>).DEDUP_AI_PROVIDER);
   if (provider === "none") {
@@ -180,15 +184,12 @@ export function createConfiguredDedupAiJudge(): DedupAiJudge | null {
       const resolvedModel = String(response.model || model || "unknown");
       return parseAiDecision(response.content, provider, resolvedModel);
     } catch (error) {
-      logger.warn(
-        {
-          provider,
-          model: model || null,
-          endpointUrl: endpointUrl || null,
-          error: error instanceof Error ? error.message : String(error),
-        },
-        "dedup_ai_adjudication_failed",
-      );
+      warn("dedup_ai_adjudication_failed", {
+        provider,
+        model: model || null,
+        endpointUrl: endpointUrl || null,
+        error: error instanceof Error ? error.message : String(error),
+      });
       throw error;
     }
   };

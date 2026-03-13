@@ -27,16 +27,16 @@ OAuth2.1 + DPoP is controlled by:
 
 Related implementation:
 
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/src/security/oauthDpop.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/src/routes/api.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/src/config/env.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/SECURITY_ARCHITECTURE_UML.md`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/API_CATALOGUE.md`
+- `$REPO_ROOT/nodejs/src/security/oauthDpop.ts`
+- `$REPO_ROOT/nodejs/src/routes/api.ts`
+- `$REPO_ROOT/nodejs/src/config/env.ts`
+- `$REPO_ROOT/nodejs/docs/SECURITY_ARCHITECTURE_UML.md`
+- `$REPO_ROOT/nodejs/docs/API_CATALOGUE.md`
 
 Diagram sources:
 
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/diagrams/security-auth-flow.puml`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/docs/diagrams/security-auth-flow.uml`
+- `$REPO_ROOT/nodejs/docs/diagrams/security-auth-flow.puml`
+- `$REPO_ROOT/nodejs/docs/diagrams/security-auth-flow.uml`
 
 ## DPoP Validation Rules
 
@@ -61,8 +61,8 @@ Bypass routes (default):
 
 The SPA auth/token lifecycle is implemented in:
 
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/ui/src/auth/oauthClient.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/ui/src/auth/tokenManager.ts`
+- `$REPO_ROOT/ui/src/auth/oauthClient.ts`
+- `$REPO_ROOT/ui/src/auth/tokenManager.ts`
 
 Lifecycle behavior:
 
@@ -130,7 +130,7 @@ Per-route RBAC guards should be added as route middleware for strict production 
 
 Reference bootstrap config:
 
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/deploy/keycloak/realm-daily-ev.json`
+- `$REPO_ROOT/deploy/keycloak/realm-daily-ev.json`
 
 Minimum requirements:
 
@@ -153,10 +153,10 @@ Minimum requirements:
 
 Security tests include:
 
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/tests/oauthDpopAuth.test.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/tests/internalAuthApi.test.ts`
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs/tests/internalAuthUnit.test.ts`
+- `$REPO_ROOT/nodejs/tests/oauthDpopAuth.test.ts`
+- `$REPO_ROOT/nodejs/tests/internalAuthApi.test.ts`
+- `$REPO_ROOT/nodejs/tests/internalAuthUnit.test.ts`
 
 Guardrails:
 
-- `node /Users/alicopur/Documents/GitHub/daily-ev-news-agent/scripts/verify_principles.mjs`
+- `node $REPO_ROOT/scripts/verify_principles.mjs`

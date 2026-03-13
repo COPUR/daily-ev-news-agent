@@ -43,7 +43,7 @@ Inspired by tool/workflow patterns but implemented as code services:
 ## Quick start (no Docker)
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 cp .env.example .env
 npm install
 npm run prisma:generate
@@ -61,7 +61,7 @@ Open:
 Start the local Turkish Gemma endpoint with larger context:
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 PORT=11434 HOST=127.0.0.1 QUANT=Q8_0 CTX_SIZE=8192 REASONING_BUDGET=0 ./scripts/local_turkish_gemma_t1.sh start
 ```
 
@@ -229,7 +229,7 @@ Report output: `.runtime/uat-workflows-report.json`.
 ## Docker
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs
+cd $REPO_ROOT/nodejs
 cp .env.example .env
 docker compose up --build
 ```
@@ -239,7 +239,7 @@ The compose stack also launches a lightweight local LLM mock service at `http://
 For real Turkish Gemma in a separate Dockerized LLM service (cluster mode), use the root script:
 
 ```bash
-cd /Users/alicopur/Documents/GitHub/daily-ev-news-agent
+cd $REPO_ROOT
 ./scripts/cluster-up.sh
 ```
 

@@ -3,7 +3,7 @@
 Last updated: 2026-02-25
 
 Detailed implementation walk-through is documented in:
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
+- `$REPO_ROOT/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
 
 ## 1) Goal
 Build a general-purpose CPO pricing microservice that:

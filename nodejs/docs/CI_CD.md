@@ -7,7 +7,7 @@ This document describes CI/CD for the Node runtime.
 ### 1.1 CI
 
 File:
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/.github/workflows/ci.yml`
+- `$REPO_ROOT/.github/workflows/ci.yml`
 
 Triggers:
 - push to `main`/`master`
@@ -16,6 +16,8 @@ Triggers:
 
 Jobs:
 1. `quality`
+   - `node ../scripts/check_branch_naming.mjs` (branch naming guardrail)
+   - `node ../scripts/check_repo_hygiene.mjs` (anonymity + security literal guardrail)
    - `node ../scripts/verify_principles.mjs`
    - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + NoSQL/messaging policy)
    - `node ../scripts/check_architecture_boundaries.mjs`
@@ -37,7 +39,7 @@ Jobs:
 ### 1.2 Release Images
 
 File:
-- `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/.github/workflows/release-images.yml`
+- `$REPO_ROOT/.github/workflows/release-images.yml`
 
 Behavior:
 - builds and pushes `ghcr.io/<owner>/daily-ev-news-agent-node`
@@ -46,7 +48,7 @@ Behavior:
 
 ## 2) Local CI Parity
 
-From `/Users/alicopur/Documents/GitHub/daily-ev-news-agent/nodejs`:
+From `$REPO_ROOT/nodejs`:
 
 ```bash
 npm ci
@@ -66,6 +68,8 @@ npm run test:uat
 From repo root:
 
 ```bash
+node scripts/check_branch_naming.mjs <branch-name>
+node scripts/check_repo_hygiene.mjs
 make verify-principles
 make verify-migration
 make verify-migration-local
@@ -76,3 +80,25 @@ make compose-smoke
 Notes:
 - `make verify-migration` is strict and should match CI/release behavior.
 - `make verify-migration-local` allows populated local `.env` files for developer workflows.
+
+## 3) Branch naming convention
+
+Allowed exact branch names:
+- `main`
+- `master`
+- `develop`
+
+Allowed prefixes:
+- `feature/`
+- `bugfix/`
+- `hotfix/`
+- `release/`
+- `chore/`
+- `docs/`
+- `refactor/`
+- `test/`
+- `codex/`
+- `dependabot/`
+
+Suffix rule:
+- lowercase slug segments with `a-z`, `0-9`, `.`, `_`, `-`, `/`
