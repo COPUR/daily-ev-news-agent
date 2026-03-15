@@ -1,6 +1,6 @@
 # EDA + DDD Decoupling Roadmap and Backlog
 
-Last updated: 2026-02-26
+Last updated: 2026-03-15
 
 ## 1) Scope and objective
 
@@ -83,6 +83,9 @@ Integration model:
 | DDD-EDA-019 | P0 | PH-0 | Platform | Add SQL->NoSQL bootstrap migration scripts for CPO/Dedup cutover | Platform Lead | High | Migration scripts are idempotent, create auditable summaries, and run in CI smoke mode | Completed (migration audit summary hash + optional `--audit-file` persistence added; `migrate:nosql:smoke` double-run idempotency guard added; CI now executes migration smoke after Prisma push; regression tests cover CPO/Dedup idempotency and audit output) |
 | DDD-EDA-020 | P0 | PH-8 | Platform | Execute clean-code/low-coupling hardening pass after service extraction (SRP, explicit ports, anti-corruption boundaries, remove dead code) | Architecture Lead | High | No cyclic imports across bounded contexts; no cross-domain direct repository access; boundary checklist enforced in CI | Completed (added boundary checklist config + validator, wired into `verify_principles` + CI quality job + npm/make commands, and documented local/CI execution paths) |
 | DDD-EDA-021 | P0 | PH-8 | Platform | Dependency rationalization and guardrail compliance pass (NoSQL-only persistence guardrail + Kafka/RabbitMQ messaging guardrail) | Platform Lead | High | Dependency inventory + allowlist exists; unused/irrelevant deps removed; CI fails on forbidden dependency additions | Completed (added machine-readable dependency inventory, extended dependency guardrail to enforce inventory coverage and NoSQL/messaging policy guards, and kept CI/principles gating on dependency verification) |
+| DDD-EDA-022 | P1 | PH-8 | Platform | Add startup readiness gates for secrets/eventing misconfiguration surfaced in runtime logs | Platform Lead | Medium | Missing `RUNTIME_SECRETS_MASTER_KEY` and non-debug outbox-disabled mode are surfaced as deterministic degraded/fail readiness checks | Planned |
+| DDD-EDA-023 | P1 | PH-8 | Ingestion | Add resilient blocked-source fallback policy (feed/API fallback for frequently blocked scrape sources) | Ingestion Lead | Medium | Blocked source classes (for example recurring `403`) no longer produce sustained zero-ingestion without explicit source-disabled rationale | Planned |
+| DDD-EDA-024 | P1 | PH-8 | Content | Add adaptive/source-scoped signal threshold calibration for 2026 trend packs | Content Lead | Medium | Source-specific false-negative rates are reduced and regression suite preserves topic precision | Planned |
 
 ## 6) Sequencing and dependencies
 

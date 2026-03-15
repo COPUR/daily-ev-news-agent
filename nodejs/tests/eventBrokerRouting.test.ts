@@ -78,4 +78,21 @@ describe("event broker routing policy", () => {
     expect(resolved.publisher.provider).toBe("kafka");
     expect(resolved.decision.reason).toContain("EVENT_BROKER_KAFKA_TOPICS");
   });
+
+  it("supports wildcard override patterns for kafka-only deployments", () => {
+    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_BROKER_PROVIDER = "kafka";
+    env.EVENT_BROKER_ROUTING_MODE = "policy";
+    env.EVENT_BROKER_GUARDRAIL_MODE = "strict";
+    env.EVENT_BROKER_RABBITMQ_TOPICS = [];
+    env.EVENT_BROKER_KAFKA_TOPICS = ["*.requested", "*.notification.*"];
+
+    const requested = getEventBrokerPublisherForTopic("scheduler.job.run.requested");
+    expect(requested.publisher.provider).toBe("kafka");
+    expect(requested.decision.reason).toContain("*.requested");
+
+    const notification = getEventBrokerPublisherForTopic("pricing.notification.created");
+    expect(notification.publisher.provider).toBe("kafka");
+    expect(notification.decision.reason).toContain("*.notification.*");
+  });
 });

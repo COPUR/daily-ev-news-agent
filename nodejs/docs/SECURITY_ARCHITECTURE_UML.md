@@ -1,6 +1,6 @@
 # Security Architecture UML
 
-Last updated: 2026-02-26
+Last updated: 2026-03-15
 
 This document complements `SECURITY_RBAC_TOKEN_MANAGEMENT.md` with architecture and sequence views.
 
@@ -10,6 +10,7 @@ This document complements `SECURITY_RBAC_TOKEN_MANAGEMENT.md` with architecture 
 | --- | --- | --- |
 | Legacy dashboard/internal auth | `OAUTH2_DPOP_ENABLED=false` | Internal auth bearer token flow (`/authenticate`) is used for internal-protected operations. |
 | OAuth2.1 + PKCE + DPoP | `OAUTH2_DPOP_ENABLED=true` + issuer/audience/JWKS | Request-level DPoP token proof and JWT verification on non-bypassed routes. |
+| Local no-auth dev mode | UI no-auth + `OAUTH2_DPOP_ENABLED=false` | Allowed only for local development; protected-route expectations are intentionally relaxed. Must not be used for shared/staging/prod environments. |
 
 Route inventory and auth notes are maintained in:
 
@@ -92,7 +93,29 @@ Per-route role matrix remains documented policy and should be enforced with rout
 3. Admin bootstrap script avoids local secret file writes and avoids plaintext secret logs.
 4. Internal auth tokens are short-lived and session-tracked (`jti`) for revocation.
 
-## 6) Diagram Source Files (PlantUML)
+## 6) Log-Driven Security Observations (2026-03-15)
+
+Observed in runtime artifacts:
+
+1. Missing runtime secret master key at boot:
+   - `.runtime/dashboard-only.log` contains:
+     - `runtime_secrets_hydration_skipped_missing_master_key`
+     - `runtime_secret_bootstrap` with `loaded=0, failed=2`
+   - Impact: encrypted secrets remain unavailable in process memory until key is provided.
+2. DPoP mode request failures in prior live runs:
+   - Common API reject detail: `Authorization must use DPoP scheme`.
+   - Impact: bearer-token clients fail hard when DPoP mode is enabled.
+3. OIDC scope mismatch during bootstrap in prior live runs:
+   - Common error: `OIDC error: Invalid scopes: openid profile email offline_access`.
+   - Impact: login/register flow can fail before token issuance.
+
+Required operational response:
+
+1. Run startup preflight that fails fast for missing `RUNTIME_SECRETS_MASTER_KEY` when secrets are required.
+2. Keep API/SPA auth mode flags aligned (DPoP on both sides, or both off in local no-auth mode).
+3. Keep Keycloak client scope configuration aligned with requested scopes.
+
+## 7) Diagram Source Files (PlantUML)
 
 Mermaid diagrams above have PlantUML source companions:
 

@@ -14,6 +14,32 @@ import { recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
 import { startEventOutboxDispatcher, stopEventOutboxDispatcher } from "./services/eventing/outbox.js";
 
+function installRuntimeWarningFilters() {
+  const originalEmitWarning = process.emitWarning.bind(process);
+  process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+    const warningObj = typeof warning === "string" ? null : warning;
+    const warningName = warningObj?.name || (typeof args[0] === "string" ? args[0] : "");
+    const warningMessage = typeof warning === "string" ? warning : String(warningObj?.message || "");
+    const warningStack = typeof warningObj?.stack === "string" ? warningObj.stack : "";
+    const suppressKafkaTimeoutWarning = warningName === "TimeoutNegativeWarning"
+      && (
+        warningStack.includes("kafkajs/src/network/requestQueue")
+        || warningMessage.toLowerCase().includes("negative number")
+      );
+
+    if (suppressKafkaTimeoutWarning) {
+      logger.debug(
+        { warning: warningName, message: warningMessage },
+        "runtime_warning_suppressed",
+      );
+      return;
+    }
+    return (originalEmitWarning as (...innerArgs: unknown[]) => void)(warning, ...args);
+  }) as typeof process.emitWarning;
+}
+
+installRuntimeWarningFilters();
+
 const app = express();
 app.disable("x-powered-by");
 const allowAllCorsOrigins = env.CORS_ALLOWED_ORIGINS.includes("*");

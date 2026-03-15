@@ -63,12 +63,24 @@ function payloadToJson(value: unknown): string {
   }
 }
 
-function normalizedTopicSet(items: string[]): Set<string> {
-  return new Set(
-    (Array.isArray(items) ? items : [])
-      .map((item) => normalizeText(item).toLowerCase())
-      .filter(Boolean),
-  );
+function topicMatchesPattern(topicLower: string, patternRaw: string): boolean {
+  const pattern = normalizeText(patternRaw).toLowerCase();
+  if (!pattern) return false;
+  if (!pattern.includes("*")) {
+    return topicLower === pattern;
+  }
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+  const wildcardRegex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
+  return wildcardRegex.test(topicLower);
+}
+
+function findTopicOverride(topicLower: string, patterns: string[]): string | null {
+  for (const pattern of Array.isArray(patterns) ? patterns : []) {
+    if (topicMatchesPattern(topicLower, pattern)) {
+      return normalizeText(pattern).toLowerCase();
+    }
+  }
+  return null;
 }
 
 function isTaskLikeTopic(topicLower: string): boolean {
@@ -110,18 +122,18 @@ function parseRecommendedProvider(topicRaw: string): {
   reason: string;
 } {
   const topic = normalizeTopic(topicRaw).toLowerCase();
-  const rabbitOverrides = normalizedTopicSet(env.EVENT_BROKER_RABBITMQ_TOPICS);
-  if (rabbitOverrides.has(topic)) {
+  const rabbitOverride = findTopicOverride(topic, env.EVENT_BROKER_RABBITMQ_TOPICS);
+  if (rabbitOverride) {
     return {
       provider: "rabbitmq",
-      reason: "override:EVENT_BROKER_RABBITMQ_TOPICS",
+      reason: `override:EVENT_BROKER_RABBITMQ_TOPICS:${rabbitOverride}`,
     };
   }
-  const kafkaOverrides = normalizedTopicSet(env.EVENT_BROKER_KAFKA_TOPICS);
-  if (kafkaOverrides.has(topic)) {
+  const kafkaOverride = findTopicOverride(topic, env.EVENT_BROKER_KAFKA_TOPICS);
+  if (kafkaOverride) {
     return {
       provider: "kafka",
-      reason: "override:EVENT_BROKER_KAFKA_TOPICS",
+      reason: `override:EVENT_BROKER_KAFKA_TOPICS:${kafkaOverride}`,
     };
   }
 
@@ -195,7 +207,10 @@ export class KafkaEventBrokerPublisher implements EventBrokerPublisher {
     }
     const clientId = normalizeText(env.KAFKA_CLIENT_ID) || "daily-ev-news-agent-node";
     const kafka = new Kafka({ clientId, brokers });
-    this.producer = kafka.producer();
+    const legacyPartitioner = (moduleRef as any).Partitioners?.LegacyPartitioner;
+    this.producer = legacyPartitioner
+      ? kafka.producer({ createPartitioner: legacyPartitioner })
+      : kafka.producer();
     await this.producer.connect();
     this.connected = true;
   }

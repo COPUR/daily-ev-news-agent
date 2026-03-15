@@ -147,6 +147,7 @@ export type EventOutboxDispatchResult = {
   dead: number;
   skipped: boolean;
   reason: "ok" | "disabled" | "broker_unavailable";
+  provider: EventOutboxDispatchRunCollectionItem["provider"];
 };
 
 export type EventDeadLetterListOptions = {
@@ -1050,7 +1051,15 @@ export class EventOutboxDispatcher {
 
   async dispatchOnce(): Promise<EventOutboxDispatchResult> {
     if (!this.options.enabled) {
-      return { claimed: 0, dispatched: 0, failed: 0, dead: 0, skipped: true, reason: "disabled" };
+      return {
+        claimed: 0,
+        dispatched: 0,
+        failed: 0,
+        dead: 0,
+        skipped: true,
+        reason: "disabled",
+        provider: this.resolveProviderForRun(new Set<EventBrokerProvider>()),
+      };
     }
 
     const startedAt = nowIso();
@@ -1073,7 +1082,15 @@ export class EventOutboxDispatcher {
         status: "skipped",
         reason: "empty_batch",
       });
-      return { claimed: 0, dispatched: 0, failed: 0, dead: 0, skipped: false, reason: "ok" };
+      return {
+        claimed: 0,
+        dispatched: 0,
+        failed: 0,
+        dead: 0,
+        skipped: false,
+        reason: "ok",
+        provider: this.resolveProviderForRun(new Set<EventBrokerProvider>()),
+      };
     }
 
     let dispatched = 0;
@@ -1152,6 +1169,7 @@ export class EventOutboxDispatcher {
       status,
       reason: null,
     });
+    const provider = this.resolveProviderForRun(providersUsed);
     return {
       claimed: batch.length,
       dispatched,
@@ -1159,6 +1177,7 @@ export class EventOutboxDispatcher {
       dead,
       skipped: false,
       reason: brokerUnavailable && dispatched === 0 ? "broker_unavailable" : "ok",
+      provider,
     };
   }
 
@@ -1256,7 +1275,7 @@ export class EventOutboxDispatcher {
         logger.info(
           {
             ...result,
-            brokerProvider: this.resolveProviderForRun(new Set<EventBrokerProvider>()),
+            brokerProvider: result.provider,
             consumerId: this.options.consumerId,
           },
           "event_outbox_dispatcher_tick",

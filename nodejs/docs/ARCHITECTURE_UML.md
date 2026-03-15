@@ -1,6 +1,8 @@
 # Architecture and UML
 
-This document describes the current Node.js implementation architecture (`src/`) and its operational model.
+Last updated: 2026-03-15
+
+This document describes the current Node.js implementation architecture (`src/`) and its runtime operating model.
 
 For field-level lineage and transformation details, see `DATA_JOURNEY.md`.
 
@@ -8,41 +10,94 @@ For field-level lineage and transformation details, see `DATA_JOURNEY.md`.
 
 ```mermaid
 flowchart LR
-    User["Operator / Editor"] --> Dashboard["Web Dashboard (/dashboard/)"]
-    Dashboard --> API["Express API (src/routes/api.ts)"]
-    Dashboard --> IdP["Keycloak IdP (OAuth2.1 + PKCE)"]
-    API --> IdP
+    User["Operator / Editor"] --> Legacy["Legacy Dashboard (/dashboard/)"]
+    User --> SPA["Decoupled SPA (:5173)"]
+
+    SPA --> IdP["Keycloak IdP (OAuth2.1 + PKCE + DPoP)"]
+    SPA --> API["Node API (Express + domain routers)"]
+    Legacy --> API
+
     Scheduler["node-cron Scheduler"] --> API
-    API --> Pipeline["Pipeline Orchestrator (src/services/pipeline.ts)"]
-    Pipeline --> Connectors["Connectors: RSS / Scrape / X / Grok"]
-    Pipeline --> Enrichment["Extraction + Enrichment"]
-    Pipeline --> Dedup["Dedup + Clustering"]
-    Pipeline --> Ranking["Ranking + Selection"]
-    Pipeline --> PostGen["Daily Post Generation (LLM/Rule-based)"]
-    PostGen --> NewsletterStore["Newsletter NoSQL Store (.runtime/newsletter_documents.json)"]
-    API --> NewsletterStore
-    API --> RuntimeAdmin["Runtime Config + Secret Admin"]
-    RuntimeAdmin --> RuntimeSecret["RuntimeSecret (encrypted DB secrets)"]
-    Pipeline --> DB["SQLite via Prisma"]
-    API --> DB
-    PostGen --> LLMs["OpenAI / Ollama / Hugging Face / xAI"]
-    API --> XPost["X Post API"]
+    API --> Ingestion["Ingestion App (RSS/Scrape/X/Grok ports)"]
+    API --> Content["Content App (normalize/enrich/invariants)"]
+    API --> Publishing["Publishing App (ranking + daily post)"]
+    API --> Newsletter["Newsletter App Service"]
+    API --> Platform["Platform Admin + Runtime Config/Secrets"]
+
+    API --> Outbox["Event Outbox + DLQ (.runtime/eventing_engine.json)"]
+    Outbox --> Broker["Broker Adapter (Kafka/RabbitMQ/mixed)"]
+    Broker --> Kafka["Redpanda/Kafka topics"]
+
+    API --> DB["SQLite via Prisma"]
+    API --> NewsletterStore["Newsletter NoSQL (.runtime/newsletter_documents.json)"]
+    Platform --> RuntimeSecret["RuntimeSecret (encrypted DB records)"]
+    Publishing --> LLM["LLM providers (local/OpenAI/HF/xAI/Ollama)"]
+    Newsletter --> XApi["X API"]
 ```
 
-## 2) Pipeline Stages
+## 2) Runtime Modes
 
-Execution order in `runPipeline`:
+### 2.1 UI/Auth Modes
 
-1. Ingestion
-2. Normalization
-3. Enrichment
-4. Dedup/Clustering
-5. Ranking and Daily Post Generation
-6. Draft persistence to newsletter NoSQL
+1. Legacy dashboard mode:
+   - `/dashboard/` is active.
+   - `OAUTH2_DPOP_ENABLED=false`.
+   - Internal auth protects platform endpoints.
+2. Decoupled SPA security mode:
+   - SPA uses Authorization Code + PKCE + DPoP against Keycloak.
+   - API requires `Authorization: DPoP <token>` and `DPoP` proof header on protected routes.
+3. Decoupled SPA no-auth local mode:
+   - Used only for local development/regression runs.
+   - Legacy dashboard can be re-enabled in local operation if needed.
 
-Each stage emits persisted step logs (`PipelineLog`) with timing and payload snapshots.
+### 2.2 Eventing Modes
 
-## 3) Component Diagram
+1. `EVENT_BROKER_PROVIDER=kafka|rabbitmq|mixed`.
+2. Dispatcher gate:
+   - `EVENT_OUTBOX_ENABLED=true`
+   - `EVENT_OUTBOX_DISPATCHER_ENABLED=true`
+3. Strict routing guardrails:
+   - `EVENT_BROKER_ROUTING_MODE=policy`
+   - `EVENT_BROKER_GUARDRAIL_MODE=strict`
+
+## 3) Domain and Router Decomposition
+
+`src/routes/api.ts` acts as composition root and mounts thin domain routers:
+
+1. `health.ts`
+2. `platformAdmin.ts`
+3. `sources.ts`
+4. `pipeline.ts`
+5. `system.ts`
+6. `posts.ts`
+7. `newsletter.ts`
+8. `localLlm.ts`
+9. dedicated engine routers (`dedupEngine.ts`, `cpoPricingEngine.ts`)
+
+Business workflows are implemented in application-service boundaries, not in route handlers.
+
+## 4) Pipeline and Event Lifecycle
+
+Primary pipeline execution flow (`runPipeline`):
+
+1. Ingestion (source adapters + source-level signal scoring)
+2. Content normalization + enrichment (`signalsJson`, `jargonScore`, `trendPack`, `is2026Trend`)
+3. Dedup request emission (`dedup.run.requested`) and dedup persistence
+4. Ranking and post generation
+5. Newsletter draft upsert and lifecycle transitions
+
+Eventing behavior:
+
+1. Canonical event envelope is persisted to outbox.
+2. Dispatcher publishes by policy route mapping.
+3. Failed dispatches move to dead-letter collections with replay audit.
+4. Idempotency keys guard duplicate processing.
+
+Topic inventory and DDD suitability notes are maintained in:
+
+- `EVENTING_PUBSUB_CATALOG.md`
+
+## 5) Component Diagram
 
 ```mermaid
 classDiagram
@@ -51,371 +106,86 @@ classDiagram
       +shutdown()
     }
 
-    class ApiRouter {
-      +health endpoints
-      +source CRUD
-      +pipeline run endpoints
-      +newsletter endpoints
-      +observability endpoints
+    class ApiComposition {
+      +mountDomainRouters()
     }
 
-    class PipelineService {
-      +runPipeline()
-      +ingestSources()
-      +normalizeRawItems()
-      +enrichArticles()
-      +deduplicateRecent()
-      +rankAndGeneratePost()
+    class IngestionApp {
+      +ingestEnabledSources()
     }
 
-    class NewsletterStore {
+    class ContentApp {
+      +normalizeAndEnrich()
+      +requestDedupRun()
+      +assertStatusTransition()
+    }
+
+    class PublishingApp {
+      +rankAndGenerateDailyPost()
+    }
+
+    class NewsletterApp {
       +upsertPipelineDraft()
-      +saveDraft()
-      +refineWithChatbot()
-      +authorize()
-      +postDocumentToX()
-      +markManualPosted()
-      +markDeleted()
-      +rollbackToVersion()
+      +refineVariant()
+      +authorizeVariant()
+      +postToX()
+      +rollback()
     }
 
-    class SchedulerService {
-      +startScheduler()
-      +stopScheduler()
-      +schedulerStatus()
+    class EventOutbox {
+      +enqueue()
+      +dispatchDue()
+      +replayDeadLetters()
     }
 
-    class RuntimeAdmin {
-      +listConfig()
-      +updateConfig()
-      +listSecrets()
-      +setSecret()
-      +clearSecret()
+    class BrokerAdapter {
+      +publishKafka()
+      +publishRabbitMq()
     }
 
-    Server --> ApiRouter
-    Server --> SchedulerService
-    ApiRouter --> PipelineService
-    ApiRouter --> NewsletterStore
-    ApiRouter --> RuntimeAdmin
-    PipelineService --> NewsletterStore
+    Server --> ApiComposition
+    ApiComposition --> IngestionApp
+    ApiComposition --> ContentApp
+    ApiComposition --> PublishingApp
+    ApiComposition --> NewsletterApp
+    ContentApp --> EventOutbox
+    EventOutbox --> BrokerAdapter
 ```
 
-## 4) Use Cases
+## 6) Data Stores
 
-### 4.1 Actors
+1. Relational core (Prisma + SQLite):
+   - Sources, raw items, articles, dedup clusters, daily posts, pipeline runs/logs.
+2. Newsletter document store:
+   - `.runtime/newsletter_documents.json`.
+3. Eventing operational store:
+   - `.runtime/eventing_engine.json` (outbox, dead letters, replay audit).
+4. Runtime secret storage:
+   - `RuntimeSecret` encrypted DB records.
 
-- Operator (manages sources, runs pipeline, monitors system)
-- Editor (refines, approves, posts newsletter variants)
-- Scheduler (automated daily trigger)
-- External Integrations (RSS/Web/X/Grok/LLM providers)
+## 7) API Surface
 
-### 4.2 Use Case Diagram
-
-```mermaid
-flowchart LR
-    Operator["Operator"] --> UC1["Manage Sources"]
-    Operator --> UC2["Run Pipeline"]
-    Operator --> UC3["Observe Health and Logs"]
-    Editor["Editor"] --> UC4["Refine Draft (EN/TR)"]
-    Editor --> UC5["Approve Variant"]
-    Editor --> UC6["Post to X"]
-    Editor --> UC7["Manual Post / Delete / Rollback"]
-    Scheduler["Scheduler"] --> UC8["Scheduled Pipeline Execution"]
-
-    subgraph System["Daily EV News Agent Node"]
-      UC1
-      UC2
-      UC3
-      UC4
-      UC5
-      UC6
-      UC7
-      UC8
-    end
-```
-
-### 4.3 Use Case Details
-
-| ID | Use Case | Trigger | Primary Outcome | Failure Mode |
-|---|---|---|---|---|
-| UC1 | Manage Sources | Dashboard/API | Source CRUD persisted in DB | Validation/uniqueness errors |
-| UC2 | Run Pipeline | Manual API/Dashboard | New run with logs + optional draft update | Run marked failed with error log |
-| UC3 | Observe Health and Logs | Dashboard/API | Runtime visibility (health/metrics/logs) | Partial probe warnings |
-| UC4 | Refine Draft | Editor action | New language variant content + version entry | LLM JSON/transport failure |
-| UC5 | Approve Variant | Editor action | Variant `post_status=authorized` | Citation validation fails |
-| UC6 | Post to X | Editor action | X post verified + status `posted` | Integration error, stays authorized |
-| UC7 | Manual lifecycle actions | Editor action | `manual_posted` or `deleted` or rollback state | Invalid transition |
-| UC8 | Scheduled run | Cron trigger | Same as UC2 with trigger `scheduled` | Logged failure, scheduler continues |
-
-## 5) Data Model (Prisma + NoSQL)
-
-### 5.1 Relational Core (SQLite via Prisma)
-
-```mermaid
-classDiagram
-    class Source {
-      +id: Int
-      +sourceType: rss|scrape|x|grok
-      +name: String (unique)
-      +enabled: Bool
-      +pollingMinutes: Int
-      +configJson: String
-      +authJson: String?
-      +lastFetchedAt: DateTime?
-    }
-
-    class RawItem {
-      +id: Int
-      +sourceId: Int
-      +runId: String
-      +title: String
-      +url: String
-      +normalizedUrl: String
-      +summary: String?
-      +rawPayload: String?
-    }
-
-    class Article {
-      +id: Int
-      +sourceId: Int
-      +rawItemId: Int?
-      +title: String
-      +url: String
-      +normalizedUrl: String
-      +fullText: String?
-      +topic: Topic
-      +status: ArticleStatus
-      +simhashValue: String?
-      +embedding: Bytes?
-      +extractedFactsJson: String?
-    }
-
-    class DedupCluster {
-      +id: Int
-      +primaryArticleId: Int?
-      +methodSummary: String?
-    }
-
-    class DailyPost {
-      +id: Int
-      +postDate: String (unique)
-      +headline: String
-      +contentMarkdown: String
-      +contentText: String
-      +generatedBy: String
-      +metadataJson: String?
-    }
-
-    class PipelineRun {
-      +id: String
-      +trigger: RunTrigger
-      +status: RunStatus
-      +itemsIngested: Int
-      +itemsNormalized: Int
-      +duplicatesCount: Int
-      +errorsCount: Int
-      +selectedCount: Int
-      +summaryJson: String?
-    }
-
-    class PipelineLog {
-      +id: Int
-      +runId: String
-      +level: String
-      +step: String
-      +sourceId: Int?
-      +message: String
-      +payloadJson: String?
-      +durationMs: Int?
-    }
-
-    Source "1" --> "*" RawItem
-    Source "1" --> "*" Article
-    RawItem "1" --> "0..1" Article
-    Article "*" --> "0..1" DedupCluster
-    DailyPost "1" --> "*" Article : via DailyPostItem
-    PipelineRun "1" --> "*" PipelineLog
-    Source "1" --> "*" PipelineLog
-```
-
-### 5.2 Newsletter NoSQL Model
-
-Newsletter documents are stored in `.runtime/newsletter_documents.json`.
-
-Structure (simplified):
-
-- Document-level status: `draft | authorized | posted | manual_posted | deleted`
-- Collection-level data:
-  - source news items
-  - citation catalog
-  - `language_variants[]`
-- Variant-level posting state:
-  - `post_status: draft | preauth | authorized | posted`
-  - `approved_at`, `posted_at`
-- Version history entries with payload snapshots and citation validation
-- Audit trail entries
-
-## 6) State Diagrams
-
-### 6.1 Pipeline Run State
-
-```mermaid
-stateDiagram-v2
-    [*] --> running
-    running --> success : no unhandled error
-    running --> failed : exception in pipeline
-    success --> [*]
-    failed --> [*]
-```
-
-### 6.2 Newsletter Document State
-
-```mermaid
-stateDiagram-v2
-    [*] --> draft
-    draft --> authorized : authorize()
-    authorized --> posted : postDocumentToX() success
-    draft --> manual_posted : markManualPosted()
-    authorized --> manual_posted : markManualPosted()
-    manual_posted --> deleted : markDeleted()
-    draft --> deleted : markDeleted()
-    authorized --> deleted : markDeleted()
-```
-
-### 6.3 Variant Posting State (Per Language)
-
-```mermaid
-stateDiagram-v2
-    [*] --> draft
-    draft --> preauth : pipeline/refine result persisted
-    preauth --> authorized : authorize(collection, language)
-    authorized --> posted : post-to-x success
-    authorized --> authorized : post-to-x error/fallback
-```
-
-## 7) Sequence Diagrams
-
-### 7.1 Scheduled Pipeline Execution
-
-```mermaid
-sequenceDiagram
-    participant Cron as Scheduler
-    participant Pipe as PipelineService
-    participant Conn as Connectors
-    participant DB as Prisma/SQLite
-    participant Gen as PostGeneration
-    participant Store as NewsletterStore
-
-    Cron->>Pipe: runPipeline(trigger=scheduled)
-    Pipe->>DB: create PipelineRun(status=running)
-    Pipe->>Conn: fetch sources (rss/scrape/x/grok)
-    Conn-->>Pipe: records + warnings + errors
-    Pipe->>DB: persist RawItem
-    Pipe->>DB: normalize RawItem -> Article
-    Pipe->>Pipe: enrichArticle()
-    Pipe->>Pipe: deduplicateRecent()
-    Pipe->>Pipe: selectTopArticles()
-    Pipe->>Gen: generateDailyPost()
-    Gen-->>Pipe: headline + markdown + text + citations
-    Pipe->>DB: persist DailyPost + DailyPostItem
-    Pipe->>Store: upsertPipelineDraft()
-    Pipe->>DB: update PipelineRun(status=success/failed)
-```
-
-### 7.2 Chat Refine to Turkish Variant
-
-```mermaid
-sequenceDiagram
-    participant Editor
-    participant API
-    participant Store as NewsletterStore
-    participant Refine as NewsletterRefine
-    participant HF as HuggingFace
-
-    Editor->>API: POST /newsletter/documents/{id}/refine
-    API->>Store: refineWithChatbot(collectionId, en->tr)
-    Store->>Refine: refineNewsletterVariant(args)
-    Refine->>HF: prompt + strict JSON contract
-    HF-->>Refine: response
-    Refine-->>Store: tr headline/markdown/text
-    Store->>Store: set variant.post_status=preauth
-    Store-->>API: updated document
-    API-->>Editor: 200 + updated TR variant
-```
-
-### 7.3 Approve and Post Variant with Fallback
-
-```mermaid
-sequenceDiagram
-    participant Editor
-    participant API
-    participant Store as NewsletterStore
-    participant X as X API
-
-    Editor->>API: POST /newsletter/documents/{id}/authorize (collectionId, language)
-    API->>Store: authorize()
-    Store->>Store: citation validation
-    Store->>Store: variant.post_status=authorized
-    API-->>Editor: authorized
-
-    Editor->>API: POST /newsletter/documents/{id}/post-to-x
-    API->>Store: postDocumentToX()
-    Store->>X: create tweet + verify tweet
-    alt success
-      X-->>Store: tweet id/url
-      Store->>Store: variant.post_status=posted, doc.status=posted
-      API-->>Editor: posted
-    else error
-      X--xStore: error
-      Store--xAPI: NewsletterDocumentError
-      API-->>Editor: 4xx with detail
-      Note over Store: document remains authorized draft
-    end
-```
-
-## 8) API Surface
-
-The full, route-level API inventory is maintained in:
+The route-level inventory is maintained in:
 
 - `API_CATALOGUE.md`
 
-Coverage in the catalogue includes:
+Coverage includes root and `/api` mounts, auth modes, and all active route groups.
 
-1. Root and `/api` mount behavior
-2. Security modes (`legacy internal auth` vs `OAuth2.1 + DPoP`)
-3. Route groups across all active modules:
-   - health
-   - platform admin/runtime control
-   - sources/taxonomy/x preview
-   - articles/variants/clusters
-   - pipeline runs
-   - system observability
-   - posts/stats
-   - newsletter lifecycle
-   - local-llm
-   - dedup engine
-   - cpo pricing engine
+## 8) Operational Constraints and Guardrails
 
-## 9) Design Notes and Constraints
+1. Secrets:
+   - `RUNTIME_SECRETS_MASTER_KEY` must come from shell/secret manager.
+   - Secret values are never returned in plaintext APIs.
+2. Eventing:
+   - Policy mode should be used in CI/release and recommended for local runs.
+   - Outbox disabled mode is allowed only for explicit local debug workflows.
+3. Content quality:
+   - Deterministic dedup remains authoritative; optional AI adjudication is tie-break only.
+   - Source-level signal scoring may ignore low-signal items but raw items are retained.
 
-- Local-first persistence:
-  - relational data in SQLite via Prisma
-  - newsletter documents in local JSON store
-- Safety:
-  - scraping respects robots checks in scrape connector
-  - blocked/bot-protection signals are detected and persisted
-- Security:
-  - OAuth2.1 + PKCE + DPoP and RBAC model are documented in `SECURITY_RBAC_TOKEN_MANAGEMENT.md`
-  - security trust boundaries and flows are documented in `SECURITY_ARCHITECTURE_UML.md`
-- Deterministic source traceability:
-  - citation tokens (`[A1]`, `[A2]`, ...) are preserved and validated
-- Polymorphic ingestion:
-  - source type strategy (`rss/scrape/x/grok`) controlled by DB configuration
+## 9) UML and PUML Sources
 
-## 10) UML and PUML Sources
-
-Mermaid views in this document have PlantUML source companions for non-Mermaid tooling:
+Mermaid views in this document have PlantUML source companions:
 
 1. `diagrams/architecture-system-context.puml`
 2. `diagrams/architecture-system-context.uml`

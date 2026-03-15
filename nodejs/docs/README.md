@@ -57,6 +57,11 @@ This folder contains the active, implementation-level documentation for the Node
   - Internal admin secret lifecycle sequence
   - Guardrail-aligned secret handling notes
 
+- `TECH_DEBT_REGISTER.md`
+  - Active technical debt inventory
+  - Log-backed evidence and impact
+  - Measurable exit criteria linked to backlog IDs
+
 - `diagrams/`
   - PlantUML sources (`.puml` and `.uml`) for architecture/security diagrams
   - Compatible with non-Mermaid renderers and offline diagram generation

@@ -1,4 +1,29 @@
 services:
+  kafka:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7
+    container_name: daily-ev-news-kafka
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - PLAINTEXT://kafka:9092
+    ports:
+      - "9092:9092"
+      - "9644:9644"
+    restart: unless-stopped
+
   llm-mock:
     image: node:20-bookworm-slim
     container_name: daily-ev-news-llm-mock
@@ -27,7 +52,15 @@ services:
       LOCAL_LLM_MODEL: local-model
       OLLAMA_BASE_URL: http://llm-mock:8081
       OLLAMA_MODEL: local-model
+      KAFKA_BROKERS_CSV: kafka:9092
+      EVENT_OUTBOX_ENABLED: "true"
+      EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
+      EVENT_BROKER_PROVIDER: kafka
+      EVENT_BROKER_ROUTING_MODE: policy
+      EVENT_BROKER_GUARDRAIL_MODE: strict
+      EVENT_BROKER_KAFKA_TOPICS_CSV: "*.requested,*.notification.*"
     depends_on:
+      - kafka
       - llm-mock
     volumes:
       - ./data:/app/data

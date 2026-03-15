@@ -56,6 +56,41 @@ Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
 
+## Kafka + Outbox (verbose local mode)
+
+Outbox dispatch requires a running broker. Use local operational scripts for Kafka-only mode:
+
+```bash
+cd $REPO_ROOT/nodejs
+npm run eventing:kafka:up
+npm run eventing:kafka:status
+npm run eventing:kafka:topics
+npm run eventing:init
+```
+
+Recommended `.env` for Kafka-only policy mode (no RabbitMQ dependency):
+- `EVENT_OUTBOX_ENABLED=true`
+- `EVENT_OUTBOX_DISPATCHER_ENABLED=true`
+- `EVENT_BROKER_PROVIDER=kafka`
+- `EVENT_BROKER_ROUTING_MODE=policy`
+- `EVENT_BROKER_GUARDRAIL_MODE=strict`
+- `EVENT_BROKER_KAFKA_TOPICS_CSV=*.requested,*.notification.*`
+
+Replay dead letters during initialization:
+
+```bash
+npm run eventing:init:replay
+```
+
+Stop local Kafka:
+
+```bash
+npm run eventing:kafka:down
+```
+
+Pub/sub topic inventory and DDD suitability notes:
+- `docs/EVENTING_PUBSUB_CATALOG.md`
+
 ## Local ytu model for large news (3+ pages)
 
 Start the local Turkish Gemma endpoint with larger context:

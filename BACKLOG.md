@@ -1,6 +1,6 @@
 # Backlog
 
-Last updated: 2026-02-26
+Last updated: 2026-03-15
 
 ## Priority legend
 - `P0`: required for MVP delivery
@@ -14,6 +14,21 @@ Last updated: 2026-02-26
 | SEC-GR-001 | P0 | Logging/Security | Harden DB query log redaction so runtime/admin secret values never appear in Prisma query params logs | `db_query` params are redacted for token/secret/password/hash/envelope patterns; automated tests cover secret formats | Completed |
 | SEC-GR-002 | P1 | Migration hygiene | Add publish-ready data hygiene workflow to sanitize/remove sensitive columns from distributable data assets | Public data export script + docs exist; guardrail check passes for published dataset path | Completed |
 | SEC-GR-003 | P1 | Local env controls | Add opt-in local env guardrail mode for CI/release while preserving local developer workflow | CI/release path enforces strict check; local mode can run non-blocking with explicit flag | Completed |
+
+## Active backlog (log-driven reliability)
+
+Evidence baseline:
+- `nodejs/.runtime/log-traces/pipeline-run-d59358ef-1d57-445c-bf3f-d6899851629e-full.tsv`
+- `nodejs/.runtime/dashboard-only.log`
+- `nodejs/docs/TECH_DEBT_REGISTER.md`
+
+| ID | Priority | Area | Task | Definition of done | Status |
+|---|---|---|---|---|---|
+| LOG-REL-001 | P0 | Ingestion resilience | Add OpenAI source fallback strategy (feed/API-first with scrape fallback) to prevent sustained `403` blocked-source zero-ingestion runs | Three consecutive daily runs show non-zero OpenAI-source ingestion or explicit source-disabled state with reason | Planned |
+| LOG-REL-002 | P1 | Signal scoring | Calibrate per-source `minSignalScore` and term packs to reduce false negatives on Tesla/NVIDIA trend sources | Rejection ratio reduced for affected sources without increasing off-topic article rate in ranking regression tests | Planned |
+| LOG-REL-003 | P1 | Secrets boot safety | Add startup preflight/degraded-health signal when encrypted runtime secrets exist but `RUNTIME_SECRETS_MASTER_KEY` is missing | `/health/verbose` exposes deterministic fail/degraded check and startup log includes actionable remediation | Planned |
+| LOG-REL-004 | P1 | Eventing visibility | Add explicit warning/error policy for `event_outbox_dispatcher_disabled` outside allowed local-debug mode | Startup emits high-severity log and metrics flag when dispatcher is disabled in non-debug config | Planned |
+| LOG-REL-005 | P2 | Source health analytics | Add repeated zero-ingestion streak detector with reason buckets (`blocked`, `out_of_range`, `missing_published_at`, `signal_low`) | Source health endpoint + dashboard show streak counters and top reason categories per source | Planned |
 
 ## Initiative: CPO price tracking (Turkey)
 
