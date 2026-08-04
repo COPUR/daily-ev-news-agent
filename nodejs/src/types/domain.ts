@@ -76,6 +76,24 @@ export interface NewsletterCollection {
   citation_catalog?: CitationReference[];
 }
 
+export type NewsletterNewsApprovalStatus = "pending" | "approved";
+
+export interface NewsletterNewsItem extends JsonRecord {
+  article_id: number;
+  citation_id: string;
+  title: string;
+  url: string;
+  summary: string;
+  topic: string;
+  language: string;
+  published_at: unknown;
+  approval_status: NewsletterNewsApprovalStatus;
+  approved_at?: string | null;
+  approved_by?: string | null;
+  x_post_status?: "not_posted" | "posting" | "posted" | "failed" | "uncertain";
+  posted_news_id?: string | null;
+}
+
 export interface NewsletterDocument {
   id: string;
   post_date: string;

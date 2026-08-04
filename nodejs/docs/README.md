@@ -4,6 +4,17 @@ This folder contains the active, implementation-level documentation for the Node
 
 ## Documents
 
+- `C4_TIER2_APPLICATION.md`
+  - C4 Level 2 application/container architecture
+  - Container responsibilities, data ownership, trust boundaries, and interfaces
+  - Availability, horizontal-scaling constraints, deployment profiles, and current event-atomicity gap
+  - Context, container, deployment, and dynamic PlantUML source map
+
+- `USE_CASE_SEQUENCE_DIAGRAMS.md`
+  - Step-level sequence diagrams for every documented workflow and architecture use case
+  - Success, authorization, guardrail, persistence, provider-failure, retry, and rollback paths
+  - Authoritative PUML sources with rendered SVG artifacts
+
 - `ARCHITECTURE_UML.md`
   - System context
   - Component design

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { newsletterService } from "../services/newsletter/index.js";
+import { newsPublishingService } from "../services/newsPublishing/index.js";
 import { sendError } from "./http.js";
 
 function parseSortDir(value: unknown): "asc" | "desc" {
@@ -176,6 +177,56 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
         language: body.language,
         note: body.note,
       }));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/newsletter/documents/:documentId/news/:articleId/approval", async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as any;
+      if (typeof body.approved !== "boolean") {
+        return reply.status(400).json({ detail: "approved must be a boolean" });
+      }
+      reply.json(await newsletterService().approveNewsItem({
+        documentId: request.params.documentId,
+        collectionId: String(body.collectionId || ""),
+        articleId: Number(request.params.articleId),
+        approved: body.approved,
+        actor: request.oauth?.subject || "local-operator",
+        note: body.note ? String(body.note) : null,
+      }));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/newsletter/documents/:documentId/news/:articleId/post-to-x", async (request, reply) => {
+    try {
+      const body = (request.body ?? {}) as any;
+      reply.json(await newsPublishingService().publishApprovedNews({
+        documentId: request.params.documentId,
+        collectionId: String(body.collectionId || ""),
+        articleId: Number(request.params.articleId),
+        language: String(body.language || "en"),
+      }));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.get("/posted-news/page", async (request, reply) => {
+    try {
+      const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
+      const offset = Math.max(0, Number(request.query.offset ?? 0));
+      const result = await newsPublishingService().listPostedNews({
+        documentId: request.query.documentId ? String(request.query.documentId) : undefined,
+        collectionId: request.query.collectionId ? String(request.query.collectionId) : undefined,
+        status: request.query.status ? String(request.query.status) : undefined,
+        limit,
+        offset,
+      });
+      reply.json({ ...result, limit, offset, hasMore: offset + result.items.length < result.total });
     } catch (error) {
       sendError(reply, error);
     }

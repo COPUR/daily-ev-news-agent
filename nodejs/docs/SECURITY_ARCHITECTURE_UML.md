@@ -115,6 +115,14 @@ Required operational response:
 2. Keep API/SPA auth mode flags aligned (DPoP on both sides, or both off in local no-auth mode).
 3. Keep Keycloak client scope configuration aligned with requested scopes.
 
+### Per-news AI Publishing Boundary
+
+1. An explicit item approval is required before agent execution or any X side effect.
+2. Prompt and response policy checks reject secret-like literals; final output checks also reject email/phone PII.
+3. Optional image context is accepted only from public HTTPS URLs after DNS/private-network and sensitive-query validation.
+4. `posted_news` stores rewritten public content and compact policy hashes/decisions only; credentials and raw provider requests remain runtime-only.
+5. A durable reservation precedes X publication. Ambiguous network outcomes become `uncertain` and block automatic retries to prevent duplicate disclosure/posts.
+
 ## 7) Diagram Source Files (PlantUML)
 
 Mermaid diagrams above have PlantUML source companions:
@@ -123,3 +131,5 @@ Mermaid diagrams above have PlantUML source companions:
 2. `diagrams/security-auth-flow.uml`
 3. `diagrams/architecture-system-context.puml`
 4. `diagrams/architecture-system-context.uml`
+5. `diagrams/news-x-publishing.puml`
+6. `diagrams/news-x-publishing.uml`

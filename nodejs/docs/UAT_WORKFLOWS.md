@@ -26,6 +26,7 @@ This document consolidates the currently documented use cases/workflows and maps
 | UC4 | Editor | Refine Draft (EN/TR) | New language variant + version |
 | UC5 | Editor | Approve Variant | Variant authorized |
 | UC6 | Editor | Post to X | Posted + verified metadata |
+| UC6A | Editor | Approve and Post One News Item | Guarded rewrite + one `posted_news` ledger row |
 | UC7 | Editor | Manual Lifecycle Actions | Manual posted/delete/rollback |
 | UC8 | Scheduler | Scheduled Pipeline Execution | Automated daily run |
 
@@ -49,6 +50,7 @@ This document consolidates the currently documented use cases/workflows and maps
 | WF-14 | Newsletter refine flow | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`, `nodejs/README.md` |
 | WF-15 | Newsletter approve/authorize flow | `nodejs/docs/ARCHITECTURE_UML.md` |
 | WF-16 | Newsletter post-to-X flow | `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/INTEGRATION_MAP.md` |
+| WF-16A | Per-news approve, multimodal rewrite, deduped X post, and ledger flow | `nodejs/README.md`, `nodejs/docs/ARCHITECTURE_UML.md`, `nodejs/docs/API_CATALOGUE.md` |
 | WF-17 | Newsletter manual-posted/delete/rollback flow | `nodejs/docs/ARCHITECTURE_UML.md` |
 | WF-18 | Runtime config/secrets management | `nodejs/docs/RUNTIME_OPERATIONS.md`, `nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md` |
 | WF-19 | Local LLM ad-hoc prompt/session workflow | `nodejs/docs/SMOKE_TEST.md`, API surface in `nodejs/src/routes/api.ts` |
@@ -56,6 +58,16 @@ This document consolidates the currently documented use cases/workflows and maps
 | WF-21 | Release image workflow (multi-arch GHCR) | `docs/CI_CD.md`, `nodejs/docs/CI_CD.md` |
 | WF-22 | Deployment + backup + rollback | `nodejs/docs/DEPLOYMENT_GUIDE.md` |
 | WF-23 | Post-pull smoke checklist | `nodejs/docs/SMOKE_TEST.md` |
+
+### 3.1 Sequence Diagram Coverage
+
+Step-level PUML sequence diagrams and rendered SVGs for every workflow and architecture use case are maintained in:
+
+- `USE_CASE_SEQUENCE_DIAGRAMS.md`
+- `diagrams/sequence-*.puml`
+- `diagrams/rendered/Sequence*.svg`
+
+Related workflows share a sequence diagram when they execute within the same participant and transaction boundary. The catalogue maps each workflow ID to its authoritative PUML source and rendered artifact.
 
 ## 4) UAT Suite (Automated)
 

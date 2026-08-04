@@ -4,7 +4,6 @@ generator client {
 
 datasource db {
   provider = "sqlite"
-  url      = env("DATABASE_URL")
 }
 
 enum SourceType {
@@ -149,6 +148,7 @@ model Article {
   variants          ArticleVariant[]
   localLlmPromptRuns LocalLlmPromptRun[]
   localLlmChatSessions LocalLlmChatSession[]
+  postedNews        PostedNews[]
 
   @@index([publishedAt, topic])
   @@index([status])
@@ -157,6 +157,40 @@ model Article {
   @@index([clusterId])
   @@index([trendPack])
   @@index([is2026Trend, jargonScore])
+}
+
+// One durable publication ledger row per approved newsletter news item.
+// Credentials and raw provider requests are intentionally never persisted here.
+model PostedNews {
+  id                   String   @id @default(uuid())
+  dedupeKey            String   @unique
+  newsletterDocumentId String
+  collectionId         String
+  articleId            Int
+  language             String
+  sourceTitle          String
+  sourceUrl            String
+  rewrittenText        String
+  mediaUrl             String?
+  contentHash          String
+  agentProvider        String
+  agentModel           String
+  agentMode             String
+  agentAuditJson        String?
+  status               String   @default("posting")
+  xPostId              String?  @unique
+  xPostUrl             String?
+  postedAt             DateTime?
+  lastError            String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  article              Article  @relation(fields: [articleId], references: [id], onDelete: Restrict)
+
+  @@index([newsletterDocumentId, collectionId])
+  @@index([articleId])
+  @@index([status, createdAt])
+  @@map("posted_news")
 }
 
 model RelatedLink {

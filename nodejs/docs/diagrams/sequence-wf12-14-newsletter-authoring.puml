@@ -1,0 +1,61 @@
+@startuml SequenceNewsletterAuthoring
+title WF-12..14 / UC4 - Newsletter Read, Draft, and Refine
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 115
+
+actor "Editor" as Editor
+participant "SPA / Dashboard" as UI
+participant "OAuth/DPoP Middleware" as Auth
+participant "Newsletter Router" as API
+participant "Newsletter Application" as Service
+collections "Newsletter Store" as Store
+participant "Citation + Prompt Policy" as Policy
+participant "LLM Gateway" as Gateway
+participant "Configured LLM Provider\n(external)" as LLM
+
+Editor -> UI : Open newsletter workspace
+UI -> Auth : GET latest/page/document/versions
+Auth -> API : Forward authorized reads
+API -> Service : Load requested document projection
+Service -> Store : Read document, variants, versions, and audit
+Store --> Service : Newsletter state
+Service --> UI : Paginated/read payload
+
+group WF-13 Save draft
+  Editor -> UI : Edit headline and content
+  UI -> Auth : POST /documents/{id}/save-draft
+  Auth -> API : Forward draft command
+  API -> Service : saveDraft(collection, language, content)
+  Service -> Policy : Validate document state and citation coverage
+  alt Invalid state or missing citations
+    Policy --> UI : 400/409; no mutation
+  else Valid draft
+    Service -> Store : Persist variant + version + audit entry
+    Store --> UI : Updated draft document
+  end
+end
+
+group WF-14 Refine or convert language
+  Editor -> UI : Choose source/target language, tone, and instruction
+  UI -> Auth : POST /documents/{id}/refine
+  Auth -> API : Forward refine command
+  API -> Service : refineWithChatbot(...)
+  Service -> Policy : Build bounded prompt and citation catalog
+  alt Prompt policy rejects
+    Policy --> UI : 400 policy clause ids; no provider call
+  else Prompt accepted
+    Policy -> Gateway : Generate strict structured variant
+    Gateway -> LLM : Provider request without persisted credentials
+    LLM --> Gateway : Structured candidate or provider error
+    Gateway -> Policy : Validate output, DLP, length, and citations
+    alt Provider/output failure
+      Policy --> UI : Safe error; existing draft unchanged
+    else Output accepted
+      Service -> Store : Persist preauth variant + version + audit
+      Store --> UI : Refined newsletter document
+    end
+  end
+end
+@enduml

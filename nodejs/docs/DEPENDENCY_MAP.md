@@ -2,6 +2,19 @@
 
 This document describes package-level and module-level dependencies for the Node.js runtime.
 
+## Supported Baseline
+
+- Node.js `24.18.0` LTS (minimum `24.15.0`)
+- TypeScript `7.0.x`
+- Express `5.2.x`
+- Prisma ORM `7.9.x` with `@prisma/adapter-better-sqlite3`
+- Vitest `4.1.x`
+- OpenAI Node SDK `7.3.x`
+- SPA: Vite `8.2.x`
+- Local infrastructure: Keycloak `26.7.0`, PostgreSQL `16.14`, Redpanda `26.1.14`
+
+PostgreSQL remains on the latest supported 16.x patch so existing Keycloak volumes remain directly compatible. Moving to PostgreSQL 18 requires a separately rehearsed `pg_upgrade` or dump/restore operation.
+
 ## 1) Package Dependency Layers
 
 ### Runtime core

@@ -68,6 +68,48 @@ afterEach(() => {
 });
 
 describe("newsletter workflow regression", () => {
+  it("persists per-news approval across pipeline draft refreshes", async () => {
+    const { store, cleanup } = createStore();
+    try {
+      const doc = await store.upsertPipelineDraft({
+        runId: "run-approval-1",
+        postDate: "2026-08-03",
+        dailyPostId: 6803,
+        outputLanguage: "en",
+        headline: "EV briefing",
+        contentMarkdown: "# EV briefing\n- [A1] Tesla update\n- [A2] BYD update",
+        contentText: "EV briefing\n- [A1] Tesla update\n- [A2] BYD update",
+        selectedNews,
+        citationCatalog,
+      });
+      await store.approveNewsItem({
+        documentId: doc.id,
+        collectionId: "collection-2026-08-03",
+        articleId: 201,
+        approved: true,
+        actor: "editor-1",
+      });
+
+      const refreshed = await store.upsertPipelineDraft({
+        runId: "run-approval-2",
+        postDate: "2026-08-03",
+        dailyPostId: 6803,
+        outputLanguage: "en",
+        headline: "EV briefing refreshed",
+        contentMarkdown: "# EV briefing\n- [A1] Tesla update\n- [A2] BYD update",
+        contentText: "EV briefing\n- [A1] Tesla update\n- [A2] BYD update",
+        selectedNews,
+        citationCatalog,
+      });
+      const items = refreshed.newsletter.news_collections[0].news;
+      expect(items.find((item) => item.article_id === 201)?.approval_status).toBe("approved");
+      expect(items.find((item) => item.article_id === 201)?.approved_by).toBe("editor-1");
+      expect(items.find((item) => item.article_id === 202)?.approval_status).toBe("pending");
+    } finally {
+      cleanup();
+    }
+  });
+
   it("persists draft collection with source details and preauth output status", async () => {
     const { store, cleanup } = createStore();
     try {

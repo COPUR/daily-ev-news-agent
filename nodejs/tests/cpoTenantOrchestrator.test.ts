@@ -334,4 +334,47 @@ describe("CpoPricingTenantOrchestrator", () => {
     expect(result.totalRequested).toBe(0);
     expect(result.totalPersisted).toBe(1);
   });
+
+  it("aggregates a successful persistence when no comparison snapshot exists", async () => {
+    const orchestrator = new CpoPricingTenantOrchestrator({
+      async reviewSingleForScrape(_tenantId, cpoKey) {
+        return {
+          cpoKey,
+          status: "success" as const,
+          review: review(cpoKey),
+          invariantViolations: [],
+          ingestResult: null,
+          comparison: null,
+          notifications: [],
+        };
+      },
+      async persistReviewedPayload(input) {
+        return {
+          ingestResult: {
+            cpoKey: input.cpoKey,
+            reviewEventId: `review-${input.cpoKey}`,
+            previousPricingSnapshotId: null,
+            previousPolicySnapshotId: null,
+            pricingSnapshotId: `pricing-${input.cpoKey}`,
+            policySnapshotId: `policy-${input.cpoKey}`,
+            pricingChanged: false,
+            policyChanged: false,
+            invariantViolations: [],
+          },
+          comparison: null,
+          notifications: [],
+        };
+      },
+    });
+
+    const result = await orchestrator.run({
+      tenants: [{ tenantId: "tenant-no-baseline", cpoKeys: ["cpo-new"] }],
+    });
+
+    expect(result.totalPersisted).toBe(1);
+    expect(result.totalChangedLines).toBe(0);
+    expect(result.netDeltaTlPerKwh).toBe(0);
+    expect(result.maxAbsoluteDeltaPercent).toBeNull();
+    expect(result.sources[0]?.maxAbsoluteDeltaPercent).toBeNull();
+  });
 });

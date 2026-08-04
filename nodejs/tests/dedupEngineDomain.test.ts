@@ -179,6 +179,47 @@ describe("dedup engine domain", () => {
     expect(borderline.verdict).toBe("ambiguous");
   });
 
+  it("uses the high-precision rule for one strong and two weak signals", () => {
+    const [primary, candidate] = buildCandidatesFromRawArticles([
+      {
+        id: 33,
+        normalizedUrl: "https://example.com/high-precision-a",
+        title: "Tesla robotaxi supervised fleet expands in Austin",
+        content: "tesla robotaxi supervised fleet expands in austin with safety drivers",
+        publishedAt: null,
+      },
+      {
+        id: 34,
+        normalizedUrl: "https://example.com/high-precision-b",
+        title: "Tesla robotaxi supervised fleet expands in Austin",
+        content: "tesla robotaxi supervised fleet expands in austin with additional vehicles",
+        publishedAt: null,
+      },
+    ]);
+    const baseline = evaluateDedupPair(candidate!, primary!);
+
+    const decision = evaluateDedupPair(
+      candidate!,
+      primary!,
+      {
+        titleSimilarity: baseline.metrics.titleSimilarity,
+        simhashDistance: baseline.metrics.simhashDistance - 1,
+        embeddingSimilarity: baseline.metrics.embeddingSimilarity + 0.01,
+      },
+      {
+        ...DEFAULT_DEDUP_DECISION_POLICY,
+        duplicateScoreThreshold: 0.1,
+        weakSignalMargin: 0.08,
+        simhashWeakDistanceDelta: 2,
+      },
+    );
+
+    expect(decision.rule).toBe("high_precision_cross_signal");
+    expect(decision.reasonCodes).toContain("title");
+    expect(decision.reasonCodes).toContain("simhash_weak");
+    expect(decision.reasonCodes).toContain("embedding_weak");
+  });
+
   it("uses AI adjudication only for ambiguous pairs and accepts confident duplicate decisions", async () => {
     const candidates = buildCandidatesFromRawArticles([
       {
@@ -247,6 +288,51 @@ describe("dedup engine domain", () => {
     expect(aiJudge).not.toHaveBeenCalled();
     expect(clusters).toHaveLength(1);
     expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([51, 52]);
+  });
+
+  it("orders multiple ambiguous cluster matches before AI adjudication", async () => {
+    const candidates = buildCandidatesFromRawArticles([
+      {
+        id: 61,
+        normalizedUrl: "https://example.com/ambiguous-a",
+        title: "Battery platform update",
+        content: "battery platform update alpha",
+        publishedAt: null,
+      },
+      {
+        id: 62,
+        normalizedUrl: "https://example.com/ambiguous-b",
+        title: "Vehicle platform update",
+        content: "vehicle platform update beta",
+        publishedAt: null,
+      },
+      {
+        id: 63,
+        normalizedUrl: "https://example.com/ambiguous-c",
+        title: "Battery vehicle platform update",
+        content: "battery vehicle platform update alpha beta",
+        publishedAt: null,
+      },
+    ]);
+    const aiJudge = vi.fn(async () => ({
+      verdict: "not_duplicate" as const,
+      confidence: 0.99,
+      reason: "different announcements",
+      provider: "local",
+      model: null,
+    }));
+
+    const clusters = await clusterCandidatesWithDecisionSupport(candidates, {
+      policy: {
+        ...DEFAULT_DEDUP_DECISION_POLICY,
+        duplicateScoreThreshold: 2,
+        distinctScoreThreshold: -1,
+      },
+      aiJudge,
+    });
+
+    expect(clusters).toHaveLength(3);
+    expect(aiJudge).toHaveBeenCalledTimes(2);
   });
 
   it("handles missing primary candidate lookups defensively", () => {

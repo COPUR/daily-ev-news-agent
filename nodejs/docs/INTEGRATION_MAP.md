@@ -67,6 +67,7 @@ flowchart LR
 | `/sources/*` | Source CRUD + health summaries | DB |
 | `/newsletter/documents/:id/refine` | `refineWithChatbot` | OpenAI/Ollama/HuggingFace/xAI (based on provider) |
 | `/newsletter/documents/:id/post-to-x` | `postDocumentToX` | X post create+verify API |
+| `/newsletter/documents/:id/news/:articleId/post-to-x` | `NewsPublishingService` | Guarded multimodal LLM cascade + X create/verify API + `posted_news` ledger |
 | `/health/verbose` | `timedProbe` checks | DB, scheduler, newsletter store, LLM endpoints, X, Serper |
 | `/system/config`, `/system/secrets` | runtime admin | config in `.env`; secrets in DB (`RuntimeSecret`) |
 | `/authenticate`, `/logout`, `/auth/policy` | internal auth boundary | DB-backed token/session lifecycle |

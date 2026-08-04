@@ -94,6 +94,20 @@ export class NewsletterApplicationService {
     return this.repository.postDocumentToX(args);
   }
 
+  async approveNewsItem(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: number;
+    approved: boolean;
+    actor?: string;
+    note?: string | null;
+  }): Promise<NewsletterDocument> {
+    if (!Number.isInteger(args.articleId) || args.articleId <= 0) {
+      throw new Error("articleId must be a positive integer");
+    }
+    return this.repository.approveNewsItem(args);
+  }
+
   async markManualPosted(documentId: string, note?: string | null) {
     return this.repository.markManualPosted(documentId, note);
   }

@@ -1,0 +1,65 @@
+@startuml SequenceRuntimeAdministration
+title WF-18 - Runtime Configuration and Secret Lifecycle
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 115
+
+actor "Platform Administrator" as Admin
+participant "SPA / Dashboard" as UI
+participant "OAuth/DPoP Middleware" as OAuth
+participant "Internal Auth Boundary" as InternalAuth
+participant "Platform Admin Router" as API
+participant "Runtime Admin Service" as Service
+participant "Config + Secret Guardrails" as Guardrails
+database "SQLite RuntimeSecret" as DB
+collections "Non-secret Runtime Config" as Config
+participant "Process Environment" as Env
+
+Admin -> UI : Open runtime administration
+UI -> OAuth : Protected API request
+OAuth -> OAuth : Validate DPoP-bound token when enabled
+OAuth -> InternalAuth : Forward platform-admin operation
+InternalAuth -> InternalAuth : Validate role/session/token policy
+alt Authentication or authorization fails
+  InternalAuth --> UI : 401/403; no data disclosed
+else Authorized
+  InternalAuth -> API : Forward request
+  API -> Service : GET /system/config and /system/secrets
+  Service -> Config : Read non-secret settings
+  Service -> DB : Read secret metadata only
+  Service --> UI : Config values + masked secret previews
+end
+
+group Update non-secret configuration
+  Admin -> UI : Change allowed config key
+  UI -> API : PUT /system/config/{key}
+  API -> Guardrails : Validate allowlist, type, and secret classification
+  alt Secret-like value/key or unsupported key
+    Guardrails --> UI : Reject; no file/database write
+  else Valid configuration
+    Service -> Config : Persist non-secret runtime setting
+    Service -> Env : Apply supported runtime value
+    Service --> UI : Updated config metadata
+  end
+end
+
+group Set or clear secret
+  Admin -> UI : Submit secret over protected channel
+  UI -> API : PUT or DELETE /system/secrets/{key}
+  API -> Guardrails : Validate secret-key allowlist and non-empty value
+  Guardrails -> Service : Accepted value (never logged)
+  Service -> Env : Read external master key
+  alt Master key missing
+    Env --> Service : Not configured
+    Service --> UI : Fail closed; secret not stored
+  else Master key available
+    Service -> Service : Encrypt value and calculate masked preview
+    Service -> DB : Upsert/delete encrypted RuntimeSecret record
+    Service -> Config : Remove legacy plaintext secret entry if present
+    Service -> Env : Hydrate/clear process-only provider value
+    Service --> UI : Masked metadata only
+  end
+end
+@enduml
+

@@ -123,9 +123,12 @@ async function fetchFeedPayload(url: string) {
     },
   });
   const payload = response.data ?? "";
-  const contentTypeHeader = Array.isArray(response.headers["content-type"])
-    ? response.headers["content-type"][0]
-    : response.headers["content-type"];
+  const rawContentType = response.headers["content-type"];
+  const contentTypeHeader = Array.isArray(rawContentType)
+    ? rawContentType[0]
+    : rawContentType == null
+      ? undefined
+      : String(rawContentType);
   return { payload, contentTypeHeader };
 }
 

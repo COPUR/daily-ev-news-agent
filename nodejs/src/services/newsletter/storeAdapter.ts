@@ -60,6 +60,17 @@ export class NewsletterStoreAdapter implements NewsletterRepositoryPort {
     return newsletterStore().postDocumentToX(args);
   }
 
+  async approveNewsItem(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: number;
+    approved: boolean;
+    actor?: string;
+    note?: string | null;
+  }) {
+    return newsletterStore().approveNewsItem(args);
+  }
+
   async markManualPosted(documentId: string, note?: string | null) {
     return newsletterStore().markManualPosted(documentId, note);
   }

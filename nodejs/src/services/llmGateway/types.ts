@@ -2,9 +2,13 @@ import type { LlmPolicyAuditSnapshot } from "./policy.js";
 
 export type LlmGatewayProvider = "local" | "huggingface" | "openai" | "xai" | "ollama";
 
+export type LlmGatewayContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } };
+
 export type LlmGatewayMessage = {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | LlmGatewayContentPart[];
 };
 
 export type LlmGatewayPromptRequest = {

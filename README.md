@@ -116,7 +116,7 @@ Optional overrides:
 
 ## CI/CD
 - GitHub Actions workflows:
-- `CI`: uses Node 20 + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:tdd:services` (service coverage guards), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
+- `CI`: uses Node 24 LTS + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:tdd:services` (service coverage guards), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
@@ -131,6 +131,8 @@ Optional overrides:
 
 ## Migration documents
 - Node docs index: `$REPO_ROOT/nodejs/docs/README.md`
+- Node C4 Tier 2 application architecture: `$REPO_ROOT/nodejs/docs/C4_TIER2_APPLICATION.md`
+- Node use-case/workflow sequence diagrams: `$REPO_ROOT/nodejs/docs/USE_CASE_SEQUENCE_DIAGRAMS.md`
 - Node architecture and UML: `$REPO_ROOT/nodejs/docs/ARCHITECTURE_UML.md`
 - Node API catalogue: `$REPO_ROOT/nodejs/docs/API_CATALOGUE.md`
 - Node integration map: `$REPO_ROOT/nodejs/docs/INTEGRATION_MAP.md`

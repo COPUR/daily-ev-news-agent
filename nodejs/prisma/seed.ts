@@ -1,6 +1,5 @@
-import { PrismaClient, SourceType } from "@prisma/client";
-
-const prisma = new PrismaClient();
+import { SourceType } from "@prisma/client";
+import { prisma } from "../src/db/client.js";
 
 async function main() {
   const defaults = [

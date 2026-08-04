@@ -1,10 +1,14 @@
 # Architecture and UML
 
-Last updated: 2026-03-15
+Last updated: 2026-08-04
 
 This document describes the current Node.js implementation architecture (`src/`) and its runtime operating model.
 
 For field-level lineage and transformation details, see `DATA_JOURNEY.md`.
+
+For the C4 Level 2 container architecture, data ownership, deployment boundaries, and scaling constraints, see `C4_TIER2_APPLICATION.md`.
+
+For step-level use-case and workflow sequences, see `USE_CASE_SEQUENCE_DIAGRAMS.md`.
 
 ## 1) System Context
 
@@ -132,6 +136,18 @@ classDiagram
       +rollback()
     }
 
+    class NewsPublishingApp {
+      +approveNewsItem()
+      +publishApprovedNews()
+      +listPostedNews()
+    }
+
+    class XPostRewriteAgent {
+      +validateMediaUrl()
+      +rewriteTextOrMultimodal()
+      +enforceOutputContract()
+    }
+
     class EventOutbox {
       +enqueue()
       +dispatchDue()
@@ -148,6 +164,8 @@ classDiagram
     ApiComposition --> ContentApp
     ApiComposition --> PublishingApp
     ApiComposition --> NewsletterApp
+    ApiComposition --> NewsPublishingApp
+    NewsPublishingApp --> XPostRewriteAgent
     ContentApp --> EventOutbox
     EventOutbox --> BrokerAdapter
 ```
@@ -155,7 +173,7 @@ classDiagram
 ## 6) Data Stores
 
 1. Relational core (Prisma + SQLite):
-   - Sources, raw items, articles, dedup clusters, daily posts, pipeline runs/logs.
+   - Sources, raw items, articles, dedup clusters, daily posts, pipeline runs/logs, and `posted_news` publication ledger.
 2. Newsletter document store:
    - `.runtime/newsletter_documents.json`.
 3. Eventing operational store:
@@ -182,6 +200,10 @@ Coverage includes root and `/api` mounts, auth modes, and all active route group
 3. Content quality:
    - Deterministic dedup remains authoritative; optional AI adjudication is tie-break only.
    - Source-level signal scoring may ignore low-signal items but raw items are retained.
+4. Per-news X publishing:
+   - Approval is required before agent execution.
+   - A document/collection/article dedupe key is reserved before the external side effect.
+   - DLP and media SSRF checks fail closed; ambiguous delivery is recorded as `uncertain` and never blindly retried.
 
 ## 9) UML and PUML Sources
 
@@ -191,3 +213,11 @@ Mermaid views in this document have PlantUML source companions:
 2. `diagrams/architecture-system-context.uml`
 3. `diagrams/security-auth-flow.puml`
 4. `diagrams/security-auth-flow.uml`
+5. `diagrams/news-x-publishing.puml`
+6. `diagrams/news-x-publishing.uml`
+7. `diagrams/c4-system-context.puml`
+8. `diagrams/c4-container.puml`
+9. `diagrams/c4-deployment.puml`
+10. `diagrams/c4-dynamic-pipeline.puml`
+11. `diagrams/sequence-*.puml`
+12. `diagrams/rendered/Sequence*.svg`

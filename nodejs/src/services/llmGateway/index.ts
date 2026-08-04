@@ -15,6 +15,7 @@ export const llmGatewayService = llmGateway();
 export { LlmGatewayService } from "./service.js";
 export type {
   LlmGatewayChatRequest,
+  LlmGatewayContentPart,
   LlmGatewayMessage,
   LlmGatewayPromptRequest,
   LlmGatewayProvider,

@@ -839,8 +839,30 @@ article {
 
 .nl-source-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
   justify-content: flex-end;
   margin-top: 0.5rem;
+}
+
+.nl-source-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.nl-posted-item {
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0;
+}
+
+.nl-posted-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.nl-posted-item p {
+  margin: 0.4rem 0;
+  white-space: pre-wrap;
 }
 
 .nl-flag {

@@ -16,13 +16,17 @@ flowchart LR
     K --> P["DailyPost + DailyPostItem (DB)"]
     P --> Q["Newsletter Draft Upsert (NoSQL)"]
     Q --> V["Language Variants + Versions + Audit"]
-    V --> X["Authorize and Post to X"]
+    V --> AP["Approve Individual News"]
+    AP --> AG["Guarded Multimodal Rewrite"]
+    AG --> PN["posted_news Reservation"]
+    PN --> X["Create One X Post"]
+    X --> PN2["Finalize posted / failed / uncertain"]
 ```
 
 ## 2) Stores and Boundaries
 
 - Relational store (Prisma/SQLite):
-  - `Source`, `RawItem`, `Article`, `DedupCluster`, `DailyPost`, `DailyPostItem`, `PipelineRun`, `PipelineLog`, `RelatedLink`
+  - `Source`, `RawItem`, `Article`, `DedupCluster`, `DailyPost`, `DailyPostItem`, `PipelineRun`, `PipelineLog`, `RelatedLink`, `PostedNews` (`posted_news`)
 - Document store (local NoSQL JSON):
   - `.runtime/newsletter_documents.json`
   - newsletter lifecycle, language variants, version snapshots, audit trail, X publish status

@@ -3,6 +3,7 @@
   "inventoryFile": "nodejs/config/dependency-inventory.json",
   "allowedDependencies": [
     "@mozilla/readability",
+    "@prisma/adapter-better-sqlite3",
     "@prisma/client",
     "amqplib",
     "axios",

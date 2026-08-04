@@ -10,7 +10,7 @@ const schema = z.object({
   APP_PORT: z.coerce.number().default(8000),
   CORS_ALLOWED_ORIGINS_CSV: z.string().default("*"),
   SERVE_DASHBOARD_STATIC: z.string().default("true"),
-  DATABASE_URL: z.string().default("file:./data/ev_news_node.db"),
+  DATABASE_URL: z.string().default("file:./prisma/data/ev_news_node.db"),
   LOG_LEVEL: z.string().default("verbose"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
 

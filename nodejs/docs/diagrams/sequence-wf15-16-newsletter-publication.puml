@@ -1,0 +1,59 @@
+@startuml SequenceNewsletterPublication
+title WF-15 and WF-16 / UC5 and UC6 - Authorize and Post Newsletter Variant
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 115
+
+actor "Editor" as Editor
+participant "SPA / Dashboard" as UI
+participant "OAuth/DPoP Middleware" as Auth
+participant "Newsletter Router" as API
+participant "Newsletter Application" as Service
+participant "Citation + State Guardrails" as Guardrails
+collections "Newsletter Store" as Store
+database "SQLite Sources + PipelineLog" as DB
+participant "X Publisher" as Publisher
+participant "X API\n(external)" as X
+
+group WF-15 Authorize variant
+  Editor -> UI : Approve collection/language variant
+  UI -> Auth : POST /documents/{id}/authorize
+  Auth -> API : Forward authorization command
+  API -> Service : authorize(document, collection, language)
+  Service -> Guardrails : Require preauth variant and complete citations
+  alt Guardrail violation
+    Guardrails --> UI : 400/409; remain draft/preauth
+  else Authorized
+    Service -> Store : Persist authorized status + version + audit
+    API -> DB : Mark contributing sources fetched for pipeline run
+    Store --> UI : Authorized document
+  end
+end
+
+group WF-16 Publish authorized variant
+  Editor -> UI : Post selected variant to X
+  UI -> Auth : POST /documents/{id}/post-to-x
+  Auth -> API : Forward publish command
+  API -> Service : postDocumentToX(collection, language)
+  Service -> Store : Load authorized variant and publication state
+  Service -> Guardrails : Validate state, citations, text, and credentials readiness
+  alt Not authorized or invalid content
+    Guardrails --> UI : Reject before external side effect
+  else Ready to publish
+    Service -> Publisher : Create constrained post
+    Publisher -> X : POST post
+    alt X returns post id
+      X --> Publisher : Post id
+      Publisher -> X : Verify post by id
+      X --> Publisher : Verified metadata
+      Service -> Store : Mark posted + save id/url/correlation/audit
+      Store --> UI : Posted document
+    else X rejects or is unavailable
+      X --> Publisher : Error/timeout
+      Service -> Store : Preserve authorized safe state + audit failure
+      Service --> UI : Safe error; retry requires operator decision
+    end
+  end
+end
+@enduml

@@ -10,6 +10,14 @@
       "rationale": "Readable article extraction for enrichment and scrape fallback."
     },
     {
+      "name": "@prisma/adapter-better-sqlite3",
+      "owner": "platform",
+      "usage": [
+        "src/db/client.ts"
+      ],
+      "rationale": "Prisma 7 SQLite driver adapter with legacy timestamp compatibility."
+    },
+    {
       "name": "@prisma/client",
       "owner": "platform",
       "usage": [

@@ -82,5 +82,18 @@ describe("buildSingleTurnPrompt", () => {
     ]);
     expect(prompt).toBe("SYSTEM:\nContext block\n\nUSER:\nTranslate this");
   });
-});
 
+  it("renders multimodal messages safely for policy evaluation", () => {
+    const prompt = buildSingleTurnPrompt([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Describe only visible facts" },
+          { type: "image_url", image_url: { url: "https://cdn.example.com/ev.jpg" } },
+        ],
+      },
+    ]);
+    expect(prompt).toContain("Describe only visible facts");
+    expect(prompt).toContain("[validated image: https://cdn.example.com/ev.jpg]");
+  });
+});

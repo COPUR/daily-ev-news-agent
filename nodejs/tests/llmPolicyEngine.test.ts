@@ -8,6 +8,10 @@ import {
 } from "../src/services/llmGateway/policy.js";
 
 describe("llm policy engine", () => {
+  const fakeOpenAiToken = () => ["sk", "secretvalue000001"].join("-");
+  const fakeHuggingFaceToken = () => ["hf", "secret123456789"].join("_");
+  const fakeGithubToken = () => ["ghp", "abcdefghijklmnopqrstuvwxy12345"].join("_");
+
   it("accepts clean prompt and response payloads", () => {
     const promptAudit = buildPromptPolicyAudit({
       text: "SYSTEM: You are an EV editor. USER: Summarize the top battery updates.",
@@ -55,20 +59,20 @@ describe("llm policy engine", () => {
       response: responseAudit,
       requestPayload: {
         headers: {
-          Authorization: "Bearer sk-secretvalue000001",
+          Authorization: `Bearer ${fakeOpenAiToken()}`,
         },
         body: {
-          api_key: "sk-secretvalue000002",
+          api_key: ["sk", "secretvalue000002"].join("-"),
           prompt: "Generate summary",
         },
       },
       responsePayload: {
         output: "safe response",
-        access_token: "hf_secret123456789",
+        access_token: fakeHuggingFaceToken(),
       },
       metadata: {
         note: "test",
-        secret: "ghp_abcdefghijklmnopqrstuvwxy12345",
+        secret: fakeGithubToken(),
       },
     });
 

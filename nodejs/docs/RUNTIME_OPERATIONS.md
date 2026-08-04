@@ -31,7 +31,7 @@ sequenceDiagram
 
 Primary local stores:
 
-- SQLite (Prisma): `DATABASE_URL` (default `file:./data/ev_news_node.db`)
+- SQLite (Prisma 7): `DATABASE_URL` (default `file:./prisma/data/ev_news_node.db`)
 - Newsletter NoSQL JSON: `.runtime/newsletter_documents.json`
 - Runtime logs/screenshots/etc: `.runtime/`
 
@@ -40,6 +40,7 @@ Important note:
 - With Prisma + SQLite, relative `file:` paths are resolved from Prisma schema context.
 - In current setup, the active DB commonly appears at:
   - `nodejs/prisma/data/ev_news_node.db`
+- Docker deployments must persist `/app/prisma/data` for the SQLite database; `/app/data` is used for catalog/static data.
 
 ## 3) Core Commands
 

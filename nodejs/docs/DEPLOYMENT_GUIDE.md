@@ -25,7 +25,7 @@ flowchart LR
 
 ## 3) Preconditions
 
-- Node 20+ (for non-Docker)
+- Node 24.15+ LTS (for non-Docker; use the repository `.nvmrc`)
 - Docker + Docker Compose (for container mode)
 - `.env` configured from `.env.example`
 - `HUGGINGFACE_API_KEY` and model config for Turkish refine
@@ -61,6 +61,7 @@ Open dashboard:
 `nodejs/docker-compose.yml` mounts persistence volumes:
 
 - `./data:/app/data`
+- `./prisma/data:/app/prisma/data`
 - `./.runtime:/app/.runtime`
 
 Run:

@@ -1,0 +1,60 @@
+@startuml SequenceArticleReview
+title WF-11 / UC3 - News, Cluster, and Article Review
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 110
+
+actor "Operator" as Operator
+participant "SPA / Dashboard" as UI
+participant "OAuth/DPoP Middleware" as Auth
+participant "Article API" as API
+participant "Content Application" as Content
+participant "Status Invariants" as Invariants
+database "SQLite" as DB
+participant "Extraction + Enrichment" as Enrichment
+
+Operator -> UI : Filter news by date, trend pack, trend flag, jargon, status
+UI -> Auth : GET /articles/page?...filters...
+Auth -> API : Forward authorized request
+API -> DB : Query paginated/sorted articles
+DB --> API : Article projection
+API --> UI : Items, total, and pagination
+
+Operator -> UI : Open article detail
+UI -> Auth : GET /articles/{articleId}
+Auth -> API : Forward request
+API -> DB : Load article, source, raw item, links, variants, cluster
+DB --> API : Detail graph
+API --> UI : Redacted detail payload
+
+opt Review duplicate cluster
+  UI -> Auth : GET /clusters/{clusterId}
+  Auth -> API : Forward request
+  API -> DB : Load primary and members
+  API --> UI : Cluster comparison
+end
+
+opt Re-run enrichment
+  UI -> Auth : POST /articles/{articleId}/enrich
+  Auth -> API : Forward request
+  API -> Enrichment : Retrieve readable content and classify
+  Enrichment -> DB : Persist enriched fields and related links
+  API --> UI : Updated article detail
+end
+
+Operator -> UI : Change article status
+UI -> Auth : PATCH /articles/{articleId}/status
+Auth -> API : Forward target status
+API -> Content : Request transition
+Content -> Invariants : Validate allowed state change
+alt Invalid transition
+  Invariants --> API : ContentInvariantError
+  API --> UI : 409 with invariant details
+else Valid transition
+  Invariants --> Content : Accepted
+  Content -> DB : Persist status atomically
+  API --> UI : Updated article
+end
+@enduml
+

@@ -1,0 +1,34 @@
+@startuml DailyEvNewsAgentDynamicPipeline
+!include <C4/C4_Dynamic>
+
+title Daily EV News Agent - C4 Dynamic Pipeline and Per-News Publication
+LAYOUT_LANDSCAPE()
+
+Person(editor, "Editor / Operator", "Approves individual news items for publication.")
+System_Ext(sources, "News Providers", "RSS, HTML, X read, and Grok discovery endpoints.")
+System_Ext(llm, "LLM Providers", "Guarded rewrite and generation providers.")
+System_Ext(x_api, "X API", "Creates and verifies posts.")
+
+System_Boundary(daily_ev, "Daily EV News Agent") {
+  Container(api, "Node API and Worker", "Node.js 24 / Express 5", "Runs the pipeline and publication workflow.")
+  ContainerDb(sqlite, "Relational Store", "SQLite / Prisma 7", "Raw items, articles, clusters, posts, run logs, and posted_news.")
+  ContainerDb(newsletter, "Newsletter Store", "JSON file", "Newsletter drafts, variants, versions, and approvals.")
+  ContainerDb(outbox, "Eventing Store", "JSON file", "Pending events, retries, dead letters, and replay audit.")
+  ContainerQueue(broker, "Event Broker", "Redpanda / Kafka API", "Durable keyed event topics.")
+}
+
+RelIndex(1, api, sources, "Fetches enabled sources", "HTTPS/RSS/HTML/JSON")
+RelIndex(2, api, sqlite, "Persists RawItem, including low-signal records", "Prisma transaction")
+RelIndex(3, api, sqlite, "Normalizes, enriches, deduplicates, ranks, and creates DailyPost", "Prisma transactions")
+RelIndex(4, api, newsletter, "Upserts newsletter draft and audit/version state", "Serialized file write")
+RelIndex(5, api, outbox, "Enqueues canonical workflow events", "Serialized file write")
+RelIndex(6, api, broker, "Dispatches pending events with retry/DLQ", "Kafka protocol")
+RelIndex(7, editor, api, "Approves one news item", "HTTPS/JSON + DPoP")
+RelIndex(8, api, llm, "Rewrites approved news under policy and media guardrails", "HTTPS/JSON")
+RelIndex(9, api, sqlite, "Reserves unique posted_news dedupe key", "Prisma transaction")
+RelIndex(10, api, x_api, "Creates and verifies one X post", "HTTPS/JSON")
+RelIndex(11, api, sqlite, "Finalizes posted, failed, or uncertain status", "Prisma transaction")
+
+SHOW_LEGEND()
+@enduml
+

@@ -2,7 +2,11 @@ import axios from "axios";
 import crypto from "node:crypto";
 import { env } from "../config/env.js";
 
-export class XPublishError extends Error {}
+export class XPublishError extends Error {
+  constructor(message: string, public readonly outcome: "failed" | "uncertain" = "failed") {
+    super(message);
+  }
+}
 
 export interface XPublishResult {
   tweetId: string;
@@ -173,6 +177,8 @@ export async function postToX(text: string): Promise<XPublishResult> {
     if (error instanceof XPublishError) {
       throw error;
     }
-    throw new XPublishError(`X post failed: ${String(error)}`);
+    const status = axios.isAxiosError(error) ? Number(error.response?.status || 0) : 0;
+    const outcome = status > 0 && status < 500 ? "failed" : "uncertain";
+    throw new XPublishError(`X post failed: ${String(error)}`, outcome);
   }
 }

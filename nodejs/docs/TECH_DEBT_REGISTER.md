@@ -13,6 +13,7 @@ This register tracks active technical debt with explicit runtime evidence and me
 | TD-LOG-003 | P1 | `nodejs/.runtime/dashboard-only.log` (`runtime_secrets_hydration_skipped_missing_master_key`, `loaded=0 failed=2`) | Startup allows secret hydration failure without a dedicated readiness failure path. | Boot preflight reports hard failure (or explicit degraded health state) when encrypted secrets exist but master key is missing. | Open |
 | TD-LOG-004 | P1 | `nodejs/.runtime/dashboard-only.log` (`event_outbox_dispatcher_disabled`) | Event outbox dispatcher can run disabled without high-visibility operator signal. | Health and startup logs expose an explicit severity/error when outbox is disabled outside approved local debug mode. | Open |
 | TD-LOG-005 | P2 | pipeline trace entries showing `ingested:0` for multiple sources in-window | Source degradation detection is weak for repeated zero-ingestion outcomes. | Source reliability monitor flags repeated zero-ingestion streaks with reason categories and dashboard visibility. | Open |
+| TD-X-001 | P1 | `posted_news.status=uncertain` after an ambiguous X create timeout | X create API has no application idempotency key; automatic retry could duplicate a post. | Add operator reconciliation against X account history, then resolve the row to `posted` or safely retryable `failed` with audit. | Open |
 
 ## 2) Notes
 

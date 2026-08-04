@@ -1,0 +1,76 @@
+@startuml SequencePipelineExecution
+title WF-07..09 / UC2 and UC8 - Pipeline Execution
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 115
+
+actor "Operator / Scheduler" as Trigger
+participant "Pipeline Router / Scheduler" as Entry
+participant "Pipeline Service" as Pipeline
+database "SQLite" as DB
+participant "Source Connectors" as Connectors
+participant "Signal Matcher" as Signals
+participant "Content + Enrichment" as Content
+participant "Dedup Engine" as Dedup
+participant "Ranking + Post Generator" as Publishing
+collections "Newsletter Store" as Newsletter
+collections "Eventing Outbox" as Outbox
+queue "Redpanda / Kafka" as Kafka
+
+alt WF-07 Synchronous API run
+  Trigger -> Entry : POST /pipeline/run
+  Entry -> Pipeline : runPipeline(respectPolling=false)
+else WF-08 Asynchronous API run
+  Trigger -> Entry : POST /pipeline/run/async
+  Entry -> Pipeline : Start run with generated runId
+  Entry --> Trigger : 200 {runId, status=running}
+else WF-09 Scheduled daily run
+  Trigger -> Entry : Cron fires enabled job
+  Entry -> Pipeline : runPipeline(respectPolling=true)
+end
+
+Pipeline -> DB : Create PipelineRun(status=running)
+Pipeline -> Connectors : Fetch enabled/due sources
+loop Each fetched source record
+  Connectors --> Pipeline : Raw record
+  Pipeline -> Signals : Evaluate source signal policy
+  Signals --> Pipeline : accepted or explicit low-signal skip reason
+  Pipeline -> DB : Persist RawItem regardless of signal decision
+end
+Pipeline -> DB : Persist ingestion logs and counters
+Pipeline -> Content : Normalize accepted raw items
+Content -> DB : Create/update Article
+Pipeline -> Content : Extract, classify, and enrich
+Content -> DB : Persist facts, signalsJson, jargonScore, trendPack
+Pipeline -> Dedup : Request deterministic dedup run
+Dedup -> DB : Persist clusters and duplicate status
+Pipeline -> Publishing : Rank primary articles and generate cited post
+Publishing -> DB : Persist DailyPost + selected items
+Pipeline -> Newsletter : Upsert draft, version, and audit
+Pipeline -> Outbox : Enqueue canonical workflow events
+Pipeline -> DB : Finalize run counters/status/summary
+
+par Async/sync result observation
+  Entry -> DB : GET run, logs, and output
+  DB --> Entry : Current/final run state
+  Entry --> Trigger : Run detail and newsletter lineage
+else Event dispatch
+  Outbox -> Kafka : Publish due events by key
+  alt Broker unavailable
+    Kafka --> Outbox : Failure
+    Outbox -> Outbox : Retry or move to DLQ after max attempts
+  else Broker accepts
+    Kafka --> Outbox : Acknowledgement
+    Outbox -> Outbox : Mark dispatched
+  end
+end
+
+alt Pipeline stage fails
+  Pipeline -> DB : Persist failed step, error, and recovery metadata
+  Pipeline --> Trigger : Failed outcome or failed run visible by polling
+else Pipeline succeeds
+  Pipeline --> Trigger : Success outcome or completed run visible by polling
+end
+@enduml
+

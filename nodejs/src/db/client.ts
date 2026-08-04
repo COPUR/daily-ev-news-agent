@@ -1,3 +1,4 @@
+import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient, type Prisma } from "@prisma/client";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
@@ -8,7 +9,13 @@ function clampLogText(value: unknown, max = 2000): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
 
+const adapter = new PrismaBetterSqlite3(
+  { url: env.DATABASE_URL },
+  { timestampFormat: "unixepoch-ms" },
+);
+
 const prisma = new PrismaClient({
+  adapter,
   log: env.VERBOSE_LOGS
     ? [
         { emit: "event", level: "query" },

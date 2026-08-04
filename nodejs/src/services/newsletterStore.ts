@@ -345,7 +345,11 @@ export class NewsletterStore {
     return { at: this.nowIso(), action, actor, note: note || undefined };
   }
 
-  private normalizeNewsItem(news: JsonRecord): JsonRecord {
+  private normalizeNewsItem(news: JsonRecord, previous?: JsonRecord): JsonRecord {
+    const approvalStatus = String(previous?.approval_status || news.approval_status || "pending") === "approved"
+      ? "approved"
+      : "pending";
+    const xPostStatus = String(previous?.x_post_status || news.x_post_status || "not_posted");
     return {
       article_id: Number(news.article_id || 0),
       citation_id: String(news.citation_id || ""),
@@ -355,6 +359,11 @@ export class NewsletterStore {
       topic: String(news.topic || "Other"),
       language: String(news.language || "unknown"),
       published_at: news.published_at || null,
+      approval_status: approvalStatus,
+      approved_at: approvalStatus === "approved" ? (previous?.approved_at || news.approved_at || null) : null,
+      approved_by: approvalStatus === "approved" ? (previous?.approved_by || news.approved_by || null) : null,
+      x_post_status: ["posting", "posted", "failed", "uncertain"].includes(xPostStatus) ? xPostStatus : "not_posted",
+      posted_news_id: previous?.posted_news_id || news.posted_news_id || null,
     };
   }
 
@@ -592,7 +601,12 @@ export class NewsletterStore {
       collections.push(collection);
     }
 
-    collection.news = args.selectedNews.map((item) => this.normalizeNewsItem(item));
+    const previousNewsByArticleId = new Map(
+      collection.news.map((item) => [Number(item.article_id || 0), item]),
+    );
+    collection.news = args.selectedNews.map((item) =>
+      this.normalizeNewsItem(item, previousNewsByArticleId.get(Number(item.article_id || 0))),
+    );
     const derivedCatalog = collection.news.map((item, idx) => ({
       citation_id: this.normalizeCitationId(String(item.citation_id || ""), idx),
       article_id: Number(item.article_id || 0),
@@ -1095,6 +1109,72 @@ export class NewsletterStore {
   private publishDedupeKey(documentId: string, collectionId: string, language: string, postText: string) {
     const canonical = [documentId, collectionId, language.toLowerCase(), postText.trim()].join("|");
     return crypto.createHash("sha256").update(canonical).digest("hex");
+  }
+
+  async approveNewsItem(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: number;
+    approved: boolean;
+    actor?: string;
+    note?: string | null;
+  }): Promise<NewsletterDocument> {
+    const payload = await this.readPayload();
+    const doc = payload.documents.find((item) => item.id === args.documentId);
+    if (!doc) {
+      throw new NewsletterDocumentError("Newsletter document not found");
+    }
+    if (doc.status === "deleted") {
+      throw new NewsletterDocumentError("Deleted newsletter items cannot be approved");
+    }
+
+    const collection = doc.newsletter.news_collections.find((item) => item.collection_id === args.collectionId);
+    if (!collection) {
+      throw new NewsletterDocumentError(`Collection not found: ${args.collectionId}`);
+    }
+    const item = collection.news.find((news) => Number(news.article_id || 0) === Number(args.articleId));
+    if (!item) {
+      throw new NewsletterDocumentError(`News item not found: ${args.articleId}`);
+    }
+    if (!args.approved && String(item.x_post_status || "") === "posted") {
+      throw new NewsletterDocumentError("Posted news cannot be unapproved");
+    }
+
+    const approvedAt = args.approved ? this.nowIso() : null;
+    item.approval_status = args.approved ? "approved" : "pending";
+    item.approved_at = approvedAt;
+    item.approved_by = args.approved ? String(args.actor || "user") : null;
+    doc.updated_at = this.nowIso();
+    doc.audit.push({
+      ...this.audit(
+        args.approved ? "news:approved" : "news:approval_revoked",
+        String(args.actor || "user"),
+        args.note,
+      ),
+      collection_id: args.collectionId,
+      article_id: args.articleId,
+    });
+    await this.writePayload(payload);
+    return doc;
+  }
+
+  async markNewsXPostStatus(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: number;
+    status: "not_posted" | "posting" | "posted" | "failed" | "uncertain";
+    postedNewsId?: string | null;
+  }): Promise<void> {
+    const payload = await this.readPayload();
+    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const collection = doc?.newsletter.news_collections.find((item) => item.collection_id === args.collectionId);
+    const item = collection?.news.find((news) => Number(news.article_id || 0) === Number(args.articleId));
+    if (!doc || !collection || !item) return;
+
+    item.x_post_status = args.status;
+    item.posted_news_id = args.postedNewsId || item.posted_news_id || null;
+    doc.updated_at = this.nowIso();
+    await this.writePayload(payload);
   }
 
   async postDocumentToX(args: {

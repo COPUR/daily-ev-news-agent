@@ -189,6 +189,7 @@ beforeAll(async () => {
   process.env.LOCAL_LLM_BASE_URL = "";
   process.env.REQUEST_RATE_LIMIT_SECONDS = "0";
   process.env.REQUEST_TIMEOUT_SECONDS = "5";
+  process.env.OAUTH2_DPOP_ENABLED = "false";
 
   // Ensure the modules read the env above.
   vi.resetModules();

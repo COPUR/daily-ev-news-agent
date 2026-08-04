@@ -4657,6 +4657,10 @@ function renderArticleTraceCards(news, variant) {
       const language = escapeHtml(article?.language || "");
       const topic = escapeHtml(article?.topic || "Other");
       const active = index === state.selectedSourceIndex;
+      const articleId = Number(article?.article_id || 0);
+      const approved = String(article?.approval_status || "pending") === "approved";
+      const xPostStatus = String(article?.x_post_status || "not_posted");
+      const publishBlocked = !approved || ["posting", "posted", "uncertain"].includes(xPostStatus);
 
       return `
         <article class="nl-source-card ${trace.anyHit ? "linked" : "missing"} ${active ? "active" : ""}">
@@ -4665,6 +4669,8 @@ function renderArticleTraceCards(news, variant) {
             <span class="nl-badge">${trace.citationId || "A?"}</span>
             <span class="nl-badge">${topic}</span>
             <span class="nl-badge">${language}</span>
+            <span class="nl-flag ${approved ? "ok" : "warn"}">${approved ? "approved" : "pending approval"}</span>
+            <span class="nl-flag ${xPostStatus === "posted" ? "ok" : "warn"}">X: ${escapeHtml(xPostStatus)}</span>
           </div>
           <h4><a href="${href}" target="_blank" rel="noreferrer">${title}</a></h4>
           <p>${summary}</p>
@@ -4678,6 +4684,8 @@ function renderArticleTraceCards(news, variant) {
           </div>
           <div class="nl-source-actions">
             <button type="button" data-focus-source="${index}">Compare in Draft</button>
+            <button type="button" data-news-approval="${articleId}" data-approved="${approved}">${approved ? "Revoke approval" : "Approve news"}</button>
+            <button type="button" data-news-post-x="${articleId}" ${publishBlocked ? "disabled" : ""}>Rewrite + Post to X</button>
           </div>
         </article>
       `;
@@ -4741,7 +4749,6 @@ function renderNewsletterEditor(doc) {
         <button id="nlAuthorize">Authorize</button>
         <button id="nlPostManual">Post Manually</button>
         <button id="nlDelete">Delete</button>
-        <button id="nlPostX">Post to X</button>
       </div>
 
       <div class="nl-meta row">
@@ -4821,6 +4828,12 @@ function renderNewsletterEditor(doc) {
           </section>
 
           <section class="nl-panel">
+            <h3>Posted News</h3>
+            <p class="muted">One durable ledger row per approved source article.</p>
+            <div id="nlPostedNews"><p class="muted">Loading publication ledger...</p></div>
+          </section>
+
+          <section class="nl-panel">
             <h3>Revision Governance</h3>
             <p class="muted">Version history has moved to <strong>Version Studio</strong> for focused audit and traceability workflows.</p>
             <button id="nlOpenVersionStudio">Open Version Studio</button>
@@ -4855,14 +4868,7 @@ function renderNewsletterEditor(doc) {
         ? `Missing: ${missingCitations.join(", ") || "none"} | Orphan: ${orphanCitations.join(", ") || "none"}`
         : "Citation validation: clean";
     document.getElementById("nlArticleTrace").innerHTML = renderArticleTraceCards(collection.news || [], liveVariant);
-    document.querySelectorAll("button[data-focus-source]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const sourceIndex = Number(button.getAttribute("data-focus-source"));
-        if (Number.isNaN(sourceIndex)) return;
-        state.selectedSourceIndex = sourceIndex;
-        refreshTraceAndPreview();
-      });
-    });
+    bindNewsItemActions();
     document.getElementById("nlRenderedPreview").innerHTML = renderMarkdownLite(liveVariant.content_markdown);
 
     const compareRoot = document.getElementById("nlComparePanel");
@@ -4912,6 +4918,73 @@ function renderNewsletterEditor(doc) {
       </div>
     `;
   };
+
+  function bindNewsItemActions() {
+    document.querySelectorAll("button[data-focus-source]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const sourceIndex = Number(button.getAttribute("data-focus-source"));
+        if (Number.isNaN(sourceIndex)) return;
+        state.selectedSourceIndex = sourceIndex;
+        refreshTraceAndPreview();
+      });
+    });
+    document.querySelectorAll("button[data-news-approval]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const articleId = Number(button.getAttribute("data-news-approval"));
+        const approved = button.getAttribute("data-approved") === "true";
+        try {
+          button.disabled = true;
+          await fetchJson(`/newsletter/documents/${doc.id}/news/${articleId}/approval`, {
+            method: "POST",
+            body: JSON.stringify({ collectionId: state.selectedCollection, approved: !approved }),
+          });
+          setActionResult(`News ${articleId} ${approved ? "approval revoked" : "approved"}.`);
+          await refreshNewsletter();
+        } catch (error) {
+          button.disabled = false;
+          setActionResult(String(error), true);
+        }
+      });
+    });
+    document.querySelectorAll("button[data-news-post-x]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const articleId = Number(button.getAttribute("data-news-post-x"));
+        try {
+          button.disabled = true;
+          setActionResult(`Rewriting and publishing news ${articleId}...`);
+          const result = await fetchJson(`/newsletter/documents/${doc.id}/news/${articleId}/post-to-x`, {
+            method: "POST",
+            body: JSON.stringify({ collectionId: state.selectedCollection, language: state.selectedLanguage }),
+          });
+          setActionResult(result.alreadyPosted ? "Already posted; no duplicate created." : `Posted news ${articleId} to X.`);
+          await refreshNewsletter();
+        } catch (error) {
+          button.disabled = false;
+          setActionResult(String(error), true);
+        }
+      });
+    });
+  }
+
+  async function refreshPostedNewsLedger() {
+    const root = document.getElementById("nlPostedNews");
+    if (!root) return;
+    try {
+      const query = new URLSearchParams({ documentId: doc.id, collectionId: state.selectedCollection, limit: "50" });
+      const page = await fetchJson(`/posted-news/page?${query.toString()}`);
+      root.innerHTML = page.items?.length
+        ? page.items.map((item) => `
+          <article class="nl-posted-item">
+            <div><span class="nl-flag ${item.status === "posted" ? "ok" : "warn"}">${escapeHtml(item.status)}</span> ${escapeHtml(item.agentMode)} · ${escapeHtml(item.agentProvider)}</div>
+            <p>${escapeHtml(item.rewrittenText)}</p>
+            ${item.xPostUrl ? `<a href="${escapeHtml(item.xPostUrl)}" target="_blank" rel="noreferrer">Open X post</a>` : ""}
+          </article>
+        `).join("")
+        : "<p class=\"muted\">No per-news X publications yet.</p>";
+    } catch (error) {
+      root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
+    }
+  }
 
   const setActionResult = (message, isError = false) => {
     const node = document.getElementById("nlActionResult");
@@ -5023,24 +5096,13 @@ function renderNewsletterEditor(doc) {
     }
   });
 
-  document.getElementById("nlPostX").addEventListener("click", async () => {
-    try {
-      await fetchJson(`/newsletter/documents/${doc.id}/post-to-x`, {
-        method: "POST",
-        body: JSON.stringify({ collectionId: state.selectedCollection, language: state.selectedLanguage }),
-      });
-      setActionResult("Posted to X.");
-      await refreshNewsletter();
-    } catch (error) {
-      setActionResult(String(error), true);
-    }
-  });
-
   document.getElementById("nlOpenVersionStudio").addEventListener("click", async () => {
     activateTab("versions");
     await refreshVersionStudio();
   });
 
+  refreshTraceAndPreview();
+  refreshPostedNewsLedger();
   refreshVersionStudio();
 }
 

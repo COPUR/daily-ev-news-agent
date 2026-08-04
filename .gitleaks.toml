@@ -2,7 +2,7 @@
 useDefault = true
 
 [allowlist]
-description = "Allowlist common false-positives and ignore vendored/cached assets."
+description = "Allowlist common false-positives and ignore vendored/cached/generated assets."
 paths = [
   '''^\.venv/''',
   '''^nodejs/node_modules/''',
@@ -10,8 +10,8 @@ paths = [
   '''^nodejs/\.npm-cache/''',
   '''^nodejs/data/''',
   '''^\.runtime/''',
+  '''^aws-sgmkr-ml/output/''',
   '''^ev_news\.db$''',
   '''^ev_news_tr_smoke\.db$''',
   '''^nodejs/public/''',
 ]
-

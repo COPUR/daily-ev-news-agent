@@ -19,6 +19,7 @@ function createRepositoryMock(): NewsletterRepositoryPort {
     saveDraft: vi.fn(async () => ({} as any)),
     refineWithChatbot: vi.fn(async () => ({} as any)),
     authorize: vi.fn(async () => ({} as any)),
+    approveNewsItem: vi.fn(async () => ({} as any)),
     postDocumentToX: vi.fn(async () => ({} as any)),
     markManualPosted: vi.fn(async () => ({} as any)),
     markDeleted: vi.fn(async () => ({} as any)),

@@ -3,12 +3,17 @@ import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createNewsletterRouter } from "../src/routes/newsletter.js";
 
-const { newsletterServiceFactoryMock } = vi.hoisted(() => ({
+const { newsletterServiceFactoryMock, newsPublishingServiceFactoryMock } = vi.hoisted(() => ({
   newsletterServiceFactoryMock: vi.fn(),
+  newsPublishingServiceFactoryMock: vi.fn(),
 }));
 
 vi.mock("../src/services/newsletter/index.js", () => ({
   newsletterService: newsletterServiceFactoryMock,
+}));
+
+vi.mock("../src/services/newsPublishing/index.js", () => ({
+  newsPublishingService: newsPublishingServiceFactoryMock,
 }));
 
 function createNewsletterServiceMock() {
@@ -25,6 +30,7 @@ function createNewsletterServiceMock() {
     })),
     authorize: vi.fn(async () => ({})),
     postDocumentToX: vi.fn(async () => ({})),
+    approveNewsItem: vi.fn(async () => ({})),
     markManualPosted: vi.fn(async () => ({})),
     markDeleted: vi.fn(async () => ({})),
     rollbackToVersion: vi.fn(async () => ({})),
@@ -34,6 +40,43 @@ function createNewsletterServiceMock() {
 describe("newsletter router", () => {
   beforeEach(() => {
     newsletterServiceFactoryMock.mockReset();
+    newsPublishingServiceFactoryMock.mockReset();
+    newsPublishingServiceFactoryMock.mockReturnValue({
+      publishApprovedNews: vi.fn(async () => ({})),
+      listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
+    });
+  });
+
+  it("approves and publishes one newsletter news item", async () => {
+    const service = createNewsletterServiceMock();
+    newsletterServiceFactoryMock.mockReturnValue(service);
+    const publisher = {
+      publishApprovedNews: vi.fn(async () => ({ item: { id: "posted-42", status: "posted" }, alreadyPosted: false })),
+      listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
+    };
+    newsPublishingServiceFactoryMock.mockReturnValue(publisher);
+    const app = express();
+    app.use(express.json());
+    app.use(createNewsletterRouter({ markSourcesFetchedForRun: async () => {} }));
+
+    const approval = await request(app).post("/newsletter/documents/doc-1/news/42/approval").send({
+      collectionId: "collection-1",
+      approved: true,
+    });
+    const publish = await request(app).post("/newsletter/documents/doc-1/news/42/post-to-x").send({
+      collectionId: "collection-1",
+      language: "en",
+    });
+
+    expect(approval.status).toBe(200);
+    expect(service.approveNewsItem).toHaveBeenCalledWith(expect.objectContaining({ articleId: 42, approved: true }));
+    expect(publish.status).toBe(200);
+    expect(publisher.publishApprovedNews).toHaveBeenCalledWith({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId: 42,
+      language: "en",
+    });
   });
 
   it("dispatches approve-convert through application service and marks sources fetched", async () => {

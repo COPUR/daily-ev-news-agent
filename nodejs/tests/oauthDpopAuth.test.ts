@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import express from "express";
 import request from "supertest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
   SignJWT,
@@ -10,6 +13,25 @@ import {
 } from "jose";
 
 const ORIGINAL_ENV = { ...process.env };
+
+type TestContext = {
+  tmpDir: string;
+  dbPath: string;
+  newsletterPath: string;
+};
+
+function createTempContext(): TestContext {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ev-agent-oauth-dpop-"));
+  const dbPath = path.join(tmpDir, "test.db");
+  const newsletterPath = path.join(tmpDir, "newsletter_documents.json");
+  const fixtureDb = path.resolve(process.cwd(), "tests", "fixtures", "ev_news_schema.db");
+  fs.copyFileSync(fixtureDb, dbPath);
+  fs.writeFileSync(newsletterPath, "[]\n", "utf-8");
+  return { tmpDir, dbPath, newsletterPath };
+}
+
+let ctx: TestContext | null = null;
+let prisma: { $disconnect: () => Promise<void> } | null = null;
 
 function restoreEnv() {
   for (const key of Object.keys(process.env)) {
@@ -26,11 +48,20 @@ beforeEach(() => {
   restoreEnv();
 });
 
-afterEach(() => {
+afterEach(async () => {
+  try {
+    await prisma?.$disconnect();
+  } finally {
+    prisma = null;
+    if (ctx?.tmpDir) fs.rmSync(ctx.tmpDir, { recursive: true, force: true });
+    ctx = null;
+  }
   restoreEnv();
 });
 
 async function buildProtectedApp() {
+  ctx = createTempContext();
+
   const tokenSigningKeys = await generateKeyPair("RS256", { extractable: true });
   const dpopKeys = await generateKeyPair("ES256", { extractable: true });
   const tokenPublicJwk = await exportJWK(tokenSigningKeys.publicKey);
@@ -44,8 +75,12 @@ async function buildProtectedApp() {
   process.env.OAUTH2_AUDIENCE = "daily-ev-api";
   process.env.OAUTH2_JWKS_JSON = JSON.stringify({ keys: [tokenPublicJwk] });
   process.env.OAUTH2_BYPASS_PATHS_CSV = "/health,/health/verbose";
+  process.env.DATABASE_URL = `file:${ctx.dbPath}`;
+  process.env.NEWSLETTER_NOSQL_PATH = ctx.newsletterPath;
+  process.env.LLM_PROVIDER = "none";
 
   const { createApiRouter } = await import("../src/routes/api.js");
+  prisma = (await import("../src/db/client.js")).prisma;
   const app = express();
   app.use(express.json());
   app.use(createApiRouter());

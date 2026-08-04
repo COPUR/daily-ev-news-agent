@@ -44,6 +44,14 @@ export interface NewsletterRepositoryPort {
     note?: string | null,
     options?: { collectionId?: string; language?: string },
   ): Promise<NewsletterDocument>;
+  approveNewsItem(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: number;
+    approved: boolean;
+    actor?: string;
+    note?: string | null;
+  }): Promise<NewsletterDocument>;
   postDocumentToX(args: {
     documentId: string;
     collectionId: string;

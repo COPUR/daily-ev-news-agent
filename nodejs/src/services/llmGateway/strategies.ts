@@ -50,9 +50,25 @@ function ollamaReasoning(data: unknown): string | null {
 
 export function buildSingleTurnPrompt(messages: LlmGatewayMessage[]): string {
   return messages
-    .map((message) => `${String(message.role || "").toUpperCase()}:\n${String(message.content || "")}`)
+    .map((message) => {
+      const content = typeof message.content === "string"
+        ? message.content
+        : message.content
+          .map((part) => part.type === "text" ? part.text : `[validated image: ${part.image_url.url}]`)
+          .join("\n");
+      return `${String(message.role || "").toUpperCase()}:\n${content}`;
+    })
     .join("\n\n")
     .trim();
+}
+
+function textOnlyMessages(messages: LlmGatewayMessage[]): Array<{ role: "system" | "user" | "assistant"; content: string }> {
+  return messages.map((message) => ({
+    role: message.role,
+    content: typeof message.content === "string"
+      ? message.content
+      : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n"),
+  }));
 }
 
 function resolveHuggingFaceApiKey(args: { apiKey?: string }): string {
@@ -102,7 +118,7 @@ function createLocalStrategy(): LlmProviderStrategyPort {
         endpointUrl: args.endpointUrl,
         apiKey: args.apiKey,
         model: args.model,
-        messages: args.messages,
+        messages: textOnlyMessages(args.messages),
         temperature: args.temperature,
         maxTokens: args.maxTokens,
         timeoutMs: resolveLocalTimeoutMs(args),
@@ -233,7 +249,7 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
 
       const response = await client.chat.completions.create({
         model,
-        messages: args.messages,
+        messages: args.messages as any,
         temperature: asNumber(args.temperature) ?? 0.2,
         ...(asNumber(args.maxTokens) ? { max_tokens: Math.floor(asNumber(args.maxTokens) as number) } : {}),
         ...(asNumber(args.topP) ? { top_p: asNumber(args.topP) } : {}),
@@ -250,7 +266,7 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
         provider,
         endpointUrl: endpointUrl || null,
         model,
-        messages: args.messages,
+        messages: textOnlyMessages(args.messages),
         temperature: asNumber(args.temperature) ?? 0.2,
         maxTokens: asNumber(args.maxTokens) ?? null,
         topP: asNumber(args.topP) ?? null,
@@ -351,7 +367,7 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
       const model = resolveModel("ollama", args);
       const requestBody = {
         model,
-        messages: args.messages,
+        messages: textOnlyMessages(args.messages),
         stream: false,
       };
       const response = await axios.post(

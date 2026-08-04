@@ -1,6 +1,6 @@
 services:
   llm-mock:
-    image: node:20-bookworm-slim
+    image: node:24.18.0-bookworm-slim
     container_name: daily-ev-news-llm-mock
     working_dir: /srv
     command: ["node", "/srv/mock-local-llm.mjs"]
@@ -31,5 +31,6 @@ services:
       - "8000:8000"
     volumes:
       - ./nodejs/data:/app/data
+      - ./nodejs/prisma/data:/app/prisma/data
       - ./nodejs/.runtime:/app/.runtime
     restart: unless-stopped

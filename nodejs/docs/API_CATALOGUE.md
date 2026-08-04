@@ -142,6 +142,9 @@ Reference:
 | `POST` | `/newsletter/documents/:documentId/approve-convert-tr` | Turkish conversion approval flow | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/authorize` | Authorize variant for posting | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/post-to-x` | Post authorized content to X | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/news/:articleId/approval` | Approve/revoke one collection news item | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/news/:articleId/post-to-x` | Guarded agent rewrite and one-item X publication | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `GET` | `/posted-news/page` | Filtered durable per-news X publication ledger | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/manual-posted` | Mark manually posted | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/delete` | Mark deleted | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/rollback` | Rollback to previous version | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
@@ -205,4 +208,3 @@ All routes are mounted under `/cpo-pricing-engine`.
    - `hasMore`
 3. Health endpoints return status metadata and UTC timestamps.
 4. Secret APIs return masked previews only; secret plaintext is never returned.
-

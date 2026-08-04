@@ -1,0 +1,56 @@
+@startuml SequenceBootstrap
+title WF-01..03 - Application Bootstrap
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 110
+
+actor "Operator" as Operator
+participant "Shell / Compose / Cluster CLI" as CLI
+participant "npm + Prisma CLI" as Tooling
+participant "Node API and Worker" as App
+database "SQLite + Runtime Volumes" as Stores
+participant "Scheduler + Outbox Dispatcher" as Workers
+participant "Local/Gemma LLM" as LLM
+participant "Health Endpoint" as Health
+
+alt WF-01 Non-Docker bootstrap
+  Operator -> CLI : Select Node 24 and enter nodejs/
+  CLI -> Tooling : npm ci
+  CLI -> Tooling : prisma generate + prisma push + seed
+  Tooling -> Stores : Create/upgrade schema and initial data
+  CLI -> App : npm run dev:all
+  App -> Stores : Connect and hydrate encrypted runtime secrets
+  App -> Workers : Start enabled scheduler and dispatcher
+  App -> LLM : Probe configured local endpoint
+  App -> Health : Bind HTTP port 8000
+  CLI -> Health : GET /health
+  Health --> Operator : 200 healthy
+else WF-02 Docker Compose bootstrap
+  Operator -> CLI : docker compose config
+  Operator -> CLI : docker compose up -d --build
+  CLI -> LLM : Start local LLM/mock service
+  CLI -> App : Build and start Node container
+  App -> Stores : Mount data, prisma/data, and .runtime volumes
+  App -> Tooling : Prepare SQLite + prisma db push
+  App -> Workers : Start scheduler and dispatcher
+  CLI -> Health : Poll GET /health
+  Health --> Operator : Healthy stack or timeout diagnostics
+else WF-03 Cluster bootstrap
+  Operator -> CLI : Apply application and Gemma deployment profile
+  CLI -> LLM : Schedule model workload and wait for readiness
+  CLI -> App : Schedule API workload with config/secret references
+  App -> Stores : Connect to configured persistent storage
+  App -> Workers : Start only elected/assigned background roles
+  CLI -> Health : Run readiness and integration probes
+  Health --> Operator : Ready or rollout failure
+end
+
+alt Bootstrap dependency fails
+  App --> CLI : Non-zero exit or unhealthy readiness
+  CLI --> Operator : Show component logs; do not report ready
+else Bootstrap succeeds
+  App --> Operator : Dashboard/API available
+end
+@enduml
+

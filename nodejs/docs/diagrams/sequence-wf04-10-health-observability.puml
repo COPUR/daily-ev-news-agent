@@ -1,0 +1,54 @@
+@startuml SequenceHealthObservability
+title WF-04 and WF-10 - Health, Metrics, and Logs
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 110
+
+actor "Operator" as Operator
+participant "SPA / Dashboard" as UI
+participant "OAuth/DPoP Middleware" as Auth
+participant "Health Router" as Health
+participant "System Router" as System
+database "SQLite" as DB
+collections "Newsletter + Eventing Stores" as Runtime
+participant "Configured Integrations\n(external)" as External
+
+Operator -> UI : Open dashboard
+UI -> Health : GET /health
+Health --> UI : Liveness + UTC time
+
+opt Extended dependency verification
+  UI -> Health : GET /health/verbose?probe=true
+  par Core persistence probes
+    Health -> DB : Query relational health and latest run
+    DB --> Health : Counts/status or error
+  else Runtime-store probes
+    Health -> Runtime : Check newsletter/eventing state
+    Runtime --> Health : Readiness or error
+  else External integration probes
+    Health -> External : Bounded provider/source probes
+    External --> Health : Ready, degraded, or unavailable
+  end
+  Health --> UI : Per-check status, latency, and details
+end
+
+Operator -> UI : Open metrics/log views
+UI -> Auth : Protected GET /system/metrics
+Auth -> Auth : Validate token, DPoP proof, scope, and replay
+alt Authorized
+  Auth -> System : Forward request
+  System -> DB : Aggregate articles, runs, errors, and recovery
+  DB --> System : Metrics projection
+  System --> UI : Metrics JSON
+  UI -> Auth : GET /system/logs/page or /recent
+  Auth -> System : Forward filters and pagination
+  System -> DB : Query PipelineLog
+  DB --> System : Redacted log rows
+  System --> UI : Paginated logs
+else Unauthorized or invalid proof
+  Auth --> UI : 401/403 structured error
+end
+
+UI --> Operator : Render health, warnings, errors, and counters
+@enduml

@@ -3,7 +3,7 @@
 Local-first EV/SDV/Battery news agent implemented in Node.js.
 
 ## Stack
-- Node.js 20+
+- Node.js 24.15+ LTS (24.18.0 pinned in CI and containers)
 - ExpressJS API + static dashboard
 - Prisma ORM
 - SQLite default DB (`file:./data/ev_news_node.db`)
@@ -26,6 +26,7 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Newsletter lifecycle in local NoSQL document store:
   document-level `draft -> authorized -> posted`, plus `manual_posted` and `deleted`,
   with per-language variant `post_status` flow `draft -> preauth -> authorized -> posted`.
+- Per-news X publishing: each approved collection item is rewritten by a guarded multimodal agent, published at most once, and persisted in `posted_news`.
 - Dashboard tabs: overview, sources, news, local LLM, LLM Editor (reactive long-text chunking), observability, newsletter, config/secrets, logs.
 
 ## Pattern-based crawler modules (non-n8n)
@@ -190,11 +191,32 @@ Guardrails:
   - `is2026Trend=true|false`
   - `jargonMin` / `jargonMax`
 - `PATCH /articles/:articleId/status` now enforces content transition invariants and returns `409` for invalid transitions.
+- `POST /newsletter/documents/:documentId/news/:articleId/approval` approves or revokes one news item.
+- `POST /newsletter/documents/:documentId/news/:articleId/post-to-x` rewrites and posts one approved item.
+- `GET /posted-news/page` returns the durable per-news publication ledger.
 
 Dashboard additions:
 - Sources tab: `Test Scrape + Signals`.
 - News tab: filters for `trendPack`, `is2026Trend`, `jargon`.
 - Logs tab: signal accepted/rejected counters.
+- Newsletter source cards: per-item approval, guarded rewrite/post, and publication status.
+
+## Per-news X publishing
+
+Workflow:
+
+1. Approve a source article in the Newsletter tab.
+2. Select the output language and click `Rewrite + Post to X` on that article.
+3. The agent uses a validated RSS media URL with OpenAI/xAI vision when available; otherwise it records a text-only fallback.
+4. The service reserves one language-independent dedupe key before calling X and finalizes the `posted_news` row as `posted`, `failed`, or `uncertain`.
+
+Guardrails:
+
+- The exact source URL is mandatory and the complete output must be at most 280 characters.
+- Secret-like literals, email addresses, and phone numbers block the side effect.
+- Image inputs require public HTTPS DNS resolution and reject private hosts, credentials, nonstandard ports, and signed/secret query parameters.
+- `posting` and `uncertain` rows cannot be retried automatically, preventing duplicate posts after ambiguous X timeouts.
+- X and LLM credentials remain runtime-only; `posted_news` stores only compact policy hashes/decisions, never raw requests or secrets.
 
 ## Turkish refine via Hugging Face (YTU)
 
@@ -280,6 +302,8 @@ cd $REPO_ROOT
 
 ## Roadmap and migration docs
 - `docs/README.md`
+- `docs/C4_TIER2_APPLICATION.md`
+- `docs/USE_CASE_SEQUENCE_DIAGRAMS.md`
 - `docs/ARCHITECTURE_UML.md`
 - `docs/API_CATALOGUE.md`
 - `docs/INTEGRATION_MAP.md`

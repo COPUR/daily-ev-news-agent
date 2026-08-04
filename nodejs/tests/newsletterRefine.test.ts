@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildRefinePrompt,
   ensureCitationCoverageForRefine,
@@ -57,8 +57,6 @@ describe("newsletter refine helpers", () => {
 
 // Provider fallback behavior is tested separately to keep unit tests deterministic.
 // (This test uses module mocks and dynamic imports.)
-import { vi } from "vitest";
-
 it("falls back to OpenAI when Hugging Face refine fails", async () => {
   vi.resetModules();
 
@@ -68,13 +66,13 @@ it("falls back to OpenAI when Hugging Face refine fails", async () => {
   process.env.OPENAI_API_KEY = "dummy";
   process.env.OPENAI_MODEL = "gpt-4o-mini";
 
-  vi.mock("../src/services/huggingface.js", () => ({
+  vi.doMock("../src/services/huggingface.js", () => ({
     runHuggingFacePrompt: vi.fn(async () => {
       throw new Error("hf-down");
     }),
   }));
 
-  vi.mock("openai", () => {
+  vi.doMock("openai", () => {
     class OpenAI {
       chat = {
         completions: {

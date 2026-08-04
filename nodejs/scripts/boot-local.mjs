@@ -9,10 +9,8 @@
  * - Starts the API server (serves the dashboard at /dashboard/)
  *
  * Notes:
- * - Prisma resolves relative SQLite URLs relative to `./prisma/schema.prisma`.
- *   This script mirrors that behavior so it does not accidentally create a second DB.
- * - If an older/buggy DB exists under `./prisma/prisma/data/ev_news_node.db` and the
- *   standard DB is empty, this script will copy it into `./prisma/data/ev_news_node.db`.
+ * - Prisma 7 driver adapters resolve relative SQLite URLs from the process working directory.
+ * - Prisma 6 resolved them from `./prisma`, so legacy URLs are translated to preserve data.
  */
 
 import fs from "node:fs";
@@ -81,24 +79,27 @@ function sqliteUrlToFsPath(databaseUrl) {
   const ref = databaseUrl.slice("file:".length);
   // Prisma accepts: file:./relative.db, file:relative.db, file:/abs/path.db
   if (ref.startsWith("/")) return ref;
-  // Prisma resolves relative SQLite URLs relative to the schema directory
-  // (`./prisma/schema.prisma`), not the current working directory.
-  // Keep this aligned so we don't accidentally create a second DB at the wrong path.
-  const schemaDir = path.join(NODEJS_ROOT, "prisma");
-  return path.resolve(schemaDir, ref);
+  return path.resolve(NODEJS_ROOT, ref);
 }
 
 function pickDatabaseOverride(dotEnv) {
   // Prefer `.env` for local-first consistency (avoids surprises from stale exported env vars).
   // Still allow an explicit env override when `.env` does not specify a value.
-  const configuredUrl = dotEnv.DATABASE_URL || process.env.DATABASE_URL || "file:./data/ev_news_node.db";
+  const configuredUrl = dotEnv.DATABASE_URL || process.env.DATABASE_URL || "file:./prisma/data/ev_news_node.db";
+  const standardUrl = "file:./prisma/data/ev_news_node.db";
+
+  // Under Prisma 6 this URL resolved to the current Prisma 7 standard path.
+  if (configuredUrl === "file:./data/ev_news_node.db") {
+    info(`Translated legacy Prisma 6 DATABASE_URL to ${standardUrl}.`);
+    return { databaseUrl: standardUrl, envOverrides: { DATABASE_URL: standardUrl } };
+  }
+
   const configuredPath = sqliteUrlToFsPath(configuredUrl);
 
   // Legacy/buggy path created by older bootstrap logic.
   // If it exists but the standard DB is empty, migrate it into the standard location.
-  const standardUrl = "file:./data/ev_news_node.db";
   const standardPath = sqliteUrlToFsPath(standardUrl);
-  const nestedBugUrl = "file:./prisma/data/ev_news_node.db";
+  const nestedBugUrl = "file:./prisma/prisma/data/ev_news_node.db";
   const nestedBugPath = sqliteUrlToFsPath(nestedBugUrl);
 
   const configuredStat = configuredPath ? safeStat(configuredPath) : null;
@@ -120,12 +121,6 @@ function pickDatabaseOverride(dotEnv) {
     );
     info(`Using DATABASE_URL=${standardUrl} for this run.`);
     return { databaseUrl: standardUrl, envOverrides: { DATABASE_URL: standardUrl } };
-  }
-
-  // If a nested-bug URL is configured, warn because Prisma will resolve it under `./prisma/prisma/...`.
-  if (String(configuredUrl).includes("/prisma/data/")) {
-    info(`Warning: DATABASE_URL=${configuredUrl} will create/use a nested DB under ./prisma/prisma/.`);
-    info(`Recommended: DATABASE_URL=${standardUrl} (stored at ./prisma/data/ev_news_node.db).`);
   }
 
   // Otherwise use the configured URL (and create directories if needed during prisma push).
@@ -250,6 +245,8 @@ async function main() {
   const dbFsPath = sqliteUrlToFsPath(databaseUrl);
   if (dbFsPath) {
     fs.mkdirSync(path.dirname(dbFsPath), { recursive: true });
+    // Prisma 7's SQLite schema engine expects the database file to exist before db push.
+    fs.closeSync(fs.openSync(dbFsPath, "a"));
   }
 
   const mergedEnv = { ...process.env, ...envOverrides };

@@ -1,0 +1,65 @@
+@startuml SequenceLocalLlm
+title WF-19 - Local LLM Prompt and Stateful Session Workflow
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+skinparam maxMessageSize 115
+
+actor "Operator" as Operator
+participant "SPA / API Client" as Client
+participant "OAuth/DPoP Middleware" as Auth
+participant "Local LLM Router" as API
+participant "LLM Gateway Service" as Gateway
+participant "Prompt + Output Policy" as Policy
+participant "Provider Strategy Cascade" as Strategies
+participant "Local/Ollama/HF/OpenAI/xAI\n(external)" as Providers
+database "SQLite LLM Runs/Sessions" as DB
+
+alt One-shot prompt
+  Operator -> Client : Submit bounded prompt and optional provider hints
+  Client -> Auth : POST /local-llm/prompt
+  Auth -> API : Forward authorized request
+  API -> Gateway : runPrompt(request)
+else Stateful chat
+  Operator -> Client : Create session
+  Client -> Auth : POST /local-llm/sessions
+  Auth -> API : Forward command
+  API -> DB : Persist session metadata
+  DB --> Client : sessionId
+  Operator -> Client : Send message
+  Client -> Auth : POST /sessions/{id}/messages
+  Auth -> API : Forward message
+  API -> DB : Load state and prior messages
+  API -> Gateway : runPrompt(compacted context + message)
+end
+
+Gateway -> Policy : Evaluate prompt clauses and secret literals
+alt Prompt rejected
+  Policy -> DB : Persist redacted rejected run metadata
+  Policy --> Client : 400 policy rejection + clause ids
+else Prompt accepted
+  Policy -> Strategies : Select configured provider/fallback order
+  loop Bounded provider attempts
+    Strategies -> Providers : Provider request
+    alt Provider unavailable/retryable failure
+      Providers --> Strategies : Safe error
+    else Provider response
+      Providers --> Strategies : Candidate output
+      Strategies -> Policy : Evaluate output clauses and DLP
+      break Accepted output
+        Policy --> Gateway : Accepted result
+      end
+    end
+  end
+  alt No provider succeeds or output rejected
+    Gateway -> DB : Persist redacted failed run/session event
+    Gateway --> Client : Safe provider/policy error
+  else Accepted output
+    Gateway -> DB : Persist run result and session messages
+    opt Context exceeds configured horizon
+      Gateway -> DB : Persist compacted state summary
+    end
+    Gateway --> Client : Response + run/session metadata
+  end
+end
+@enduml
