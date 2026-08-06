@@ -13,7 +13,7 @@ import {
 } from "./domain.js";
 import { InMemoryDedupEventBus } from "./eventBus.js";
 import type { DedupArticleGateway } from "./ports.js";
-import { DedupEngineNoSqlRepository } from "./repository.js";
+import { DedupEngineMongoRepository } from "./repository.js";
 import type { DedupEngineRunSummary, DedupEventTopic } from "./types.js";
 
 function normalizeDays(raw: number): number {
@@ -40,7 +40,7 @@ export class DedupEngineService {
 
   constructor(
     private readonly gateway: DedupArticleGateway,
-    private readonly repository = new DedupEngineNoSqlRepository(),
+    private readonly repository = new DedupEngineMongoRepository(),
     eventBus?: InMemoryDedupEventBus,
     aiJudge: DedupAiJudge | null = null,
     decisionPolicy: DedupDecisionPolicy = DEFAULT_DEDUP_DECISION_POLICY,
@@ -73,11 +73,11 @@ export class DedupEngineService {
     return this.repository.getSchemaDescriptor();
   }
 
-  getStats() {
+  async getStats() {
     return this.repository.getStats();
   }
 
-  getLatestRun() {
+  async getLatestRun() {
     return this.repository.getLatestRun();
   }
 
@@ -128,6 +128,7 @@ export class DedupEngineService {
       });
 
       const persisted = await this.gateway.persistClusters({
+        runId,
         cutoff,
         candidates,
         clusters,
@@ -158,7 +159,7 @@ export class DedupEngineService {
         publishedAt: item.publishedAt,
       }));
 
-      const summary = this.repository.persistRun({
+      const summary = await this.repository.persistRun({
         summary: {
           runId,
           status: "success",
@@ -211,7 +212,7 @@ export class DedupEngineService {
         occurredAt: item.occurredAt,
         publishedAt: item.publishedAt,
       }));
-      const summary = this.repository.persistRun({
+      const summary = await this.repository.persistRun({
         summary: {
           runId,
           status: "failed",

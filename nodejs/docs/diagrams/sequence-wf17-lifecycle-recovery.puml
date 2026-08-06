@@ -3,51 +3,39 @@ title WF-17 / UC7 - Manual Lifecycle, Delete, and Rollback
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 110
 
-actor "Editor" as Editor
+actor Editor
 participant "SPA / Dashboard" as UI
-participant "OAuth/DPoP Middleware" as Auth
-participant "Newsletter Router" as API
+participant "Auth Boundary" as Auth
 participant "Newsletter Application" as Service
 participant "Lifecycle Invariants" as Invariants
-collections "Newsletter Store" as Store
+database "MongoDB newsletter_documents" as Mongo
 
-Editor -> UI : Select lifecycle action
-
+Editor -> UI : choose lifecycle action
 alt Mark manually posted
   UI -> Auth : POST /documents/{id}/manual-posted
-  Auth -> API : Forward command
-  API -> Service : markManualPosted(note)
-  Service -> Invariants : Validate current document state
-  Invariants --> Service : Allowed or violation
-  Service -> Store : Persist manual_posted + version + audit
-  Store --> UI : Updated document
+  Auth -> Service : command + actor/note
+  Service -> Invariants : validate transition
+  Invariants -> Mongo : atomic status/version/audit update
 else Mark deleted
   UI -> Auth : POST /documents/{id}/delete
-  Auth -> API : Forward command
-  API -> Service : markDeleted(note)
-  Service -> Invariants : Validate delete transition
-  Invariants --> Service : Allowed or violation
-  Service -> Store : Persist deleted status + version + audit
-  Store --> UI : Updated document
-else Roll back to version
+  Auth -> Service : command + actor/note
+  Service -> Invariants : validate transition
+  Invariants -> Mongo : atomic deleted state/version/audit update
+else Roll back
   UI -> Auth : GET /documents/{id}/versions
-  Auth -> API : Forward read
-  API -> Store : List immutable version snapshots
-  Store --> UI : Version history
-  Editor -> UI : Choose version and confirm
-  UI -> Auth : POST /documents/{id}/rollback {versionId}
-  Auth -> API : Forward rollback command
-  API -> Service : rollbackToVersion(versionId, note)
-  Service -> Store : Load document and selected snapshot
-  Service -> Invariants : Validate document/version compatibility
-  alt Missing/incompatible version
-    Invariants --> UI : 400/404; document unchanged
-  else Valid rollback
-    Service -> Store : Restore snapshot and append rollback version/audit
-    Store --> UI : Restored document with new history entry
+  Auth -> Mongo : indexed document/version read
+  Mongo --> UI : immutable version history
+  Editor -> UI : choose version and confirm
+  UI -> Auth : POST /documents/{id}/rollback
+  Auth -> Service : rollback command
+  Service -> Mongo : load document and selected snapshot
+  Service -> Invariants : validate compatibility
+  alt Invalid
+    Invariants --> UI : 400/404; unchanged
+  else Valid
+    Service -> Mongo : atomic restore + new version + audit
+    Mongo --> UI : restored document
   end
 end
 @enduml
-

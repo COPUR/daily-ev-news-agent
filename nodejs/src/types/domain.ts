@@ -1,4 +1,4 @@
-import { ArticleStatus, RunStatus, RunTrigger, SourceType, Topic } from "@prisma/client";
+import type { ArticleStatus, RunStatus, RunTrigger, SourceType, Topic } from "../domain/persistence.js";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -27,12 +27,12 @@ export interface PipelineOutcome {
   duplicatesCount: number;
   selectedCount: number;
   errorsCount: number;
-  generatedPostId?: number;
+  generatedPostId?: string;
 }
 
 export interface CitationReference {
   citation_id: string;
-  article_id: number;
+  article_id: string;
   url: string;
   title: string;
 }
@@ -79,7 +79,7 @@ export interface NewsletterCollection {
 export type NewsletterNewsApprovalStatus = "pending" | "approved";
 
 export interface NewsletterNewsItem extends JsonRecord {
-  article_id: number;
+  article_id: string;
   citation_id: string;
   title: string;
   url: string;
@@ -97,7 +97,7 @@ export interface NewsletterNewsItem extends JsonRecord {
 export interface NewsletterDocument {
   id: string;
   post_date: string;
-  daily_post_id: number;
+  daily_post_id: string;
   pipeline_run_id: string;
   status: "draft" | "authorized" | "posted" | "manual_posted" | "deleted";
   created_at: string;

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { env } from "../config/env.js";
-import { prisma } from "../db/client.js";
+import { RuntimeSecretModel } from "../infrastructure/mongodb/models.js";
 import { logger } from "../utils/logger.js";
 
 type ConfigSpec = {
@@ -29,7 +29,16 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "DAILY_POST_HOUR_UTC", type: "int", description: "Daily schedule hour UTC" },
   { key: "DAILY_POST_MINUTE_UTC", type: "int", description: "Daily schedule minute UTC" },
   { key: "DAILY_POST_LANGUAGE", type: "string", description: "Output language", choices: ["en", "tr"] },
+  { key: "EDITORIAL_PERSONA", type: "string", description: "Editorial voice for generated daily posts" },
+  { key: "DAILY_POST_MAX_CHARACTERS", type: "int", description: "Maximum characters for generated daily post content" },
   { key: "LLM_PROVIDER", type: "string", description: "Provider", choices: ["none", "openai", "ollama", "huggingface", "xai"] },
+  { key: "AI_HARNESS_SHADOW_MODE", type: "string", description: "Editorial harness execution mode", choices: ["disabled", "observe"] },
+  { key: "AI_HARNESS_PROVIDER", type: "string", description: "Editorial harness provider", choices: ["local", "huggingface", "openai", "xai", "ollama"] },
+  { key: "AI_HARNESS_MODEL", type: "string", description: "Optional editorial harness model override" },
+  { key: "AI_HARNESS_TIMEOUT_SECONDS", type: "int", description: "Editorial harness model timeout seconds" },
+  { key: "AI_HARNESS_SHADOW_MAX_ARTICLES", type: "int", description: "Max selected articles observed by the editorial harness per pipeline run" },
+  { key: "AI_HARNESS_CIRCUIT_FAILURE_THRESHOLD", type: "int", description: "Consecutive provider failures before editorial harness shadow work pauses" },
+  { key: "AI_HARNESS_CIRCUIT_COOLDOWN_SECONDS", type: "int", description: "Editorial harness provider pause after the circuit opens" },
   { key: "OPENAI_MODEL", type: "string", description: "OpenAI model" },
   { key: "OLLAMA_BASE_URL", type: "string", description: "Ollama URL" },
   { key: "OLLAMA_MODEL", type: "string", description: "Ollama model" },
@@ -65,16 +74,13 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "INTERNAL_AUTH_ISSUER", type: "string", description: "JWT issuer claim for internal auth tokens" },
   { key: "INTERNAL_AUTH_AUDIENCE", type: "string", description: "JWT audience claim for internal auth tokens" },
   { key: "SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH", type: "bool", description: "Require Bearer auth for config/secrets endpoints" },
-  { key: "NEWSLETTER_NOSQL_PATH", type: "string", description: "Newsletter NoSQL file path" },
-  { key: "DEDUP_ENGINE_NOSQL_PATH", type: "string", description: "Dedup engine NoSQL file path" },
-  { key: "CPO_PRICING_NOSQL_PATH", type: "string", description: "CPO pricing engine NoSQL file path" },
-  { key: "CPO_ENGINE_INSTANCE_ID", type: "string", description: "Optional replica instance id for CPO shard logs/coordination" },
-  { key: "CPO_ENGINE_SHARD_COUNT", type: "int", description: "Total CPO shard count across running replicas" },
-  { key: "CPO_ENGINE_SHARD_INDEX", type: "int", description: "Current replica CPO shard index [0..count-1]" },
+  { key: "CPO_ENGINE_INSTANCE_ID", type: "string", description: "Optional replica instance id for CPO worker-partition logs/coordination" },
+  { key: "CPO_ENGINE_SHARD_COUNT", type: "int", description: "Total CPO worker partitions across running replicas (not MongoDB shards)" },
+  { key: "CPO_ENGINE_SHARD_INDEX", type: "int", description: "Current replica CPO worker-partition index [0..count-1]" },
   { key: "CPO_PIPELINE_LOCK_ENABLED", type: "bool", description: "Enable distributed lease guard for CPO pipeline runs" },
   { key: "CPO_PIPELINE_LOCK_TTL_MS", type: "int", description: "Lease TTL in ms for CPO pipeline run coordination" },
   { key: "CPO_PIPELINE_LOCK_NAME", type: "string", description: "Distributed lease name base for CPO pipeline run coordination" },
-  { key: "EVENT_OUTBOX_ENABLED", type: "bool", description: "Enable NoSQL event outbox writes for domain events" },
+  { key: "EVENT_OUTBOX_ENABLED", type: "bool", description: "Enable MongoDB event outbox writes for domain events" },
   { key: "EVENT_OUTBOX_STRICT", type: "bool", description: "Fail publisher flow when outbox enqueue fails" },
   { key: "EVENT_OUTBOX_MAX_ATTEMPTS", type: "int", description: "Max dispatch retry attempts before dead-letter status" },
   { key: "EVENT_OUTBOX_BATCH_SIZE", type: "int", description: "Outbox dispatcher claim batch size" },
@@ -82,14 +88,13 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "EVENT_OUTBOX_RETRY_BASE_MS", type: "int", description: "Base retry delay for failed outbox dispatch" },
   { key: "EVENT_OUTBOX_RETRY_MAX_MS", type: "int", description: "Max retry delay cap for failed outbox dispatch" },
   { key: "EVENT_OUTBOX_CLAIM_TTL_MS", type: "int", description: "Claim TTL before processing outbox events are requeued" },
-  { key: "EVENT_OUTBOX_DISPATCHER_ENABLED", type: "bool", description: "Enable NoSQL outbox dispatcher worker" },
+  { key: "EVENT_OUTBOX_DISPATCHER_ENABLED", type: "bool", description: "Enable MongoDB outbox dispatcher worker" },
   { key: "EVENT_BROKER_PROVIDER", type: "string", description: "Event broker provider", choices: ["kafka", "rabbitmq"] },
   { key: "EVENT_BROKER_ROUTING_MODE", type: "string", description: "Broker routing mode", choices: ["fixed", "policy"] },
   { key: "EVENT_BROKER_GUARDRAIL_MODE", type: "string", description: "Guardrail enforcement mode", choices: ["warn", "strict"] },
   { key: "EVENT_BROKER_RABBITMQ_TOPICS_CSV", type: "string", description: "CSV topic overrides that must route to RabbitMQ" },
   { key: "EVENT_BROKER_KAFKA_TOPICS_CSV", type: "string", description: "CSV topic overrides that must route to Kafka" },
-  { key: "EVENT_GUARDRAIL_NOSQL_ONLY", type: "bool", description: "Guardrail: enforce NoSQL-only eventing persistence" },
-  { key: "EVENTING_NOSQL_PATH", type: "string", description: "NoSQL file path for eventing collections" },
+  { key: "EVENT_GUARDRAIL_MONGODB_ONLY", type: "bool", description: "Guardrail: enforce MongoDB-only eventing persistence" },
   { key: "KAFKA_BROKERS_CSV", type: "string", description: "Kafka broker list (csv)" },
   { key: "KAFKA_CLIENT_ID", type: "string", description: "Kafka client id for outbox dispatcher publisher" },
   { key: "KAFKA_TOPIC_PREFIX", type: "string", description: "Optional topic prefix for Kafka publish routing" },
@@ -103,6 +108,7 @@ const SECRET_KEYS = [
   "OPENAI_API_KEY",
   "HUGGINGFACE_API_KEY",
   "TWITTER_BEARER_TOKEN",
+  "TWITTER_USER_ACCESS_TOKEN",
   "TWITTER_API_KEY",
   "TWITTER_API_SECRET",
   "TWITTER_ACCESS_TOKEN",
@@ -121,7 +127,6 @@ const SECRET_ENVELOPE_VERSION = "v1";
 const SECRET_ALGORITHM = "aes-256-gcm";
 const SECRET_IV_BYTES = 12;
 
-let runtimeSecretTableEnsured = false;
 let runtimeSecretsHydrated = false;
 
 function asSecretKey(key: string): SecretKey {
@@ -144,7 +149,9 @@ function ensureEnvFile() {
 }
 
 function loadEnvFileMap(): Map<string, string> {
-  const content = fs.readFileSync(ensureEnvFile(), "utf-8");
+  const file = envPath();
+  if (!fs.existsSync(file)) return new Map<string, string>();
+  const content = fs.readFileSync(file, "utf-8");
   const map = new Map<string, string>();
   for (const line of content.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -264,30 +271,11 @@ function stripSecretFromEnvFile(secretKey: SecretKey) {
   persistEnvMap(map);
 }
 
-async function ensureRuntimeSecretTable() {
-  if (runtimeSecretTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "RuntimeSecret" (
-      "key" TEXT NOT NULL PRIMARY KEY,
-      "encryptedValue" TEXT NOT NULL,
-      "maskedPreview" TEXT,
-      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      "updatedAt" DATETIME NOT NULL
-    );
-  `);
-  await prisma.$executeRawUnsafe(`
-    CREATE INDEX IF NOT EXISTS "RuntimeSecret_updatedAt_idx"
-    ON "RuntimeSecret" ("updatedAt");
-  `);
-  runtimeSecretTableEnsured = true;
-}
-
 export async function hydrateRuntimeSecretsFromDb(force = false) {
   if (runtimeSecretsHydrated && !force) {
     return { loaded: 0, failed: 0, skipped: true };
   }
-  await ensureRuntimeSecretTable();
-  const rows = await prisma.runtimeSecret.findMany();
+  const rows = await RuntimeSecretModel.find({}).lean() as Array<Record<string, any>>;
   if (rows.length === 0) {
     runtimeSecretsHydrated = true;
     return { loaded: 0, failed: 0, skipped: false };
@@ -306,16 +294,17 @@ export async function hydrateRuntimeSecretsFromDb(force = false) {
   let loaded = 0;
   let failed = 0;
   for (const row of rows) {
-    if (!SECRET_KEY_SET.has(row.key)) continue;
+    const secretKey = String(row._id);
+    if (!SECRET_KEY_SET.has(secretKey)) continue;
     try {
       const plainText = decryptSecretValue(row.encryptedValue, key);
-      setRuntimeSecretValue(row.key as SecretKey, plainText);
+      setRuntimeSecretValue(secretKey as SecretKey, plainText);
       loaded += 1;
     } catch (error) {
       failed += 1;
       logger.error(
         {
-          key: row.key,
+          key: secretKey,
           error: String(error instanceof Error ? error.message : error),
         },
         "runtime_secret_decrypt_failed",
@@ -325,6 +314,14 @@ export async function hydrateRuntimeSecretsFromDb(force = false) {
   runtimeSecretsHydrated = true;
   logger.info({ loaded, failed }, "runtime_secrets_hydrated");
   return { loaded, failed, skipped: false };
+}
+
+export async function getRuntimeSecretsReadiness() {
+  const persistedSecretCount = await RuntimeSecretModel.countDocuments();
+  return {
+    persistedSecretCount,
+    masterKeyConfigured: Boolean(resolveSecretMasterKey(false)),
+  };
 }
 
 export function listConfig() {
@@ -341,6 +338,15 @@ export function listConfig() {
 export function updateConfig(key: string, value: string) {
   const spec = CONFIG_SPECS.find((item) => item.key === key);
   if (!spec) throw new Error(`unsupported config key: ${key}`);
+
+  const configWritable = !["0", "false", "no", "off"].includes(
+    String(process.env.RUNTIME_CONFIG_WRITABLE ?? "true").trim().toLowerCase(),
+  );
+  if (!configWritable) {
+    throw new Error(
+      "runtime configuration is deployment-managed; update the Kubernetes ConfigMap and roll out the workload",
+    );
+  }
 
   const normalized = coerce(spec, value);
   const map = loadEnvFileMap();
@@ -359,11 +365,8 @@ export function updateConfig(key: string, value: string) {
 }
 
 export async function listSecrets() {
-  await ensureRuntimeSecretTable();
-  const rows = await prisma.runtimeSecret.findMany({
-    where: { key: { in: [...SECRET_KEYS] } },
-  });
-  const byKey = new Map(rows.map((row) => [row.key, row]));
+  const rows = await RuntimeSecretModel.find({ _id: { $in: [...SECRET_KEYS] } }).lean() as Array<Record<string, any>>;
+  const byKey = new Map(rows.map((row) => [String(row._id), row]));
 
   return SECRET_KEYS.map((key) => {
     const row = byKey.get(key);
@@ -388,16 +391,11 @@ export async function setSecret(key: string, value: string) {
   const normalized = value.trim();
   if (!normalized) throw new Error("secret value cannot be empty");
 
-  await ensureRuntimeSecretTable();
   const masterKey = resolveSecretMasterKey(true);
   const encryptedValue = encryptSecretValue(normalized, masterKey);
   const maskedPreview = mask(normalized);
 
-  await prisma.runtimeSecret.upsert({
-    where: { key: secretKey },
-    create: { key: secretKey, encryptedValue, maskedPreview },
-    update: { encryptedValue, maskedPreview },
-  });
+  await RuntimeSecretModel.updateOne({ _id: secretKey }, { $set: { encryptedValue, maskedPreview } }, { upsert: true });
 
   stripSecretFromEnvFile(secretKey);
   setRuntimeSecretValue(secretKey, normalized);
@@ -406,8 +404,7 @@ export async function setSecret(key: string, value: string) {
 
 export async function clearSecret(key: string) {
   const secretKey = asSecretKey(key);
-  await ensureRuntimeSecretTable();
-  await prisma.runtimeSecret.deleteMany({ where: { key: secretKey } });
+  await RuntimeSecretModel.deleteOne({ _id: secretKey });
   stripSecretFromEnvFile(secretKey);
   setRuntimeSecretValue(secretKey, undefined);
   return { key: secretKey, configured: false, maskedPreview: null };

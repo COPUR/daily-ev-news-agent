@@ -4,7 +4,8 @@ This project follows practical, testable principles for local-first operation.
 
 ## 1) Local-first by default
 - Runs on developer machines without cloud dependencies.
-- Uses SQLite by default.
+- Uses a local MongoDB replica set by default so transactions and the outbox have
+  the same semantics locally and in deployment.
 - Exposes both API and dashboard for local operation.
 
 ## 2) Compliance-first collection
@@ -46,10 +47,11 @@ Use this recipe for all credentials and sensitive values:
    - gitleaks must pass
    - principles verification must pass (`node scripts/verify_principles.mjs`)
    - dependency guardrail verification must pass (`node scripts/check_dependency_guardrails.mjs`)
-     - allowlist + forbidden packages + dependency inventory + NoSQL/messaging policy checks
+     - allowlist + forbidden packages + dependency inventory + MongoDB/messaging policy checks
    - architecture boundary verification must pass (`node scripts/check_architecture_boundaries.mjs`)
    - boundary checklist verification must pass (`node scripts/check_boundary_checklist.mjs`)
    - DDD/Hex anti-pattern verification must pass (`node scripts/check_ddd_hex_guardrails.mjs`)
+   - documentation and diagram parity must pass (`node scripts/check_docs_integrity.mjs`)
 9. Keep production secrets out of developer machines when possible; use least privilege and short TTLs.
 10. If unsure whether data is secret, treat it as secret until reviewed.
 
@@ -61,4 +63,5 @@ Use this recipe for all credentials and sensitive values:
 - Run architecture boundary guardrails locally: `node scripts/check_architecture_boundaries.mjs`
 - Run boundary checklist locally: `node scripts/check_boundary_checklist.mjs`
 - Run DDD/Hex anti-pattern guardrails locally: `node scripts/check_ddd_hex_guardrails.mjs`
+- Run documentation/diagram guardrails locally: `node scripts/check_docs_integrity.mjs`
 - CI also runs this check in `.github/workflows/ci.yml`.

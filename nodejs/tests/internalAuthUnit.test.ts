@@ -1,12 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-type MockPrisma = {
-  internalAuthToken: {
+type MockMongo = {
+  InternalAuthTokenModel: {
     updateMany: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
-    findUnique: ReturnType<typeof vi.fn>;
-    update: ReturnType<typeof vi.fn>;
+    findOne: ReturnType<typeof vi.fn>;
+    updateOne: ReturnType<typeof vi.fn>;
   };
 };
 
@@ -96,20 +96,20 @@ function validPayload(overrides: Record<string, unknown> = {}) {
 
 async function loadModule(options?: {
   env?: EnvOverrides;
-  prisma?: Partial<MockPrisma["internalAuthToken"]>;
+  mongo?: Partial<MockMongo["InternalAuthTokenModel"]>;
 }) {
   applyEnv(options?.env || {});
   vi.resetModules();
 
-  const prisma: MockPrisma = {
-    internalAuthToken: {
+  const mongo: MockMongo = {
+    InternalAuthTokenModel: {
       updateMany: vi.fn(async () => ({ count: 0 })),
-      create: vi.fn(async () => ({ id: 1 })),
-      findUnique: vi.fn(async () => null),
-      update: vi.fn(async () => ({ id: 1 })),
+      create: vi.fn(async () => ({ _id: "000000000000000000000001" })),
+      findOne: vi.fn(() => ({ lean: async () => null })),
+      updateOne: vi.fn(async () => ({ matchedCount: 1, modifiedCount: 1 })),
     },
   };
-  Object.assign(prisma.internalAuthToken, options?.prisma || {});
+  Object.assign(mongo.InternalAuthTokenModel, options?.mongo || {});
 
   const logger = {
     info: vi.fn(),
@@ -122,11 +122,11 @@ async function loadModule(options?: {
     child: vi.fn(() => logger),
   };
 
-  vi.doMock("../src/db/client.js", () => ({ prisma }));
+  vi.doMock("../src/infrastructure/mongodb/models.js", () => mongo);
   vi.doMock("../src/utils/logger.js", () => ({ logger }));
 
   const mod = await import("../src/services/internalAuth.js");
-  return { mod, prisma, logger };
+  return { mod, mongo, logger };
 }
 
 beforeEach(() => {
@@ -222,12 +222,12 @@ describe("internalAuth service unit coverage", () => {
   });
 
   it("authenticates with plaintext password and persists hashed token", async () => {
-    const { mod, prisma } = await loadModule();
+    const { mod, mongo } = await loadModule();
     const result = await mod.authenticate("internal-admin", "Passw0rd!123");
     expect(result.tokenType).toBe("Bearer");
     expect(result.token.split(".").length).toBe(3);
-    expect(prisma.internalAuthToken.updateMany).toHaveBeenCalledTimes(2);
-    expect(prisma.internalAuthToken.create).toHaveBeenCalledTimes(1);
+    expect(mongo.InternalAuthTokenModel.updateMany).toHaveBeenCalledTimes(2);
+    expect(mongo.InternalAuthTokenModel.create).toHaveBeenCalledTimes(1);
   });
 
   it("rejects public client IPs when private-network auth policy is enabled", async () => {
@@ -325,7 +325,7 @@ describe("internalAuth service unit coverage", () => {
   it("logs unhandled errors from downstream auth dependencies", async () => {
     const { mod, logger } = await loadModule({
       env: { INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: "false" },
-      prisma: {
+      mongo: {
         updateMany: vi.fn(async () => {
           throw new Error("db_write_failed");
         }),
@@ -512,16 +512,16 @@ describe("internalAuth service unit coverage", () => {
   });
 
   it("rejects inactive token records", async () => {
-    const { mod, prisma } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => null),
+    const { mod, mongo } = await loadModule({
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => null })),
       },
     });
     const token = signToken(validPayload(), process.env.INTERNAL_AUTH_JWT_SECRET!);
     await expect(mod.authorizeRequest({ headers: { authorization: `Bearer ${token}` } } as any)).rejects.toMatchObject({
       code: "token_inactive",
     });
-    expect(prisma.internalAuthToken.findUnique).toHaveBeenCalledTimes(1);
+    expect(mongo.InternalAuthTokenModel.findOne).toHaveBeenCalledTimes(1);
   });
 
   it("rejects subject mismatch and hash mismatch", async () => {
@@ -529,16 +529,16 @@ describe("internalAuth service unit coverage", () => {
     const now = new Date();
 
     const { mod: subjectMismatch } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => ({
-          id: 1,
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => ({
+          _id: "000000000000000000000001",
           username: "other-user",
           jti: "jwt-id-1",
           tokenHash: createHash("sha256").update(token).digest("hex"),
           tokenActive: true,
           issuedAt: now,
           expiresAt: new Date(Date.now() + 60_000),
-        })),
+        }) })),
       },
     });
     await expect(subjectMismatch.authorizeRequest({ headers: { authorization: `Bearer ${token}` } } as any)).rejects.toMatchObject({
@@ -546,16 +546,16 @@ describe("internalAuth service unit coverage", () => {
     });
 
     const { mod: hashMismatch } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => ({
-          id: 2,
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => ({
+          _id: "000000000000000000000002",
           username: "internal-admin",
           jti: "jwt-id-1",
           tokenHash: "deadbeef",
           tokenActive: true,
           issuedAt: now,
           expiresAt: new Date(Date.now() + 60_000),
-        })),
+        }) })),
       },
     });
     await expect(hashMismatch.authorizeRequest({ headers: { authorization: `Bearer ${token}` } } as any)).rejects.toMatchObject({
@@ -565,30 +565,30 @@ describe("internalAuth service unit coverage", () => {
 
   it("marks expired db records and rejects token", async () => {
     const token = signToken(validPayload(), process.env.INTERNAL_AUTH_JWT_SECRET!);
-    const { mod, prisma } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => ({
-          id: 3,
+    const { mod, mongo } = await loadModule({
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => ({
+          _id: "000000000000000000000003",
           username: "internal-admin",
           jti: "jwt-id-1",
           tokenHash: createHash("sha256").update(token).digest("hex"),
           tokenActive: true,
           issuedAt: new Date(Date.now() - 120_000),
           expiresAt: new Date(Date.now() - 1_000),
-        })),
+        }) })),
       },
     });
     await expect(mod.authorizeRequest({ headers: { authorization: `Bearer ${token}` } } as any)).rejects.toMatchObject({
       code: "token_expired",
     });
-    expect(prisma.internalAuthToken.updateMany).toHaveBeenCalledTimes(1);
+    expect(mongo.InternalAuthTokenModel.updateOne).toHaveBeenCalledTimes(1);
   });
 
   it("authorizes valid token and updates lastUsedAt", async () => {
     const token = signToken(validPayload(), process.env.INTERNAL_AUTH_JWT_SECRET!);
     const now = new Date();
     const record = {
-      id: 4,
+      _id: "000000000000000000000004",
       username: "internal-admin",
       jti: "jwt-id-1",
       tokenHash: createHash("sha256").update(token).digest("hex"),
@@ -596,24 +596,24 @@ describe("internalAuth service unit coverage", () => {
       issuedAt: now,
       expiresAt: new Date(Date.now() + 60_000),
     };
-    const { mod, prisma } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => record),
-        update: vi.fn(async () => ({ ...record, lastUsedAt: new Date() })),
+    const { mod, mongo } = await loadModule({
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => record })),
+        updateOne: vi.fn(async () => ({ matchedCount: 1, modifiedCount: 1 })),
       },
     });
 
     const context = await mod.authorizeRequest({ headers: { authorization: `Bearer ${token}` } } as any);
     expect(context.username).toBe("internal-admin");
     expect(context.jti).toBe("jwt-id-1");
-    expect(prisma.internalAuthToken.update).toHaveBeenCalledTimes(1);
+    expect(mongo.InternalAuthTokenModel.updateOne).toHaveBeenCalledTimes(1);
   });
 
   it("logs out valid token by revoking active jti", async () => {
     const token = signToken(validPayload(), process.env.INTERNAL_AUTH_JWT_SECRET!);
     const now = new Date();
     const record = {
-      id: 5,
+      _id: "000000000000000000000005",
       username: "internal-admin",
       jti: "jwt-id-1",
       tokenHash: createHash("sha256").update(token).digest("hex"),
@@ -621,16 +621,16 @@ describe("internalAuth service unit coverage", () => {
       issuedAt: now,
       expiresAt: new Date(Date.now() + 60_000),
     };
-    const { mod, prisma } = await loadModule({
-      prisma: {
-        findUnique: vi.fn(async () => record),
-        update: vi.fn(async () => ({ ...record, lastUsedAt: new Date() })),
+    const { mod, mongo } = await loadModule({
+      mongo: {
+        findOne: vi.fn(() => ({ lean: async () => record })),
+        updateOne: vi.fn(async () => ({ matchedCount: 1, modifiedCount: 1 })),
       },
     });
 
     const context = await mod.logout({ headers: { authorization: `Bearer ${token}` } } as any);
     expect(context.jti).toBe("jwt-id-1");
-    expect(prisma.internalAuthToken.updateMany).toHaveBeenCalled();
+    expect(mongo.InternalAuthTokenModel.updateOne).toHaveBeenCalled();
   });
 
   it("builds and validates password hashes", async () => {

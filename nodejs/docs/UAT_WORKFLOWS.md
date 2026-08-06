@@ -159,5 +159,5 @@ The following remain manual (or environment-gated) by design:
 
 ## 6) Documentation Parity Note
 
-`POST /pipeline/runs/<run_id>/recover` is implemented in `nodejs/src/routes/api.ts`.
+`POST /pipeline/runs/<run_id>/recover` is implemented in `nodejs/src/routes/pipeline.ts`.
 UAT case `UAT-011` validates route reachability by probing a non-existent run id.

@@ -337,7 +337,7 @@ export function buildRefinePrompt(args: RefineNewsletterArgs): string {
     "- If uncertain about a fact, label it as 'reported' and keep the citation.",
     "- You MUST cover every citation in the catalog exactly once in the bullet list (1 bullet per citation).",
     "- Do NOT invent new links. Do NOT use the word 'kaynak'/'source' as a citation token; ONLY [A#] tokens count as citations.",
-    "- Keep content_markdown and content_text <= 1800 characters each.",
+    `- Keep content_markdown and content_text <= ${env.DAILY_POST_MAX_CHARACTERS} characters each.`,
     "- content_markdown MUST follow the template headings exactly (do not omit sections).",
     "- content_text MUST follow the text template sections (do not omit sections).",
     "",

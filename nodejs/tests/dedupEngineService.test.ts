@@ -1,38 +1,49 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DedupArticleGateway } from "../src/services/dedupEngine/ports.js";
-import { DedupEngineNoSqlRepository } from "../src/services/dedupEngine/repository.js";
 import { DedupEngineService } from "../src/services/dedupEngine/service.js";
 
-const tempDirs: string[] = [];
+const oid = (value: number) => value.toString(16).padStart(24, "0");
 
 function createRepository() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dedup-engine-service-"));
-  tempDirs.push(dir);
-  return new DedupEngineNoSqlRepository(path.join(dir, "dedup_engine.json"));
+  const runs: any[] = [];
+  return {
+    getSchemaDescriptor: () => ({
+      schemaVersion: 2,
+      schemaName: "dedup_engine/v2",
+      modelingStrategy: "aggregate-document",
+      collections: [],
+    }),
+    getStats: vi.fn(async () => ({
+      storageCollection: "dedup_runs",
+      runCount: runs.length,
+      candidateFingerprintCount: runs.reduce((sum, run) => sum + run.candidateCount, 0),
+      clusterCount: runs.reduce((sum, run) => sum + run.clusterCount, 0),
+      clusterMemberCount: 0,
+      eventCount: 0,
+      updatedAt: runs.at(-1)?.finishedAt || new Date(0).toISOString(),
+    })),
+    getLatestRun: vi.fn(async () => runs.at(-1) || null),
+    persistRun: vi.fn(async ({ summary }: any) => {
+      const row = { ...summary, createdAt: summary.startedAt, updatedAt: summary.finishedAt };
+      runs.push(row);
+      return row;
+    }),
+  };
 }
-
-afterAll(() => {
-  for (const dir of tempDirs) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
 
 describe("dedup engine service", () => {
   it("runs dedup flow and persists successful run summary", async () => {
     const gateway: DedupArticleGateway = {
       listRawArticlesSince: vi.fn(async () => [
         {
-          id: 101,
+          id: oid(101),
           normalizedUrl: "https://example.com/a",
           title: "A",
           content: "tesla battery line expansion",
           publishedAt: new Date("2026-02-26T00:00:00.000Z"),
         },
         {
-          id: 102,
+          id: oid(102),
           normalizedUrl: "https://example.com/a",
           title: "A duplicated",
           content: "tesla battery expansion details",
@@ -43,10 +54,10 @@ describe("dedup engine service", () => {
     };
 
     const repository = createRepository();
-    const service = new DedupEngineService(gateway, repository);
-    expect(service.getLatestRun()).toBeNull();
-    expect(service.getStats().runCount).toBe(0);
-    expect(service.getSchemaDescriptor().schemaName).toBe("dedup_engine/v1");
+    const service = new DedupEngineService(gateway, repository as any);
+    await expect(service.getLatestRun()).resolves.toBeNull();
+    expect((await service.getStats()).runCount).toBe(0);
+    expect(service.getSchemaDescriptor().schemaName).toBe("dedup_engine/v2");
     const seenTopics: string[] = [];
     const unsubscribe = service.onEvent("dedup.run.completed", (event) => {
       seenTopics.push(event.topic);
@@ -60,7 +71,7 @@ describe("dedup engine service", () => {
     expect(run.candidateCount).toBe(2);
     expect(run.clusterCount).toBeGreaterThanOrEqual(1);
     expect(seenTopics).toEqual(["dedup.run.completed"]);
-    expect(repository.getLatestRun()?.runId).toBe(run.runId);
+    expect((await repository.getLatestRun())?.runId).toBe(run.runId);
     expect(vi.mocked(gateway.listRawArticlesSince)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(gateway.persistClusters)).toHaveBeenCalledTimes(1);
   });
@@ -73,7 +84,7 @@ describe("dedup engine service", () => {
       persistClusters: vi.fn(async () => ({ duplicatesCount: 0 })),
     };
     const repository = createRepository();
-    const service = new DedupEngineService(gateway, repository);
+    const service = new DedupEngineService(gateway, repository as any);
     const seenFailed: string[] = [];
     const stopFailed = service.onEvent("dedup.run.failed", (event) => {
       seenFailed.push(String(event.payload?.error || ""));
@@ -82,7 +93,7 @@ describe("dedup engine service", () => {
     await expect(service.runRecent(2, { trigger: "api" })).rejects.toThrow(/db unavailable/i);
     stopFailed();
     expect(seenFailed.some((item) => item.includes("db unavailable"))).toBe(true);
-    const latest = repository.getLatestRun();
+    const latest = await repository.getLatestRun();
     expect(latest?.status).toBe("failed");
     expect(String(latest?.error || "")).toContain("db unavailable");
   });
@@ -93,7 +104,7 @@ describe("dedup engine service", () => {
       persistClusters: vi.fn(async () => ({ duplicatesCount: 0 })),
     };
     const repository = createRepository();
-    const service = new DedupEngineService(gateway, repository);
+    const service = new DedupEngineService(gateway, repository as any);
 
     const run = await service.runRecent(Number.NaN, {
       // intentionally omitted known trigger value to use fallback branch
@@ -113,7 +124,7 @@ describe("dedup engine service", () => {
       persistClusters: vi.fn(async () => ({ duplicatesCount: 0 })),
     };
     const repository = createRepository();
-    const service = new DedupEngineService(gateway, repository);
+    const service = new DedupEngineService(gateway, repository as any);
 
     const run = await service.runRecent(100);
     expect(run.trigger).toBe("manual");
@@ -128,10 +139,10 @@ describe("dedup engine service", () => {
       persistClusters: vi.fn(async () => ({ duplicatesCount: 0 })),
     };
     const repository = createRepository();
-    const service = new DedupEngineService(gateway, repository);
+    const service = new DedupEngineService(gateway, repository as any);
 
     await expect(service.runRecent(2, { trigger: "manual" })).rejects.toThrow(/transient-string-error/i);
-    const latest = repository.getLatestRun();
+    const latest = await repository.getLatestRun();
     expect(latest?.status).toBe("failed");
     expect(String(latest?.error || "")).toContain("transient-string-error");
   });

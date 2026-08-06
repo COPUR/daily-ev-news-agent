@@ -43,7 +43,7 @@ export interface SignalEvaluation {
   packHits: PackHit[];
   selectedTermPacks: string[];
   minSignalScore: number;
-  signalsJson: Record<string, unknown>;
+  signals: Record<string, unknown>;
 }
 
 const DEFAULT_MIN_SIGNAL_SCORE = 0;
@@ -479,7 +479,7 @@ export function evaluate2026Signal(
   }
   const accepted = !skipReason;
 
-  const signalsJson: Record<string, unknown> = {
+  const signals: Record<string, unknown> = {
     taxonomyVersion: "2026_reasoning_physical_ai_v1",
     sourceSignalConfig: {
       includeKeywords: sourceConfig.includeKeywords,
@@ -519,7 +519,7 @@ export function evaluate2026Signal(
     packHits: sortedPackHits,
     selectedTermPacks: sourceConfig.termPacks,
     minSignalScore: sourceConfig.minSignalScore,
-    signalsJson,
+    signals,
   };
 }
 

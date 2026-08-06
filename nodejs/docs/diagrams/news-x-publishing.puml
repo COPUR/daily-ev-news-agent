@@ -1,46 +1,44 @@
-@startuml
-title Approved News to One X Post
+@startuml NewsXPublishing
+title Approved News Item to One X Post
 skinparam shadowing false
 
 actor Editor
 participant Dashboard
 participant "Newsletter API" as API
-database "Newsletter Document" as Newsletter
-participant "Guarded Rewrite Agent" as Agent
+database "MongoDB newsletter_documents" as Newsletter
+participant "News Publishing Service" as Service
 participant "DLP + Media Guardrails" as Guardrails
-cloud "LLM Provider" as LLM
-database "posted_news" as Ledger
-cloud "X API" as X
+participant "LLM Provider" as LLM
+database "MongoDB posted_news" as Ledger
+participant "X API" as X
 
 Editor -> Dashboard : approve news item
 Dashboard -> API : POST /news/{articleId}/approval
 API -> Newsletter : persist approval + audit
-
-Editor -> Dashboard : Rewrite + Post to X
+Editor -> Dashboard : rewrite + post
 Dashboard -> API : POST /news/{articleId}/post-to-x
-API -> Newsletter : require approved
-API -> Ledger : check document/collection/article dedupe key
-API -> Agent : rewrite approved facts
-Agent -> Guardrails : DLP + validate optional image URL
-Guardrails -> LLM : text or multimodal prompt
-LLM --> Guardrails : strict JSON {text}
-Guardrails --> Agent : <=280, exact source URL, no PII/secrets
-Agent --> API : text + compact policy audit
-API -> Ledger : reserve status=posting
-API -> X : create one post
-alt X returns post id
-  X --> API : post id + URL
-  API -> Ledger : status=posted
-else definitive rejection
-  X --> API : rejected
-  API -> Ledger : status=failed
-else timeout / ambiguous network result
-  X --> API : unknown outcome
-  API -> Ledger : status=uncertain; block retry
+API -> Newsletter : require approved state
+API -> Ledger : check deterministic dedupe key
+API -> Service : rewrite approved facts
+Service -> Guardrails : validate prompt, DLP, and media URL
+Guardrails -> LLM : bounded text or multimodal request
+LLM --> Guardrails : strict JSON candidate
+Guardrails --> Service : <=280 chars + exact source URL
+Service -> Ledger : reserve unique key, status=posting
+Service -> X : create and verify post
+alt X confirms post
+  X --> Service : post id + URL
+  Service -> Ledger : status=posted
+else X definitively rejects
+  X --> Service : rejection
+  Service -> Ledger : status=failed
+else outcome is ambiguous
+  X --> Service : timeout / unknown
+  Service -> Ledger : status=uncertain; block automatic retry
 end
 
 note right of Ledger
-  No credentials or raw provider
-  requests are persisted.
+  Credentials and raw provider
+  requests are never persisted.
 end note
 @enduml

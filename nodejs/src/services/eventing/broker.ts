@@ -208,9 +208,13 @@ export class KafkaEventBrokerPublisher implements EventBrokerPublisher {
     const clientId = normalizeText(env.KAFKA_CLIENT_ID) || "daily-ev-news-agent-node";
     const kafka = new Kafka({ clientId, brokers });
     const legacyPartitioner = (moduleRef as any).Partitioners?.LegacyPartitioner;
-    this.producer = legacyPartitioner
-      ? kafka.producer({ createPartitioner: legacyPartitioner })
-      : kafka.producer();
+    const producerOptions = {
+      idempotent: true,
+      allowAutoTopicCreation: false,
+      retry: { initialRetryTime: 300, retries: 8, maxRetryTime: 30_000 },
+      ...(legacyPartitioner ? { createPartitioner: legacyPartitioner } : {}),
+    };
+    this.producer = kafka.producer(producerOptions);
     await this.producer.connect();
     this.connected = true;
   }
@@ -225,6 +229,7 @@ export class KafkaEventBrokerPublisher implements EventBrokerPublisher {
     const headers = normalizeHeaders(message.headers);
     await producer.send({
       topic,
+      acks: -1,
       messages: [
         {
           key,
@@ -262,7 +267,7 @@ export class RabbitMqEventBrokerPublisher implements EventBrokerPublisher {
     }
     const exchange = normalizeText(env.RABBITMQ_EXCHANGE) || "eventing.topic";
     this.connection = await connectFn(url);
-    this.channel = await this.connection.createChannel();
+    this.channel = await this.connection.createConfirmChannel();
     await this.channel.assertExchange(exchange, "topic", { durable: true });
     this.connected = true;
   }
@@ -276,14 +281,26 @@ export class RabbitMqEventBrokerPublisher implements EventBrokerPublisher {
     const routingKey = `${prefix}${normalizeTopic(message.topic)}`;
     const headers = normalizeHeaders(message.headers);
     const body = Buffer.from(payloadToJson(message.payload), "utf-8");
-    const ok = channel.publish(exchange, routingKey, body, {
+    const accepted = channel.publish(exchange, routingKey, body, {
       contentType: "application/json",
       persistent: true,
       headers,
     });
-    if (!ok) {
-      throw new Error(`RabbitMQ publish backpressure for routingKey=${routingKey}`);
+    if (!accepted) {
+      await new Promise<void>((resolve, reject) => {
+        const onDrain = () => {
+          channel.off?.("error", onError);
+          resolve();
+        };
+        const onError = (error: Error) => {
+          channel.off?.("drain", onDrain);
+          reject(error);
+        };
+        channel.once("drain", onDrain);
+        channel.once("error", onError);
+      });
     }
+    await channel.waitForConfirms();
   }
 
   async close(): Promise<void> {
@@ -300,8 +317,8 @@ export class RabbitMqEventBrokerPublisher implements EventBrokerPublisher {
 }
 
 export function assertEventingGuardrails() {
-  if (!env.EVENT_GUARDRAIL_NOSQL_ONLY) {
-    throw new Error("Guardrail violation: EVENT_GUARDRAIL_NOSQL_ONLY must remain true.");
+  if (!env.EVENT_GUARDRAIL_MONGODB_ONLY) {
+    throw new Error("Guardrail violation: EVENT_GUARDRAIL_MONGODB_ONLY must remain true.");
   }
   if (env.EVENT_BROKER_PROVIDER !== "kafka" && env.EVENT_BROKER_PROVIDER !== "rabbitmq") {
     throw new Error("Guardrail violation: EVENT_BROKER_PROVIDER must be kafka or rabbitmq.");

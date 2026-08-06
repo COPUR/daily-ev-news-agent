@@ -34,8 +34,6 @@ data:
   XAI_BASE_URL: "https://api.x.ai/v1"
   XAI_MODEL: "grok-4-0709"
   SERPER_ENDPOINT: "https://google.serper.dev/search"
-  NEWSLETTER_NOSQL_PATH: "/app/.runtime/newsletter_documents.json"
-  CPO_PRICING_NOSQL_PATH: "/app/.runtime/cpo_pricing_engine.json"
   CPO_CATALOG_CSV_PATH: "/app/data/cpo/epdk_licenses_2026-02-25.csv"
   CPO_SCRAPER_ENABLEMENT_PATH: "/app/config/cpo-scraper-enablement.json"
   SUPPORTED_SCRAPE_LANGUAGES_CSV: "en,tr,zh,ru,uk,fr,de,es,it,pt,nl,pl,sv,no,fi,da,cs,ro,hu,el,bg,sr,hr,sk,sl,et,lv,lt"

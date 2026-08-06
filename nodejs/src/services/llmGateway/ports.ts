@@ -1,4 +1,11 @@
-import type { LlmGatewayChatRequest, LlmGatewayPromptRequest, LlmGatewayProvider, LlmGatewayResponse } from "./types.js";
+import type {
+  LlmGatewayChatRequest,
+  LlmGatewayPromptRequest,
+  LlmGatewayProvider,
+  LlmGatewayResponse,
+  LlmGatewayTaskRequest,
+  LlmGatewayTaskResponse,
+} from "./types.js";
 
 export interface LlmProviderStrategyPort {
   readonly provider: LlmGatewayProvider;
@@ -9,5 +16,5 @@ export interface LlmProviderStrategyPort {
 export interface LlmGatewayPort {
   runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse>;
   runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse>;
+  executeTask(args: LlmGatewayTaskRequest): Promise<LlmGatewayTaskResponse>;
 }
-

@@ -1,55 +1,42 @@
-@startuml DailyEvNewsAgentContainer
+@startuml C4Container
 !include <C4/C4_Container>
 
-title Daily EV News Agent - C4 Level 2 Container Diagram
+title Daily EV News Agent - C4 Level 2 Containers
 LAYOUT_LANDSCAPE()
 
-Person(editor, "Editor / Operator", "Curates news and approves publication.")
+Person(editor, "Editor / Operator", "Curates news and explicitly approves external publication.")
 Person(admin, "Platform Administrator", "Configures, secures, and operates the platform.")
-Person_Ext(automation, "Automation", "Controlled scripts and scheduled API clients.")
+System_Ext(keycloak, "Keycloak", "OIDC/OAuth 2.1 identity and DPoP token issuer.")
+System_Ext(sources, "News/CPO Sources", "RSS, HTML, X read, Grok, and tariff endpoints.")
+System_Ext(models, "Model Providers", "Local/Ollama, OpenAI, Hugging Face, and xAI.")
+System_Ext(x_api, "X API", "Approved create and verification calls.")
+System_Ext(consumers, "Downstream Consumers", "Idempotent consumers of versioned contracts.")
 
-System_Ext(keycloak, "Keycloak Identity Provider", "OIDC/OAuth 2.1 identity and DPoP-bound token issuer.")
-System_Ext(news_sources, "News Providers", "RSS, HTML, X read, and Grok discovery endpoints.")
-System_Ext(llm, "LLM Providers", "Local/Ollama, OpenAI, Hugging Face, and xAI.")
-System_Ext(search, "Serper Search", "Optional related-link search.")
-System_Ext(x_api, "X API", "News reads and approved post create/verify operations.")
-System_Ext(consumers, "Downstream Consumers", "Idempotent consumers of versioned event contracts.")
-
-System_Boundary(daily_ev_boundary, "Daily EV News Agent") {
-  Container(spa, "Decoupled SPA", "TypeScript, Vite, JOSE", "Runs in the browser; owns PKCE, DPoP proof creation, token lifecycle, and operator views.")
-  Container(legacy_ui, "Legacy Dashboard", "HTML, CSS, JavaScript", "Static same-origin dashboard bundled with the API for controlled legacy/local operation.")
-  Container(api, "Node API and Worker", "Node.js 24, Express 5, TypeScript", "REST API, OAuth/DPoP enforcement, in-process scheduler, pipeline, domain services, publishing agent, health, and outbox dispatcher.")
-
-  ContainerDb(sqlite, "Relational Store", "SQLite, Prisma 7", "Authoritative sources, raw items, articles, clusters, posts, runs/logs, posted_news, auth sessions, and encrypted runtime secrets.")
-  ContainerDb(newsletter_store, "Newsletter Document Store", "JSON file on persistent volume", "Authoritative newsletter collections, variants, versions, and audit history.")
-  ContainerDb(event_store, "Eventing State Store", "JSON file on persistent volume", "Outbox events, claims, retries, dead letters, replay audit, dispatch runs, and offsets.")
-  ContainerQueue(broker, "Event Broker", "Redpanda / Kafka API", "Durable keyed topic records for internal workflow and integration events.")
+System_Boundary(system, "Daily EV News Agent") {
+  Container(spa, "SPA", "TypeScript/Vite", "PKCE, DPoP, token lifecycle, and operator views.")
+  Container(dashboard, "Bundled Dashboard", "HTML/CSS/JavaScript", "Same-origin local operator experience.")
+  Container(api, "Node API and Workers", "Node.js 24, Express 5, TypeScript", "HTTP boundaries, schedulers, pipelines, bounded-context services, publication, and outbox dispatch.")
+  ContainerDb(mongo, "MongoDB Authority", "MongoDB 8 replica set, Mongoose 9", "All authoritative aggregates, references, audit ledgers, secrets, leases, and transactional outbox records.")
+  ContainerQueue(brokers, "Event Delivery", "Redpanda/Kafka and RabbitMQ", "At-least-once delivery of committed outbox events.")
+  ContainerDb(redis, "Cache", "Redis", "Cache-aside catalog views; disposable and rebuildable.")
+  ContainerDb(search, "Search Projection", "Elasticsearch", "Versioned catalog projection; disposable and rebuildable.")
 }
 
 Rel(editor, spa, "Uses", "HTTPS")
-Rel(editor, legacy_ui, "Uses in controlled legacy mode", "HTTPS")
-Rel(admin, spa, "Administers and monitors", "HTTPS")
-Rel(automation, api, "Triggers workflows", "HTTPS/JSON")
-
-Rel(spa, keycloak, "Authenticates and refreshes tokens", "OIDC/OAuth 2.1 + PKCE + DPoP")
+Rel(editor, dashboard, "Uses locally", "HTTP(S)")
+Rel(admin, spa, "Administers", "HTTPS")
+Rel(spa, keycloak, "Authenticates", "OAuth 2.1 + PKCE + DPoP")
 Rel(spa, api, "Calls protected APIs", "HTTPS/JSON + DPoP")
-Rel(legacy_ui, api, "Calls same-origin APIs", "HTTP(S)/JSON")
-
-Rel(api, keycloak, "Validates issuer keys and claims", "JWKS/JWT")
-Rel(api, sqlite, "Reads and writes authoritative relational data", "Prisma adapter / local file I/O")
-Rel(api, newsletter_store, "Reads and writes newsletter lifecycle", "Serialized local file I/O")
-Rel(api, event_store, "Enqueues, claims, retries, and audits events", "Serialized local file I/O")
-Rel(api, broker, "Publishes persisted canonical envelopes", "Kafka protocol, at-least-once")
-Rel(consumers, broker, "Consumes versioned events idempotently", "Kafka protocol")
-
-Rel(api, news_sources, "Fetches source records and pages", "HTTPS, RSS/XML, HTML, JSON")
-Rel(api, llm, "Requests policy-guarded generation", "HTTPS/JSON")
-Rel(api, search, "Finds optional related links", "HTTPS/JSON")
-Rel(api, x_api, "Reads and creates/verifies posts", "HTTPS/JSON")
-
-UpdateElementStyle(event_store, $bgColor="#F6C85F", $fontColor="#111111", $borderColor="#A56700")
-UpdateRelStyle(api, event_store, $textColor="#A56700", $lineColor="#A56700")
+Rel(dashboard, api, "Calls same-origin APIs", "HTTP(S)/JSON")
+Rel(api, mongo, "Executes native document reads and majority-journaled transactions", "MongoDB wire protocol")
+Rel(api, brokers, "Dispatches committed canonical envelopes", "Kafka/RabbitMQ")
+Rel(consumers, brokers, "Consumes idempotently", "Kafka/RabbitMQ")
+Rel(api, redis, "Reads/invalidates derived cache", "RESP/TLS")
+Rel(api, search, "Builds versioned projection", "HTTPS")
+Rel(api, keycloak, "Validates claims", "JWKS/JWT")
+Rel(api, sources, "Fetches bounded untrusted inputs", "HTTPS/RSS/HTML/JSON")
+Rel(api, models, "Requests guarded inference", "HTTPS/JSON")
+Rel(api, x_api, "Publishes after human approval", "HTTPS/JSON")
 
 SHOW_LEGEND()
 @enduml
-

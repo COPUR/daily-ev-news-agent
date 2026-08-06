@@ -1,12 +1,12 @@
 import crypto from "node:crypto";
 import { Router } from "express";
-import { RunStatus, RunTrigger, type Prisma } from "@prisma/client";
-import { prisma } from "../db/client.js";
+import { RunStatus, RunTrigger, type SortOrder } from "../domain/persistence.js";
+import { ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
 import { runPipeline } from "../services/pipeline.js";
 import { newsletterService } from "../services/newsletter/index.js";
-import { parseJson, sendError, stringifyJson } from "./http.js";
+import { sendError } from "./http.js";
 
-function parseSortDir(value: unknown): Prisma.SortOrder {
+function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
   return raw === "asc" ? "asc" : "desc";
 }
@@ -61,24 +61,25 @@ export function createPipelineRouter() {
     const sortBy = parseSortBy(request.query.sortBy, new Set(["startedAt", "finishedAt", "status", "id"]), "startedAt");
     const sortDir = parseSortDir(request.query.sortDir);
 
-    const orderBy: Prisma.PipelineRunOrderByWithRelationInput[] = [];
+    const sort: Record<string, 1 | -1> = {};
+    const direction = sortDir === "asc" ? 1 : -1;
     if (sortBy === "finishedAt") {
-      orderBy.push({ finishedAt: sortDir }, { startedAt: "desc" });
+      sort.finishedAt = direction; sort.startedAt = -1;
     } else if (sortBy === "status") {
-      orderBy.push({ status: sortDir }, { startedAt: "desc" });
+      sort.status = direction; sort.startedAt = -1;
     } else if (sortBy === "id") {
-      orderBy.push({ id: sortDir });
+      sort.id = direction;
     } else {
-      orderBy.push({ startedAt: sortDir });
+      sort.startedAt = direction;
     }
 
     const [rows, total] = await Promise.all([
-      prisma.pipelineRun.findMany({ orderBy, take: limit, skip: offset }),
-      prisma.pipelineRun.count(),
+      PipelineRunModel.find({}).sort(sort).skip(offset).limit(limit).lean(),
+      PipelineRunModel.countDocuments(),
     ]);
 
     reply.json({
-      items: rows.map((item) => ({ ...item, summaryJson: parseJson(item.summaryJson, {}) })),
+      items: rows,
       total,
       limit,
       offset,
@@ -89,52 +90,42 @@ export function createPipelineRouter() {
   });
 
   router.get("/pipeline/runs/:runId", async (request, reply) => {
-    const run = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+    const run = await PipelineRunModel.findById(request.params.runId).lean();
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-    reply.json({ ...run, summaryJson: parseJson(run.summaryJson, {}) });
+    reply.json(run);
   });
 
   router.get("/pipeline/runs/:runId/output", async (request, reply) => {
-    const run = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+    const run = await PipelineRunModel.findById(request.params.runId).lean() as Record<string, any> | null;
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
 
-    const summary = parseJson<any>(run.summaryJson, {});
-    const generatedPostId = Number(summary.generatedPostId ?? summary.generated_post_id ?? 0);
+    const summary = run.summary && typeof run.summary === "object" ? run.summary as Record<string, any> : {};
+    const generatedPostId = String(summary.generatedPostId ?? summary.generated_post_id ?? "");
 
     let post: any = null;
     let selectedArticles: any[] = [];
     let newsletter: { documentId: string; collectionId: string } | null = null;
 
     if (generatedPostId) {
-      const dailyPost = await prisma.dailyPost.findUnique({ where: { id: generatedPostId } });
+      const dailyPost = await DailyPostModel.findById(generatedPostId).lean() as Record<string, any> | null;
       if (dailyPost) {
-        const items = await prisma.dailyPostItem.findMany({
-          where: { postId: dailyPost.id },
-          orderBy: { position: "asc" },
-        });
-
-        const articles = await Promise.all(
-          items.map(async (item) => prisma.article.findUnique({ where: { id: item.articleId } })),
-        );
-        selectedArticles = articles
-          .filter(Boolean)
+        const items = [...(Array.isArray(dailyPost.items) ? dailyPost.items : [])].sort((left, right) => left.position - right.position);
+        const articleRows = await ArticleModel.find({ _id: { $in: items.map((item) => String(item.articleId)) } }).lean() as Array<Record<string, any>>;
+        const byId = new Map(articleRows.map((article) => [String(article._id), article]));
+        selectedArticles = items
+          .map((item) => byId.get(String(item.articleId)))
+          .filter((article): article is Record<string, any> => Boolean(article))
           .map((article) => ({
-            id: article!.id,
-            title: article!.title,
-            url: article!.url,
-            summary: article!.summary || "",
-            topic: article!.topic,
-            language: article!.language,
-            publishedAt: article!.publishedAt,
+            id: String(article._id), title: article.title, url: article.url, summary: article.summary || "",
+            topic: article.topic, language: article.language, publishedAt: article.publishedAt,
           }));
 
         post = {
           ...dailyPost,
-          metadataJson: parseJson(dailyPost.metadataJson, {}),
           items,
         };
 
-        const doc = await newsletterService().findDocumentByDailyPostId(dailyPost.id);
+        const doc = await newsletterService().findDocumentByDailyPostId(String(dailyPost._id));
         if (doc) {
           const collections = doc.newsletter?.news_collections || [];
           const firstCollectionId = collections[0]?.collection_id || `collection-${doc.post_date}`;
@@ -144,7 +135,7 @@ export function createPipelineRouter() {
     }
 
     reply.json({
-      run: { ...run, summaryJson: summary },
+      run: { ...run, summary },
       post,
       selectedArticles,
       newsletter,
@@ -153,7 +144,7 @@ export function createPipelineRouter() {
 
   router.post("/pipeline/runs/:runId/recover", async (request, reply) => {
     try {
-      const failedRun = await prisma.pipelineRun.findUnique({ where: { id: request.params.runId } });
+      const failedRun = await PipelineRunModel.findById(request.params.runId).lean() as Record<string, any> | null;
       if (!failedRun) {
         return reply.status(400).json({
           detail: `Pipeline run not found for recovery: ${request.params.runId}`,
@@ -162,7 +153,7 @@ export function createPipelineRouter() {
       }
       if (failedRun.status !== RunStatus.failed) {
         return reply.status(409).json({
-          detail: `Only failed runs can be recovered (run ${failedRun.id} is ${failedRun.status}).`,
+          detail: `Only failed runs can be recovered (run ${failedRun._id} is ${failedRun.status}).`,
           code: "pipeline_run_not_failed",
         });
       }
@@ -179,16 +170,14 @@ export function createPipelineRouter() {
         runId: crypto.randomUUID(),
       });
 
-      const summary = parseJson<Record<string, unknown>>(failedRun.summaryJson, {});
+      const summary = failedRun.summary && typeof failedRun.summary === "object" ? failedRun.summary as Record<string, unknown> : {};
       const existingRecovery =
         summary.recovery && typeof summary.recovery === "object" && !Array.isArray(summary.recovery)
           ? (summary.recovery as Record<string, unknown>)
           : {};
 
-      await prisma.pipelineRun.update({
-        where: { id: failedRun.id },
-        data: {
-          summaryJson: stringifyJson({
+      await PipelineRunModel.updateOne({ _id: failedRun._id, status: RunStatus.failed }, { $set: {
+          summary: {
             ...summary,
             recovery: {
               ...existingRecovery,
@@ -196,26 +185,23 @@ export function createPipelineRouter() {
               recoveredAt,
               recoveryReason,
             },
-          }),
-        },
-      });
+          },
+        } });
 
-      await prisma.pipelineLog.create({
-        data: {
-          runId: failedRun.id,
+      await PipelineLogModel.create({
+          runId: failedRun._id,
           level: "info",
           step: "run",
           message: "Run recovered via /pipeline/runs/:runId/recover endpoint.",
-          payloadJson: stringifyJson({
+          payload: {
             recoveryReason,
             recoveredAt,
             recoveredByRunId: outcome.runId,
-          }),
-        },
+          },
       });
 
       return reply.json({
-        recoveredFromRunId: failedRun.id,
+        recoveredFromRunId: failedRun._id,
         recoveredAt,
         recoveryReason,
         run: outcome,
@@ -228,17 +214,17 @@ export function createPipelineRouter() {
   router.get("/pipeline/runs/:runId/logs/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 200), 2000));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
-    const where: Prisma.PipelineLogWhereInput = { runId: request.params.runId };
-    if (request.query.level) where.level = String(request.query.level);
+    const filter: Record<string, unknown> = { runId: request.params.runId };
+    if (request.query.level) filter.level = String(request.query.level);
     const sortDir = parseSortDir(request.query.sortDir ?? "asc");
 
     const [rows, total] = await Promise.all([
-      prisma.pipelineLog.findMany({ where, orderBy: { ts: sortDir }, take: limit, skip: offset }),
-      prisma.pipelineLog.count({ where }),
+      PipelineLogModel.find(filter).sort({ ts: sortDir === "asc" ? 1 : -1 }).skip(offset).limit(limit).lean(),
+      PipelineLogModel.countDocuments(filter),
     ]);
 
     reply.json({
-      items: rows.map((row) => ({ ...row, payloadJson: parseJson(row.payloadJson, null) })),
+      items: rows,
       total,
       limit,
       offset,

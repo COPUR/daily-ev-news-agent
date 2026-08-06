@@ -1,117 +1,31 @@
 # Integration Map
 
-This document maps all runtime integrations for the Node.js implementation, including inbound channels, outbound providers, and audit/health coverage.
-
-## 1) Integration Boundary
-
 ```mermaid
 flowchart LR
-    Browser["Dashboard Browser"] --> API["Express API\n(src/routes/api.ts)"]
-    Browser --> IdP["Keycloak IdP\n(OAuth2.1 + PKCE)"]
-    CLI["CLI / Scripts\n(src/scripts/runPipelineOnce.ts)"] --> API
-    Cron["node-cron Scheduler\n(src/services/scheduler.ts)"] --> API
-
-    API --> Pipeline["Pipeline Service\n(src/services/pipeline.ts)"]
-    API --> Newsletter["Newsletter Store\n(src/services/newsletterStore.ts)"]
-    API --> RuntimeAdmin["Runtime Admin\n(src/services/runtimeAdmin.ts)"]
-    API --> IdP
-
-    Pipeline --> DB["SQLite via Prisma"]
-    Newsletter --> NoSQL["Newsletter NoSQL JSON\n.runtime/newsletter_documents.json"]
-    RuntimeAdmin --> RuntimeSecret["RuntimeSecret table\n(encrypted secrets)"]
-
-    Pipeline --> RSS["RSS Feeds"]
-    Pipeline --> Web["Website Pages\n(HTML/JS scrape)"]
-    Pipeline --> XRead["X API (read)"]
-    Pipeline --> Grok["xAI Grok API"]
-
-    Pipeline --> OpenAI["OpenAI API"]
-    Pipeline --> Ollama["Ollama API"]
-    Pipeline --> HF["Hugging Face Inference"]
-    Pipeline --> Serper["Serper Search API"]
-
-    Newsletter --> XPost["X API (post + verify)"]
+    input["Dashboard / API / scheduler"] --> http["Validated HTTP or command boundary"]
+    http --> apps["Bounded-context application services"]
+    apps --> ports["Domain ports"]
+    ports --> mongo["Mongoose infrastructure adapters"]
+    mongo --> db["MongoDB rs0 authority"]
+    db --> outbox["Transactional outbox"]
+    outbox --> delivery["Kafka / RabbitMQ"]
+    delivery --> consumers["Idempotent consumers"]
+    apps --> llm["LLM gateway"]
+    llm --> providers["Local / hosted models"]
+    apps --> external["Source / search / X adapters"]
+    db -. versioned projection .-> derived["Redis / Elasticsearch"]
 ```
 
-## 2) Inbound Integration Points
+| Boundary | Contract | Failure rule |
+| --- | --- | --- |
+| HTTP/dashboard | Validated typed requests; OAuth/DPoP or internal auth where required | Reject before application mutation |
+| News/CPO connectors | Bounded HTTPS/RSS/HTML/JSON inputs treated as untrusted | Retry conservatively or record explicit failure |
+| LLM gateway | Task policy, DLP, structured output, redacted audit | No tool or publication authority; safe fallback/failure |
+| MongoDB | Native repository operations and local transactions | Fail promptly; buffering is disabled |
+| Event brokers | Canonical envelope, stable idempotency key, at-least-once delivery | MongoDB outbox remains authoritative during outage |
+| Redis/search | Cache-aside or versioned projection | Miss/replay; never enter correctness decisions |
+| X API | Explicitly authorized, deduplicated side effect | Ambiguous result becomes `uncertain`, blocking automatic retry |
 
-| Source | Protocol | Entry | Purpose |
-|---|---|---|---|
-| Dashboard UI | HTTP | `/dashboard/` static assets + API calls | Operator/editor workflows |
-| CLI | Node script | `npm run run:pipeline` | One-off pipeline execution |
-| Scheduler | In-process cron | `startScheduler()` | Daily automatic pipeline trigger |
-| API callers | HTTP/JSON | `/pipeline/*`, `/sources/*`, `/newsletter/*` | Manual/automation control |
-| Admin auth clients | HTTP/JSON | `/authenticate`, `/logout`, `/auth/policy` | Internal token lifecycle and policy inspection |
-
-## 3) Outbound Integration Map
-
-| Integration | Runtime Module | Config Keys | Health Probe ID | Degrade/Fallback Behavior |
-|---|---|---|---|---|
-| RSS feeds | `src/services/connectors/rss.ts` | Source `configJson.url` | `connectors.sources` | Source-level warning/error; run continues |
-| Web scraping (HTML) | `src/services/connectors/scrape.ts` + `retrievalTools.ts` | Source selectors/allow/deny | `connectors.sources` | Empty results or warnings; run continues |
-| Web scraping (JS render) | `retrievalTools.ts` (Playwright) | `sourceConfig.jsRender` | `connectors.sources` | `js_render_failed` captured in retrieval metadata |
-| X read API | `src/services/connectors/x.ts` | `TWITTER_BEARER_TOKEN` | `integration.x.read` | Connector disabled warning when token missing |
-| xAI Grok search | `src/services/connectors/grok.ts` | `XAI_API_KEY`, `XAI_BASE_URL`, `XAI_MODEL` | `llm.xai` | Connector disabled if key missing |
-| OpenAI generation | `postGeneration.ts`, `newsletterRefine.ts` | `OPENAI_API_KEY`, `OPENAI_MODEL` | `llm.openai` | Falls back to other provider or rule-based post |
-| Hugging Face generation/refine | `huggingface.ts`, `newsletterRefine.ts` | `HUGGINGFACE_API_KEY`, `HUGGINGFACE_MODEL_ID` | `llm.huggingface` | Refine fails fast if configured but unavailable |
-| Ollama generation/refine | `postGeneration.ts`, `newsletterRefine.ts` | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `llm.ollama` | Falls back when unavailable |
-| Serper related links | `enrichment.ts` | `SERPER_API_KEY`, `SERPER_ENDPOINT` | `integration.serper` | Optional enrichment skipped silently on failure |
-| X post API | `xPublisher.ts` | `TWITTER_*` + `TWITTER_BEARER_TOKEN` | `integration.x.post` | Returns error; document remains authorized draft |
-| OAuth2.1 / OIDC JWKS | `src/security/oauthDpop.ts` | `OAUTH2_ISSUER_URL`, `OAUTH2_AUDIENCE`, `OAUTH2_JWKS_URI` | `security.oauth2` (middleware logs) | DPoP/JWT rejects with 401/403 and structured reason |
-
-## 4) API-to-Integration Route Map
-
-| API Route Group | Primary Service | Downstream Integrations |
-|---|---|---|
-| `/pipeline/run`, `/pipeline/run/async` | `runPipeline` | Source connectors, LLM providers, Serper, DB, newsletter NoSQL |
-| `/sources/*` | Source CRUD + health summaries | DB |
-| `/newsletter/documents/:id/refine` | `refineWithChatbot` | OpenAI/Ollama/HuggingFace/xAI (based on provider) |
-| `/newsletter/documents/:id/post-to-x` | `postDocumentToX` | X post create+verify API |
-| `/newsletter/documents/:id/news/:articleId/post-to-x` | `NewsPublishingService` | Guarded multimodal LLM cascade + X create/verify API + `posted_news` ledger |
-| `/health/verbose` | `timedProbe` checks | DB, scheduler, newsletter store, LLM endpoints, X, Serper |
-| `/system/config`, `/system/secrets` | runtime admin | config in `.env`; secrets in DB (`RuntimeSecret`) |
-| `/authenticate`, `/logout`, `/auth/policy` | internal auth boundary | DB-backed token/session lifecycle |
-
-## 5) Integration Error and Recovery Paths
-
-```mermaid
-sequenceDiagram
-    participant API
-    participant SVC as Service Layer
-    participant EXT as External Integration
-    participant DB as SQLite
-    participant DOC as Newsletter NoSQL
-
-    API->>SVC: execute action
-    SVC->>EXT: request
-    alt success
-      EXT-->>SVC: response
-      SVC->>DB: persist operational state
-      SVC->>DOC: persist document/version/audit updates
-      SVC-->>API: success payload
-    else integration error
-      EXT-->>SVC: timeout/4xx/5xx
-      SVC->>DB: persist warning/error log
-      SVC->>DOC: preserve safe status (draft/authorized)
-      SVC-->>API: detail error (no silent data loss)
-    end
-```
-
-## 6) Observability Coverage Matrix
-
-| Concern | Source |
-|---|---|
-| Integration readiness | `GET /health/verbose` check blocks |
-| Request/step timing | `PipelineLog.durationMs` |
-| Integration failures per run | `PipelineLog` level `error` + step metadata |
-| Newsletter transaction history | NoSQL `audit[]` entries |
-| Version-level payload snapshots | NoSQL `versions[]` entries |
-| Cross-system posting traceability | publish metadata (`tweet_id`, `correlation_id`, URL) |
-
-## 7) Security/Compliance Notes
-
-- Scrape connector consults `robots.txt` and skips disallowed paths.
-- User-agent is configurable (`USER_AGENT`) and rate limiting is applied via `REQUEST_RATE_LIMIT_SECONDS`.
-- No paywall/auth bypass logic is implemented.
-- Secrets are not returned in plain text from `/system/secrets`.
-- Runtime bootstrap scripts should persist secrets via `RuntimeSecret` storage and must avoid plaintext secret logs.
+Cross-collection reads use bounded indexed aggregations. Write services operate
+on aggregate-owned documents and explicit references rather than an SQL-shaped
+compatibility layer.

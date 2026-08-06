@@ -1,6 +1,6 @@
 # API Catalogue
 
-Last updated: 2026-02-26
+Last reviewed: 2026-08-06
 
 This catalogue is the route-level inventory for the Node runtime API.
 
@@ -84,6 +84,7 @@ Reference:
 | `POST` | `/sources` | Create source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `PUT` | `/sources/:sourceId` | Update source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `GET` | `/x/preview` | X handles preview + dedup result | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
+| `POST` | `/x/api-request` | Build a validated unsigned X API v2 request for explicit operator use | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `POST` | `/sources/:sourceId/toggle` | Enable/disable source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `DELETE` | `/sources/:sourceId` | Delete source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 
@@ -168,7 +169,7 @@ All routes are mounted under `/dedup-engine`.
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
 | `GET` | `/dedup-engine/health` | Dedup engine liveness + latest run | `$REPO_ROOT/nodejs/src/routes/dedupEngine.ts` |
-| `GET` | `/dedup-engine/schema` | Dedup NoSQL schema descriptor | `$REPO_ROOT/nodejs/src/routes/dedupEngine.ts` |
+| `GET` | `/dedup-engine/schema` | Dedup MongoDB collection contract | `$REPO_ROOT/nodejs/src/routes/dedupEngine.ts` |
 | `GET` | `/dedup-engine/runs/latest` | Latest dedup run | `$REPO_ROOT/nodejs/src/routes/dedupEngine.ts` |
 | `POST` | `/dedup-engine/runs` | Trigger dedup run | `$REPO_ROOT/nodejs/src/routes/dedupEngine.ts` |
 
@@ -179,8 +180,8 @@ All routes are mounted under `/cpo-pricing-engine`.
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
 | `GET` | `/cpo-pricing-engine/health` | Engine liveness + stats | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
-| `GET` | `/cpo-pricing-engine/schema` | Engine NoSQL schema descriptor | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
-| `GET` | `/cpo-pricing-engine/scaling` | Shard/lock config | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
+| `GET` | `/cpo-pricing-engine/schema` | Engine MongoDB collection contract | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
+| `GET` | `/cpo-pricing-engine/scaling` | Worker-partition and lease configuration (not MongoDB sharding) | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `GET` | `/cpo-pricing-engine/cpos` | CPO list | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `GET` | `/cpo-pricing-engine/source-configs` | Source config list | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `PUT` | `/cpo-pricing-engine/source-configs/:cpoKey` | Upsert CPO source config | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
@@ -196,6 +197,18 @@ All routes are mounted under `/cpo-pricing-engine`.
 | `POST` | `/cpo-pricing-engine/pipeline/tenants/run` | Tenant orchestrator run | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `POST` | `/cpo-pricing-engine/pipeline/sources/run` | Source-config pipeline run | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `GET` | `/cpo-pricing-engine/results/latest` | Latest results aggregation | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
+
+### 3.12 Catalog Reliability API
+
+Catalog mutation routes require the configured internal authorization boundary.
+
+| Method | Path | Purpose | Route module |
+| --- | --- | --- | --- |
+| `GET` | `/catalog/health` | Catalog authority/projection dispatcher health | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
+| `POST` | `/catalog/imports` | Idempotent vendor catalog import with transactional outbox | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
+| `GET` | `/catalog/products/:productId` | Product authority read with cache-aside projection | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
+| `POST` | `/catalog/migrations/reclassify` | Bounded, version-checked category reclassification | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
+| `POST` | `/catalog/migrations/:runId/rollback` | Version-safe administrative migration rollback | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
 
 ## 4) Contract Conventions
 

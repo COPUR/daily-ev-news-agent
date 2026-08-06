@@ -1,8 +1,6 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { env } from "../config/env.js";
-import { prisma } from "../db/client.js";
+import { toArticleRecord } from "../infrastructure/mongodb/mappers.js";
+import { ArticleModel, NewsletterDocumentModel } from "../infrastructure/mongodb/models.js";
 import type {
   CitationReference,
   CitationValidation,
@@ -10,7 +8,6 @@ import type {
   NewsletterCollection,
   NewsletterDocument,
 } from "../types/domain.js";
-import { parseJson, stringifyJson } from "../utils/json.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { refineNewsletterVariant } from "./newsletterRefine.js";
 import { generateArticleVariant } from "./articleVariants.js";
@@ -24,105 +21,7 @@ type NewsletterStatus = NewsletterDocument["status"];
 export class NewsletterDocumentError extends Error {}
 
 export class NewsletterStore {
-  private readonly backend: "db" | "file";
-  private readonly legacyFilePath: string;
-  private migrationChecked = false;
-  private migrationPromise: Promise<void> | null = null;
-
-  constructor(filePath = env.NEWSLETTER_NOSQL_PATH) {
-    const resolved = path.resolve(filePath);
-    this.legacyFilePath = resolved;
-    this.backend = resolved === path.resolve(env.NEWSLETTER_NOSQL_PATH) ? "db" : "file";
-  }
-
-  private ensureFile() {
-    fs.mkdirSync(path.dirname(this.legacyFilePath), { recursive: true });
-    if (!fs.existsSync(this.legacyFilePath)) {
-      fs.writeFileSync(this.legacyFilePath, JSON.stringify({ documents: [] }, null, 2));
-    }
-  }
-
-  private readPayloadFromFile(): { documents: NewsletterDocument[] } {
-    this.ensureFile();
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.legacyFilePath, "utf-8"));
-      if (!Array.isArray(parsed.documents)) {
-        return { documents: [] };
-      }
-      return parsed;
-    } catch (error) {
-      throw new NewsletterDocumentError(`Failed to read newsletter store: ${String(error)}`);
-    }
-  }
-
-  private writePayloadToFile(payload: { documents: NewsletterDocument[] }) {
-    this.ensureFile();
-    fs.writeFileSync(this.legacyFilePath, JSON.stringify(payload, null, 2));
-  }
-
-  private async ensureMigratedFromFile(): Promise<void> {
-    if (this.backend === "file") {
-      this.migrationChecked = true;
-      return;
-    }
-    if (this.migrationChecked) return;
-    if (this.migrationPromise) return this.migrationPromise;
-
-    this.migrationPromise = (async () => {
-      const existingCount = await prisma.newsletterDocumentRecord.count();
-      if (existingCount > 0) {
-        this.migrationChecked = true;
-        return;
-      }
-
-      if (!fs.existsSync(this.legacyFilePath)) {
-        this.migrationChecked = true;
-        return;
-      }
-
-      const raw = fs.readFileSync(this.legacyFilePath, "utf-8");
-      const legacy = parseJson<{ documents: NewsletterDocument[] }>(raw, { documents: [] });
-      if (!Array.isArray(legacy.documents) || legacy.documents.length === 0) {
-        this.migrationChecked = true;
-        return;
-      }
-
-      // Best-effort import. If the DB already has documents, we skip (handled above).
-      for (const doc of legacy.documents) {
-        if (!doc || typeof doc !== "object" || !doc.id) continue;
-        // Never import secrets from legacy documents. If secrets are detected, redact them first.
-        if (findSensitivePaths(doc).length > 0) {
-          const scrubbed = redactSensitive(doc) as NewsletterDocument;
-          Object.assign(doc as any, scrubbed);
-        }
-        const postDate = String((doc as any).post_date || "").trim() || String((doc as any).postDate || "").trim();
-        await prisma.newsletterDocumentRecord.upsert({
-          where: { id: doc.id },
-          create: {
-            id: doc.id,
-            postDate: postDate || "unknown",
-            dailyPostId: Number((doc as any).daily_post_id || (doc as any).dailyPostId || 0) || null,
-            pipelineRunId: String((doc as any).pipeline_run_id || (doc as any).pipelineRunId || "").trim() || null,
-            status: (String((doc as any).status || "draft") as any),
-            documentJson: stringifyJson(doc),
-          },
-          update: {
-            postDate: postDate || "unknown",
-            dailyPostId: Number((doc as any).daily_post_id || (doc as any).dailyPostId || 0) || null,
-            pipelineRunId: String((doc as any).pipeline_run_id || (doc as any).pipelineRunId || "").trim() || null,
-            status: (String((doc as any).status || "draft") as any),
-            documentJson: stringifyJson(doc),
-          },
-        });
-      }
-
-      this.migrationChecked = true;
-    })().finally(() => {
-      this.migrationPromise = null;
-    });
-
-    return this.migrationPromise;
-  }
+  private readonly revisions = new WeakMap<object, Date>();
 
   private scrubSecretsInDocument(doc: NewsletterDocument) {
     const hits = findSensitivePaths(doc);
@@ -136,86 +35,52 @@ export class NewsletterStore {
   }
 
   private normalizeDocumentFromRecord(record: any): NewsletterDocument | null {
-    const doc = parseJson<NewsletterDocument>(record?.documentJson, null as any);
+    const doc = record?.document && typeof record.document === "object"
+      ? structuredClone(record.document) as NewsletterDocument
+      : null;
     if (!doc || typeof doc !== "object") return null;
 
-    // Ensure core identifiers match indexed columns.
     const createdAtIso =
       record?.createdAt && record.createdAt instanceof Date ? record.createdAt.toISOString() : new Date().toISOString();
     const updatedAtIso =
       record?.updatedAt && record.updatedAt instanceof Date ? record.updatedAt.toISOString() : new Date().toISOString();
 
-    (doc as any).id = String(record.id);
+    (doc as any).id = String(record._id);
     (doc as any).post_date = String(record.postDate || (doc as any).post_date || "");
-    (doc as any).daily_post_id = Number(record.dailyPostId || (doc as any).daily_post_id || 0);
+    (doc as any).daily_post_id = String(record.dailyPostId || (doc as any).daily_post_id || "");
     (doc as any).pipeline_run_id = String(record.pipelineRunId || (doc as any).pipeline_run_id || "");
     (doc as any).status = String(record.status || (doc as any).status || "draft");
-    // Always prefer DB timestamps; JSON fields can be stale if older documents were imported/updated.
     (doc as any).created_at = createdAtIso;
     (doc as any).updated_at = updatedAtIso;
+    this.revisions.set(doc, record.updatedAt instanceof Date ? record.updatedAt : new Date(updatedAtIso));
     return doc;
   }
 
-  private async readPayload(): Promise<{ documents: NewsletterDocument[] }> {
-    if (this.backend === "file") {
-      return this.readPayloadFromFile();
-    }
-    await this.ensureMigratedFromFile();
-    try {
-      const records = await prisma.newsletterDocumentRecord.findMany({
-        orderBy: { updatedAt: "desc" },
-      });
-      const documents = records
-        .map((record) => this.normalizeDocumentFromRecord(record))
-        .filter(Boolean) as NewsletterDocument[];
-      return { documents };
-    } catch (error) {
-      throw new NewsletterDocumentError(`Failed to read newsletter store from DB: ${String(error)}`);
-    }
-  }
-
-  private async writePayload(payload: { documents: NewsletterDocument[] }) {
-    if (this.backend === "file") {
-      const docs = Array.isArray(payload.documents) ? payload.documents : [];
-      for (const doc of docs) {
-        if (!doc?.id) continue;
-        this.scrubSecretsInDocument(doc);
+  private async persistDocument(doc: NewsletterDocument): Promise<void> {
+    this.scrubSecretsInDocument(doc);
+    const metadata = {
+      postDate: String(doc.post_date || "").trim() || "unknown",
+      dailyPostId: String(doc.daily_post_id || "").trim() || null,
+      pipelineRunId: String(doc.pipeline_run_id || "").trim() || null,
+      status: doc.status,
+      document: doc,
+    };
+    const expectedUpdatedAt = this.revisions.get(doc);
+    if (!expectedUpdatedAt) {
+      try {
+        const created = await NewsletterDocumentModel.create({ _id: doc.id, ...metadata });
+        this.revisions.set(doc, created.get("updatedAt") as Date);
+        return;
+      } catch (error) {
+        if (!(error && typeof error === "object" && "code" in error && Number((error as { code?: unknown }).code) === 11000)) throw error;
+        throw new NewsletterDocumentError(`Newsletter document ${doc.id} was created concurrently; reload before editing.`);
       }
-      this.writePayloadToFile(payload);
-      return;
     }
-
-    await this.ensureMigratedFromFile();
-    const docs = Array.isArray(payload.documents) ? payload.documents : [];
-
-    // Persist each document independently; doc JSON remains the source of truth for editor features.
-    for (const doc of docs) {
-      if (!doc?.id) continue;
-      this.scrubSecretsInDocument(doc);
-      const postDate = String((doc as any).post_date || "").trim() || "unknown";
-      const dailyPostId = Number((doc as any).daily_post_id || 0) || null;
-      const pipelineRunId = String((doc as any).pipeline_run_id || "").trim() || null;
-      const status = String((doc as any).status || "draft");
-
-      await prisma.newsletterDocumentRecord.upsert({
-        where: { id: doc.id },
-        create: {
-          id: doc.id,
-          postDate,
-          dailyPostId,
-          pipelineRunId,
-          status: status as any,
-          documentJson: stringifyJson(doc),
-        },
-        update: {
-          postDate,
-          dailyPostId,
-          pipelineRunId,
-          status: status as any,
-          documentJson: stringifyJson(doc),
-        },
-      });
-    }
+    const updated = await NewsletterDocumentModel.findOneAndUpdate(
+      { _id: doc.id, updatedAt: expectedUpdatedAt }, { $set: metadata }, { returnDocument: "after" },
+    ).lean() as Record<string, unknown> | null;
+    if (!updated) throw new NewsletterDocumentError(`Newsletter document ${doc.id} changed concurrently; reload before editing.`);
+    this.revisions.set(doc, updated.updatedAt as Date);
   }
 
   private nowIso(): string {
@@ -245,11 +110,11 @@ export class NewsletterStore {
     const normalizedExisting = existing
       .map((item, idx) => ({
         citation_id: this.normalizeCitationId(String((item as any)?.citation_id || ""), idx),
-        article_id: Number((item as any)?.article_id || 0),
+        article_id: String((item as any)?.article_id || ""),
         url: String((item as any)?.url || ""),
         title: String((item as any)?.title || ""),
       }))
-      .filter((item) => item.article_id > 0 && item.url);
+      .filter((item) => item.article_id && item.url);
 
     if (normalizedExisting.length) {
       collection.citation_catalog = normalizedExisting;
@@ -259,7 +124,7 @@ export class NewsletterStore {
     const news = Array.isArray(collection.news) ? collection.news : [];
     const derived = news.map((item, idx) => ({
       citation_id: this.normalizeCitationId(String((item as any)?.citation_id || ""), idx),
-      article_id: Number((item as any)?.article_id || 0),
+      article_id: String((item as any)?.article_id || ""),
       url: String((item as any)?.url || ""),
       title: String((item as any)?.title || ""),
     }));
@@ -351,7 +216,7 @@ export class NewsletterStore {
       : "pending";
     const xPostStatus = String(previous?.x_post_status || news.x_post_status || "not_posted");
     return {
-      article_id: Number(news.article_id || 0),
+      article_id: String(news.article_id || ""),
       citation_id: String(news.citation_id || ""),
       title: String(news.title || ""),
       url: String(news.url || ""),
@@ -478,47 +343,24 @@ export class NewsletterStore {
     sortBy: "updated_at" | "post_date" | "created_at" = "updated_at",
     sortDir: "asc" | "desc" = "desc",
   ) {
-    if (this.backend === "file") {
-      const payload = await this.readPayload();
-      let docs = [...payload.documents];
-      if (status) {
-        docs = docs.filter((item) => item.status === status);
-      }
-      const dir = sortDir === "asc" ? 1 : -1;
-      const pickKey = (doc: NewsletterDocument) => {
-        if (sortBy === "post_date") return String((doc as any).post_date || "");
-        if (sortBy === "created_at") return String((doc as any).created_at || "");
-        return String((doc as any).updated_at || "");
-      };
-      docs.sort((a, b) => {
-        const primary = pickKey(a).localeCompare(pickKey(b)) * dir;
-        if (primary !== 0) return primary;
-        return String(a.id || "").localeCompare(String(b.id || ""));
-      });
-
-      return {
-        items: docs.slice(offset, offset + limit),
-        total: docs.length,
-      };
-    }
-
-    await this.ensureMigratedFromFile();
-
-    const where: any = {};
-    if (status) where.status = status;
-
-    const orderBy: any[] = [];
+    const filter: Record<string, unknown> = {};
+    if (status) filter.status = status;
+    const direction = sortDir === "asc" ? 1 : -1;
+    const sort: Record<string, 1 | -1> = {};
     if (sortBy === "post_date") {
-      orderBy.push({ postDate: sortDir }, { updatedAt: "desc" }, { id: "asc" });
+      sort.postDate = direction;
+      sort.updatedAt = -1;
+      sort._id = 1;
     } else if (sortBy === "created_at") {
-      orderBy.push({ createdAt: sortDir }, { id: "asc" });
+      sort.createdAt = direction;
+      sort._id = 1;
     } else {
-      orderBy.push({ updatedAt: sortDir }, { id: "asc" });
+      sort.updatedAt = direction;
+      sort._id = 1;
     }
-
     const [records, total] = await Promise.all([
-      prisma.newsletterDocumentRecord.findMany({ where, orderBy, take: limit, skip: offset }),
-      prisma.newsletterDocumentRecord.count({ where }),
+      NewsletterDocumentModel.find(filter).sort(sort).skip(offset).limit(limit).lean(),
+      NewsletterDocumentModel.countDocuments(filter),
     ]);
 
     return {
@@ -534,19 +376,19 @@ export class NewsletterStore {
   }
 
   async getDocument(documentId: string): Promise<NewsletterDocument | null> {
-    const payload = await this.readPayload();
-    return payload.documents.find((item) => item.id === documentId) || null;
+    const record = await NewsletterDocumentModel.findById(documentId).lean();
+    return record ? this.normalizeDocumentFromRecord(record) : null;
   }
 
-  async findDocumentByDailyPostId(dailyPostId: number): Promise<NewsletterDocument | null> {
-    const payload = await this.readPayload();
-    return payload.documents.find((item) => Number(item.daily_post_id) === Number(dailyPostId)) || null;
+  async findDocumentByDailyPostId(dailyPostId: string): Promise<NewsletterDocument | null> {
+    const record = await NewsletterDocumentModel.findOne({ dailyPostId }).lean();
+    return record ? this.normalizeDocumentFromRecord(record) : null;
   }
 
   async upsertPipelineDraft(args: {
     runId: string;
     postDate: string;
-    dailyPostId: number;
+    dailyPostId: string;
     outputLanguage: string;
     headline: string;
     contentMarkdown: string;
@@ -554,15 +396,13 @@ export class NewsletterStore {
     selectedNews: JsonRecord[];
     citationCatalog?: CitationReference[];
   }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
     const language = SUPPORTED_EDITOR_LANGUAGES.has(this.toLanguage(args.outputLanguage))
       ? this.toLanguage(args.outputLanguage)
       : "en";
 
     const collectionId = `collection-${args.postDate}`;
-    let doc = payload.documents.find(
-      (item) => item.daily_post_id === args.dailyPostId || item.post_date === args.postDate,
-    );
+    const existing = await NewsletterDocumentModel.findOne({ $or: [{ dailyPostId: args.dailyPostId }, { postDate: args.postDate }] }).lean();
+    let doc = existing ? this.normalizeDocumentFromRecord(existing) : null;
 
     if (!doc) {
       doc = {
@@ -588,7 +428,6 @@ export class NewsletterStore {
         versions: [],
         audit: [],
       };
-      payload.documents.push(doc);
     }
     // Keep identifiers consistent even when we matched by post_date.
     doc.post_date = args.postDate;
@@ -602,14 +441,14 @@ export class NewsletterStore {
     }
 
     const previousNewsByArticleId = new Map(
-      collection.news.map((item) => [Number(item.article_id || 0), item]),
+      collection.news.map((item) => [String(item.article_id || ""), item]),
     );
     collection.news = args.selectedNews.map((item) =>
-      this.normalizeNewsItem(item, previousNewsByArticleId.get(Number(item.article_id || 0))),
+      this.normalizeNewsItem(item, previousNewsByArticleId.get(String(item.article_id || ""))),
     );
     const derivedCatalog = collection.news.map((item, idx) => ({
       citation_id: this.normalizeCitationId(String(item.citation_id || ""), idx),
-      article_id: Number(item.article_id || 0),
+      article_id: String(item.article_id || ""),
       url: String(item.url || ""),
       title: String(item.title || ""),
     }));
@@ -617,7 +456,7 @@ export class NewsletterStore {
       ? args.citationCatalog
       : derivedCatalog).map((item, idx) => ({
       citation_id: this.normalizeCitationId(item.citation_id, idx),
-      article_id: Number(item.article_id || 0),
+      article_id: String(item.article_id || ""),
       url: String(item.url || ""),
       title: String(item.title || ""),
     }));
@@ -639,7 +478,7 @@ export class NewsletterStore {
     doc.updated_at = this.nowIso();
     doc.audit.push(this.audit("draft_persisted_from_pipeline", "pipeline"));
 
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
@@ -654,8 +493,7 @@ export class NewsletterStore {
     contextLevel: string;
     note?: string | null;
   }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -693,7 +531,7 @@ export class NewsletterStore {
     doc.status = "draft";
     doc.updated_at = this.nowIso();
     doc.audit.push(this.audit("draft_saved", "user", args.note));
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
 
     return doc;
   }
@@ -707,8 +545,7 @@ export class NewsletterStore {
     contextLevel: string;
     userInstruction?: string | null;
   }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -775,7 +612,7 @@ export class NewsletterStore {
 
     const citationCatalog = this.ensureCitationCatalog(collection as unknown as JsonRecord);
     const newsItems = (Array.isArray(collection.news) ? collection.news : []).map((item, index) => ({
-      article_id: Number((item as JsonRecord).article_id || 0),
+      article_id: String((item as JsonRecord).article_id || ""),
       citation_id: this.normalizeCitationId(String((item as JsonRecord).citation_id || ""), index),
       title: String((item as JsonRecord).title || ""),
       url: String((item as JsonRecord).url || ""),
@@ -791,21 +628,22 @@ export class NewsletterStore {
       summary: item.summary,
     }));
 
-    if (this.backend === "db" && target === "tr" && actualSourceLanguage !== "tr") {
-      const articleIds = newsItems.map((item) => item.article_id).filter((id) => id > 0);
+    if (target === "tr" && actualSourceLanguage !== "tr") {
+      const articleIds = newsItems.map((item) => item.article_id).filter(Boolean);
       if (articleIds.length) {
-        const existing = await prisma.articleVariant.findMany({
-          where: { articleId: { in: articleIds }, language: "tr" },
-        });
-        const byArticleId = new Map<number, { title: string; summary: string }>();
+        const existing = await ArticleModel.find({ _id: { $in: articleIds }, "variants.language": "tr" })
+          .select({ _id: 1, variants: 1 }).lean() as Array<Record<string, any>>;
+        const byArticleId = new Map<string, { title: string; summary: string }>();
         for (const row of existing) {
-          byArticleId.set(row.articleId, { title: row.title, summary: row.summary ?? "" });
+          const variant = (Array.isArray(row.variants) ? row.variants : []).find((item: any) => item.language === "tr");
+          if (variant) byArticleId.set(String(row._id), { title: String(variant.title), summary: String(variant.summary ?? "") });
         }
 
         const missing = articleIds.filter((id) => !byArticleId.has(id));
         if (missing.length) {
-          const articles = await prisma.article.findMany({ where: { id: { in: missing } } });
-          for (const article of articles) {
+          const articles = await ArticleModel.find({ _id: { $in: missing } }).lean();
+          for (const rawArticle of articles) {
+            const article = toArticleRecord(rawArticle);
             try {
               const variant = await generateArticleVariant({
                 article,
@@ -814,32 +652,22 @@ export class NewsletterStore {
                 tone: args.tone,
                 contextLevel: args.contextLevel,
               });
-              await prisma.articleVariant.upsert({
-                where: { articleId_language: { articleId: article.id, language: "tr" } },
-                create: {
-                  articleId: article.id,
-                  sourceLanguage: actualSourceLanguage || String(article.language || "en"),
-                  language: "tr",
-                  tone: String(args.tone || "neutral"),
-                  contextLevel: String(args.contextLevel || "standard"),
-                  title: variant.output.title,
-                  summary: variant.output.summary,
-                  fullText: null,
-                  provider: variant.provider,
-                  requestJson: stringifyJson(redactSensitive(variant.request)),
-                  responseJson: stringifyJson(redactSensitive(variant.response)),
-                },
-                update: {
-                  sourceLanguage: actualSourceLanguage || String(article.language || "en"),
-                  tone: String(args.tone || "neutral"),
-                  contextLevel: String(args.contextLevel || "standard"),
-                  title: variant.output.title,
-                  summary: variant.output.summary,
-                  provider: variant.provider,
-                  requestJson: stringifyJson(redactSensitive(variant.request)),
-                  responseJson: stringifyJson(redactSensitive(variant.response)),
-                },
-              });
+              const embedded = {
+                sourceLanguage: actualSourceLanguage || String(article.language || "en"), language: "tr",
+                tone: String(args.tone || "neutral"), contextLevel: String(args.contextLevel || "standard"),
+                title: variant.output.title, summary: variant.output.summary, fullText: null, provider: variant.provider,
+                request: redactSensitive(variant.request), response: redactSensitive(variant.response), updatedAt: new Date(),
+              };
+              const updated = await ArticleModel.updateOne(
+                { _id: article.id, "variants.language": "tr" },
+                { $set: Object.fromEntries(Object.entries(embedded).map(([key, value]) => [`variants.$.${key}`, value])) },
+              );
+              if (!updated.matchedCount) {
+                await ArticleModel.updateOne(
+                  { _id: article.id, "variants.language": { $ne: "tr" } },
+                  { $push: { variants: { ...embedded, createdAt: new Date() } } },
+                );
+              }
               byArticleId.set(article.id, { title: variant.output.title, summary: variant.output.summary });
             } catch {
               // Best-effort: keep English summary if Turkish variant generation fails.
@@ -848,7 +676,7 @@ export class NewsletterStore {
         }
 
         sourceArticles = newsItems.map((item) => {
-          const variant = item.article_id > 0 ? byArticleId.get(item.article_id) : null;
+          const variant = item.article_id ? byArticleId.get(item.article_id) : null;
           return {
             citation_id: item.citation_id,
             title: variant?.title || item.title,
@@ -905,7 +733,7 @@ export class NewsletterStore {
         `${actualSourceLanguage}->${target}; provider=${refined.provider}${actualSourceLanguage !== src ? `; requested_source=${src}` : ""}`,
       ),
     );
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
@@ -917,8 +745,7 @@ export class NewsletterStore {
     offset?: number;
     sortDir?: "asc" | "desc";
   }) {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -944,8 +771,7 @@ export class NewsletterStore {
   }
 
   async rollbackToVersion(args: { documentId: string; versionId: string; note?: string | null }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -992,7 +818,7 @@ export class NewsletterStore {
     doc.updated_at = this.nowIso();
     doc.audit.push(this.audit("rollback", "user", args.note || `version_id=${args.versionId}`));
 
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
@@ -1001,8 +827,7 @@ export class NewsletterStore {
     note?: string | null,
     options?: { collectionId?: string; language?: string },
   ): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === documentId);
+    const doc = await this.getDocument(documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -1063,13 +888,12 @@ export class NewsletterStore {
     } else {
       doc.audit.push(this.audit("citation_validation_checked", "system"));
     }
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
   async markManualPosted(documentId: string, note?: string | null): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === documentId);
+    const doc = await this.getDocument(documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -1082,13 +906,12 @@ export class NewsletterStore {
     doc.status = "manual_posted";
     doc.updated_at = this.nowIso();
     doc.audit.push(this.audit("status:manual_posted", "user", note));
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
   async markDeleted(documentId: string, note?: string | null): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === documentId);
+    const doc = await this.getDocument(documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -1102,7 +925,7 @@ export class NewsletterStore {
     doc.updated_at = this.nowIso();
     doc.newsletter.news_collections = [];
     doc.audit.push(this.audit("status:deleted", "user", note));
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
@@ -1114,13 +937,12 @@ export class NewsletterStore {
   async approveNewsItem(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     approved: boolean;
     actor?: string;
     note?: string | null;
   }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -1132,7 +954,7 @@ export class NewsletterStore {
     if (!collection) {
       throw new NewsletterDocumentError(`Collection not found: ${args.collectionId}`);
     }
-    const item = collection.news.find((news) => Number(news.article_id || 0) === Number(args.articleId));
+    const item = collection.news.find((news) => String(news.article_id || "") === args.articleId);
     if (!item) {
       throw new NewsletterDocumentError(`News item not found: ${args.articleId}`);
     }
@@ -1154,27 +976,26 @@ export class NewsletterStore {
       collection_id: args.collectionId,
       article_id: args.articleId,
     });
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 
   async markNewsXPostStatus(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     status: "not_posted" | "posting" | "posted" | "failed" | "uncertain";
     postedNewsId?: string | null;
   }): Promise<void> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     const collection = doc?.newsletter.news_collections.find((item) => item.collection_id === args.collectionId);
-    const item = collection?.news.find((news) => Number(news.article_id || 0) === Number(args.articleId));
+    const item = collection?.news.find((news) => String(news.article_id || "") === args.articleId);
     if (!doc || !collection || !item) return;
 
     item.x_post_status = args.status;
     item.posted_news_id = args.postedNewsId || item.posted_news_id || null;
     doc.updated_at = this.nowIso();
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
   }
 
   async postDocumentToX(args: {
@@ -1183,8 +1004,7 @@ export class NewsletterStore {
     language: string;
     note?: string | null;
   }): Promise<NewsletterDocument> {
-    const payload = await this.readPayload();
-    const doc = payload.documents.find((item) => item.id === args.documentId);
+    const doc = await this.getDocument(args.documentId);
     if (!doc) {
       throw new NewsletterDocumentError("Newsletter document not found");
     }
@@ -1261,7 +1081,7 @@ export class NewsletterStore {
       ),
     );
 
-    await this.writePayload(payload);
+    await this.persistDocument(doc);
     return doc;
   }
 }

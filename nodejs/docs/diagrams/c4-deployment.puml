@@ -1,62 +1,38 @@
-@startuml DailyEvNewsAgentDeployment
+@startuml C4Deployment
 !include <C4/C4_Deployment>
 
-title Daily EV News Agent - C4 Local Secured Deployment
+title Daily EV News Agent - Docker Desktop Kubernetes Deployment
 LAYOUT_LANDSCAPE()
 
-Person(editor, "Editor / Operator", "Uses a modern browser.")
-
-Deployment_Node(workstation, "User Workstation", "Browser-capable device") {
-  Container(spa_browser, "Decoupled SPA", "TypeScript/Vite browser bundle", "Runs PKCE, DPoP, token lifecycle, and operator views in the browser.")
-  Container(legacy_browser, "Legacy Dashboard", "HTML/CSS/JavaScript browser bundle", "Runs controlled legacy/local operator workflows.")
-}
-
-Deployment_Node(local_host, "Container Host", "Docker Engine / Compose") {
-  Deployment_Node(ui_service, "UI Service", "Node.js 24 container, port 5173") {
-    Container(ui_assets, "SPA Asset Server", "Vite development or preview server", "Serves the decoupled browser application assets.")
-  }
-
-  Deployment_Node(api_service, "Application Service", "Node.js 24 container, port 8000") {
-    Container(api, "Node API and Worker", "Express 5 application process", "Runs APIs, scheduler, pipeline, domain services, and event dispatch.")
-    ContainerDb(sqlite, "Relational Store", "SQLite file on prisma/data volume", "Authoritative relational application records.")
-    ContainerDb(newsletter_store, "Newsletter Store", "JSON file on .runtime volume", "Newsletter lifecycle, versions, and audit.")
-    ContainerDb(event_store, "Eventing Store", "JSON file on .runtime volume", "Outbox, retries, DLQ, replay audit, and offsets.")
-  }
-
-  Deployment_Node(identity_service, "Identity Service", "Keycloak 26 container, port 8080") {
-    Container(keycloak, "Keycloak", "OIDC/OAuth 2.1 identity provider", "Authenticates users and issues DPoP-bound access tokens.")
-  }
-
-  Deployment_Node(identity_db_service, "Identity Database", "PostgreSQL 16 container") {
-    ContainerDb(keycloak_db, "Keycloak Database", "PostgreSQL persistent volume", "Stores realm, identity, client, and session data.")
-  }
-
-  Deployment_Node(broker_service, "Event Streaming", "Redpanda container, ports 9092/9644") {
-    ContainerQueue(broker, "Kafka Broker", "Single-node local Redpanda", "Stores keyed topic records for local event streaming.")
-  }
-
-  Deployment_Node(local_llm_service, "Optional Local LLM", "Node mock or Ollama-compatible endpoint, port 8081") {
-    Container(local_llm, "Local LLM Endpoint", "OpenAI-compatible JSON API", "Provides deterministic local development responses or local inference.")
+Person(operator, "Local Operator", "Deploys and validates the local reliability profile.")
+Deployment_Node(workstation, "Developer Workstation", "Docker Desktop") {
+  Deployment_Node(cluster, "Docker Desktop Kubernetes", "kind-backed, context docker-desktop") {
+    Deployment_Node(app_pod, "Application Pod", "StatefulSet, non-root, read-only root filesystem") {
+      Container(api, "Node API and Workers", "Node.js 24 / Express 5", "API, scheduler, domain workflows, and dispatchers.")
+    }
+    Deployment_Node(mongo_pod, "mongodb-0", "MongoDB 8 StatefulSet") {
+      ContainerDb(mongo, "MongoDB rs0", "Single-node local replica set", "Sole application authority with transaction parity.")
+      ContainerDb(pvc, "mongodb-data-mongodb-0", "8 Gi PVC mounted at /data/db", "Restart-persistent local database state.")
+    }
+    Deployment_Node(derived, "Derived Services", "Deployments/StatefulSets") {
+      Container(redis, "Redis", "Derived cache", "Rebuildable cache-aside data.")
+      ContainerQueue(kafka, "Redpanda/Kafka", "Derived delivery", "Replayable stream transport.")
+      ContainerQueue(rabbit, "RabbitMQ", "Derived delivery", "Durable command/notification transport.")
+      Container(llm, "Local LLM Compatibility", "OpenAI-compatible mock", "Deterministic local inference surface.")
+    }
   }
 }
 
-System_Ext(cloud_services, "External Providers", "News sources, hosted LLMs, Serper, and X API.")
+System_Ext(external, "External Providers", "Keycloak, news/CPO sources, hosted models, search, and X API.")
 
-Rel(editor, spa_browser, "Uses", "HTTPS")
-Rel(editor, legacy_browser, "Uses in legacy mode", "HTTPS")
-Rel(spa_browser, ui_assets, "Downloads application assets", "HTTP(S)")
-Rel(spa_browser, keycloak, "Authenticates", "OIDC/OAuth 2.1 + PKCE + DPoP")
-Rel(spa_browser, api, "Calls protected APIs", "HTTP(S)/JSON + DPoP")
-Rel(legacy_browser, api, "Calls same-origin APIs", "HTTP(S)/JSON")
-
-Rel(api, keycloak, "Validates signing keys and claims", "JWKS/JWT")
-Rel(keycloak, keycloak_db, "Reads and writes identity data", "PostgreSQL protocol")
-Rel(api, sqlite, "Reads and writes", "Local file I/O")
-Rel(api, newsletter_store, "Reads and writes", "Local file I/O")
-Rel(api, event_store, "Persists dispatch state", "Local file I/O")
-Rel(api, broker, "Publishes canonical events", "Kafka protocol")
-Rel(api, local_llm, "Calls when configured", "HTTP/JSON")
-Rel(api, cloud_services, "Reads sources and calls providers", "HTTPS")
+Rel(operator, api, "Uses and probes", "kubectl port-forward / HTTP")
+Rel(api, mongo, "Reads and writes authority", "MongoDB protocol")
+Rel(mongo, pvc, "Persists", "filesystem")
+Rel(api, redis, "Uses as derived cache", "RESP")
+Rel(api, kafka, "Dispatches committed events", "Kafka")
+Rel(api, rabbit, "Dispatches commands/notifications", "AMQP")
+Rel(api, llm, "Calls in local profile", "HTTP/JSON")
+Rel(api, external, "Calls through validated adapters", "HTTPS")
 
 SHOW_LEGEND()
 @enduml

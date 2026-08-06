@@ -17,6 +17,9 @@ __pycache__/
 .runtime/
 !nodejs/tests/fixtures/*.db
 
+# Local migration/rollback evidence can contain application data or ciphertext.
+nodejs/migration-backups/
+
 # Streamlit
 .streamlit/
 

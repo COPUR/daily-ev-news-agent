@@ -1,10 +1,9 @@
-import type { Article } from "@prisma/client";
+import type { ArticleRecord } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import type { CitationReference, DailyPostGenerated } from "../types/domain.js";
-import { parseJson } from "../utils/json.js";
 import { llmGatewayService, type LlmGatewayProvider } from "./llmGateway/index.js";
 
-function buildCitationCatalog(articles: Article[]): CitationReference[] {
+function buildCitationCatalog(articles: ArticleRecord[]): CitationReference[] {
   return articles.map((article, idx) => ({
     citation_id: `A${idx + 1}`,
     article_id: article.id,
@@ -49,10 +48,10 @@ function ensureCitationCoverage(
   };
 }
 
-function buildPrompt(articles: Article[], catalog: CitationReference[], language: "en" | "tr"): string {
+function buildPrompt(articles: ArticleRecord[], catalog: CitationReference[], language: "en" | "tr"): string {
   const storyLines = articles
     .map((article, idx) => {
-      const facts = parseJson<Record<string, unknown>>(article.extractedFactsJson, {});
+      const facts = article.extractedFacts ?? {};
       const citation = catalog[idx];
       return [
         `${idx + 1}. citation=[${citation.citation_id}]`,
@@ -67,15 +66,17 @@ function buildPrompt(articles: Article[], catalog: CitationReference[], language
   return [
     `Create ONE daily EV newsletter post in ${language}.`,
     "Focus: AV, Vehicle Software, BMS, Battery, SDV, EV.",
+    `Editorial persona: ${String(env.EDITORIAL_PERSONA || "Concise, factual EV newsroom editor").replace(/\s+/g, " ").trim().slice(0, 500)}.`,
     "Output strict JSON object with keys: headline, content_markdown, content_text.",
     "Rules: concise, factual, cite source URLs and keep deterministic citation tokens [A1], [A2], ... exactly, no hallucinations.",
+    `Keep content_markdown and content_text at or below ${env.DAILY_POST_MAX_CHARACTERS} characters each.`,
     "Every bullet/insight must include at least one citation token.",
     "Stories:",
     storyLines,
   ].join("\n");
 }
 
-function fallbackPost(articles: Article[], catalog: CitationReference[], language: "en" | "tr"): DailyPostGenerated {
+function fallbackPost(articles: ArticleRecord[], catalog: CitationReference[], language: "en" | "tr"): DailyPostGenerated {
   const headline = language === "tr" ? "Gunluk EV Bulteni" : "Daily EV Briefing";
   const bullets = catalog
     .slice(0, 7)
@@ -112,7 +113,7 @@ function parseModelJson(content: string): { headline: string; content_markdown: 
   }
 }
 
-export async function generateDailyPost(articles: Article[], language: "en" | "tr"): Promise<DailyPostGenerated> {
+export async function generateDailyPost(articles: ArticleRecord[], language: "en" | "tr"): Promise<DailyPostGenerated> {
   const catalog = buildCitationCatalog(articles);
   if (!articles.length) {
     return fallbackPost([], [], language);

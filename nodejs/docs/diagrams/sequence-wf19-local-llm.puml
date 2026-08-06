@@ -1,65 +1,46 @@
 @startuml SequenceLocalLlm
-title WF-19 - Local LLM Prompt and Stateful Session Workflow
+title WF-19 - Local LLM Prompt and Session Workflow
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 115
 
-actor "Operator" as Operator
+actor Operator
 participant "SPA / API Client" as Client
-participant "OAuth/DPoP Middleware" as Auth
-participant "Local LLM Router" as API
-participant "LLM Gateway Service" as Gateway
+participant "Auth Boundary" as Auth
+participant "LLM Gateway" as Gateway
 participant "Prompt + Output Policy" as Policy
-participant "Provider Strategy Cascade" as Strategies
-participant "Local/Ollama/HF/OpenAI/xAI\n(external)" as Providers
-database "SQLite LLM Runs/Sessions" as DB
+participant "Provider Strategies" as Strategies
+participant "Local / Hosted Providers" as Providers
+database "MongoDB LLM runs/sessions" as Mongo
 
 alt One-shot prompt
-  Operator -> Client : Submit bounded prompt and optional provider hints
+  Operator -> Client : submit bounded prompt
   Client -> Auth : POST /local-llm/prompt
-  Auth -> API : Forward authorized request
-  API -> Gateway : runPrompt(request)
-else Stateful chat
-  Operator -> Client : Create session
-  Client -> Auth : POST /local-llm/sessions
-  Auth -> API : Forward command
-  API -> DB : Persist session metadata
-  DB --> Client : sessionId
-  Operator -> Client : Send message
-  Client -> Auth : POST /sessions/{id}/messages
-  Auth -> API : Forward message
-  API -> DB : Load state and prior messages
-  API -> Gateway : runPrompt(compacted context + message)
+  Auth -> Gateway : typed request
+else Stateful session
+  Operator -> Client : create session and send message
+  Client -> Auth : POST /local-llm/sessions or /messages
+  Auth -> Mongo : create/load session state
+  Auth -> Gateway : compacted context + message
 end
 
-Gateway -> Policy : Evaluate prompt clauses and secret literals
-alt Prompt rejected
-  Policy -> DB : Persist redacted rejected run metadata
-  Policy --> Client : 400 policy rejection + clause ids
-else Prompt accepted
-  Policy -> Strategies : Select configured provider/fallback order
-  loop Bounded provider attempts
-    Strategies -> Providers : Provider request
-    alt Provider unavailable/retryable failure
-      Providers --> Strategies : Safe error
-    else Provider response
-      Providers --> Strategies : Candidate output
-      Strategies -> Policy : Evaluate output clauses and DLP
-      break Accepted output
-        Policy --> Gateway : Accepted result
-      end
-    end
+Gateway -> Policy : evaluate untrusted prompt and secret literals
+alt Rejected
+  Policy -> Mongo : persist redacted rejection metadata
+  Policy --> Client : policy error + clause ids
+else Accepted
+  Policy -> Strategies : select configured bounded fallback order
+  loop Provider attempts
+    Strategies -> Providers : request
+    Providers --> Strategies : candidate or safe error
+    Strategies -> Policy : validate output and DLP
   end
-  alt No provider succeeds or output rejected
-    Gateway -> DB : Persist redacted failed run/session event
-    Gateway --> Client : Safe provider/policy error
-  else Accepted output
-    Gateway -> DB : Persist run result and session messages
-    opt Context exceeds configured horizon
-      Gateway -> DB : Persist compacted state summary
-    end
-    Gateway --> Client : Response + run/session metadata
+  alt No accepted result
+    Gateway -> Mongo : persist redacted failure
+    Gateway --> Client : safe error
+  else Accepted result
+    Gateway -> Mongo : persist run/session result
+    Gateway --> Client : response + run metadata
   end
 end
 @enduml

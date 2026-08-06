@@ -1,14 +1,14 @@
 export type ApprovedNewsContext = {
   documentId: string;
   collectionId: string;
-  articleId: number;
+  articleId: string;
   language: string;
   title: string;
   summary: string;
   url: string;
   topic: string;
   publishedAt: Date | null;
-  rawPayload: string | null;
+  rawPayload: Record<string, unknown> | null;
 };
 
 export type XPostRewriteResult = {
@@ -25,7 +25,7 @@ export type PostedNewsRecord = {
   dedupeKey: string;
   newsletterDocumentId: string;
   collectionId: string;
-  articleId: number;
+  articleId: string;
   language: string;
   sourceTitle: string;
   sourceUrl: string;
@@ -45,7 +45,7 @@ export interface XPostRewriteAgentPort {
 }
 
 export interface NewsPublishingRepositoryPort {
-  getApprovedContext(args: { documentId: string; collectionId: string; articleId: number; language: string }): Promise<ApprovedNewsContext>;
+  getApprovedContext(args: { documentId: string; collectionId: string; articleId: string; language: string }): Promise<ApprovedNewsContext>;
   findByDedupeKey(dedupeKey: string): Promise<PostedNewsRecord | null>;
   reserve(args: {
     dedupeKey: string;

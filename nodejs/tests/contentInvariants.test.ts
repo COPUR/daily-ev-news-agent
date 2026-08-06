@@ -1,4 +1,4 @@
-import { ArticleStatus } from "@prisma/client";
+import { ArticleStatus } from "../src/domain/persistence.js";
 import { describe, expect, it } from "vitest";
 import {
   ContentInvariantError,
@@ -9,6 +9,7 @@ import {
 } from "../src/services/content/invariants.js";
 
 describe("content invariants", () => {
+  const oid = (value: number) => value.toString(16).padStart(24, "0");
   it("allows expected status transitions", () => {
     expect(allowedStatusTransitions(ArticleStatus.new).has(ArticleStatus.selected)).toBe(true);
     expect(allowedStatusTransitions(ArticleStatus.duplicate).has(ArticleStatus.new)).toBe(true);
@@ -19,7 +20,7 @@ describe("content invariants", () => {
     const violations = validateArticleStatusTransition({
       from: ArticleStatus.ignored,
       to: ArticleStatus.selected,
-      articleId: 91,
+      articleId: oid(91),
       reason: "manual",
     });
     expect(violations).toHaveLength(1);
@@ -29,7 +30,7 @@ describe("content invariants", () => {
       assertArticleStatusTransition({
         from: ArticleStatus.ignored,
         to: ArticleStatus.selected,
-        articleId: 91,
+        articleId: oid(91),
         reason: "manual",
       });
     }).toThrowError(ContentInvariantError);
@@ -37,8 +38,8 @@ describe("content invariants", () => {
 
   it("validates required raw-item normalization fields", () => {
     const violations = validateNormalizationRawItem({
-      rawItemId: 0,
-      sourceId: 0,
+      rawItemId: "invalid",
+      sourceId: "invalid",
       title: " ",
       url: "",
       normalizedUrl: "",
@@ -56,4 +57,3 @@ describe("content invariants", () => {
     );
   });
 });
-

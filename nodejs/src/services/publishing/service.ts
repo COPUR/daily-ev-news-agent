@@ -1,35 +1,18 @@
-import type { Article } from "@prisma/client";
+import type { ArticleRecord } from "../../domain/persistence.js";
 import type { CitationReference, JsonRecord } from "../../types/domain.js";
 import { ingestionWindowBoundsUtc } from "../newsDatePolicy.js";
 import type {
   PublishingDraftPort,
+  PublishingEditorialShadowPort,
   PublishingPersistencePort,
   PublishingPostGenerationPort,
   PublishingRankingPort,
 } from "./ports.js";
 import type { RunPublishingInput, RunPublishingResult } from "./types.js";
+import { logPublishingShadowObservationFailure } from "./observability.js";
 
 function normalizeText(value: unknown): string {
   return String(value ?? "").trim();
-}
-
-function parseRecord(value: string | null | undefined): Record<string, unknown> {
-  if (typeof value !== "string" || !value.trim()) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(value);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Invalid payloads are treated as empty metadata by design.
-  }
-  return {};
-}
-
-function stringifyRecord(value: unknown): string {
-  return JSON.stringify(value ?? null);
 }
 
 function parseCitationCatalog(value: unknown): CitationReference[] {
@@ -41,15 +24,15 @@ function parseCitationCatalog(value: unknown): CitationReference[] {
         : {};
       return {
         citation_id: normalizeText(record.citation_id) || `A${idx + 1}`,
-        article_id: Number(record.article_id),
+        article_id: normalizeText(record.article_id),
         url: normalizeText(record.url),
         title: normalizeText(record.title),
       };
     })
-    .filter((item) => item.article_id > 0 && item.url && item.title);
+    .filter((item) => item.article_id && item.url && item.title);
 }
 
-function buildCitationCatalogFromArticles(items: Article[]): CitationReference[] {
+function buildCitationCatalogFromArticles(items: ArticleRecord[]): CitationReference[] {
   return items.map((item, idx) => ({
     citation_id: `A${idx + 1}`,
     article_id: item.id,
@@ -58,8 +41,8 @@ function buildCitationCatalogFromArticles(items: Article[]): CitationReference[]
   }));
 }
 
-function serializeSelectedNews(items: Article[], citationCatalog: CitationReference[]): JsonRecord[] {
-  const citationByArticleId = new Map<number, string>(citationCatalog.map((item) => [item.article_id, item.citation_id]));
+function serializeSelectedNews(items: ArticleRecord[], citationCatalog: CitationReference[]): JsonRecord[] {
+  const citationByArticleId = new Map<string, string>(citationCatalog.map((item) => [item.article_id, item.citation_id]));
   return items.map((item) => ({
     article_id: item.id,
     citation_id: citationByArticleId.get(item.id) ?? null,
@@ -85,19 +68,43 @@ export class PublishingApplicationService {
     private readonly ranking: PublishingRankingPort,
     private readonly postGenerator: PublishingPostGenerationPort,
     private readonly draftWriter: PublishingDraftPort,
+    private readonly editorialShadow?: PublishingEditorialShadowPort,
   ) {}
 
-  private async resolveOrderedArticles(articleIds: number[]): Promise<Article[]> {
+  private async observeEditorialShadow(args: { pipelineRunId: string; articles: ArticleRecord[] }): Promise<void> {
+    if (!this.editorialShadow || !args.articles.length) return;
+    try {
+      await this.editorialShadow.observe({
+        pipelineRunId: args.pipelineRunId,
+        articles: args.articles.map((article) => ({
+          articleId: article.id,
+          title: article.title,
+          summary: article.summary ?? null,
+          fallbackText: article.fullText ?? null,
+          url: article.url,
+          topic: article.topic,
+          language: article.language,
+        })),
+      });
+    } catch (error) {
+      logPublishingShadowObservationFailure({
+        pipelineRunId: args.pipelineRunId,
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+
+  private async resolveOrderedArticles(articleIds: string[]): Promise<ArticleRecord[]> {
     if (!articleIds.length) return [];
-    const dedupedIds = [...new Set(articleIds)].filter((id) => Number.isFinite(id) && id > 0);
+    const dedupedIds = [...new Set(articleIds)].filter(Boolean);
     const rows = await this.persistence.listArticlesByIds(dedupedIds);
     const byId = new Map(rows.map((item) => [item.id, item]));
     return articleIds
       .map((id) => byId.get(id))
-      .filter((item): item is Article => Boolean(item));
+      .filter((item): item is ArticleRecord => Boolean(item));
   }
 
-  private async enrichSelectedArticles(articleIds: number[], maxConcurrency: number): Promise<void> {
+  private async enrichSelectedArticles(articleIds: string[], maxConcurrency: number): Promise<void> {
     if (!articleIds.length) return;
     const concurrency = Math.max(1, Math.min(maxConcurrency, articleIds.length));
     let cursor = 0;
@@ -119,15 +126,14 @@ export class PublishingApplicationService {
   async runDailyPublishing(args: RunPublishingInput): Promise<RunPublishingResult> {
     const now = toValidDate(args.now);
     const postDate = now.toISOString().slice(0, 10);
-    // Pipeline always produces English; TR conversion happens via newsletter workflow.
-    const outputLanguage: "en" = "en";
+    const outputLanguage: "en" | "tr" = args.outputLanguage === "tr" ? "tr" : "en";
 
     let existingPost = await this.persistence.findDailyPostByDate(postDate);
 
     if (existingPost && !args.forcePost) {
-      const existingMetadata = parseRecord(existingPost.metadataJson);
+      const existingMetadata = existingPost.metadata ?? {};
       const existingLanguage = normalizeText(existingMetadata.output_language).toLowerCase();
-      if (existingLanguage && existingLanguage !== "en") {
+      if (existingLanguage && existingLanguage !== outputLanguage) {
         await this.persistence.deleteDailyPost(existingPost.id);
         existingPost = null;
       } else {
@@ -173,8 +179,8 @@ export class PublishingApplicationService {
     });
 
     const clusters = await this.persistence.listDedupClusters();
-    const clusterPrimary = new Map<number, number | null>(clusters.map((cluster) => [cluster.id, cluster.primaryArticleId]));
-    const clusterSizes = new Map<number, number>();
+    const clusterPrimary = new Map<string, string | null>(clusters.map((cluster) => [cluster.id, cluster.primaryArticleId]));
+    const clusterSizes = new Map<string, number>();
 
     for (const article of articles) {
       if (!article.clusterId) {
@@ -189,7 +195,7 @@ export class PublishingApplicationService {
       return clusterPrimary.get(article.clusterId) === article.id;
     });
 
-    const articleClusterSizes = new Map<number, number>();
+    const articleClusterSizes = new Map<string, number>();
     for (const article of primaryArticles) {
       if (!article.clusterId) {
         articleClusterSizes.set(article.id, 1);
@@ -228,6 +234,10 @@ export class PublishingApplicationService {
       selected = await this.resolveOrderedArticles(selectedIds);
     }
 
+    // This runs after deterministic ranking and is intentionally fail-open: the
+    // harness owns only its redacted ledger, never publishing workflow state.
+    await this.observeEditorialShadow({ pipelineRunId: args.runId, articles: selected });
+
     for (const article of selected) {
       await this.persistence.updateArticleRelevance({
         articleId: article.id,
@@ -246,13 +256,13 @@ export class PublishingApplicationService {
       contentMarkdown: generated.markdown,
       contentText: generated.text,
       generatedBy: generated.provider,
-      metadataJson: stringifyRecord({
+      metadata: {
         run_id: args.runId,
         selected_article_ids: selected.map((item) => item.id),
         output_language: outputLanguage,
         citation_catalog: citationCatalog,
         prompt_snapshot: generated.promptSnapshot,
-      }),
+      },
     });
 
     for (let idx = 0; idx < selected.length; idx += 1) {

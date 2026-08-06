@@ -3,54 +3,42 @@ title WF-01..03 - Application Bootstrap
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 110
 
-actor "Operator" as Operator
-participant "Shell / Compose / Cluster CLI" as CLI
-participant "npm + Prisma CLI" as Tooling
-participant "Node API and Worker" as App
-database "SQLite + Runtime Volumes" as Stores
-participant "Scheduler + Outbox Dispatcher" as Workers
-participant "Local/Gemma LLM" as LLM
-participant "Health Endpoint" as Health
+actor Operator
+participant "Shell / Compose / Kubernetes CLI" as CLI
+participant "Node Tooling" as Tooling
+participant "Node API and Workers" as App
+database "MongoDB 8 rs0" as Mongo
+participant "Index + Reconciliation Guards" as Guards
+participant "Scheduler + Dispatchers" as Workers
+participant "Local LLM" as LLM
 
-alt WF-01 Non-Docker bootstrap
-  Operator -> CLI : Select Node 24 and enter nodejs/
-  CLI -> Tooling : npm ci
-  CLI -> Tooling : prisma generate + prisma push + seed
-  Tooling -> Stores : Create/upgrade schema and initial data
-  CLI -> App : npm run dev:all
-  App -> Stores : Connect and hydrate encrypted runtime secrets
-  App -> Workers : Start enabled scheduler and dispatcher
-  App -> LLM : Probe configured local endpoint
-  App -> Health : Bind HTTP port 8000
-  CLI -> Health : GET /health
-  Health --> Operator : 200 healthy
-else WF-02 Docker Compose bootstrap
-  Operator -> CLI : docker compose config
-  Operator -> CLI : docker compose up -d --build
-  CLI -> LLM : Start local LLM/mock service
-  CLI -> App : Build and start Node container
-  App -> Stores : Mount data, prisma/data, and .runtime volumes
-  App -> Tooling : Prepare SQLite + prisma db push
-  App -> Workers : Start scheduler and dispatcher
-  CLI -> Health : Poll GET /health
-  Health --> Operator : Healthy stack or timeout diagnostics
-else WF-03 Cluster bootstrap
-  Operator -> CLI : Apply application and Gemma deployment profile
-  CLI -> LLM : Schedule model workload and wait for readiness
-  CLI -> App : Schedule API workload with config/secret references
-  App -> Stores : Connect to configured persistent storage
-  App -> Workers : Start only elected/assigned background roles
-  CLI -> Health : Run readiness and integration probes
-  Health --> Operator : Ready or rollout failure
+alt WF-01 Host process
+  Operator -> CLI : enter nodejs/ and install dependencies
+  CLI -> Mongo : start or select transaction-capable replica set
+  CLI -> Tooling : npm run mongo:indexes + seed
+  Tooling -> Mongo : synchronize declared indexes and seed idempotently
+  CLI -> App : npm run dev
+else WF-02 Docker Compose
+  Operator -> CLI : docker compose up --build
+  CLI -> Mongo : start MongoDB and initialize rs0
+  CLI -> App : start API after MongoDB health
+else WF-03 Docker Desktop Kubernetes
+  Operator -> CLI : scripts/k8s-local-up.sh
+  CLI -> Mongo : apply StatefulSet/PVC and initialize rs0
+  CLI -> App : apply content-stamped image and wait for rollout
 end
 
-alt Bootstrap dependency fails
-  App --> CLI : Non-zero exit or unhealthy readiness
-  CLI --> Operator : Show component logs; do not report ready
+App -> Mongo : connect with buffering disabled
+App -> Guards : require replica set or mongos
+Guards -> Mongo : verify topology and index/reconciliation state
+App -> Workers : start configured scheduler and dispatchers
+App -> LLM : bounded compatibility probe
+App --> Operator : readiness only after required dependencies pass
+
+alt MongoDB or guard fails
+  App --> Operator : fail startup/readiness; no traffic admitted
 else Bootstrap succeeds
-  App --> Operator : Dashboard/API available
+  App --> Operator : API and dashboard available
 end
 @enduml
-

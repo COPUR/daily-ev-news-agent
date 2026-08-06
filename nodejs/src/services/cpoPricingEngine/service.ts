@@ -2,7 +2,7 @@ import { listCanonicalCpoReviewers, listSupportedCpoReviewers, reviewCpoPricing 
 import type { CpoPricingReviewResult } from "../cpoPricing/types.js";
 import { logger } from "../../utils/logger.js";
 import { validateCpoPricingReviewInvariants } from "./invariants.js";
-import { CpoPricingNoSqlRepository } from "./repository.js";
+import { CpoPricingMongoRepository } from "./repository.js";
 import { buildCpoSourceConfigSeeds } from "./sourceCatalog.js";
 import type {
   CpoChangeNotificationCollectionItem,
@@ -217,7 +217,7 @@ export class CpoPricingEngineService {
   private lastSourceSyncSignature: string | null = null;
 
   constructor(
-    private readonly repository = new CpoPricingNoSqlRepository(),
+    private readonly repository = new CpoPricingMongoRepository(),
     private readonly sourceSeedProvider: CpoSourceSeedProvider = defaultSourceSeedProvider,
   ) {}
 
@@ -225,9 +225,9 @@ export class CpoPricingEngineService {
     return listSupportedCpoReviewers();
   }
 
-  private syncSourceConfigs() {
+  private async syncSourceConfigs() {
     const seeds = this.sourceSeedProvider();
-    const synced = this.repository.syncSourceConfigs(seeds);
+    const synced = await this.repository.syncSourceConfigs(seeds);
     const enabled = synced.filter((item) => item.enabled).length;
     const signature = `${synced.length}:${enabled}`;
     if (signature !== this.lastSourceSyncSignature) {
@@ -250,31 +250,31 @@ export class CpoPricingEngineService {
     return this.repository.getStats();
   }
 
-  listSourceConfigs(filters: CpoSourceConfigListFilters = {}): CpoSourceConfigCollectionItem[] {
-    this.syncSourceConfigs();
+  async listSourceConfigs(filters: CpoSourceConfigListFilters = {}): Promise<CpoSourceConfigCollectionItem[]> {
+    await this.syncSourceConfigs();
     return this.repository.listSourceConfigs(filters);
   }
 
-  upsertSourceConfig(cpoKey: string, input: CpoSourceConfigUpsertInput): CpoSourceConfigCollectionItem {
-    this.syncSourceConfigs();
+  async upsertSourceConfig(cpoKey: string, input: CpoSourceConfigUpsertInput): Promise<CpoSourceConfigCollectionItem> {
+    await this.syncSourceConfigs();
     return this.repository.upsertSourceConfig(cpoKey, input);
   }
 
-  toggleSourceConfig(cpoKey: string, enabled: boolean): CpoSourceConfigCollectionItem {
-    this.syncSourceConfigs();
+  async toggleSourceConfig(cpoKey: string, enabled: boolean): Promise<CpoSourceConfigCollectionItem> {
+    await this.syncSourceConfigs();
     return this.repository.toggleSourceConfig(cpoKey, enabled);
   }
 
-  buildPipelinePlan(filters: {
+  async buildPipelinePlan(filters: {
     tenantIds?: string[];
     cpoKeys?: string[];
     includeDisabled?: boolean;
-  } = {}): CpoPipelinePlan {
+  } = {}): Promise<CpoPipelinePlan> {
     const tenantSet = new Set((filters.tenantIds || []).map((item) => normalizeTenantId(item)).filter(Boolean));
     const cpoSet = new Set((filters.cpoKeys || []).map((item) => normalizeCpoKey(item)).filter(Boolean));
-    const sourceConfigs = this.listSourceConfigs({
+    const sourceConfigs = (await this.listSourceConfigs({
       includeDisabled: filters.includeDisabled !== true ? false : true,
-    }).filter((item) => {
+    })).filter((item) => {
       if (tenantSet.size > 0 && !tenantSet.has(item.tenantId)) return false;
       if (cpoSet.size > 0 && !cpoSet.has(item.cpoKey)) return false;
       return true;
@@ -295,16 +295,16 @@ export class CpoPricingEngineService {
     };
   }
 
-  applyPipelineSourceOutcomes(outcomes: CpoTenantPipelineSourceSummary[]): void {
-    this.repository.applyPipelineSourceOutcomes(outcomes);
+  async applyPipelineSourceOutcomes(outcomes: CpoTenantPipelineSourceSummary[]): Promise<void> {
+    await this.repository.applyPipelineSourceOutcomes(outcomes);
   }
 
-  buildLatestResults(filters: {
+  async buildLatestResults(filters: {
     tenantId?: string;
     cpoKeys?: string[];
     includeDisabled?: boolean;
-  } = {}): CpoLatestResultRow[] {
-    const sourceConfigs = this.listSourceConfigs({
+  } = {}): Promise<CpoLatestResultRow[]> {
+    const sourceConfigs = await this.listSourceConfigs({
       tenantId: filters.tenantId,
       cpoKeys: filters.cpoKeys,
       includeDisabled: filters.includeDisabled !== false,
@@ -313,9 +313,11 @@ export class CpoPricingEngineService {
     const rows: CpoLatestResultRow[] = [];
 
     for (const config of sourceConfigs) {
-      const latest = this.repository.getLatestByCpo(config.cpoKey);
-      const comparison = this.repository.getLatestComparisonByCpo(config.cpoKey);
-      const openNotifications = this.repository.listNotifications(config.cpoKey, false);
+      const [latest, comparison, openNotifications] = await Promise.all([
+        this.repository.getLatestByCpo(config.cpoKey),
+        this.repository.getLatestComparisonByCpo(config.cpoKey),
+        this.repository.listNotifications(config.cpoKey, false),
+      ]);
       const notesSummary = summarizePolicyNotes(latest);
       const productMap = new Map(
         (latest?.pricingProducts || []).map((item) => [String(item.id || ""), item]),
@@ -429,36 +431,36 @@ export class CpoPricingEngineService {
     return this.repository.listCpos();
   }
 
-  getLatestByCpo(cpoKey: string): CpoLatestView | null {
+  async getLatestByCpo(cpoKey: string): Promise<CpoLatestView | null> {
     return this.repository.getLatestByCpo(cpoKey);
   }
 
-  getHistoryByCpo(cpoKey: string, limit = 20): CpoHistoryEntry[] {
+  async getHistoryByCpo(cpoKey: string, limit = 20): Promise<CpoHistoryEntry[]> {
     return this.repository.getHistoryByCpo(cpoKey, limit);
   }
 
-  getLatestComparisonByCpo(cpoKey: string): CpoPricingComparisonResult | null {
+  async getLatestComparisonByCpo(cpoKey: string): Promise<CpoPricingComparisonResult | null> {
     return this.repository.getLatestComparisonByCpo(cpoKey);
   }
 
-  listNotifications(cpoKey?: string, includeAcknowledged = false): CpoChangeNotificationCollectionItem[] {
+  async listNotifications(cpoKey?: string, includeAcknowledged = false): Promise<CpoChangeNotificationCollectionItem[]> {
     return this.repository.listNotifications(cpoKey, includeAcknowledged);
   }
 
-  acknowledgeNotification(notificationId: string): CpoChangeNotificationCollectionItem | null {
+  async acknowledgeNotification(notificationId: string): Promise<CpoChangeNotificationCollectionItem | null> {
     return this.repository.acknowledgeNotification(notificationId);
   }
 
-  persistReviewedPayload(
+  async persistReviewedPayload(
     review: CpoPricingReviewResult,
     invariantViolations: CpoInvariantViolation[],
-  ): {
+  ): Promise<{
     ingestResult: CpoPricingIngestResult;
     comparison: CpoPricingComparisonResult | null;
     notifications: CpoChangeNotificationCollectionItem[];
-  } {
-    const ingestResult = this.repository.ingestReview(review, invariantViolations);
-    const comparisonEnvelope = this.repository.createComparisonAndNotifications(ingestResult);
+  }> {
+    const ingestResult = await this.repository.ingestReview(review, invariantViolations);
+    const comparisonEnvelope = await this.repository.createComparisonAndNotifications(ingestResult);
     return {
       ingestResult,
       comparison: comparisonEnvelope.comparison,
@@ -482,7 +484,7 @@ export class CpoPricingEngineService {
 
     const persist = options.persist !== false;
     const persisted = persist
-      ? this.persistReviewedPayload(review, invariantViolations)
+      ? await this.persistReviewedPayload(review, invariantViolations)
       : { ingestResult: null, comparison: null, notifications: [] };
 
     return {

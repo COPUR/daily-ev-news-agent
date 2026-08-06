@@ -58,8 +58,8 @@ function sendRouteError(reply: Response, error: unknown, fallbackStatus = 400) {
 export function createCpoPricingEngineRouter() {
   const router = Router();
 
-  router.get("/health", (_request, reply) => {
-    const stats = cpoPricingEngineService.getStoreStats();
+  router.get("/health", async (_request, reply) => {
+    const stats = await cpoPricingEngineService.getStoreStats();
     reply.json({
       status: "ok",
       service: "cpo-pricing-engine",
@@ -87,17 +87,17 @@ export function createCpoPricingEngineRouter() {
     });
   });
 
-  router.get("/cpos", (_request, reply) => {
+  router.get("/cpos", async (_request, reply) => {
     reply.json({
-      items: cpoPricingEngineService.listCpos(),
+      items: await cpoPricingEngineService.listCpos(),
       supportedCpos: cpoPricingEngineService.supportedCpos(),
     });
   });
 
-  router.get("/source-configs", (request, reply) => {
+  router.get("/source-configs", async (request, reply) => {
     const tenantId = String(request.query.tenantId || "").trim() || undefined;
     const includeDisabled = parseBoolean(request.query.includeDisabled, true);
-    const items = cpoPricingEngineService.listSourceConfigs({
+    const items = await cpoPricingEngineService.listSourceConfigs({
       tenantId,
       includeDisabled,
     });
@@ -107,14 +107,14 @@ export function createCpoPricingEngineRouter() {
     });
   });
 
-  router.put("/source-configs/:cpoKey", (request, reply) => {
+  router.put("/source-configs/:cpoKey", async (request, reply) => {
     const cpoKey = String(request.params.cpoKey || "").trim().toLowerCase();
     if (!cpoKey) {
       reply.status(400).json({ detail: "cpoKey is required." });
       return;
     }
     try {
-      const item = cpoPricingEngineService.upsertSourceConfig(cpoKey, {
+      const item = await cpoPricingEngineService.upsertSourceConfig(cpoKey, {
         cpoName: (request.body as any)?.cpoName,
         tenantId: (request.body as any)?.tenantId,
         enabled: (request.body as any)?.enabled,
@@ -129,7 +129,7 @@ export function createCpoPricingEngineRouter() {
     }
   });
 
-  router.post("/source-configs/:cpoKey/toggle", (request, reply) => {
+  router.post("/source-configs/:cpoKey/toggle", async (request, reply) => {
     const cpoKey = String(request.params.cpoKey || "").trim().toLowerCase();
     const enabled = parseBoolean(request.query.enabled ?? (request.body as any)?.enabled, true);
     if (!cpoKey) {
@@ -137,18 +137,18 @@ export function createCpoPricingEngineRouter() {
       return;
     }
     try {
-      const item = cpoPricingEngineService.toggleSourceConfig(cpoKey, enabled);
+      const item = await cpoPricingEngineService.toggleSourceConfig(cpoKey, enabled);
       reply.json(item);
     } catch (error) {
       sendRouteError(reply, error);
     }
   });
 
-  router.get("/pipeline/sources/plan", (request, reply) => {
+  router.get("/pipeline/sources/plan", async (request, reply) => {
     const tenantIds = normalizeTenantIds(request.query.tenantIds);
     const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
     const includeDisabled = parseBoolean(request.query.includeDisabled, false);
-    const basePlan = cpoPricingEngineService.buildPipelinePlan({
+    const basePlan = await cpoPricingEngineService.buildPipelinePlan({
       tenantIds,
       cpoKeys,
       includeDisabled,
@@ -166,14 +166,14 @@ export function createCpoPricingEngineRouter() {
     });
   });
 
-  router.get("/cpos/:cpoKey/latest", (request, reply) => {
+  router.get("/cpos/:cpoKey/latest", async (request, reply) => {
     const cpoKey = String(request.params.cpoKey || "").trim().toLowerCase();
     if (!cpoKey) {
       reply.status(400).json({ detail: "cpoKey is required." });
       return;
     }
 
-    const latest = cpoPricingEngineService.getLatestByCpo(cpoKey);
+    const latest = await cpoPricingEngineService.getLatestByCpo(cpoKey);
     if (!latest) {
       reply.status(404).json({ detail: `No persisted records for cpoKey=${cpoKey}` });
       return;
@@ -182,14 +182,14 @@ export function createCpoPricingEngineRouter() {
     reply.json(latest);
   });
 
-  router.get("/cpos/:cpoKey/history", (request, reply) => {
+  router.get("/cpos/:cpoKey/history", async (request, reply) => {
     const cpoKey = String(request.params.cpoKey || "").trim().toLowerCase();
     if (!cpoKey) {
       reply.status(400).json({ detail: "cpoKey is required." });
       return;
     }
     const limit = parseLimit(request.query.limit, 20);
-    const history = cpoPricingEngineService.getHistoryByCpo(cpoKey, limit);
+    const history = await cpoPricingEngineService.getHistoryByCpo(cpoKey, limit);
     reply.json({
       cpoKey,
       limit,
@@ -198,13 +198,13 @@ export function createCpoPricingEngineRouter() {
     });
   });
 
-  router.get("/cpos/:cpoKey/comparison/latest", (request, reply) => {
+  router.get("/cpos/:cpoKey/comparison/latest", async (request, reply) => {
     const cpoKey = String(request.params.cpoKey || "").trim().toLowerCase();
     if (!cpoKey) {
       reply.status(400).json({ detail: "cpoKey is required." });
       return;
     }
-    const result = cpoPricingEngineService.getLatestComparisonByCpo(cpoKey);
+    const result = await cpoPricingEngineService.getLatestComparisonByCpo(cpoKey);
     if (!result) {
       reply.status(404).json({ detail: `No comparison found for cpoKey=${cpoKey}` });
       return;
@@ -212,10 +212,10 @@ export function createCpoPricingEngineRouter() {
     reply.json(result);
   });
 
-  router.get("/notifications", (request, reply) => {
+  router.get("/notifications", async (request, reply) => {
     const cpoKey = String(request.query.cpoKey || "").trim().toLowerCase() || undefined;
     const includeAcknowledged = parseBoolean(request.query.includeAcknowledged, false);
-    const items = cpoPricingEngineService.listNotifications(cpoKey, includeAcknowledged);
+    const items = await cpoPricingEngineService.listNotifications(cpoKey, includeAcknowledged);
     reply.json({
       cpoKey: cpoKey || null,
       includeAcknowledged,
@@ -224,13 +224,13 @@ export function createCpoPricingEngineRouter() {
     });
   });
 
-  router.post("/notifications/:notificationId/ack", (request, reply) => {
+  router.post("/notifications/:notificationId/ack", async (request, reply) => {
     const notificationId = String(request.params.notificationId || "").trim();
     if (!notificationId) {
       reply.status(400).json({ detail: "notificationId is required." });
       return;
     }
-    const item = cpoPricingEngineService.acknowledgeNotification(notificationId);
+    const item = await cpoPricingEngineService.acknowledgeNotification(notificationId);
     if (!item) {
       reply.status(404).json({ detail: `Notification not found: ${notificationId}` });
       return;
@@ -331,11 +331,11 @@ export function createCpoPricingEngineRouter() {
     }
   });
 
-  router.get("/results/latest", (request, reply) => {
+  router.get("/results/latest", async (request, reply) => {
     const tenantId = String(request.query.tenantId || "").trim() || undefined;
     const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
     const includeDisabled = parseBoolean(request.query.includeDisabled, true);
-    const items = cpoPricingEngineService.buildLatestResults({
+    const items = await cpoPricingEngineService.buildLatestResults({
       tenantId,
       cpoKeys,
       includeDisabled,

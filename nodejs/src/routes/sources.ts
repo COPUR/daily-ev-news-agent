@@ -1,21 +1,22 @@
 import { Router } from "express";
-import { SourceType, type Prisma } from "@prisma/client";
+import mongoose from "mongoose";
+import { SourceType, type SortOrder } from "../domain/persistence.js";
 import { env } from "../config/env.js";
-import { prisma } from "../db/client.js";
+import { PipelineLogModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { fetchRss } from "../services/connectors/rss.js";
 import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
 import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
 import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
-import { parseJson, stringifyJson } from "../utils/json.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { computeSimhash, localEmbedding } from "../utils/text.js";
 import { normalizeUrl } from "../utils/url.js";
 import { normalizeXHandle } from "../utils/x.js";
+import { buildXApiV2Request } from "../services/xApiV2.js";
 import { sendError } from "./http.js";
 
-function parseSortDir(value: unknown): Prisma.SortOrder {
+function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
   return raw === "asc" ? "asc" : "desc";
 }
@@ -26,17 +27,17 @@ function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): st
 }
 
 function parseSource(source: any) {
-  const authRaw = String(source.authJson ?? "").trim();
-  const authConfigured = Boolean(authRaw && authRaw !== "null" && authRaw !== "{}");
-  const config = parseJson(source.configJson, {});
+  const authConfigured = Boolean(source.auth && typeof source.auth === "object" && Object.keys(source.auth).length);
+  const config = source.config && typeof source.config === "object" ? source.config : {};
   return {
     ...source,
+    id: String(source._id),
+    _id: undefined,
     sourceType: source.sourceType,
-    tagsJson: parseJson(source.tagsJson, []),
-    // If user mistakenly pastes secrets into configJson, never echo them back.
-    configJson: redactSensitive(config),
+    tags: Array.isArray(source.tags) ? source.tags : [],
+    config: redactSensitive(config),
     // Never return auth payloads to the dashboard/API. Secrets belong in runtime secrets (.env) panel.
-    authJson: null,
+    auth: null,
     authConfigured,
   };
 }
@@ -54,15 +55,23 @@ function assertNoSecretsInJson(value: unknown, label: string) {
 
 export function createSourcesRouter() {
   const router = Router();
+  router.post("/x/api-request", (request, reply) => {
+    try {
+      reply.json(buildXApiV2Request((request.body ?? {}) as any));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
   router.get("/sources", async (request, reply) => {
     const sourceType = request.query.sourceType ? String(request.query.sourceType) : "";
 
-    const where: Prisma.SourceWhereInput = {};
+    const filter: Record<string, unknown> = {};
     if (sourceType) {
-      where.sourceType = sourceType as SourceType;
+      filter.sourceType = sourceType as SourceType;
     }
 
-    const rows = await prisma.source.findMany({ where, orderBy: [{ priority: "asc" }, { id: "asc" }] });
+    const rows = await SourceModel.find(filter).sort({ priority: 1, _id: 1 }).lean();
     reply.json(rows.map(parseSource));
   });
 
@@ -72,9 +81,9 @@ export function createSourcesRouter() {
 
     const sourceType = request.query.sourceType ? String(request.query.sourceType).trim() : "";
 
-    const where: Prisma.SourceWhereInput = {};
+    const filter: Record<string, unknown> = {};
     if (sourceType) {
-      where.sourceType = sourceType as SourceType;
+      filter.sourceType = sourceType as SourceType;
     }
 
     const sortBy = parseSortBy(
@@ -84,26 +93,12 @@ export function createSourcesRouter() {
     );
     const sortDir = parseSortDir(request.query.sortDir);
 
-    const orderBy: Prisma.SourceOrderByWithRelationInput[] = [];
-    if (sortBy === "priority") {
-      orderBy.push({ priority: sortDir }, { id: "asc" });
-    } else if (sortBy === "lastFetchedAt") {
-      orderBy.push({ lastFetchedAt: sortDir }, { id: "asc" });
-    } else if (sortBy === "name") {
-      orderBy.push({ name: sortDir }, { id: "asc" });
-    } else if (sortBy === "sourceType") {
-      orderBy.push({ sourceType: sortDir }, { id: "asc" });
-    } else if (sortBy === "enabled") {
-      orderBy.push({ enabled: sortDir }, { id: "asc" });
-    } else if (sortBy === "pollingMinutes") {
-      orderBy.push({ pollingMinutes: sortDir }, { id: "asc" });
-    } else {
-      orderBy.push({ id: sortDir });
-    }
+    const direction = sortDir === "asc" ? 1 : -1;
+    const sort: Record<string, 1 | -1> = sortBy === "id" ? { _id: direction } : { [sortBy]: direction, _id: 1 };
 
     const [rows, total] = await Promise.all([
-      prisma.source.findMany({ where, orderBy, take: limit, skip: offset }),
-      prisma.source.count({ where }),
+      SourceModel.find(filter).sort(sort).skip(offset).limit(limit).lean(),
+      SourceModel.countDocuments(filter),
     ]);
 
     reply.json({
@@ -123,24 +118,28 @@ export function createSourcesRouter() {
     const sourceIds = sourceIdsRaw
       ? sourceIdsRaw
         .split(",")
-        .map((item) => Number(item.trim()))
-        .filter((id) => Number.isFinite(id) && id > 0)
+        .map((item) => item.trim())
+        .filter((id) => mongoose.isValidObjectId(id))
       : [];
 
-    const where: Prisma.SourceWhereInput = {};
+    const filter: Record<string, unknown> = {};
     if (sourceIds.length) {
-      where.id = { in: sourceIds };
+      filter._id = { $in: sourceIds };
     }
 
-    const sources = await prisma.source.findMany({ where, orderBy: [{ priority: "asc" }, { id: "asc" }] });
+    const sources = await SourceModel.find(filter).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
+    const sourceIdList = sources.map((source) => source._id);
+    const logsBySource = await PipelineLogModel.aggregate<{ _id: unknown; logs: Array<Record<string, any>> }>([
+      { $match: { sourceId: { $in: sourceIdList }, step: "ingestion" } },
+      { $sort: { sourceId: 1, ts: -1 } },
+      { $group: { _id: "$sourceId", logs: { $push: { level: "$level", message: "$message", payload: "$payload" } } } },
+      { $project: { logs: { $slice: ["$logs", window] } } },
+    ]);
+    const logMap = new Map(logsBySource.map((item) => [String(item._id), item.logs]));
 
     const output = [];
     for (const source of sources) {
-      const logs = await prisma.pipelineLog.findMany({
-        where: { sourceId: source.id, step: "ingestion" },
-        orderBy: { ts: "desc" },
-        take: window,
-      });
+      const logs = logMap.get(String(source._id)) ?? [];
 
       const successCount = logs.filter((item) => item.level === "info" && item.message.startsWith("Source ingested")).length;
       const skippedCount = logs.filter((item) => item.level === "info" && item.message.startsWith("Source skipped")).length;
@@ -148,16 +147,16 @@ export function createSourcesRouter() {
       const errors = logs.filter((item) => item.level === "error");
       const errorCount = errors.length;
       const signalAcceptedCount = logs.reduce((acc, item) => {
-        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        const payload = item.payload && typeof item.payload === "object" ? item.payload as Record<string, unknown> : {};
         return acc + Number(payload.signalAcceptedCount ?? 0);
       }, 0);
       const signalRejectedCount = logs.reduce((acc, item) => {
-        const payload = parseJson<Record<string, unknown>>(item.payloadJson, {});
+        const payload = item.payload && typeof item.payload === "object" ? item.payload as Record<string, unknown> : {};
         return acc + Number(payload.signalRejectedCount ?? 0);
       }, 0);
 
       output.push({
-        sourceId: source.id,
+        sourceId: String(source._id),
         sourceName: source.name,
         enabled: source.enabled,
         lastFetchedAt: source.lastFetchedAt,
@@ -183,9 +182,9 @@ export function createSourcesRouter() {
   router.post("/sources/test-scrape", async (request, reply) => {
     try {
       const body = (request.body || {}) as Record<string, unknown>;
-      const sourceId = Number(body.sourceId ?? 0);
-      const existing = Number.isFinite(sourceId) && sourceId > 0
-        ? await prisma.source.findUnique({ where: { id: sourceId } })
+      const sourceId = String(body.sourceId ?? "");
+      const existing = mongoose.isValidObjectId(sourceId)
+        ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null
         : null;
 
       const allowedSourceTypes = new Set(Object.values(SourceType));
@@ -196,13 +195,13 @@ export function createSourcesRouter() {
       const sourceType = sourceTypeRaw as SourceType;
 
       const sourceName = String(body.name ?? existing?.name ?? "Source Preview").trim() || "Source Preview";
-      const baseConfig = existing ? parseJson<Record<string, unknown>>(existing.configJson, {}) : {};
+      const baseConfig = existing?.config && typeof existing.config === "object" ? existing.config as Record<string, unknown> : {};
       const patchConfig =
-        body.configJson && typeof body.configJson === "object" && !Array.isArray(body.configJson)
-          ? (body.configJson as Record<string, unknown>)
+        body.config && typeof body.config === "object" && !Array.isArray(body.config)
+          ? (body.config as Record<string, unknown>)
           : {};
       const config = { ...baseConfig, ...patchConfig };
-      if (config) assertNoSecretsInJson(config, "configJson");
+      if (config) assertNoSecretsInJson(config, "config");
 
       const previewLimit = Math.max(1, Math.min(Number(body.limit ?? 25), 100));
 
@@ -242,7 +241,7 @@ export function createSourcesRouter() {
           is2026Trend: signal.is2026Trend,
           accepted: signal.accepted,
           skipReason: signal.skipReason,
-          signalsJson: signal.signalsJson,
+          signals: signal.signals,
         };
       });
 
@@ -270,28 +269,26 @@ export function createSourcesRouter() {
   router.post("/sources", async (request, reply) => {
     try {
       const payload = request.body as any;
-      const existing = await prisma.source.findUnique({ where: { name: payload.name } });
+      const existing = await SourceModel.exists({ name: payload.name });
       if (existing) {
         return reply.status(409).json({ detail: "Source name already exists" });
       }
 
       const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
-      if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
-      if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
 
-      const created = await prisma.source.create({
-        data: {
+      const created = await SourceModel.create({
           sourceType: payload.sourceType as SourceType,
           name: payload.name,
           enabled: Boolean(payload.enabled ?? true),
           priority,
           pollingMinutes: Number(payload.pollingMinutes ?? 1440),
-          tagsJson: stringifyJson(payload.tagsJson ?? []),
-          configJson: stringifyJson(payload.configJson ?? {}),
-          authJson: payload.authJson ? stringifyJson(payload.authJson) : null,
-        },
+          tags: payload.tags ?? [],
+          config: payload.config ?? {},
+          auth: payload.auth ?? null,
       });
-      reply.json(parseSource(created));
+      reply.json(parseSource(created.toObject()));
     } catch (error) {
       sendError(reply, error);
     }
@@ -299,34 +296,32 @@ export function createSourcesRouter() {
 
   router.put("/sources/:sourceId", async (request, reply) => {
     try {
-      const sourceId = Number(request.params.sourceId);
-      const source = await prisma.source.findUnique({ where: { id: sourceId } });
+      const sourceId = String(request.params.sourceId);
+      const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
       if (!source) {
         return reply.status(404).json({ detail: "Source not found" });
       }
 
       const payload = request.body as any;
-      if (payload.configJson) assertNoSecretsInJson(payload.configJson, "configJson");
-      if (payload.authJson) assertNoSecretsInJson(payload.authJson, "authJson");
+      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
       const priority =
         payload.priority !== undefined
           ? Number.isFinite(Number(payload.priority))
             ? Number(payload.priority)
             : source.priority
           : source.priority;
-      const updated = await prisma.source.update({
-        where: { id: sourceId },
-        data: {
+      const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: {
           sourceType: payload.sourceType ?? source.sourceType,
           name: payload.name ?? source.name,
           enabled: payload.enabled ?? source.enabled,
           priority,
           pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
-          tagsJson: payload.tagsJson ? stringifyJson(payload.tagsJson) : source.tagsJson,
-          configJson: payload.configJson ? stringifyJson(payload.configJson) : source.configJson,
-          authJson: payload.authJson !== undefined ? stringifyJson(payload.authJson) : source.authJson,
-        },
-      });
+          tags: payload.tags ?? source.tags,
+          config: payload.config ?? source.config,
+          auth: payload.auth !== undefined ? payload.auth : source.auth,
+        } }, { returnDocument: "after" }).lean();
+      if (!updated) return reply.status(404).json({ detail: "Source not found" });
       reply.json(parseSource(updated));
     } catch (error) {
       sendError(reply, error);
@@ -337,16 +332,13 @@ export function createSourcesRouter() {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 10), 100));
     const perUser = Math.max(1, Math.min(Number(request.query.perUser ?? 10), 100));
 
-    const sources = await prisma.source.findMany({
-      where: { enabled: true, sourceType: SourceType.x },
-      orderBy: [{ priority: "asc" }, { id: "asc" }],
-    });
+    const sources = await SourceModel.find({ enabled: true, sourceType: SourceType.x }).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
 
     const warnings: string[] = [];
     const errors: string[] = [];
 
     const allItems: Array<{
-      sourceId: number;
+      sourceId: string;
       sourceName: string;
       handle: string;
       externalId: string | null;
@@ -358,7 +350,7 @@ export function createSourcesRouter() {
     }> = [];
 
     for (const source of sources) {
-      const config = parseJson<Record<string, unknown>>(source.configJson, {});
+      const config = source.config && typeof source.config === "object" ? source.config as Record<string, unknown> : {};
       const handle = normalizeXHandle(String(config.handle ?? ""));
       const configuredLimit = Number(config.limit ?? perUser);
       const userLimit = Number.isFinite(configuredLimit) ? Math.max(1, Math.min(configuredLimit, perUser)) : perUser;
@@ -373,7 +365,7 @@ export function createSourcesRouter() {
 
       for (const record of result.records) {
         allItems.push({
-          sourceId: source.id,
+          sourceId: String(source._id),
           sourceName: source.name,
           handle,
           externalId: record.externalId ?? null,
@@ -397,7 +389,7 @@ export function createSourcesRouter() {
     const candidates = items.map((item, index) => {
       const content = (item.summary || item.title || "").trim();
       return {
-        id: index + 1,
+        id: String(index + 1),
         normalizedUrl: normalizeUrl(item.url),
         title: item.title || "",
         content,
@@ -410,8 +402,8 @@ export function createSourcesRouter() {
     const clusters = clusterCandidates(candidates);
     const clusterOutput = clusters.map((cluster, idx) => ({
       clusterId: `C${idx + 1}`,
-      primaryIndex: cluster.primaryId - 1,
-      memberIndexes: cluster.members.map((member) => member - 1),
+      primaryIndex: Number(cluster.primaryId) - 1,
+      memberIndexes: cluster.members.map((member) => Number(member) - 1),
       reasons: [...new Set(cluster.reasons)],
     }));
 
@@ -435,9 +427,9 @@ export function createSourcesRouter() {
     reply.json({
       configured: { twitterBearerToken: Boolean(env.TWITTER_BEARER_TOKEN) },
       sources: sources.map((source) => {
-        const config = parseJson<Record<string, unknown>>(source.configJson, {});
+        const config = source.config && typeof source.config === "object" ? source.config as Record<string, unknown> : {};
         return {
-          id: source.id,
+          id: String(source._id),
           name: source.name,
           enabled: source.enabled,
           priority: source.priority,
@@ -463,25 +455,25 @@ export function createSourcesRouter() {
   });
 
   router.post("/sources/:sourceId/toggle", async (request, reply) => {
-    const sourceId = Number(request.params.sourceId);
-    const source = await prisma.source.findUnique({ where: { id: sourceId } });
+    const sourceId = String(request.params.sourceId);
+    const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
     if (!source) {
       return reply.status(404).json({ detail: "Source not found" });
     }
 
     const enabled = ["true", "1", "yes"].includes(String(request.query.enabled ?? "").toLowerCase());
-    const updated = await prisma.source.update({ where: { id: sourceId }, data: { enabled } });
+    const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: { enabled } }, { returnDocument: "after" }).lean();
     reply.json(parseSource(updated));
   });
 
   router.delete("/sources/:sourceId", async (request, reply) => {
-    const sourceId = Number(request.params.sourceId);
-    const source = await prisma.source.findUnique({ where: { id: sourceId } });
+    const sourceId = String(request.params.sourceId);
+    const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
     if (!source) {
       return reply.status(404).json({ detail: "Source not found" });
     }
 
-    await prisma.source.delete({ where: { id: sourceId } });
+    await SourceModel.deleteOne({ _id: sourceId });
     reply.json({ deleted: true, sourceId });
   });
 

@@ -1,0 +1,137 @@
+import crypto from "node:crypto";
+import { ArticleModel, PostedNewsModel, RawItemModel } from "../../infrastructure/mongodb/models.js";
+import { NewsletterDocumentError, newsletterStore } from "../newsletterStore.js";
+import { redactPublishingData } from "./guardrails.js";
+import type {
+  ApprovedNewsContext,
+  NewsPublishingAuditPort,
+  NewsPublishingRepositoryPort,
+  PostedNewsRecord,
+  XPostRewriteResult,
+} from "./ports.js";
+
+function toRecord(value: unknown): PostedNewsRecord {
+  const row = value as Record<string, unknown>;
+  return {
+    id: String(row.id), dedupeKey: String(row.dedupeKey), newsletterDocumentId: String(row.newsletterDocumentId),
+    collectionId: String(row.collectionId), articleId: String(row.articleId), language: String(row.language),
+    sourceTitle: String(row.sourceTitle), sourceUrl: String(row.sourceUrl), rewrittenText: String(row.rewrittenText),
+    mediaUrl: row.mediaUrl == null ? null : String(row.mediaUrl), agentProvider: String(row.agentProvider),
+    agentModel: String(row.agentModel), agentMode: String(row.agentMode), status: String(row.status),
+    xPostId: row.xPostId == null ? null : String(row.xPostId), xPostUrl: row.xPostUrl == null ? null : String(row.xPostUrl),
+    postedAt: row.postedAt instanceof Date ? row.postedAt : null,
+  };
+}
+
+function safeError(error: unknown): string {
+  return String(redactPublishingData(error instanceof Error ? error.message : String(error))).slice(0, 1_000);
+}
+
+function isDuplicateKey(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && Number((error as { code?: unknown }).code) === 11000);
+}
+
+export class MongooseNewsPublishingRepository implements NewsPublishingRepositoryPort {
+  constructor(private readonly audit: NewsPublishingAuditPort = { warning() {} }) {}
+
+  private async updateProjection(args: {
+    documentId: string; collectionId: string; articleId: string;
+    status: "posting" | "posted" | "failed" | "uncertain"; postedNewsId: string;
+  }) {
+    try {
+      await newsletterStore().markNewsXPostStatus(args);
+    } catch (error) {
+      this.audit.warning({ documentId: args.documentId, articleId: args.articleId, status: args.status, error: safeError(error) }, "posted_news_projection_update_failed");
+    }
+  }
+
+  async getApprovedContext(args: { documentId: string; collectionId: string; articleId: string; language: string }): Promise<ApprovedNewsContext> {
+    const doc = await newsletterStore().getDocument(args.documentId);
+    if (!doc) throw new NewsletterDocumentError("Newsletter document not found");
+    if (doc.status === "deleted") throw new NewsletterDocumentError("Deleted newsletter news cannot be published");
+    const collection = doc.newsletter.news_collections.find((item) => item.collection_id === args.collectionId);
+    if (!collection) throw new NewsletterDocumentError(`Collection not found: ${args.collectionId}`);
+    const news = collection.news.find((item) => String(item.article_id || "") === args.articleId);
+    if (!news) throw new NewsletterDocumentError(`News item not found: ${args.articleId}`);
+    if (String(news.approval_status || "pending") !== "approved") throw new NewsletterDocumentError("News item must be approved before publishing to X");
+
+    const article = await ArticleModel.findById(args.articleId).lean() as Record<string, unknown> | null;
+    if (!article) throw new NewsletterDocumentError(`Article not found: ${args.articleId}`);
+    const language = String(args.language || "en").trim().toLowerCase();
+    const variants = Array.isArray(article.variants) ? article.variants as Array<Record<string, unknown>> : [];
+    const variant = language === String(article.language) ? null : variants.find((item) => item.language === language) ?? null;
+    const rawItem = article.rawItemId == null
+      ? null
+      : await RawItemModel.findById(article.rawItemId).select({ rawPayload: 1 }).lean() as { rawPayload?: Record<string, unknown> } | null;
+    return {
+      documentId: doc.id, collectionId: collection.collection_id, articleId: String(article._id), language,
+      title: String(variant?.title || article.title || news.title || ""),
+      summary: String(variant?.summary || article.summary || news.summary || ""),
+      url: String(article.url || news.url || ""), topic: String(article.topic || news.topic || "OTHER"),
+      publishedAt: article.publishedAt instanceof Date ? article.publishedAt : null,
+      rawPayload: rawItem?.rawPayload ?? null,
+    };
+  }
+
+  async findByDedupeKey(dedupeKey: string): Promise<PostedNewsRecord | null> {
+    const row = await PostedNewsModel.findOne({ dedupeKey }).lean();
+    return row ? toRecord(row) : null;
+  }
+
+  async reserve(args: { dedupeKey: string; context: ApprovedNewsContext; rewrite: XPostRewriteResult; contentHash: string }): Promise<{ record: PostedNewsRecord; created: boolean }> {
+    const id = crypto.randomUUID();
+    try {
+      const row = await PostedNewsModel.create({
+        id, dedupeKey: args.dedupeKey, newsletterDocumentId: args.context.documentId, collectionId: args.context.collectionId,
+        articleId: args.context.articleId, language: args.context.language, sourceTitle: args.context.title,
+        sourceUrl: args.context.url, rewrittenText: args.rewrite.text, mediaUrl: args.rewrite.mediaUrl,
+        contentHash: args.contentHash, agentProvider: args.rewrite.provider, agentModel: args.rewrite.model,
+        agentMode: args.rewrite.mode, agentAudit: redactPublishingData(args.rewrite.audit), status: "posting",
+      });
+      const record = toRecord(row.toObject());
+      await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "posting", postedNewsId: record.id });
+      return { record, created: true };
+    } catch (error) {
+      if (!isDuplicateKey(error)) throw error;
+      const existing = await this.findByDedupeKey(args.dedupeKey);
+      if (!existing) throw error;
+      return { record: existing, created: false };
+    }
+  }
+
+  private async update(id: string, update: Record<string, unknown>): Promise<PostedNewsRecord> {
+    const row = await PostedNewsModel.findOneAndUpdate({ id }, { $set: update }, { returnDocument: "after" }).lean();
+    if (!row) throw new NewsletterDocumentError("Posted news record not found");
+    return toRecord(row);
+  }
+
+  async reactivateFailed(id: string): Promise<PostedNewsRecord> {
+    const record = await this.update(id, { status: "posting", lastError: null });
+    await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "posting", postedNewsId: record.id });
+    return record;
+  }
+
+  async markPosted(id: string, result: { tweetId: string; url: string; postedAt: string }): Promise<PostedNewsRecord> {
+    const record = await this.update(id, { status: "posted", xPostId: result.tweetId, xPostUrl: result.url, postedAt: new Date(result.postedAt), lastError: null });
+    await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "posted", postedNewsId: record.id });
+    return record;
+  }
+
+  async markFailed(id: string, status: "failed" | "uncertain", error: string): Promise<PostedNewsRecord> {
+    const record = await this.update(id, { status, lastError: safeError(error) });
+    await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status, postedNewsId: record.id });
+    return record;
+  }
+
+  async list(args: { documentId?: string; collectionId?: string; status?: string; limit: number; offset: number }): Promise<{ items: PostedNewsRecord[]; total: number }> {
+    const filter: Record<string, unknown> = {};
+    if (args.documentId) filter.newsletterDocumentId = args.documentId;
+    if (args.collectionId) filter.collectionId = args.collectionId;
+    if (args.status) filter.status = args.status;
+    const [rows, total] = await Promise.all([
+      PostedNewsModel.find(filter).sort({ createdAt: -1 }).skip(args.offset).limit(args.limit).lean(),
+      PostedNewsModel.countDocuments(filter),
+    ]);
+    return { items: rows.map(toRecord), total };
+  }
+}

@@ -191,7 +191,7 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
       reply.json(await newsletterService().approveNewsItem({
         documentId: request.params.documentId,
         collectionId: String(body.collectionId || ""),
-        articleId: Number(request.params.articleId),
+        articleId: String(request.params.articleId),
         approved: body.approved,
         actor: request.oauth?.subject || "local-operator",
         note: body.note ? String(body.note) : null,
@@ -207,7 +207,7 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
       reply.json(await newsPublishingService().publishApprovedNews({
         documentId: request.params.documentId,
         collectionId: String(body.collectionId || ""),
-        articleId: Number(request.params.articleId),
+        articleId: String(request.params.articleId),
         language: String(body.language || "en"),
       }));
     } catch (error) {

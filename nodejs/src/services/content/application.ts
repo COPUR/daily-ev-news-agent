@@ -1,4 +1,4 @@
-import { ArticleStatus, Topic } from "@prisma/client";
+import { ArticleStatus, Topic } from "../../domain/persistence.js";
 import { env } from "../../config/env.js";
 import { createCanonicalEventEnvelope } from "../eventing/envelope.js";
 import { eventOutboxRepository } from "../eventing/outbox.js";
@@ -22,52 +22,21 @@ interface ParsedRecord {
   [key: string]: unknown;
 }
 
-function parseRecord(raw: unknown): ParsedRecord {
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    return raw as ParsedRecord;
-  }
-  if (typeof raw !== "string" || !raw.trim()) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as ParsedRecord;
-    }
-  } catch {
-    // Invalid payload is treated as empty by design.
-  }
-  return {};
-}
-
-function parseStringArray(raw: unknown): string[] {
-  if (typeof raw === "string" && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw);
-      return parseStringArray(parsed);
-    } catch {
-      return [];
-    }
-  }
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map((item) => String(item ?? "").trim())
-    .filter(Boolean);
-}
-
 function asFiniteNumber(value: unknown, fallback = 0): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function readRawSignalSnapshot(rawPayload: string | null | undefined): ContentSignalSnapshot | null {
-  const payload = parseRecord(rawPayload);
+function readRawSignalSnapshot(rawPayload: Record<string, unknown> | null | undefined): ContentSignalSnapshot | null {
+  const payload = rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+    ? rawPayload as ParsedRecord
+    : {};
   const signalRaw = payload.signal;
   if (!signalRaw || typeof signalRaw !== "object" || Array.isArray(signalRaw)) {
     return null;
   }
   const signal = signalRaw as ParsedRecord;
-  const signalsJson = signal.signalsJson;
+  const signals = signal.signals;
   return {
     signalScore: asFiniteNumber(signal.signalScore, 0),
     jargonScore: asFiniteNumber(signal.jargonScore, 0),
@@ -76,9 +45,9 @@ function readRawSignalSnapshot(rawPayload: string | null | undefined): ContentSi
     accepted: Boolean(signal.accepted ?? true),
     skipReason: signal.skipReason == null ? null : String(signal.skipReason),
     minSignalScore: asFiniteNumber(signal.minSignalScore, 0),
-    signalsJson:
-      signalsJson && typeof signalsJson === "object" && !Array.isArray(signalsJson)
-        ? (signalsJson as Record<string, unknown>)
+    signals:
+      signals && typeof signals === "object" && !Array.isArray(signals)
+        ? (signals as Record<string, unknown>)
         : null,
   };
 }
@@ -199,7 +168,7 @@ export async function runContentNormalizationApplication(args: {
   let rejected = 0;
   let skipped = 0;
   const invariantViolations: ContentInvariantViolation[] = [];
-  const tagsCache = new Map<number, string[]>();
+  const tagsCache = new Map<string, string[]>();
 
   for (const raw of raws) {
     const rawViolations = validateNormalizationRawItem({
@@ -218,7 +187,7 @@ export async function runContentNormalizationApplication(args: {
 
     if (!tagsCache.has(raw.sourceId)) {
       const source = await args.persistence.loadSource(raw.sourceId);
-      tagsCache.set(raw.sourceId, source ? parseStringArray(source.tagsJson) : []);
+      tagsCache.set(raw.sourceId, source?.tags ?? []);
     }
     const tags = tagsCache.get(raw.sourceId) || [];
     const signal = readRawSignalSnapshot(raw.rawPayload);
@@ -228,6 +197,7 @@ export async function runContentNormalizationApplication(args: {
     await args.persistence.createArticle({
       sourceId: raw.sourceId,
       rawItemId: raw.id,
+      ingestionRunId: args.runId,
       title: raw.title,
       url: raw.url,
       normalizedUrl: raw.normalizedUrl,
@@ -236,14 +206,14 @@ export async function runContentNormalizationApplication(args: {
       author: raw.author,
       summary: raw.summary,
       language: "en",
-      tagsJson: JSON.stringify(tags),
+      tags,
       topic: topicFromTags(tags),
       status,
-      signalsJson: signal?.signalsJson ? JSON.stringify(signal.signalsJson) : null,
+      signals: signal?.signals ?? null,
       jargonScore: signal ? signal.jargonScore : null,
       trendPack: signal ? signal.trendPack : null,
       is2026Trend: signal ? signal.is2026Trend : false,
-      extractedFactsJson: isLowSignal && signal ? JSON.stringify(lowSignalFacts(signal)) : null,
+      extractedFacts: isLowSignal && signal ? lowSignalFacts(signal) : null,
     });
 
     created += 1;
@@ -299,7 +269,7 @@ export async function runContentEnrichmentApplication(args: {
 }
 
 export async function transitionArticleStatus(args: {
-  articleId: number;
+  articleId: string;
   toStatus: ArticleStatus;
   reason: string;
   persistence: ContentStatusTransitionPersistencePort;

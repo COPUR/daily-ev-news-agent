@@ -10,7 +10,16 @@ const schema = z.object({
   APP_PORT: z.coerce.number().default(8000),
   CORS_ALLOWED_ORIGINS_CSV: z.string().default("*"),
   SERVE_DASHBOARD_STATIC: z.string().default("true"),
-  DATABASE_URL: z.string().default("file:./prisma/data/ev_news_node.db"),
+  MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/daily_ev_news_agent?replicaSet=rs0"),
+  MONGODB_REQUIRE_REPLICA_SET: z.string().default("true"),
+  MONGODB_AUTO_INDEX: z.string().default("false"),
+  MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(2).max(500).default(50),
+  MONGODB_MIN_POOL_SIZE: z.coerce.number().int().min(0).max(100).default(5),
+  MONGODB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
+  MONGODB_SOCKET_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(120000),
+  MONGODB_MAX_IDLE_TIME_MS: z.coerce.number().int().min(1000).max(600000).default(60000),
+  MONGODB_TRANSACTION_MAX_COMMIT_TIME_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.string().default("verbose"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
 
@@ -34,7 +43,18 @@ const schema = z.object({
   DAILY_ITEMS_DEFAULT: z.coerce.number().default(5),
 
   LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("none"),
+  // Shadow mode is disabled by default. When enabled, the editorial task records
+  // observations but cannot influence selection, drafting, approval, or publishing.
+  AI_HARNESS_SHADOW_MODE: z.enum(["disabled", "observe"]).default("disabled"),
+  AI_HARNESS_PROVIDER: z.enum(["local", "huggingface", "openai", "xai", "ollama"]).default("local"),
+  AI_HARNESS_MODEL: z.string().optional(),
+  AI_HARNESS_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(120).default(15),
+  AI_HARNESS_SHADOW_MAX_ARTICLES: z.coerce.number().int().min(1).max(7).default(1),
+  AI_HARNESS_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().int().min(1).max(10).default(3),
+  AI_HARNESS_CIRCUIT_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(300),
   DAILY_POST_LANGUAGE: z.enum(["en", "tr"]).default("en"),
+  EDITORIAL_PERSONA: z.string().max(500).default("Concise, factual EV newsroom editor"),
+  DAILY_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(5000).default(1800),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-4o-mini"),
   OLLAMA_BASE_URL: z.string().default("http://localhost:11434"),
@@ -68,6 +88,7 @@ const schema = z.object({
   DEDUP_AI_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.72),
 
   TWITTER_BEARER_TOKEN: z.string().optional(),
+  TWITTER_USER_ACCESS_TOKEN: z.string().optional(),
   TWITTER_API_KEY: z.string().optional(),
   TWITTER_API_SECRET: z.string().optional(),
   TWITTER_ACCESS_TOKEN: z.string().optional(),
@@ -103,9 +124,6 @@ const schema = z.object({
   OAUTH2_DPOP_MAX_IAT_AGE_SECONDS: z.coerce.number().default(120),
   OAUTH2_DPOP_REPLAY_TTL_SECONDS: z.coerce.number().default(300),
 
-  NEWSLETTER_NOSQL_PATH: z.string().default("./.runtime/newsletter_documents.json"),
-  DEDUP_ENGINE_NOSQL_PATH: z.string().default("./.runtime/dedup_engine.json"),
-  CPO_PRICING_NOSQL_PATH: z.string().default("./.runtime/cpo_pricing_engine.json"),
   CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_2026-02-25.csv"),
   CPO_SCRAPER_ENABLEMENT_PATH: z.string().default("./config/cpo-scraper-enablement.json"),
   CPO_ENGINE_INSTANCE_ID: z.string().optional(),
@@ -128,8 +146,23 @@ const schema = z.object({
   EVENT_BROKER_GUARDRAIL_MODE: z.enum(["warn", "strict"]).default("warn"),
   EVENT_BROKER_RABBITMQ_TOPICS_CSV: z.string().default(""),
   EVENT_BROKER_KAFKA_TOPICS_CSV: z.string().default(""),
-  EVENT_GUARDRAIL_NOSQL_ONLY: z.string().default("true"),
-  EVENTING_NOSQL_PATH: z.string().default("./.runtime/eventing_engine.json"),
+  EVENT_GUARDRAIL_MONGODB_ONLY: z.string().default("true"),
+  CATALOG_PROJECTION_DISPATCHER_ENABLED: z.string().default("false"),
+  CATALOG_PROJECTION_BATCH_SIZE: z.coerce.number().default(25),
+  CATALOG_PROJECTION_POLL_INTERVAL_MS: z.coerce.number().default(2000),
+  CATALOG_PROJECTION_CLAIM_TTL_MS: z.coerce.number().default(60000),
+  CATALOG_BROKER_DISPATCHER_ENABLED: z.string().default("false"),
+  CATALOG_BROKER_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(100).default(8),
+  CATALOG_BROKER_BATCH_SIZE: z.coerce.number().int().min(1).max(200).default(25),
+  CATALOG_BROKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
+  CATALOG_BROKER_CLAIM_TTL_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
+  CATALOG_REDIS_URL: z.string().optional(),
+  CATALOG_REDIS_KEY_PREFIX: z.string().default("catalog:v1"),
+  CATALOG_REDIS_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
+  CATALOG_REDIS_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(250).max(10000).default(1000),
+  CATALOG_ELASTICSEARCH_NODE: z.string().optional(),
+  CATALOG_ELASTICSEARCH_INDEX: z.string().default("catalog-products-v1"),
+  CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
   KAFKA_BROKERS_CSV: z.string().default("127.0.0.1:9092"),
   KAFKA_CLIENT_ID: z.string().default("daily-ev-news-agent-node"),
   KAFKA_TOPIC_PREFIX: z.string().default(""),
@@ -160,12 +193,17 @@ function parseBooleanFlag(value: unknown, fallback: boolean): boolean {
 const secretsAuthEnabled = parseBooleanFlag(parsed.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH, true);
 const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK, true);
 const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, true);
+const mongodbRequireReplicaSet = parseBooleanFlag(parsed.MONGODB_REQUIRE_REPLICA_SET, true);
+const mongodbAutoIndex = parseBooleanFlag(parsed.MONGODB_AUTO_INDEX, false);
 const oauth2DpopEnabled = parseBooleanFlag(parsed.OAUTH2_DPOP_ENABLED, false);
 const cpoPipelineLockEnabled = parseBooleanFlag(parsed.CPO_PIPELINE_LOCK_ENABLED, true);
 const eventOutboxEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_ENABLED, true);
 const eventOutboxStrict = parseBooleanFlag(parsed.EVENT_OUTBOX_STRICT, false);
 const eventOutboxDispatcherEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_DISPATCHER_ENABLED, true);
-const eventGuardrailNoSqlOnly = parseBooleanFlag(parsed.EVENT_GUARDRAIL_NOSQL_ONLY, true);
+const eventGuardrailMongoDbOnly = parseBooleanFlag(parsed.EVENT_GUARDRAIL_MONGODB_ONLY, true);
+const catalogProjectionDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_PROJECTION_DISPATCHER_ENABLED, false);
+const catalogBrokerDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_BROKER_DISPATCHER_ENABLED, false);
+const catalogAdminRequireInternalAuth = parseBooleanFlag(parsed.CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH, true);
 
 export const env = {
   ...parsed,
@@ -175,6 +213,8 @@ export const env = {
     .map((value) => value.trim())
     .filter(Boolean),
   SERVE_DASHBOARD_STATIC: serveDashboardStatic,
+  MONGODB_REQUIRE_REPLICA_SET: mongodbRequireReplicaSet,
+  MONGODB_AUTO_INDEX: mongodbAutoIndex,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
   OAUTH2_DPOP_ENABLED: oauth2DpopEnabled,
@@ -188,7 +228,10 @@ export const env = {
   EVENT_OUTBOX_ENABLED: eventOutboxEnabled,
   EVENT_OUTBOX_STRICT: eventOutboxStrict,
   EVENT_OUTBOX_DISPATCHER_ENABLED: eventOutboxDispatcherEnabled,
-  EVENT_GUARDRAIL_NOSQL_ONLY: eventGuardrailNoSqlOnly,
+  EVENT_GUARDRAIL_MONGODB_ONLY: eventGuardrailMongoDbOnly,
+  CATALOG_PROJECTION_DISPATCHER_ENABLED: catalogProjectionDispatcherEnabled,
+  CATALOG_BROKER_DISPATCHER_ENABLED: catalogBrokerDispatcherEnabled,
+  CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH: catalogAdminRequireInternalAuth,
   EVENT_BROKER_RABBITMQ_TOPICS: parsed.EVENT_BROKER_RABBITMQ_TOPICS_CSV.split(",")
     .map((value) => value.trim())
     .filter(Boolean),

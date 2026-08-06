@@ -1,18 +1,17 @@
 import axios from "axios";
-import { prisma } from "../db/client.js";
+import { ArticleModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
 import { classifyTopic, extractFacts, extractFullTextFromUrl } from "./extraction.js";
-import { parseJson, stringifyJson } from "../utils/json.js";
 import { evaluate2026Signal, parseSourceSignalConfig } from "./taxonomy.js";
 
-export async function enrichArticle(articleId: number): Promise<void> {
-  const article = await prisma.article.findUnique({ where: { id: articleId } });
+export async function enrichArticle(articleId: string): Promise<void> {
+  const article = await ArticleModel.findById(articleId).lean() as Record<string, any> | null;
   if (!article) {
     return;
   }
 
-  const source = await prisma.source.findUnique({ where: { id: article.sourceId } });
-  const sourceConfig = source ? parseJson<Record<string, unknown>>(source.configJson, {}) : {};
+  const source = await SourceModel.findById(article.sourceId).select({ config: 1 }).lean() as { config?: Record<string, unknown> } | null;
+  const sourceConfig = source?.config ?? {};
   const jsRender = Boolean((sourceConfig as any).articleJsRender ?? (sourceConfig as any).jsRender ?? false);
 
   let fullText = article.fullText;
@@ -73,27 +72,25 @@ export async function enrichArticle(articleId: number): Promise<void> {
     },
   };
 
-  await prisma.article.update({
-    where: { id: article.id },
-    data: {
+  await ArticleModel.updateOne({ _id: article._id }, { $set: {
       fullText,
       language,
       topic,
-      extractedFactsJson: stringifyJson(factsWithRetrieval),
-      entitiesJson: stringifyJson({ companies: facts.who || [] }),
-      signalsJson: stringifyJson(signal.signalsJson),
+      extractedFacts: factsWithRetrieval,
+      entities: { companies: facts.who || [] },
+      signals: signal.signals,
       jargonScore: signal.jargonScore,
       trendPack: signal.trendPack,
       is2026Trend: signal.is2026Trend,
-    },
-  });
+    } },
+  );
 
   if (env.SERPER_API_KEY) {
-    await upsertRelatedLinks(article.id, article.title);
+    await upsertRelatedLinks(String(article._id), article.title);
   }
 }
 
-async function upsertRelatedLinks(articleId: number, query: string): Promise<void> {
+async function upsertRelatedLinks(articleId: string, query: string): Promise<void> {
   try {
     const response = await axios.post(
       env.SERPER_ENDPOINT,
@@ -110,18 +107,10 @@ async function upsertRelatedLinks(articleId: number, query: string): Promise<voi
 
     const items = (response.data?.organic ?? []).slice(0, 5);
 
-    await prisma.relatedLink.deleteMany({ where: { articleId } });
-    for (const item of items) {
-      await prisma.relatedLink.create({
-        data: {
-          articleId,
-          url: String(item.link ?? ""),
-          title: item.title ? String(item.title) : null,
-          snippet: item.snippet ? String(item.snippet) : null,
-          sourceEngine: "serper",
-        },
-      });
-    }
+    await ArticleModel.updateOne({ _id: articleId }, { $set: { relatedLinks: items.map((item: any) => ({
+      url: String(item.link ?? ""), title: item.title ? String(item.title) : null,
+      snippet: item.snippet ? String(item.snippet) : null, sourceEngine: "serper",
+    })) } });
   } catch {
     // Optional enrichment. Ignore failures.
   }

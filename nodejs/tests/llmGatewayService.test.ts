@@ -72,6 +72,34 @@ describe("LlmGatewayService", () => {
       }),
     ).rejects.toThrow(/unsupported llm provider/i);
   });
+
+  it("allows a named task only when it explicitly declares no tools", async () => {
+    const local = createStrategy("local");
+    const service = new LlmGatewayService([local]);
+
+    const response = await service.executeTask({
+      provider: "local",
+      task: { id: "editorial.recommendation.v1", toolMode: "none" },
+      messages: [{ role: "user", content: "Create a safe editorial recommendation." }],
+    });
+
+    expect(response.task).toEqual({
+      id: "editorial.recommendation.v1",
+      toolMode: "none",
+      allowedToolNames: [],
+    });
+  });
+
+  it("rejects future tool use until an audited tool adapter exists", async () => {
+    const local = createStrategy("local");
+    const service = new LlmGatewayService([local]);
+
+    await expect(service.executeTask({
+      provider: "local",
+      task: { id: "editorial.recommendation.v1", toolMode: "named-allowlist", allowedToolNames: ["publish.post"] },
+      messages: [{ role: "user", content: "Publish this." }],
+    })).rejects.toThrow("tool execution is not enabled");
+  });
 });
 
 describe("buildSingleTurnPrompt", () => {

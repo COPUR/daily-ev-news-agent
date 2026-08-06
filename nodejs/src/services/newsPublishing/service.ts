@@ -9,7 +9,7 @@ function sha256(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-export function newsPublicationDedupeKey(args: { documentId: string; collectionId: string; articleId: number }): string {
+export function newsPublicationDedupeKey(args: { documentId: string; collectionId: string; articleId: string }): string {
   return sha256([args.documentId, args.collectionId, String(args.articleId)].join("|"));
 }
 
@@ -29,11 +29,11 @@ export class NewsPublishingService {
   async publishApprovedNews(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     language: string;
   }): Promise<{ item: PostedNewsRecord; alreadyPosted: boolean }> {
-    if (!Number.isInteger(args.articleId) || args.articleId <= 0) {
-      throw new NewsPublishingError("articleId must be a positive integer");
+    if (!/^[a-f\d]{24}$/i.test(args.articleId)) {
+      throw new NewsPublishingError("articleId must be a valid MongoDB ObjectId");
     }
     const context = await this.repository.getApprovedContext(args);
     const dedupeKey = newsPublicationDedupeKey(args);

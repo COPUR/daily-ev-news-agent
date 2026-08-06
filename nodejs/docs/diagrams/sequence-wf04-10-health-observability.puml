@@ -3,52 +3,38 @@ title WF-04 and WF-10 - Health, Metrics, and Logs
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 110
 
-actor "Operator" as Operator
+actor Operator
 participant "SPA / Dashboard" as UI
 participant "OAuth/DPoP Middleware" as Auth
-participant "Health Router" as Health
-participant "System Router" as System
-database "SQLite" as DB
-collections "Newsletter + Eventing Stores" as Runtime
-participant "Configured Integrations\n(external)" as External
+participant "Health/System Routers" as API
+database "MongoDB rs0" as Mongo
+participant "Configured Integrations" as External
 
-Operator -> UI : Open dashboard
-UI -> Health : GET /health
-Health --> UI : Liveness + UTC time
-
-opt Extended dependency verification
-  UI -> Health : GET /health/verbose?probe=true
-  par Core persistence probes
-    Health -> DB : Query relational health and latest run
-    DB --> Health : Counts/status or error
-  else Runtime-store probes
-    Health -> Runtime : Check newsletter/eventing state
-    Runtime --> Health : Readiness or error
-  else External integration probes
-    Health -> External : Bounded provider/source probes
-    External --> Health : Ready, degraded, or unavailable
+Operator -> UI : open dashboard
+UI -> API : GET /health
+API --> UI : liveness + UTC time
+opt Extended probe
+  UI -> API : GET /health/verbose?probe=true
+  par Authority checks
+    API -> Mongo : ping, topology, secret and run checks
+    Mongo --> API : primary/readiness state
+  else Integration checks
+    API -> External : bounded provider, broker, and LLM probes
+    External --> API : ready / degraded / unavailable
   end
-  Health --> UI : Per-check status, latency, and details
+  API --> UI : per-check status and latency
 end
 
-Operator -> UI : Open metrics/log views
-UI -> Auth : Protected GET /system/metrics
-Auth -> Auth : Validate token, DPoP proof, scope, and replay
+Operator -> UI : open metrics/logs
+UI -> Auth : protected GET /system/metrics or /system/logs/*
+Auth -> Auth : validate token, scope, proof, and replay
 alt Authorized
-  Auth -> System : Forward request
-  System -> DB : Aggregate articles, runs, errors, and recovery
-  DB --> System : Metrics projection
-  System --> UI : Metrics JSON
-  UI -> Auth : GET /system/logs/page or /recent
-  Auth -> System : Forward filters and pagination
-  System -> DB : Query PipelineLog
-  DB --> System : Redacted log rows
-  System --> UI : Paginated logs
-else Unauthorized or invalid proof
-  Auth --> UI : 401/403 structured error
+  Auth -> API : forward validated filters
+  API -> Mongo : indexed aggregate or paginated log query
+  Mongo --> API : redacted projection
+  API --> UI : metrics/log JSON
+else Unauthorized
+  Auth --> UI : 401/403; no state disclosed
 end
-
-UI --> Operator : Render health, warnings, errors, and counters
 @enduml

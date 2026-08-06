@@ -6,13 +6,20 @@ import cors from "cors";
 import { env } from "./config/env.js";
 import { logger } from "./utils/logger.js";
 import { createApiRouter } from "./routes/api.js";
-import { prisma } from "./db/client.js";
+import { connectToDatabase, disconnectFromDatabase } from "./infrastructure/mongodb/connection.js";
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
 import { recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
 import { startEventOutboxDispatcher, stopEventOutboxDispatcher } from "./services/eventing/outbox.js";
+import {
+  ensureCatalogGuards,
+  startCatalogBrokerDispatcher,
+  startCatalogProjectionDispatcher,
+  stopCatalogBrokerDispatcher,
+  stopCatalogProjectionDispatcher,
+} from "./services/catalog/index.js";
 
 function installRuntimeWarningFilters() {
   const originalEmitWarning = process.emitWarning.bind(process);
@@ -66,6 +73,8 @@ app.use((request, reply, next) => {
     || noStorePath === "/business"
     || noStorePath.startsWith("/system/secrets")
     || noStorePath.startsWith("/system/config")
+    || noStorePath.startsWith("/catalog/")
+    || noStorePath.startsWith("/api/catalog/")
   ) {
     reply.setHeader("Cache-Control", "no-store");
   }
@@ -174,7 +183,8 @@ function listenAsync() {
 
 async function bootstrap() {
   try {
-    await prisma.$connect();
+    await connectToDatabase();
+    await ensureCatalogGuards();
     const hydratedSecrets = await hydrateRuntimeSecretsFromDb();
     if (hydratedSecrets.loaded > 0 || hydratedSecrets.failed > 0) {
       logger.info(hydratedSecrets, "runtime_secret_bootstrap");
@@ -184,8 +194,20 @@ async function bootstrap() {
       logger.warn(recovered, "stale_pipeline_runs_recovered");
     }
     startScheduler();
+    if (env.EVENT_OUTBOX_ENABLED && !env.EVENT_OUTBOX_DISPATCHER_ENABLED) {
+      const details = { environment: env.NODE_ENV, eventOutboxEnabled: env.EVENT_OUTBOX_ENABLED };
+      if (env.NODE_ENV === "production") {
+        logger.error(details, "event_outbox_dispatcher_disabled_production");
+      } else {
+        logger.warn(details, "event_outbox_dispatcher_disabled_development");
+      }
+    }
     const outboxDispatcherStatus = startEventOutboxDispatcher();
     logger.info(outboxDispatcherStatus, "event_outbox_dispatcher_bootstrap");
+    const catalogProjectionStatus = startCatalogProjectionDispatcher();
+    logger.info(catalogProjectionStatus, "catalog_projection_dispatcher_bootstrap");
+    const catalogBrokerStatus = startCatalogBrokerDispatcher();
+    logger.info(catalogBrokerStatus, "catalog_broker_dispatcher_bootstrap");
 
     await listenAsync();
     logger.info({ host: env.APP_HOST, port: env.APP_PORT }, "server_started");
@@ -196,6 +218,8 @@ async function bootstrap() {
 }
 
 async function shutdown() {
+  await stopCatalogProjectionDispatcher();
+  await stopCatalogBrokerDispatcher();
   await stopEventOutboxDispatcher();
   stopScheduler();
   if (server) {
@@ -207,7 +231,7 @@ async function shutdown() {
     });
     server = null;
   }
-  await prisma.$disconnect();
+  await disconnectFromDatabase();
 }
 
 process.on("SIGINT", async () => {

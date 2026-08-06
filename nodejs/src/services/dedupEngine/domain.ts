@@ -3,7 +3,7 @@ import { computeSimhash, cosineSimilarity, hammingDistance, localEmbedding, titl
 import type { DedupRawArticle } from "./types.js";
 
 export type Candidate = {
-  id: number;
+  id: string;
   normalizedUrl: string;
   title: string;
   content: string;
@@ -13,8 +13,8 @@ export type Candidate = {
 };
 
 export type Cluster = {
-  primaryId: number;
-  members: number[];
+  primaryId: string;
+  members: string[];
   reasons: string[];
 };
 
@@ -127,7 +127,7 @@ export function buildCandidatesFromRawArticles(rawArticles: DedupRawArticle[]): 
   return (Array.isArray(rawArticles) ? rawArticles : []).map((article) => {
     const content = normalizeContent(article.content || article.title || "");
     return {
-      id: Number(article.id),
+      id: String(article.id),
       normalizedUrl: String(article.normalizedUrl || "").trim(),
       title: String(article.title || "").trim(),
       content,
@@ -239,11 +239,11 @@ export function evaluateDedupPair(
   };
 }
 
-function clusterDecisionOrder(a: { primaryId: number; decision: DedupPairDecision }, b: { primaryId: number; decision: DedupPairDecision }): number {
+function clusterDecisionOrder(a: { primaryId: string; decision: DedupPairDecision }, b: { primaryId: string; decision: DedupPairDecision }): number {
   if (b.decision.score !== a.decision.score) {
     return b.decision.score - a.decision.score;
   }
-  return a.primaryId - b.primaryId;
+  return a.primaryId.localeCompare(b.primaryId);
 }
 
 export function clusterCandidates(
@@ -251,11 +251,11 @@ export function clusterCandidates(
   thresholds: DedupThresholds = DEFAULT_DEDUP_THRESHOLDS,
   policy: DedupDecisionPolicy = DEFAULT_DEDUP_DECISION_POLICY,
 ): Cluster[] {
-  const byId = new Map<number, Candidate>(candidates.map((candidate) => [candidate.id, candidate]));
+  const byId = new Map<string, Candidate>(candidates.map((candidate) => [candidate.id, candidate]));
   const clusters: Cluster[] = [];
 
   for (const candidate of candidates) {
-    const duplicateMatches: Array<{ cluster: Cluster; primaryId: number; decision: DedupPairDecision }> = [];
+    const duplicateMatches: Array<{ cluster: Cluster; primaryId: string; decision: DedupPairDecision }> = [];
     for (const cluster of clusters) {
       const primary = byId.get(cluster.primaryId);
       if (!primary) continue;
@@ -294,11 +294,11 @@ export async function clusterCandidatesWithDecisionSupport(
   const thresholds = args?.thresholds || DEFAULT_DEDUP_THRESHOLDS;
   const policy = args?.policy || DEFAULT_DEDUP_DECISION_POLICY;
   const aiJudge = args?.aiJudge || null;
-  const byId = new Map<number, Candidate>(candidates.map((candidate) => [candidate.id, candidate]));
+  const byId = new Map<string, Candidate>(candidates.map((candidate) => [candidate.id, candidate]));
   const clusters: Cluster[] = [];
 
   for (const candidate of candidates) {
-    const duplicateMatches: Array<{ cluster: Cluster; primaryId: number; decision: DedupPairDecision }> = [];
+    const duplicateMatches: Array<{ cluster: Cluster; primaryId: string; decision: DedupPairDecision }> = [];
     const ambiguousMatches: Array<{ cluster: Cluster; primary: Candidate; decision: DedupPairDecision }> = [];
 
     for (const cluster of clusters) {

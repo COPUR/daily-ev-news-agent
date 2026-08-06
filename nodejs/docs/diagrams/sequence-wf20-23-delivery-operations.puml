@@ -1,65 +1,48 @@
 @startuml SequenceDeliveryOperations
-title WF-20..23 - CI, Release, Deployment, Smoke, and Rollback
+title WF-20..23 - CI, Release, Local Deployment, Smoke, and Recovery
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 115
 
-actor "Developer" as Developer
-participant "GitHub Repository" as GitHub
-participant "CI Quality Job" as Quality
-participant "Eventing Smoke Job" as Eventing
-participant "Docker/Compose Smoke" as Containers
-participant "Release Images Job" as Release
-collections "GHCR" as Registry
-actor "Operator" as Operator
-participant "Target Runtime" as Runtime
-database "Persistent Volumes / Backup" as Backup
+actor Developer
+participant GitHub
+participant "CI Quality" as Quality
+participant "Container Smoke" as Containers
+participant "Release Images" as Release
+collections GHCR
+actor Operator
+participant "Docker Desktop Kubernetes" as Runtime
+database "MongoDB Backup / PVC" as Backup
 
-Developer -> GitHub : Push branch / open pull request
-GitHub -> Quality : Start Node 24 quality workflow
-Quality -> Quality : npm ci + branch/repo/security guardrails
-Quality -> Quality : Prisma generate/push + migration smoke
-Quality -> Quality : Unit/integration tests + TDD coverage
-Quality -> Quality : Build + UAT workflow smoke
+Developer -> GitHub : push branch / open pull request
+GitHub -> Quality : start Node 24 + MongoDB 8 workflow
+Quality -> Quality : install + repository/architecture/storage guards
+Quality -> Quality : initialize rs0 + synchronize indexes
+Quality -> Quality : reconcile + query plans + distribution policy
+Quality -> Quality : unit/integration/TDD + build + UAT
 alt Quality fails
-  Quality --> GitHub : Failed check + retained runtime logs
-  GitHub --> Developer : Block merge/release
+  Quality --> GitHub : failed check; block release
 else Quality passes
-  Quality -> Eventing : Start Redpanda and initialize topics/outbox
-  Eventing -> Eventing : Validate status, topics, and artifacts
-  Eventing -> Containers : Build production image
-  Containers -> Containers : Compose up, poll health, check dashboard
-  Containers --> GitHub : CI checks passed
+  Quality -> Containers : build image + Compose smoke
+  Containers --> GitHub : verified health/dashboard
 end
 
-opt WF-21 Version tag or manual release
-  Developer -> GitHub : Push v* tag / dispatch release
-  GitHub -> Release : Start multi-architecture Buildx job
-  Release -> Release : Build amd64/arm64 + provenance + SBOM
-  Release -> Registry : Push immutable tag, SHA tag, and latest
-  Registry --> GitHub : Published image digests
+opt Tagged release
+  GitHub -> Release : multi-architecture build
+  Release -> GHCR : immutable tag + SHA + provenance/SBOM
 end
 
-group WF-22 Deployment and backup
-  Operator -> Backup : Snapshot SQLite, .runtime, and identity data
-  Operator -> Registry : Pull approved image digest
-  Operator -> Runtime : Deploy image/config with external secrets
-  Runtime -> Runtime : Run schema preparation and start services
-  Operator -> Runtime : Verify /health, /health/verbose, UI, and eventing
-  alt Deployment unhealthy
-    Operator -> Runtime : Stop failed release and restore prior image
-    Operator -> Backup : Restore data only when migration rollback requires it
-    Backup --> Runtime : Validated prior state
-  else Deployment healthy
-    Runtime --> Operator : Release accepted
+group Local deployment
+  Operator -> Backup : create replica-set-aware backup and checksum
+  Operator -> Runtime : scripts/k8s-local-up.sh
+  Runtime -> Runtime : build content-stamped image, apply overlay, initialize rs0
+  Runtime -> Runtime : synchronize indexes and roll API
+  Operator -> Runtime : health, reconciliation, query-plan, and distribution checks
+  alt Unhealthy
+    Operator -> Runtime : retain failed evidence and roll back image
+    Operator -> Backup : restore only into isolated MongoDB first
+  else Healthy
+    Runtime --> Operator : local release accepted
   end
 end
-
-group WF-23 Post-pull smoke
-  Operator -> Runtime : Check containers/processes and verbose logs
-  Operator -> Runtime : Verify dashboard, articles, sources, LLM, and broker
-  Runtime --> Operator : Pass/fail evidence and remediation target
-end
 @enduml
-

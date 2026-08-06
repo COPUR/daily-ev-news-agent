@@ -45,29 +45,6 @@ function containerExists() {
   return result.ok && result.stdout === CONTAINER_NAME;
 }
 
-function readOutboxStats() {
-  const runtimePath = path.join(PROJECT_ROOT, ".runtime", "eventing_engine.json");
-  if (!fs.existsSync(runtimePath)) {
-    return { path: runtimePath, exists: false };
-  }
-  const parsed = JSON.parse(fs.readFileSync(runtimePath, "utf-8"));
-  const outbox = Array.isArray(parsed?.collections?.outboxEvents) ? parsed.collections.outboxEvents : [];
-  const deadLetters = Array.isArray(parsed?.collections?.deadLetterEvents) ? parsed.collections.deadLetterEvents : [];
-  const byStatus = {};
-  for (const item of outbox) {
-    const status = String(item?.status || "unknown");
-    byStatus[status] = (byStatus[status] || 0) + 1;
-  }
-  const deadOpen = deadLetters.filter((item) => String(item?.status || "") === "dead").length;
-  return {
-    path: runtimePath,
-    exists: true,
-    totalOutboxEvents: outbox.length,
-    byStatus,
-    deadLetterOpen: deadOpen,
-  };
-}
-
 function printEnvReadiness() {
   const envPath = path.join(PROJECT_ROOT, ".env");
   if (!fs.existsSync(envPath)) {
@@ -173,8 +150,13 @@ function stopKafka() {
 function printKafkaStatus() {
   const running = containerRunning();
   console.log(`kafka running: ${running ? "yes" : "no"}`);
-  const stats = readOutboxStats();
-  console.log("outbox stats:", JSON.stringify(stats, null, 2));
+  const status = run("npm", ["run", "--silent", "eventing:mongo:status"]);
+  if (status.ok) {
+    console.log("MongoDB outbox status:");
+    console.log(status.stdout);
+  } else {
+    console.log(`MongoDB outbox status: unavailable (${status.stderr || status.stdout || `exit ${status.status}`})`);
+  }
   printEnvReadiness();
 }
 
@@ -196,7 +178,7 @@ function runNpmScript(script, extraArgs = []) {
 async function initLocal(options) {
   startKafka();
   await waitKafkaReady();
-  runNpmScript("prisma:push");
+  runNpmScript("mongo:indexes");
   if (options.replayDead) {
     runNpmScript("eventing:dlq:replay", ["--limit=1000", "--requested-by=eventing-init", "--reason=local_init"]);
   }

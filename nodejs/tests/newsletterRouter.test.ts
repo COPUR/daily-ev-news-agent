@@ -38,6 +38,8 @@ function createNewsletterServiceMock() {
 }
 
 describe("newsletter router", () => {
+  const articleId = "00000000000000000000002a";
+
   beforeEach(() => {
     newsletterServiceFactoryMock.mockReset();
     newsPublishingServiceFactoryMock.mockReset();
@@ -59,22 +61,22 @@ describe("newsletter router", () => {
     app.use(express.json());
     app.use(createNewsletterRouter({ markSourcesFetchedForRun: async () => {} }));
 
-    const approval = await request(app).post("/newsletter/documents/doc-1/news/42/approval").send({
+    const approval = await request(app).post(`/newsletter/documents/doc-1/news/${articleId}/approval`).send({
       collectionId: "collection-1",
       approved: true,
     });
-    const publish = await request(app).post("/newsletter/documents/doc-1/news/42/post-to-x").send({
+    const publish = await request(app).post(`/newsletter/documents/doc-1/news/${articleId}/post-to-x`).send({
       collectionId: "collection-1",
       language: "en",
     });
 
     expect(approval.status).toBe(200);
-    expect(service.approveNewsItem).toHaveBeenCalledWith(expect.objectContaining({ articleId: 42, approved: true }));
+    expect(service.approveNewsItem).toHaveBeenCalledWith(expect.objectContaining({ articleId, approved: true }));
     expect(publish.status).toBe(200);
     expect(publisher.publishApprovedNews).toHaveBeenCalledWith({
       documentId: "doc-1",
       collectionId: "collection-1",
-      articleId: 42,
+      articleId,
       language: "en",
     });
   });

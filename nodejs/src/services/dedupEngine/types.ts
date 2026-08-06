@@ -9,7 +9,7 @@ export type DedupEventTopic =
   | "dedup.run.failed";
 
 export interface DedupRawArticle {
-  id: number;
+  id: string;
   normalizedUrl: string;
   title: string;
   content: string;
@@ -38,7 +38,7 @@ export interface DedupRunCollectionItem extends DedupEngineRunSummary {
 export interface DedupCandidateFingerprintCollectionItem {
   id: string;
   runId: string;
-  articleId: number;
+  articleId: string;
   normalizedUrl: string;
   title: string;
   contentHash: string;
@@ -52,7 +52,7 @@ export interface DedupClusterCollectionItem {
   id: string;
   runId: string;
   clusterIndex: number;
-  primaryArticleId: number;
+  primaryArticleId: string;
   methodSummary: string;
   createdAt: string;
 }
@@ -61,7 +61,7 @@ export interface DedupClusterMemberCollectionItem {
   id: string;
   clusterId: string;
   runId: string;
-  articleId: number;
+  articleId: string;
   isPrimary: boolean;
   statusAfterDedup: "new" | "duplicate";
   createdAt: string;
@@ -99,7 +99,7 @@ export interface DedupEngineDatabase {
 }
 
 export interface DedupEngineStats {
-  storagePath: string;
+  storageCollection: "dedup_runs";
   runCount: number;
   candidateFingerprintCount: number;
   clusterCount: number;
@@ -111,7 +111,7 @@ export interface DedupEngineStats {
 export interface DedupSchemaDescriptor {
   schemaVersion: number;
   schemaName: string;
-  normalizationModel: string;
+  modelingStrategy: "aggregate-document";
   collections: Array<{
     name: string;
     purpose: string;

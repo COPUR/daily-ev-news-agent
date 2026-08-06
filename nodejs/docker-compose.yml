@@ -1,4 +1,25 @@
 services:
+  mongodb:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  mongodb-init:
+    image: mongo:8.0
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: "no"
+    command: ["sh", "-c", "mongosh --host mongodb:27017 --quiet --eval 'try { rs.status() } catch (error) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongodb:27017\"}]}) }'"]
+
   kafka:
     image: docker.redpanda.com/redpandadata/redpanda:v26.1.14
     container_name: daily-ev-news-kafka
@@ -30,6 +51,8 @@ services:
     working_dir: /srv
     command: ["node", "/srv/mock-local-llm.mjs"]
     environment:
+      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
       MOCK_LLM_HOST: 0.0.0.0
       MOCK_LLM_PORT: 8081
     volumes:
@@ -48,6 +71,8 @@ services:
     env_file:
       - .env
     environment:
+      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
       LOCAL_LLM_BASE_URL: http://llm-mock:8081
       LOCAL_LLM_MODEL: local-model
       OLLAMA_BASE_URL: http://llm-mock:8081
@@ -60,10 +85,15 @@ services:
       EVENT_BROKER_GUARDRAIL_MODE: strict
       EVENT_BROKER_KAFKA_TOPICS_CSV: "*.requested,*.notification.*"
     depends_on:
-      - kafka
-      - llm-mock
+      kafka:
+        condition: service_started
+      llm-mock:
+        condition: service_started
+      mongodb-init:
+        condition: service_completed_successfully
     volumes:
       - ./data:/app/data
-      - ./prisma/data:/app/prisma/data
-      - ./.runtime:/app/.runtime
     restart: unless-stopped
+
+volumes:
+  mongodb-data:

@@ -3,72 +3,52 @@ title WF-16A / UC6A - Approve, Rewrite, and Publish One News Item
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 115
 
-actor "Editor" as Editor
+actor Editor
 participant "SPA / Dashboard" as UI
-participant "OAuth/DPoP Middleware" as Auth
-participant "Newsletter Router" as API
-collections "Newsletter Store" as Newsletter
+participant "Auth Boundary" as Auth
 participant "News Publishing Service" as Service
-participant "Rewrite + Media Guardrails" as Guardrails
-participant "LLM Provider\n(external)" as LLM
-database "posted_news Ledger" as Ledger
-participant "X Publisher" as Publisher
-participant "X API\n(external)" as X
+database "MongoDB newsletter_documents" as Newsletter
+participant "Rewrite + Media Guardrails" as Guards
+participant "LLM Provider" as LLM
+database "MongoDB posted_news" as Ledger
+participant "X API" as X
 
-Editor -> UI : Approve one collection news item
-UI -> Auth : POST /documents/{id}/news/{articleId}/approval
-Auth -> API : Forward approved=true command
-API -> Newsletter : Persist approval, actor, note, and audit
-Newsletter --> UI : Updated document
+Editor -> UI : approve one item
+UI -> Auth : POST /news/{articleId}/approval
+Auth -> Newsletter : persist approval actor/note/audit
+Editor -> UI : rewrite and post
+UI -> Auth : POST /news/{articleId}/post-to-x
+Auth -> Service : publish approved item
+Service -> Newsletter : load approved evidence and source URL
+Service -> Ledger : find deterministic dedupe key
 
-Editor -> UI : Rewrite and post this item
-UI -> Auth : POST /documents/{id}/news/{articleId}/post-to-x
-Auth -> API : Forward publish command
-API -> Service : publishApprovedNews(document, collection, article, language)
-Service -> Newsletter : Load approved facts and source URL
-Service -> Ledger : Find SHA-256 dedupe key
-
-alt Existing status is posted
-  Ledger --> Service : Existing posted record
-  Service --> UI : alreadyPosted=true; no LLM or X call
-else Existing status is posting or uncertain
-  Ledger --> Service : In-progress/ambiguous record
-  Service --> UI : Block duplicate or unsafe retry
-else New or definitively failed record
-  Service -> Guardrails : Validate media URL and build bounded rewrite request
-  Guardrails -> Guardrails : SSRF/DLP/prompt policy checks
-  alt Guardrail rejects
-    Guardrails --> UI : Safe error; no provider/X call
-  else Guardrail accepts
-    Guardrails -> LLM : Text or multimodal strict JSON request
-    LLM --> Guardrails : Candidate {text}
-    Guardrails -> Guardrails : Enforce <=280 chars, source URL, no secret/PII
-    Guardrails --> Service : Rewritten text + compact policy audit
-    Service -> Ledger : Reserve unique dedupe key, status=posting
-    alt Reservation race lost
-      Ledger --> Service : Existing posting/posted/uncertain record
-      Service --> UI : Idempotent result or blocked duplicate
-    else Reservation acquired
-      Service -> Publisher : Post rewritten text
-      Publisher -> X : Create post
-      alt X returns post id
-        X --> Publisher : Post id and URL
-        Publisher -> X : Verify post
-        X --> Publisher : Verified
-        Service -> Ledger : Mark posted with external metadata
-        Service --> UI : PostedNews record
-      else Definitive X rejection
-        X --> Publisher : Rejected
-        Service -> Ledger : Mark failed; explicit retry permitted
-        Service --> UI : Publication failed
-      else Timeout or ambiguous delivery
-        X --> Publisher : Unknown outcome
-        Service -> Ledger : Mark uncertain; automatic retry blocked
-        Service --> UI : Reconciliation required
-      end
+alt Already posted
+  Ledger --> UI : idempotent existing result
+else Posting or uncertain
+  Ledger --> UI : block duplicate / unsafe retry
+else New or definitively failed
+  Service -> Guards : validate SSRF, DLP, prompt, and media
+  Guards -> LLM : strict bounded request
+  LLM --> Guards : JSON candidate
+  Guards -> Guards : enforce length, source URL, and no secrets/PII
+  Guards --> Service : accepted text + compact policy audit
+  Service -> Ledger : atomic unique reservation, status=posting
+  alt Reservation lost
+    Ledger --> UI : existing safe result
+  else Reserved
+    Service -> X : create and verify one post
+    alt Confirmed
+      X --> Service : post id + URL
+      Service -> Ledger : status=posted
+    else Definitive rejection
+      X --> Service : rejected
+      Service -> Ledger : status=failed; explicit retry possible
+    else Ambiguous outcome
+      X --> Service : timeout / unknown
+      Service -> Ledger : status=uncertain; automatic retry blocked
     end
+    Service --> UI : final ledger result
   end
 end
 @enduml

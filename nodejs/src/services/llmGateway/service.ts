@@ -1,8 +1,51 @@
 import type { LlmGatewayPort, LlmProviderStrategyPort } from "./ports.js";
-import type { LlmGatewayChatRequest, LlmGatewayPromptRequest, LlmGatewayProvider, LlmGatewayResponse } from "./types.js";
+import type {
+  LlmGatewayChatRequest,
+  LlmGatewayPromptRequest,
+  LlmGatewayProvider,
+  LlmGatewayResponse,
+  LlmGatewayTaskExecutionPolicy,
+  LlmGatewayTaskRequest,
+  LlmGatewayTaskResponse,
+} from "./types.js";
 
 function normalizeProvider(raw: unknown): string {
   return String(raw ?? "").trim().toLowerCase();
+}
+
+function normalizeTaskId(raw: unknown): string {
+  const taskId = String(raw ?? "").trim();
+  if (!/^[a-z][a-z0-9._-]{2,127}$/.test(taskId)) {
+    throw new Error("LLM task id must contain 3-128 lowercase letters, numbers, dots, underscores, or hyphens");
+  }
+  return taskId;
+}
+
+function normalizeTaskPolicy(raw: LlmGatewayTaskExecutionPolicy): LlmGatewayTaskResponse["task"] {
+  const id = normalizeTaskId(raw?.id);
+  const toolMode = raw?.toolMode ?? "none";
+  if (toolMode !== "none" && toolMode !== "named-allowlist") {
+    throw new Error(`Unsupported LLM task tool mode: ${String(toolMode)}`);
+  }
+
+  const allowedToolNames = [...new Set((raw?.allowedToolNames || [])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean))];
+  for (const toolName of allowedToolNames) {
+    if (!/^[a-z][a-z0-9._-]{2,127}$/.test(toolName)) {
+      throw new Error(`Invalid LLM task tool name: ${toolName}`);
+    }
+  }
+  if (toolMode === "none" && allowedToolNames.length > 0) {
+    throw new Error("Tool-free LLM tasks cannot declare allowed tools");
+  }
+  if (toolMode === "named-allowlist") {
+    if (allowedToolNames.length === 0) {
+      throw new Error("Named-allowlist LLM tasks require at least one allowed tool");
+    }
+    throw new Error("LLM task tool execution is not enabled; register an audited tool adapter first");
+  }
+  return { id, toolMode, allowedToolNames };
 }
 
 export class LlmGatewayService implements LlmGatewayPort {
@@ -28,5 +71,25 @@ export class LlmGatewayService implements LlmGatewayPort {
   async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
     return this.resolve(args.provider).runChat(args);
   }
-}
 
+  async executeTask(args: LlmGatewayTaskRequest): Promise<LlmGatewayTaskResponse> {
+    const task = normalizeTaskPolicy(args.task);
+    const { task: _task, ...chatRequest } = args;
+    const response = await this.runChat(chatRequest);
+    return {
+      ...response,
+      policyAudit: response.policyAudit
+        ? {
+            ...response.policyAudit,
+            metadata: {
+              ...response.policyAudit.metadata,
+              taskId: task.id,
+              toolMode: task.toolMode,
+              allowedToolNames: task.allowedToolNames,
+            },
+          }
+        : undefined,
+      task,
+    };
+  }
+}

@@ -3,12 +3,11 @@ import {
   ArticleStatus,
   RunStatus,
   RunTrigger,
-} from "@prisma/client";
-import { prisma } from "../db/client.js";
+} from "../domain/persistence.js";
+import { ArticleModel, PipelineLogModel, PipelineRunModel, RawItemModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
 import { normalizeUrl, canonicalDomain } from "../utils/url.js";
-import { stringifyJson, parseJson } from "../utils/json.js";
 import { enrichArticle } from "./enrichment.js";
 import type { PipelineOutcome, JsonRecord } from "../types/domain.js";
 import { redactSensitive } from "../utils/redact.js";
@@ -84,7 +83,7 @@ async function logStep(args: {
   level: "info" | "warning" | "error";
   step: string;
   message: string;
-  sourceId?: number;
+  sourceId?: string;
   payload?: JsonRecord;
   durationMs?: number;
 }) {
@@ -97,22 +96,15 @@ async function logStep(args: {
     logger[level]({ runId, step, sourceId, payload: safePayload, durationMs, message: safeMessage }, "pipeline_step");
   }
 
-  await prisma.pipelineLog.create({
-    data: {
-      runId,
-      level,
-      step,
-      sourceId: sourceId ?? null,
-      message: safeMessage,
-      payloadJson: safePayload ? stringifyJson(safePayload) : null,
-      durationMs: durationMs ?? null,
-    },
+  await PipelineLogModel.create({
+    runId, level, step, sourceId: sourceId ?? null, message: safeMessage,
+    payload: safePayload ?? null, durationMs: durationMs ?? null,
   });
 }
 
 async function ingestSources(runId: string, options?: { respectPolling?: boolean }) {
   const connectors = createDefaultIngestionConnectorRegistry();
-  const sourceMetaById = new Map<number, { sourceName: string; sourceType: string }>();
+  const sourceMetaById = new Map<string, { sourceName: string; sourceType: string }>();
   let eventOffset = 0;
   const aggregateId = runId;
   const correlationId = runId;
@@ -126,40 +118,29 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
     connectors,
     persistence: {
       async listEnabledSources() {
-        const sources = await prisma.source.findMany({
-          where: { enabled: true },
-          orderBy: [{ priority: "asc" }, { id: "asc" }],
-        });
+        const sources = await SourceModel.find({ enabled: true }).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
         return sources.map((source) => {
           const sourceType = String(source.sourceType || "");
-          sourceMetaById.set(source.id, {
+          const sourceId = String(source._id);
+          sourceMetaById.set(sourceId, {
             sourceName: source.name,
             sourceType,
           });
           return {
-            id: source.id,
+            id: sourceId,
             name: source.name,
             sourceType,
             pollingMinutes: source.pollingMinutes,
             lastFetchedAt: source.lastFetchedAt,
-            config: parseJson<Record<string, unknown>>(source.configJson, {}),
+            config: source.config && typeof source.config === "object" ? source.config as Record<string, unknown> : {},
           };
         });
       },
       async appendRawItem(item) {
-        const created = await prisma.rawItem.create({
-          data: {
-            sourceId: item.sourceId,
-            runId: item.runId,
-            externalId: item.externalId,
-            title: item.title,
-            url: item.url,
-            normalizedUrl: item.normalizedUrl,
-            publishedAt: item.publishedAt,
-            author: item.author,
-            summary: item.summary,
-            rawPayload: stringifyJson(item.rawPayload),
-          },
+        const created = await RawItemModel.create({
+          sourceId: item.sourceId, runId: item.runId, externalId: item.externalId, title: item.title,
+          url: item.url, normalizedUrl: item.normalizedUrl, publishedAt: item.publishedAt,
+          author: item.author, summary: item.summary, rawPayload: item.rawPayload,
         });
 
         const sourceMeta = sourceMetaById.get(item.sourceId);
@@ -186,7 +167,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
               sourceType: sourceMeta?.sourceType ?? null,
             },
             rawItem: {
-              id: created.id,
+              id: String(created._id),
               externalId: item.externalId,
               title: item.title,
               url: item.url,
@@ -209,12 +190,8 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
         });
       },
       async updateSourceConfig(sourceId, nextConfig) {
-        await prisma.source.update({
-          where: { id: sourceId },
-          data: {
-            configJson: stringifyJson(nextConfig),
-          },
-        });
+        const updated = await SourceModel.updateOne({ _id: sourceId }, { $set: { config: nextConfig } });
+        if (updated.matchedCount !== 1) throw new Error(`Source ${sourceId} was not found.`);
       },
     },
     logger: {
@@ -245,7 +222,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
       sourceStats: result.sources.map((item) => {
         const sourceItem = (item || {}) as Record<string, unknown>;
         return {
-          sourceId: toNumber(sourceItem.sourceId, 0),
+          sourceId: String(sourceItem.sourceId || ""),
           sourceName: String(sourceItem.sourceName || ""),
           fetched: toNumber(sourceItem.fetched, 0),
           ingested: toNumber(sourceItem.ingested, 0),
@@ -268,13 +245,10 @@ async function normalizeRawItems(runId: string) {
     canonicalDomain,
     persistence: {
       async listRawItemsByRunId(runKey) {
-        const rows = await prisma.rawItem.findMany({
-          where: { runId: runKey },
-          orderBy: { id: "asc" },
-        });
+        const rows = await RawItemModel.find({ runId: runKey }).sort({ _id: 1 }).lean() as Array<Record<string, any>>;
         return rows.map((row) => ({
-          id: row.id,
-          sourceId: row.sourceId,
+          id: String(row._id),
+          sourceId: String(row.sourceId),
           title: row.title,
           url: row.url,
           normalizedUrl: row.normalizedUrl,
@@ -285,37 +259,17 @@ async function normalizeRawItems(runId: string) {
         }));
       },
       async loadSource(sourceId) {
-        const row = await prisma.source.findUnique({
-          where: { id: sourceId },
-          select: {
-            id: true,
-            tagsJson: true,
-          },
-        });
-        return row ? { id: row.id, tagsJson: row.tagsJson } : null;
+        const row = await SourceModel.findById(sourceId).select({ tags: 1 }).lean() as { _id: unknown; tags?: string[] } | null;
+        return row ? { id: String(row._id), tags: row.tags ?? [] } : null;
       },
       async createArticle(input) {
-        await prisma.article.create({
-          data: {
-            sourceId: input.sourceId,
-            rawItemId: input.rawItemId,
-            title: input.title,
-            url: input.url,
-            normalizedUrl: input.normalizedUrl,
-            canonicalDomain: input.canonicalDomain,
-            publishedAt: input.publishedAt,
-            author: input.author,
-            summary: input.summary,
-            language: input.language,
-            tagsJson: input.tagsJson,
-            topic: input.topic,
-            status: input.status,
-            signalsJson: input.signalsJson,
-            jargonScore: input.jargonScore,
-            trendPack: input.trendPack,
-            is2026Trend: input.is2026Trend,
-            extractedFactsJson: input.extractedFactsJson,
-          },
+        await ArticleModel.create({
+          sourceId: input.sourceId, rawItemId: input.rawItemId, ingestionRunId: input.ingestionRunId,
+          title: input.title, url: input.url, normalizedUrl: input.normalizedUrl,
+          canonicalDomain: input.canonicalDomain, publishedAt: input.publishedAt, author: input.author,
+          summary: input.summary, language: input.language, tags: input.tags, topic: input.topic,
+          status: input.status, signals: input.signals, jargonScore: input.jargonScore,
+          trendPack: input.trendPack, is2026Trend: input.is2026Trend, extractedFacts: input.extractedFacts,
         });
       },
     },
@@ -334,18 +288,12 @@ async function enrichArticles(runId: string) {
     },
     persistence: {
       async listArticlesForEnrichment(runKey, limit) {
-        const rows = await prisma.article.findMany({
-          where: { rawItem: { runId: runKey }, fullText: null, status: { not: ArticleStatus.ignored } },
-          orderBy: { id: "asc" },
-          take: limit,
-          select: { id: true },
-        });
-        return rows.map((row) => ({ id: row.id }));
+        const rows = await ArticleModel.find({ ingestionRunId: runKey, fullText: null, status: { $ne: ArticleStatus.ignored } })
+          .sort({ _id: 1 }).limit(limit).select({ _id: 1 }).lean() as Array<{ _id: unknown }>;
+        return rows.map((row) => ({ id: String(row._id) }));
       },
       async countArticlesStillMissingFullText(runKey) {
-        return prisma.article.count({
-          where: { rawItem: { runId: runKey }, fullText: null, status: { not: ArticleStatus.ignored } },
-        });
+        return ArticleModel.countDocuments({ ingestionRunId: runKey, fullText: null, status: { $ne: ArticleStatus.ignored } });
       },
     },
   });
@@ -362,20 +310,14 @@ export async function runPipeline(options?: {
   const trigger = options?.trigger || RunTrigger.manual;
   const startedAt = new Date();
 
-  await prisma.pipelineRun.create({
-    data: {
-      id: runId,
-      trigger,
-      status: RunStatus.running,
-      startedAt,
-    },
-  });
+  await PipelineRunModel.create({ _id: runId, trigger, status: RunStatus.running, startedAt });
 
-  let ingest = { itemsIngested: 0, errorsCount: 0, sources: [] as JsonRecord[], sourceIdsForDue: [] as number[] };
+  let ingest = { itemsIngested: 0, errorsCount: 0, sources: [] as JsonRecord[], sourceIdsForDue: [] as string[] };
   let itemsNormalized = 0;
   let duplicatesCount = 0;
   let selectedCount = 0;
-  let generatedPostId: number | undefined;
+  let generatedPostId: string | undefined;
+  let outputLanguage: "en" | "tr" = options?.outputLanguage === "tr" ? "tr" : env.DAILY_POST_LANGUAGE;
   let runError: string | null = null;
 
   try {
@@ -462,6 +404,7 @@ export async function runPipeline(options?: {
     });
     selectedCount = publishing.selectedCount;
     generatedPostId = publishing.generatedPostId;
+    outputLanguage = publishing.outputLanguage;
     await logStep({
       runId,
       level: "info",
@@ -483,12 +426,9 @@ export async function runPipeline(options?: {
   // only after the full run succeeds.
   if (!runError && trigger === RunTrigger.scheduled && ingest.sourceIdsForDue.length > 0) {
     const dueAt = new Date();
-    const ids = [...new Set(ingest.sourceIdsForDue)].filter((id) => Number.isFinite(id) && id > 0);
+    const ids = [...new Set(ingest.sourceIdsForDue)].filter(Boolean);
     if (ids.length) {
-      await prisma.source.updateMany({
-        where: { id: { in: ids } },
-        data: { lastFetchedAt: dueAt },
-      });
+      await SourceModel.updateMany({ _id: { $in: ids } }, { $set: { lastFetchedAt: dueAt } });
       await logStep({
         runId,
         level: "info",
@@ -501,9 +441,7 @@ export async function runPipeline(options?: {
 
   const finishedAt = new Date();
   const status = runError ? RunStatus.failed : RunStatus.success;
-  await prisma.pipelineRun.update({
-    where: { id: runId },
-    data: {
+  await PipelineRunModel.updateOne({ _id: runId }, { $set: {
       status,
       finishedAt,
       durationMs: finishedAt.getTime() - startedAt.getTime(),
@@ -512,14 +450,14 @@ export async function runPipeline(options?: {
       duplicatesCount,
       errorsCount: ingest.errorsCount + (runError ? 1 : 0),
       selectedCount,
-      summaryJson: stringifyJson({
+      summary: {
         sources: ingest.sources,
         generatedPostId,
         error: runError,
-        outputLanguage: "en",
-      }),
-    },
-  });
+        outputLanguage,
+      },
+    } },
+  );
 
   return {
     runId,
@@ -534,65 +472,40 @@ export async function runPipeline(options?: {
 }
 
 export async function markSourcesFetchedForRun(runId: string, reason: string) {
-  const run = await prisma.pipelineRun.findUnique({
-    where: { id: runId },
-    select: { id: true, summaryJson: true },
-  });
+  const run = await PipelineRunModel.findById(runId).select({ summary: 1 }).lean() as { _id: string; summary?: Record<string, unknown> } | null;
   if (!run) {
-    return { updated: 0, sourceIds: [] as number[], dueAt: null as string | null };
+    return { updated: 0, sourceIds: [] as string[], dueAt: null as string | null };
   }
 
-  const summary = parseJson<Record<string, unknown>>(run.summaryJson, {});
+  const summary = run.summary ?? {};
   const rawSources = Array.isArray((summary as any).sources) ? ((summary as any).sources as any[]) : [];
   const sourceIds = [...new Set(
     rawSources
       .filter((item) => item && item.skipped !== true)
-      .map((item) => Number(item.sourceId))
-      .filter((id) => Number.isFinite(id) && id > 0),
+      .map((item) => String(item.sourceId || ""))
+      .filter(Boolean),
   )];
 
   if (!sourceIds.length) {
-    return { updated: 0, sourceIds: [] as number[], dueAt: null as string | null };
+    return { updated: 0, sourceIds: [] as string[], dueAt: null as string | null };
   }
 
   const dueAt = new Date();
-  const result = await prisma.source.updateMany({
-    where: { id: { in: sourceIds } },
-    data: { lastFetchedAt: dueAt },
+  const result = await SourceModel.updateMany({ _id: { $in: sourceIds } }, { $set: { lastFetchedAt: dueAt } });
+
+  await PipelineLogModel.create({
+    runId, level: "info", step: "ingestion", message: "Source due timestamp updated after newsletter approval",
+    payload: { sourceIds, dueAt: dueAt.toISOString(), reason },
   });
 
-  await prisma.pipelineLog.create({
-    data: {
-      runId,
-      level: "info",
-      step: "ingestion",
-      message: "Source due timestamp updated after newsletter approval",
-      payloadJson: stringifyJson({
-        sourceIds,
-        dueAt: dueAt.toISOString(),
-        reason,
-      }),
-    },
-  });
-
-  return { updated: result.count, sourceIds, dueAt: dueAt.toISOString() };
+  return { updated: result.modifiedCount, sourceIds, dueAt: dueAt.toISOString() };
 }
 
 export async function recoverStalePipelineRuns(args?: { staleMinutes?: number }) {
   const staleMinutes = Math.max(1, Math.min(Number(args?.staleMinutes ?? env.PIPELINE_STALE_RUN_MINUTES), 24 * 60));
   const cutoff = new Date(Date.now() - staleMinutes * 60_000);
-  const staleRuns = await prisma.pipelineRun.findMany({
-    where: {
-      status: RunStatus.running,
-      startedAt: { lt: cutoff },
-    },
-    select: {
-      id: true,
-      startedAt: true,
-      errorsCount: true,
-      summaryJson: true,
-    },
-  });
+  const staleRuns = await PipelineRunModel.find({ status: RunStatus.running, startedAt: { $lt: cutoff } })
+    .select({ _id: 1, startedAt: 1, errorsCount: 1, summary: 1 }).lean() as Array<Record<string, any>>;
 
   if (!staleRuns.length) {
     return { recovered: 0, staleMinutes, runIds: [] as string[] };
@@ -603,12 +516,12 @@ export async function recoverStalePipelineRuns(args?: { staleMinutes?: number })
 
   for (const stale of staleRuns) {
     const [itemsIngested, itemsNormalized, selectedCount] = await Promise.all([
-      prisma.rawItem.count({ where: { runId: stale.id } }),
-      prisma.article.count({ where: { rawItem: { runId: stale.id } } }),
-      prisma.article.count({ where: { rawItem: { runId: stale.id }, status: ArticleStatus.selected } }),
+      RawItemModel.countDocuments({ runId: stale._id }),
+      ArticleModel.countDocuments({ ingestionRunId: stale._id }),
+      ArticleModel.countDocuments({ ingestionRunId: stale._id, status: ArticleStatus.selected }),
     ]);
 
-    const existingSummary = parseJson<Record<string, unknown>>(stale.summaryJson, {});
+    const existingSummary = stale.summary && typeof stale.summary === "object" ? stale.summary as Record<string, unknown> : {};
     const summary = {
       ...existingSummary,
       error: "Pipeline interrupted (process restart/shutdown) before completion.",
@@ -616,9 +529,7 @@ export async function recoverStalePipelineRuns(args?: { staleMinutes?: number })
       recoveryReason: "stale_running_run",
     };
 
-    await prisma.pipelineRun.update({
-      where: { id: stale.id },
-      data: {
+    await PipelineRunModel.updateOne({ _id: stale._id, status: RunStatus.running }, { $set: {
         status: RunStatus.failed,
         finishedAt,
         durationMs: Math.max(0, finishedAt.getTime() - stale.startedAt.getTime()),
@@ -626,27 +537,23 @@ export async function recoverStalePipelineRuns(args?: { staleMinutes?: number })
         itemsNormalized,
         selectedCount,
         errorsCount: Math.max(1, stale.errorsCount),
-        summaryJson: stringifyJson(summary),
-      },
-    });
+        summary,
+      } },
+    );
 
-    await prisma.pipelineLog.create({
-      data: {
-        runId: stale.id,
-        level: "error",
-        step: "run",
+    await PipelineLogModel.create({
+        runId: stale._id, level: "error", step: "run",
         message: "Run auto-recovered as failed after stale running state detected on startup.",
-        payloadJson: stringifyJson({
+        payload: {
           recoveryReason: "stale_running_run",
           staleMinutes,
           recoveredAt: finishedAt.toISOString(),
           itemsIngested,
           itemsNormalized,
           selectedCount,
-        }),
-      },
+        },
     });
-    recoveredIds.push(stale.id);
+    recoveredIds.push(String(stale._id));
   }
 
   return { recovered: recoveredIds.length, staleMinutes, runIds: recoveredIds };

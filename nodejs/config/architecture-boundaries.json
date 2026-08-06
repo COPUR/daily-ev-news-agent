@@ -77,9 +77,5 @@
       "reason": "Platform admin route must dispatch scheduler commands via platformAdmin service boundary."
     }
   ],
-  "allowedImportCycles": [],
-  "allowedDedupPrismaImporters": [
-    "nodejs/src/services/dedupEngine/index.ts",
-    "nodejs/src/services/dedupEngine/prismaGateway.ts"
-  ]
+  "allowedImportCycles": []
 }

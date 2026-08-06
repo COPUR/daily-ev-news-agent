@@ -1,18 +1,33 @@
 NODE_DIR ?= nodejs
 NPM ?= npm
 
-.PHONY: install prisma-generate prisma-push seed build test verify-branch-naming verify-repo-hygiene verify-principles verify-migration verify-migration-local verify-dependencies verify-architecture verify-boundary-checklist verify-ddd-hex run run-pipeline ci-local compose-smoke docker-dev docker-prod cluster-up cluster-down uat
+.PHONY: install mongo-indexes mongo-reconcile mongo-query-plans mongo-distribution-policy mongo-distribution-readiness verify-storage verify-docs seed build test verify-branch-naming verify-repo-hygiene verify-principles verify-migration verify-migration-local verify-dependencies verify-architecture verify-boundary-checklist verify-ddd-hex run run-pipeline ci-local compose-smoke docker-dev docker-prod cluster-up cluster-down uat
 
 install:
 	cd $(NODE_DIR) && $(NPM) install --no-audit --no-fund
 
-prisma-generate:
-	cd $(NODE_DIR) && $(NPM) run prisma:generate
+mongo-indexes:
+	cd $(NODE_DIR) && $(NPM) run mongo:indexes
 
-prisma-push:
-	cd $(NODE_DIR) && $(NPM) run prisma:push
+mongo-reconcile:
+	cd $(NODE_DIR) && $(NPM) run mongo:reconcile
 
-seed: prisma-generate prisma-push
+mongo-query-plans:
+	cd $(NODE_DIR) && $(NPM) run mongo:query-plans
+
+mongo-distribution-policy:
+	cd $(NODE_DIR) && $(NPM) run mongo:distribution-policy
+
+mongo-distribution-readiness:
+	cd $(NODE_DIR) && $(NPM) run mongo:distribution-readiness
+
+verify-storage:
+	cd $(NODE_DIR) && $(NPM) run storage:guardrails
+
+verify-docs:
+	cd $(NODE_DIR) && $(NPM) run docs:guardrails
+
+seed: mongo-indexes
 	cd $(NODE_DIR) && $(NPM) run seed
 
 build:
@@ -54,7 +69,7 @@ run:
 run-pipeline:
 	cd $(NODE_DIR) && $(NPM) run run:pipeline
 
-ci-local: verify-branch-naming verify-repo-hygiene verify-principles build test
+ci-local: verify-branch-naming verify-repo-hygiene verify-principles verify-storage verify-docs build test
 
 compose-smoke:
 	cp nodejs/.env.example nodejs/.env

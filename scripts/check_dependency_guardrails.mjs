@@ -13,7 +13,6 @@ const DEFAULT_INVENTORY_PATH = path.join(NODE_DIR, "config", "dependency-invento
 const SOURCE_SCAN_DIRS = [
   path.join(NODE_DIR, "src"),
   path.join(NODE_DIR, "scripts"),
-  path.join(NODE_DIR, "prisma"),
   path.join(NODE_DIR, "tests"),
 ];
 

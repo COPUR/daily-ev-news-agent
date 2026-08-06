@@ -1,6 +1,7 @@
 import axios from "axios";
 import crypto from "node:crypto";
 import { env } from "../config/env.js";
+import { buildXApiV2Request } from "./xApiV2.js";
 
 export class XPublishError extends Error {
   constructor(message: string, public readonly outcome: "failed" | "uncertain" = "failed") {
@@ -14,10 +15,14 @@ export interface XPublishResult {
   postedAt: string;
 }
 
+function hasOAuth1Credentials() {
+  return Boolean(env.TWITTER_API_KEY && env.TWITTER_API_SECRET && env.TWITTER_ACCESS_TOKEN && env.TWITTER_ACCESS_TOKEN_SECRET);
+}
+
 function requireCredentials() {
-  if (!env.TWITTER_API_KEY || !env.TWITTER_API_SECRET || !env.TWITTER_ACCESS_TOKEN || !env.TWITTER_ACCESS_TOKEN_SECRET) {
+  if (!env.TWITTER_USER_ACCESS_TOKEN && !hasOAuth1Credentials()) {
     throw new XPublishError(
-      "X posting is unconfigured. Set TWITTER_API_KEY, TWITTER_API_SECRET, TWITTER_ACCESS_TOKEN, TWITTER_ACCESS_TOKEN_SECRET",
+      "X posting is unconfigured. Set TWITTER_USER_ACCESS_TOKEN or the OAuth 1.0a API/access token pair",
     );
   }
 }
@@ -96,6 +101,20 @@ function buildOAuth1Header(args: {
   return `OAuth ${headerParams}`;
 }
 
+function buildXAuthorizationHeader(method: "GET" | "POST", url: string): string {
+  if (env.TWITTER_USER_ACCESS_TOKEN) {
+    return `Bearer ${env.TWITTER_USER_ACCESS_TOKEN}`;
+  }
+  return buildOAuth1Header({
+    method,
+    url,
+    consumerKey: env.TWITTER_API_KEY!,
+    consumerSecret: env.TWITTER_API_SECRET!,
+    token: env.TWITTER_ACCESS_TOKEN!,
+    tokenSecret: env.TWITTER_ACCESS_TOKEN_SECRET!,
+  });
+}
+
 export function buildXPostText(headline: string, contentText: string, language: string): string {
   const heading = (headline || "").trim();
   const firstLine = (contentText || "")
@@ -120,19 +139,12 @@ export async function postToX(text: string): Promise<XPublishResult> {
   }
 
   try {
-    const createUrl = "https://api.x.com/2/tweets";
-    const authHeader = buildOAuth1Header({
-      method: "POST",
-      url: createUrl,
-      consumerKey: env.TWITTER_API_KEY!,
-      consumerSecret: env.TWITTER_API_SECRET!,
-      token: env.TWITTER_ACCESS_TOKEN!,
-      tokenSecret: env.TWITTER_ACCESS_TOKEN_SECRET!,
-    });
+    const createRequest = buildXApiV2Request({ operation: "create_post", text: payload });
+    const authHeader = buildXAuthorizationHeader("POST", createRequest.url);
 
     const createResponse = await axios.post(
-      createUrl,
-      { text: payload },
+      createRequest.url,
+      createRequest.body,
       {
         timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
         headers: {
@@ -147,18 +159,10 @@ export async function postToX(text: string): Promise<XPublishResult> {
       throw new XPublishError("X post failed: missing tweet id");
     }
 
-    const verifyUrl = `https://api.x.com/2/tweets/${tweetId}`;
-    const verifyAuthHeader = buildOAuth1Header({
-      method: "GET",
-      url: verifyUrl,
-      consumerKey: env.TWITTER_API_KEY!,
-      consumerSecret: env.TWITTER_API_SECRET!,
-      token: env.TWITTER_ACCESS_TOKEN!,
-      tokenSecret: env.TWITTER_ACCESS_TOKEN_SECRET!,
-    });
-    const verifyResponse = await axios.get(verifyUrl, {
+    const verifyRequest = buildXApiV2Request({ operation: "get_post", postId: tweetId });
+    const verifyResponse = await axios.get(verifyRequest.url, {
       timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
-      headers: { Authorization: verifyAuthHeader },
+      headers: { Authorization: buildXAuthorizationHeader("GET", verifyRequest.url) },
     });
 
     if (!verifyResponse.data?.data?.id) {

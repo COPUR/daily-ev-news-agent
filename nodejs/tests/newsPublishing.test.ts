@@ -17,7 +17,7 @@ import type {
 const context: ApprovedNewsContext = {
   documentId: "doc-1",
   collectionId: "collection-1",
-  articleId: 42,
+  articleId: "00000000000000000000002a",
   language: "en",
   title: "New EV platform",
   summary: "The automaker announced a more efficient EV platform.",

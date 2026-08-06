@@ -6,13 +6,13 @@ function normalizeText(value: unknown): string {
   return String(value || "").trim();
 }
 
-function normalizeCollectionNews(collection: unknown): Array<{ articleId: number }> {
+function normalizeCollectionNews(collection: unknown): Array<{ articleId: string }> {
   const rawNews = Array.isArray((collection as any)?.news) ? ((collection as any).news as unknown[]) : [];
   return rawNews
     .map((item) => ({
-      articleId: Number((item as any)?.article_id || 0),
+      articleId: String((item as any)?.article_id || ""),
     }))
-    .filter((item) => item.articleId > 0);
+    .filter((item) => /^[a-f\d]{24}$/i.test(item.articleId));
 }
 
 export class NewsletterApplicationService {
@@ -97,13 +97,13 @@ export class NewsletterApplicationService {
   async approveNewsItem(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     approved: boolean;
     actor?: string;
     note?: string | null;
   }): Promise<NewsletterDocument> {
-    if (!Number.isInteger(args.articleId) || args.articleId <= 0) {
-      throw new Error("articleId must be a positive integer");
+    if (!/^[a-f\d]{24}$/i.test(args.articleId)) {
+      throw new Error("articleId must be a valid MongoDB ObjectId");
     }
     return this.repository.approveNewsItem(args);
   }
@@ -123,7 +123,7 @@ export class NewsletterApplicationService {
   async upsertPipelineDraft(args: {
     runId: string;
     postDate: string;
-    dailyPostId: number;
+    dailyPostId: string;
     outputLanguage: string;
     headline: string;
     contentMarkdown: string;
@@ -134,7 +134,7 @@ export class NewsletterApplicationService {
     return this.repository.upsertPipelineDraft(args);
   }
 
-  async findDocumentByDailyPostId(dailyPostId: number) {
+  async findDocumentByDailyPostId(dailyPostId: string) {
     return this.repository.findDocumentByDailyPostId(dailyPostId);
   }
 

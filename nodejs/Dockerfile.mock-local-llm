@@ -1,0 +1,11 @@
+FROM node:24.18.0-bookworm-slim
+
+WORKDIR /srv
+
+COPY scripts/mock-local-llm.mjs ./mock-local-llm.mjs
+
+USER 10001
+
+EXPOSE 8081
+
+CMD ["node", "mock-local-llm.mjs"]

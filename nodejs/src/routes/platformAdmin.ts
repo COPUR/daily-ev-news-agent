@@ -39,12 +39,18 @@ export function createPlatformAdminRouter() {
     }
   });
 
-  router.get("/scheduler/jobs", (_request, reply) => {
-    reply.json(service.listSchedulerJobsOverview());
+  router.get("/scheduler/jobs", async (request, reply) => {
+    try {
+      await service.authorizeSecretAdminAccess(request);
+      reply.json(service.listSchedulerJobsOverview());
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.put("/scheduler/jobs/:jobId", async (request, reply) => {
     try {
+      await service.authorizeSecretAdminAccess(request);
       reply.json(service.updateSchedulerJob({
         jobIdRaw: request.params.jobId,
         expressionRaw: (request.body as any)?.expression,
@@ -57,6 +63,7 @@ export function createPlatformAdminRouter() {
 
   router.post("/scheduler/jobs/:jobId/run", async (request, reply) => {
     try {
+      await service.authorizeSecretAdminAccess(request);
       reply.json(await service.runSchedulerJob({ jobIdRaw: request.params.jobId }));
     } catch (error) {
       sendError(reply, error);

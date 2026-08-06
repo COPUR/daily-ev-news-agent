@@ -1,11 +1,13 @@
 import axios from "axios";
 import { Router } from "express";
-import { SourceType } from "@prisma/client";
+import { SourceType } from "../domain/persistence.js";
 import { env } from "../config/env.js";
-import { prisma } from "../db/client.js";
+import { pingDatabase } from "../infrastructure/mongodb/connection.js";
+import { ArticleModel, NewsletterDocumentModel, PipelineLogModel, PipelineRunModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { newsletterService } from "../services/newsletter/index.js";
 import { schedulerStatus } from "../services/scheduler.js";
-import { parseJson } from "../utils/json.js";
+import { getRuntimeSecretsReadiness } from "../services/runtimeAdmin.js";
+import { getEventOutboxDispatcher } from "../services/eventing/outbox.js";
 
 type HealthStatus = "ok" | "warn" | "fail" | "skip";
 
@@ -60,26 +62,66 @@ export function createHealthRouter() {
     };
 
     const dbHealth = await timedProbe(async () => {
-      await prisma.$queryRawUnsafe("SELECT 1");
-      const [sources, articles, runs, dbList] = await Promise.all([
-        prisma.source.count(),
-        prisma.article.count(),
-        prisma.pipelineRun.count(),
-        prisma.$queryRawUnsafe("PRAGMA database_list;") as any,
+      const [database, sources, articles, runs] = await Promise.all([
+        pingDatabase(),
+        SourceModel.countDocuments(),
+        ArticleModel.countDocuments(),
+        PipelineRunModel.countDocuments(),
       ]);
-      const mainFile = Array.isArray(dbList)
-        ? (dbList.find((row: any) => String(row?.name || "") === "main")?.file ?? null)
-        : null;
-      return { sources, articles, runs, databaseFile: mainFile };
+      return { sources, articles, runs, ...database };
     });
     addCheck({
-      id: "database.prisma",
+      id: "database.mongodb",
       category: "storage",
       status: dbHealth.ok ? "ok" : "fail",
       latencyMs: dbHealth.latencyMs,
       configured: true,
-      message: dbHealth.ok ? "Prisma/SQLite reachable" : "Database probe failed",
+      message: dbHealth.ok ? `MongoDB ${dbHealth.data?.topology || "transactional"} writable endpoint reachable` : "Database probe failed",
       details: dbHealth.ok ? dbHealth.data : { error: dbHealth.error },
+    });
+
+    const runtimeSecrets = await timedProbe(() => getRuntimeSecretsReadiness());
+    const runtimeSecretsData = runtimeSecrets.ok ? runtimeSecrets.data : undefined;
+    const persistedSecretCount = runtimeSecretsData?.persistedSecretCount ?? null;
+    const masterKeyConfigured = runtimeSecretsData?.masterKeyConfigured ?? false;
+    const unreadablePersistedSecrets = Number(persistedSecretCount || 0) > 0 && !masterKeyConfigured;
+    addCheck({
+      id: "security.runtime_secrets",
+      category: "security",
+      status: !runtimeSecrets.ok || unreadablePersistedSecrets ? "fail" : "ok",
+      configured: masterKeyConfigured,
+      latencyMs: runtimeSecrets.latencyMs,
+      message: !runtimeSecrets.ok
+        ? "Runtime secret readiness check failed"
+        : unreadablePersistedSecrets
+          ? "Persisted runtime secrets cannot be decrypted: RUNTIME_SECRETS_MASTER_KEY is missing"
+          : persistedSecretCount
+            ? "Persisted runtime secrets can be decrypted"
+            : "No persisted runtime secrets require decryption",
+      details: runtimeSecrets.ok
+        ? { persistedSecretCount, masterKeyConfigured }
+        : { error: runtimeSecrets.error },
+    });
+
+    const outboxDispatcher = getEventOutboxDispatcher().getStatus();
+    const outboxDisabled = !env.EVENT_OUTBOX_ENABLED || !env.EVENT_OUTBOX_DISPATCHER_ENABLED;
+    addCheck({
+      id: "eventing.outbox_dispatcher",
+      category: "eventing",
+      status: outboxDisabled ? (env.NODE_ENV === "production" ? "fail" : "warn") : "ok",
+      configured: !outboxDisabled,
+      message: outboxDisabled
+        ? env.NODE_ENV === "production"
+          ? "Outbox dispatcher is disabled in production"
+          : "Outbox dispatcher is disabled for local or development work"
+        : "Outbox dispatcher enabled",
+      details: {
+        environment: env.NODE_ENV,
+        eventOutboxEnabled: env.EVENT_OUTBOX_ENABLED,
+        dispatcherEnabled: env.EVENT_OUTBOX_DISPATCHER_ENABLED,
+        started: outboxDispatcher.started,
+        brokerProvider: outboxDispatcher.brokerProvider,
+      },
     });
 
     const scheduler = schedulerStatus();
@@ -94,13 +136,13 @@ export function createHealthRouter() {
 
     const newsletterHealth = await timedProbe(async () => {
       const [total, latest] = await Promise.all([
-        prisma.newsletterDocumentRecord.count(),
-        prisma.newsletterDocumentRecord.findFirst({ orderBy: { updatedAt: "desc" } }),
+        NewsletterDocumentModel.countDocuments(),
+        NewsletterDocumentModel.findOne({}).sort({ updatedAt: -1 }).lean(),
       ]);
       return {
-        store: "sqlite",
+        store: "mongodb",
         totalDocuments: total,
-        latestDocumentId: latest?.id ?? null,
+        latestDocumentId: latest?._id ?? null,
         latestUpdatedAt: latest?.updatedAt?.toISOString?.() ?? null,
       };
     });
@@ -110,15 +152,13 @@ export function createHealthRouter() {
       status: newsletterHealth.ok ? "ok" : "fail",
       configured: true,
       latencyMs: newsletterHealth.latencyMs,
-      message: newsletterHealth.ok ? "Newsletter store reachable (SQLite)" : "Newsletter store unavailable",
+      message: newsletterHealth.ok ? "Newsletter aggregate store reachable (MongoDB)" : "Newsletter store unavailable",
       details: newsletterHealth.ok ? newsletterHealth.data : { error: newsletterHealth.error },
     });
 
     const sourceDistribution = await timedProbe(async () => {
-      const sources = await prisma.source.findMany({
-        select: { sourceType: true, enabled: true, lastFetchedAt: true, pollingMinutes: true, name: true },
-        orderBy: [{ priority: "asc" }, { id: "asc" }],
-      });
+      const sources = await SourceModel.find({}).sort({ priority: 1, _id: 1 })
+        .select({ sourceType: 1, enabled: 1, lastFetchedAt: 1, pollingMinutes: 1, name: 1 }).lean() as Array<Record<string, any>>;
       const byType: Record<string, { total: number; enabled: number }> = {};
       for (const source of sources) {
         const key = source.sourceType;
@@ -140,7 +180,7 @@ export function createHealthRouter() {
       details: sourceDistribution.ok ? sourceDistribution.data : { error: sourceDistribution.error },
     });
 
-    const latestRun = await timedProbe(async () => prisma.pipelineRun.findFirst({ orderBy: { startedAt: "desc" } }));
+    const latestRun = await timedProbe(async () => PipelineRunModel.findOne({}).sort({ startedAt: -1 }).lean());
     addCheck({
       id: "pipeline.latest_run",
       category: "pipeline",
@@ -150,7 +190,7 @@ export function createHealthRouter() {
       message: latestRun.ok ? "Latest pipeline run resolved" : "Could not load latest pipeline run",
       details: latestRun.ok
         ? {
-          runId: latestRun.data?.id ?? null,
+          runId: latestRun.data?._id ?? null,
           status: latestRun.data?.status ?? null,
           startedAt: latestRun.data?.startedAt ?? null,
           finishedAt: latestRun.data?.finishedAt ?? null,
@@ -159,39 +199,30 @@ export function createHealthRouter() {
     });
 
     const scraperSanity = await timedProbe(async () => {
-      const scrapeSources = await prisma.source.findMany({
-        where: { enabled: true, sourceType: SourceType.scrape },
-        select: { id: true, name: true },
-        orderBy: [{ priority: "asc" }, { id: "asc" }],
-      });
+      const scrapeSources = await SourceModel.find({ enabled: true, sourceType: SourceType.scrape })
+        .sort({ priority: 1, _id: 1 }).select({ _id: 1, name: 1 }).lean() as Array<{ _id: unknown; name: string }>;
       if (!scrapeSources.length) {
         return {
           enabledScrapeSources: 0,
           successfulSources: 0,
           blockedSources: [] as string[],
           errorSources: [] as string[],
-          sampleIssues: [] as Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }>,
+          sampleIssues: [] as Array<{ sourceId: string; sourceName: string; ts: string; level: string; message: string }>,
         };
       }
 
-      const sourceIds = scrapeSources.map((source) => source.id);
-      const sourceNameById = new Map(scrapeSources.map((source) => [source.id, source.name]));
-      const logs = await prisma.pipelineLog.findMany({
-        where: {
-          step: "ingestion",
-          sourceId: { in: sourceIds },
-        },
-        orderBy: { ts: "desc" },
-        take: 800,
-      });
+      const sourceIds = scrapeSources.map((source) => source._id);
+      const sourceNameById = new Map(scrapeSources.map((source) => [String(source._id), source.name]));
+      const logs = await PipelineLogModel.find({ step: "ingestion", sourceId: { $in: sourceIds } })
+        .sort({ ts: -1 }).limit(800).lean() as Array<Record<string, any>>;
 
-      const successfulSourceIds = new Set<number>();
-      const blockedSourceIds = new Set<number>();
-      const errorSourceIds = new Set<number>();
-      const sampleIssues: Array<{ sourceId: number; sourceName: string; ts: string; level: string; message: string }> = [];
+      const successfulSourceIds = new Set<string>();
+      const blockedSourceIds = new Set<string>();
+      const errorSourceIds = new Set<string>();
+      const sampleIssues: Array<{ sourceId: string; sourceName: string; ts: string; level: string; message: string }> = [];
 
       for (const row of logs) {
-        const sourceId = Number(row.sourceId || 0);
+        const sourceId = String(row.sourceId || "");
         if (!sourceId) continue;
         const message = String(row.message || "");
         const lowered = message.toLowerCase();
@@ -216,7 +247,7 @@ export function createHealthRouter() {
         }
       }
 
-      const toNames = (ids: Set<number>) =>
+      const toNames = (ids: Set<string>) =>
         [...ids].map((id) => String(sourceNameById.get(id) || `source-${id}`)).sort((a, b) => a.localeCompare(b));
 
       return {
@@ -301,11 +332,7 @@ export function createHealthRouter() {
 
       const pipelineRunId = String((doc as any).pipeline_run_id || "").trim() || null;
       const turkishLogs = pipelineRunId
-        ? await prisma.pipelineLog.findMany({
-            where: { runId: pipelineRunId, step: "turkish_news" },
-            orderBy: { ts: "desc" },
-            take: 40,
-          })
+        ? await PipelineLogModel.find({ runId: pipelineRunId, step: "turkish_news" }).sort({ ts: -1 }).limit(40).lean() as Array<Record<string, any>>
         : [];
       const warningCount = turkishLogs.filter((entry) => entry.level === "warning").length;
       const errorCount = turkishLogs.filter((entry) => entry.level === "error").length;
@@ -337,7 +364,7 @@ export function createHealthRouter() {
           ts: entry.ts.toISOString(),
           level: entry.level,
           message: entry.message,
-          payload: parseJson(entry.payloadJson, null),
+          payload: entry.payload ?? null,
         })),
       };
     });
@@ -648,21 +675,25 @@ export function createHealthRouter() {
       });
     }
 
-    const xPostConfigured = Boolean(
+    const xOAuth1Configured = Boolean(
       env.TWITTER_API_KEY
       && env.TWITTER_API_SECRET
       && env.TWITTER_ACCESS_TOKEN
-      && env.TWITTER_ACCESS_TOKEN_SECRET
+      && env.TWITTER_ACCESS_TOKEN_SECRET,
     );
+    const xPostConfigured = Boolean(env.TWITTER_USER_ACCESS_TOKEN) || xOAuth1Configured;
     addCheck({
       id: "integration.x.post",
       category: "integration",
       status: xPostConfigured ? "ok" : "warn",
       configured: xPostConfigured,
       message: xPostConfigured
-        ? "X posting credentials configured"
-        : "X posting credentials missing (API key/secret, access token/secret)",
-      details: { postHandle: env.TWITTER_POST_HANDLE || null },
+        ? "X API v2 posting credentials configured"
+        : "X posting credentials missing (OAuth 2.0 user token or OAuth 1.0a credentials)",
+      details: {
+        postHandle: env.TWITTER_POST_HANDLE || null,
+        authMode: env.TWITTER_USER_ACCESS_TOKEN ? "oauth2_user_token" : xOAuth1Configured ? "oauth1a" : "none",
+      },
     });
 
     const serperConfigured = Boolean(env.SERPER_API_KEY);

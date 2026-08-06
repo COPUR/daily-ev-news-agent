@@ -11,7 +11,7 @@ const baseline = {
   EVENT_BROKER_GUARDRAIL_MODE: env.EVENT_BROKER_GUARDRAIL_MODE,
   EVENT_BROKER_RABBITMQ_TOPICS: [...env.EVENT_BROKER_RABBITMQ_TOPICS],
   EVENT_BROKER_KAFKA_TOPICS: [...env.EVENT_BROKER_KAFKA_TOPICS],
-  EVENT_GUARDRAIL_NOSQL_ONLY: env.EVENT_GUARDRAIL_NOSQL_ONLY,
+  EVENT_GUARDRAIL_MONGODB_ONLY: env.EVENT_GUARDRAIL_MONGODB_ONLY,
 };
 
 afterEach(async () => {
@@ -20,13 +20,13 @@ afterEach(async () => {
   env.EVENT_BROKER_GUARDRAIL_MODE = baseline.EVENT_BROKER_GUARDRAIL_MODE;
   env.EVENT_BROKER_RABBITMQ_TOPICS = [...baseline.EVENT_BROKER_RABBITMQ_TOPICS];
   env.EVENT_BROKER_KAFKA_TOPICS = [...baseline.EVENT_BROKER_KAFKA_TOPICS];
-  env.EVENT_GUARDRAIL_NOSQL_ONLY = baseline.EVENT_GUARDRAIL_NOSQL_ONLY;
+  env.EVENT_GUARDRAIL_MONGODB_ONLY = baseline.EVENT_GUARDRAIL_MONGODB_ONLY;
   await closeAllEventBrokerPublishers();
 });
 
 describe("event broker routing policy", () => {
   it("routes task-like topics to RabbitMQ in policy mode", () => {
-    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_GUARDRAIL_MONGODB_ONLY = true;
     env.EVENT_BROKER_PROVIDER = "kafka";
     env.EVENT_BROKER_ROUTING_MODE = "policy";
     env.EVENT_BROKER_GUARDRAIL_MODE = "warn";
@@ -40,7 +40,7 @@ describe("event broker routing policy", () => {
   });
 
   it("routes stream-like topics to Kafka in policy mode", () => {
-    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_GUARDRAIL_MONGODB_ONLY = true;
     env.EVENT_BROKER_PROVIDER = "rabbitmq";
     env.EVENT_BROKER_ROUTING_MODE = "policy";
     env.EVENT_BROKER_GUARDRAIL_MODE = "warn";
@@ -54,7 +54,7 @@ describe("event broker routing policy", () => {
   });
 
   it("enforces strict mode when fixed routing violates guardrail recommendation", () => {
-    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_GUARDRAIL_MONGODB_ONLY = true;
     env.EVENT_BROKER_PROVIDER = "kafka";
     env.EVENT_BROKER_ROUTING_MODE = "fixed";
     env.EVENT_BROKER_GUARDRAIL_MODE = "strict";
@@ -67,7 +67,7 @@ describe("event broker routing policy", () => {
   });
 
   it("applies explicit override lists before heuristic policy", () => {
-    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_GUARDRAIL_MONGODB_ONLY = true;
     env.EVENT_BROKER_PROVIDER = "rabbitmq";
     env.EVENT_BROKER_ROUTING_MODE = "policy";
     env.EVENT_BROKER_GUARDRAIL_MODE = "warn";
@@ -80,7 +80,7 @@ describe("event broker routing policy", () => {
   });
 
   it("supports wildcard override patterns for kafka-only deployments", () => {
-    env.EVENT_GUARDRAIL_NOSQL_ONLY = true;
+    env.EVENT_GUARDRAIL_MONGODB_ONLY = true;
     env.EVENT_BROKER_PROVIDER = "kafka";
     env.EVENT_BROKER_ROUTING_MODE = "policy";
     env.EVENT_BROKER_GUARDRAIL_MODE = "strict";

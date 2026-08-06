@@ -1,4 +1,4 @@
-import type { Article } from "@prisma/client";
+import type { ArticleRecord } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import { llmGatewayService } from "./llmGateway/index.js";
 
@@ -62,7 +62,7 @@ function buildPrompt(args: {
   targetLanguage: string;
   tone: string;
   contextLevel: string;
-  article: Pick<Article, "title" | "summary" | "fullText" | "url" | "extractedFactsJson" | "entitiesJson">;
+  article: Pick<ArticleRecord, "title" | "summary" | "fullText" | "url" | "extractedFacts" | "entities">;
 }): string {
   const target = String(args.targetLanguage || "tr").trim().toLowerCase();
   const languageLabel = target === "tr" ? "Turkish (Turkiye Turkcesi)" : target;
@@ -70,8 +70,8 @@ function buildPrompt(args: {
   const contextLevel = String(args.contextLevel || "turkish,daily,automotive,ev").trim().toLowerCase();
 
   // Keep prompts compact to reduce latency and cost; we provide facts as JSON strings.
-  const facts = String(args.article.extractedFactsJson || "");
-  const entities = String(args.article.entitiesJson || "");
+  const facts = JSON.stringify(args.article.extractedFacts ?? {});
+  const entities = JSON.stringify(args.article.entities ?? {});
   const sourceText = [
     `title=${args.article.title}`,
     `url=${args.article.url}`,
@@ -104,15 +104,15 @@ function truncateText(value: string, max = 3200): string {
 }
 
 export function buildTurkishLocalLlmPrompt(args: {
-  article: Pick<Article, "title" | "summary" | "fullText" | "url" | "extractedFactsJson" | "entitiesJson">;
+  article: Pick<ArticleRecord, "title" | "summary" | "fullText" | "url" | "extractedFacts" | "entities">;
 }): string {
   const context = [
     `Baslik: ${String(args.article.title || "")}`,
     `URL: ${String(args.article.url || "")}`,
     `Ozet: ${String(args.article.summary || "")}`,
     `Icerik: ${truncateText(String(args.article.fullText || ""))}`,
-    `Cikarilan_Faktlar_JSON: ${String(args.article.extractedFactsJson || "")}`,
-    `Varliklar_JSON: ${String(args.article.entitiesJson || "")}`,
+    `Cikarilan_Faktlar: ${JSON.stringify(args.article.extractedFacts ?? {})}`,
+    `Varliklar: ${JSON.stringify(args.article.entities ?? {})}`,
   ].join("\n");
 
   return [
@@ -154,7 +154,7 @@ export function parseTurkishLocalLlmOutput(raw: string, fallbackTitle: string, a
 }
 
 export async function generateArticleVariant(args: {
-  article: Article;
+  article: ArticleRecord;
   sourceLanguage: string;
   targetLanguage: string;
   tone: string;

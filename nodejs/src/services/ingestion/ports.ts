@@ -11,7 +11,7 @@ export type IngestionConnectorRegistry = Record<string, IngestionConnectorPort>;
 export interface IngestionPersistencePort {
   listEnabledSources(): Promise<IngestionSource[]>;
   appendRawItem(item: IngestionRawItemInput): Promise<void>;
-  updateSourceConfig(sourceId: number, nextConfig: JsonRecord): Promise<void>;
+  updateSourceConfig(sourceId: string, nextConfig: JsonRecord): Promise<void>;
 }
 
 export interface IngestionLoggerPort {
@@ -20,7 +20,7 @@ export interface IngestionLoggerPort {
     level: "info" | "warning" | "error";
     step: "ingestion";
     message: string;
-    sourceId?: number;
+    sourceId?: string;
     payload?: JsonRecord;
     durationMs?: number;
   }): Promise<void>;

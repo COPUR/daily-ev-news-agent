@@ -55,7 +55,7 @@ function toSignalSnapshot(value: ReturnType<typeof evaluate2026Signal>): Ingesti
     accepted: value.accepted,
     skipReason: value.skipReason,
     minSignalScore: value.minSignalScore,
-    signalsJson: value.signalsJson,
+    signals: value.signals,
   };
 }
 
@@ -87,7 +87,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
   let itemsIngested = 0;
   let errorsCount = 0;
   const sourceSummary: JsonRecord[] = [];
-  const sourceIdsForDue = new Set<number>();
+  const sourceIdsForDue = new Set<string>();
 
   for (const source of sources) {
     const started = Date.now();

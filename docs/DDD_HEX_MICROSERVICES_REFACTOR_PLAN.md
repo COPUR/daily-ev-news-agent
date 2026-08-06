@@ -1,131 +1,106 @@
-# DDD + Hexagonal Refactor Plan (EDA-First)
+# DDD and Hexagonal Architecture Consolidation
 
-Last updated: 2026-02-26
+Last reviewed: 2026-08-06
 
-## 1) Current app review (`app.ts` equivalent)
+## Outcome
 
-There is no backend `app.ts` in current Node runtime. The equivalent composition is:
+The Node runtime is organized as a modular monolith with deployable boundaries,
+not as a collection of prematurely distributed microservices. Express routes are
+HTTP adapters; application services own use cases; domain modules own invariants
+and ports; Mongoose repositories are infrastructure adapters. This retains local
+transaction boundaries while leaving independently scalable workers possible
+when measured demand justifies them.
 
-- `nodejs/src/server.ts` (HTTP bootstrap/composition root)
-- `nodejs/src/routes/api.ts` (monolithic route surface)
+## Bounded contexts
 
-Key findings:
+| Context | Application responsibility | Authoritative collections |
+| --- | --- | --- |
+| Ingestion | Connector orchestration and raw-record lifecycle | `sources`, `raw_items`, `pipeline_runs`, `pipeline_logs` |
+| Content | Normalization, enrichment, variants, and status transitions | `articles` |
+| Deduplication | Deterministic clustering and run evidence | `dedup_clusters`, `dedup_runs` |
+| Publishing | Ranking, daily post generation, and X delivery ledger | `daily_posts`, `posted_news` |
+| Newsletter | Draft/version/authorization lifecycle | `newsletter_documents` |
+| LLM gateway / editorial harness | Provider policy, redacted run evidence, bounded sessions | `ai_harness_runs`, `local_llm_prompt_runs`, `local_llm_chat_sessions` |
+| Platform administration | Auth tokens, encrypted secrets, scheduler leases | `internal_auth_tokens`, `runtime_secrets`, `runtime_leases` |
+| Eventing | Transactional outbox, dead letter, replay, dispatch audit, offsets | `event_outbox`, `event_dead_letters`, `event_replay_audit`, `event_dispatch_runs`, `event_consumer_offsets` |
+| CPO pricing | Source policy, tariff snapshots, comparisons, notifications | `cpo_*` collections |
+| Catalog | Imports, products, migrations, projections, broker delivery | `catalog_*` collections |
 
-1. `server.ts` is a healthy composition root, but routes/services are mounted as one monolith.
-2. `api.ts` is highly coupled (routes + orchestration + direct Prisma/service calls in one module).
-3. Domain boundaries for `LLM`, `News`, `Newsletter`, `Dedup` exist logically but not structurally isolated.
-4. EDA exists in CPO pricing (`eventBus`) but not consistently across all domains.
+## Dependency rule
 
-## 2) Target architecture
+```mermaid
+flowchart LR
+  routes["HTTP routes"] --> applications["application services"]
+  applications --> domain["domain types / invariants / ports"]
+  adapters["MongoDB / broker / provider adapters"] --> domain
+  composition["composition root"] --> applications
+  composition --> adapters
+```
 
-## 2.1 Domain-aligned microservices (logical first, deployable later)
+- Domain/application code does not import Express, Mongoose, provider SDKs, or
+  Kubernetes clients.
+- Cross-context behavior uses an explicit application port or versioned event;
+  one context never imports another context's repository.
+- Provider calls route through `nodejs/src/services/llmGateway/`.
+- MongoDB schemas and native query details stay in infrastructure.
+- Shared authorities use indexed references; bounded aggregate-owned values may
+  be embedded. There is no SQL-shaped compatibility adapter.
 
-1. `news-ingestion-service`
-2. `dedup-engine-service`
-3. `llm-orchestration-service`
-4. `newsletter-service`
-5. `cpo-pricing-engine-service` (already implemented)
-6. `gateway-api` (BFF/routing for dashboard)
+## Event-driven integration
 
-Each service follows:
+The canonical envelope carries `eventId`, `idempotencyKey`, `topic`, `key`,
+`aggregateId`, `correlationId`, `version`, `occurredAt`, and a validated payload.
+When an event must follow a state change, both are committed in one MongoDB
+transaction. Dispatch is at least once; stable unique keys and consumer claims
+make duplicate delivery safe. Kafka/RabbitMQ acknowledgements alone are never
+described as exactly-once business processing.
 
-- Domain layer (entities/value objects/invariants/domain services)
-- Application layer (use-cases, orchestration, policies)
-- Ports (interfaces)
-- Adapters (Prisma/NoSQL/HTTP/scheduler)
+## Native MongoDB model
 
-## 2.2 EDA event topology (cross-domain)
+- Reference shared entities instead of duplicating mutable names, policies, or
+  prices across documents.
+- Embed bounded state that is always read and written with its aggregate.
+- Use `$lookup` only for bounded indexed read views, never to reproduce an ORM.
+- Protect identities and idempotency with unique indexes; protect concurrent
+  commands with atomic conditional updates, leases, or optimistic versions.
+- Keep transactions within one application invariant. Long-running workflows use
+  state machines, outbox delivery, and reconciliation.
+- Defer sharding until query sampling, capacity/SLO evidence, unique-index
+  compatibility, routing locality, and failback are approved.
 
-- `news.raw.ingested`
-- `news.normalized.created`
-- `news.enriched.completed`
-- `dedup.run.requested`
-- `dedup.run.completed`
-- `llm.generation.requested`
-- `llm.generation.completed`
-- `newsletter.draft.created`
-- `newsletter.variant.refined`
-- `newsletter.authorized`
-- `newsletter.posted`
+## Completed consolidation
 
-## 2.3 3NF-inspired NoSQL design
+- Domain routers were extracted from the API composition surface.
+- Ingestion, content, deduplication, publishing, newsletter, LLM, platform-admin,
+  catalog, and CPO application boundaries have explicit ports.
+- Prisma/SQLite and local JSON authorities were decommissioned.
+- Native Mongoose adapters, replica-set transactions, strict schemas, indexes,
+  reconciliation, query-plan guards, and distribution policy are active.
+- Transactional event outbox, retry/dead-letter/replay, stable idempotency, and
+  broker routing are implemented.
+- CI enforces dependency, DDD/hex, cross-context, storage, documentation, and AI
+  harness guardrails.
 
-Per service, normalized collections with FK-style references:
+## Remaining extraction gates
 
-- run registry
-- snapshot/version tables
-- line/member tables
-- events/audit tables
+No context should become a separately deployed service until it has a measured
+scaling or isolation need and an ADR covering API/event ownership, data
+ownership, transaction replacement, idempotent migration, observability, failure
+recovery, and operational cost. The local single-member MongoDB profile must be
+replaced with a production HA topology before horizontal worker scaling.
 
-Example (`dedup-engine`):
+## Verification
 
-- `runRegistry`
-- `candidateFingerprints`
-- `clusters`
-- `clusterMembers`
-- `events`
+```bash
+cd nodejs
+npm run arch:guardrails
+npm run boundary:checklist
+npm run ddd:guardrails
+npm run deps:guardrails
+npm run storage:guardrails
+npm run verify:fast
+```
 
-## 3) Execution phases
-
-## Phase 1 (Done in this change)
-
-Recreate dedup as isolated engine module:
-
-- `nodejs/src/services/dedupEngine/*`
-- DDD-like domain logic (`domain.ts`)
-- Hex ports/adapters (`ports.ts`, `prismaGateway.ts`)
-- EDA bus (`eventBus.ts`)
-- 3NF-inspired NoSQL (`repository.ts`)
-- legacy compatibility facade (`nodejs/src/services/dedup.ts`)
-- microservice route (`/dedup-engine/*`)
-- TDD gate (`npm run test:tdd:dedup-engine`)
-
-## Phase 2 (Next)
-
-Split News pipeline into:
-
-1. ingestion bounded context
-2. normalization/enrichment bounded context
-3. ranking/post generation bounded context
-
-With explicit application use-cases and event contracts.
-
-## Phase 3
-
-Extract LLM orchestration:
-
-- provider abstraction
-- prompt policy domain
-- request/response audit snapshots (NoSQL)
-- async event-driven generation flow
-
-## Phase 4
-
-Extract Newsletter bounded context:
-
-- document lifecycle aggregate
-- variant aggregate
-- posting aggregate
-- event-sourced audit model
-
-## 4) TDD and coverage policy
-
-Every bounded context gets:
-
-1. dedicated Vitest config
-2. coverage gate (>=95% lines/statements/functions, >=80% branches)
-3. domain tests first, then application tests, then adapter tests
-
-## 5) Backlog
-
-| ID | Priority | Domain | Task | Status |
-|---|---|---|---|---|
-| DEDUP-001 | P0 | Dedup | Build DDD+hex engine module | ✅ Done |
-| DEDUP-002 | P0 | Dedup | Add EDA event journal + NoSQL 3NF collections | ✅ Done |
-| DEDUP-003 | P0 | Dedup | Add TDD coverage gate >=95% | ✅ Done |
-| NEWS-001 | P0 | News | Split `pipeline.ts` into domain/application/adapters | 🔄 Next |
-| LLM-001 | P0 | LLM | Create LLM orchestration microservice boundary | 🔄 Next |
-| NWSLTR-001 | P0 | Newsletter | Extract newsletter aggregate and service | 🔄 Next |
-| GATEWAY-001 | P1 | API | Route-per-domain gateway composition | 🔄 Next |
-| EDA-001 | P1 | Platform | Shared event contracts + outbox pattern | 🔄 Next |
-
+See the [DDD/EDA roadmap](architecture/EDA_DDD_DECOUPLING_ROADMAP_BACKLOG.md),
+[ADR index](architecture/adr/README.md), and
+[MongoDB ADR](architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md).

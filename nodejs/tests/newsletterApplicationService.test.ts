@@ -44,6 +44,11 @@ function createRunLogMock(): NewsletterRunLogPort {
 }
 
 describe("NewsletterApplicationService", () => {
+  const article101 = "000000000000000000000065";
+  const article102 = "000000000000000000000066";
+  const article201 = "0000000000000000000000c9";
+  const article202 = "0000000000000000000000ca";
+
   beforeEach(() => {
     generateArticleVariantMock.mockReset();
   });
@@ -60,7 +65,7 @@ describe("NewsletterApplicationService", () => {
         news_collections: [
           {
             collection_id: "collection-1",
-            news: [{ article_id: 101 }, { article_id: 102 }],
+            news: [{ article_id: article101 }, { article_id: article102 }],
           },
         ],
       },
@@ -68,7 +73,7 @@ describe("NewsletterApplicationService", () => {
 
     (repository.refineWithChatbot as any).mockResolvedValue(refined);
     (variantGateway.findArticlesByIds as any).mockResolvedValue([
-      { id: 101, language: "en" },
+      { id: article101, language: "en" },
     ]);
     (runLog.runExists as any).mockResolvedValue(true);
     generateArticleVariantMock.mockResolvedValue({
@@ -103,7 +108,7 @@ describe("NewsletterApplicationService", () => {
       contextLevel: "turkish,standard,automotive,ev",
       userInstruction: undefined,
     });
-    expect(variantGateway.findArticlesByIds).toHaveBeenCalledWith([101]);
+    expect(variantGateway.findArticlesByIds).toHaveBeenCalledWith([article101]);
     expect(variantGateway.upsertTurkishVariant).toHaveBeenCalledTimes(1);
     expect(runLog.appendLog).toHaveBeenCalled();
     expect(onRunCompleted).toHaveBeenCalledWith("run-1");
@@ -136,14 +141,14 @@ describe("NewsletterApplicationService", () => {
         news_collections: [
           {
             collection_id: "collection-2",
-            news: [{ article_id: 201 }, { article_id: 202 }],
+            news: [{ article_id: article201 }, { article_id: article202 }],
           },
         ],
       },
     });
     (variantGateway.findArticlesByIds as any).mockResolvedValue([
-      { id: 201, language: "en" },
-      { id: 202, language: "en" },
+      { id: article201, language: "en" },
+      { id: article202, language: "en" },
     ]);
     (runLog.runExists as any).mockResolvedValue(false);
 

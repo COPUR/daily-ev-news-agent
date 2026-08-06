@@ -3,60 +3,39 @@ title WF-05 and WF-06 / UC1 - Source Management and Signal Preview
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 115
 
-actor "Operator" as Operator
+actor Operator
 participant "SPA / Dashboard" as UI
-participant "OAuth/DPoP Middleware" as Auth
+participant "Auth Boundary" as Auth
 participant "Sources Router" as API
-participant "Secret + Config Guardrails" as Guardrails
-database "SQLite Source" as DB
+participant "Source Application" as App
+participant "Validation + Secret Guardrails" as Guards
+database "MongoDB sources" as Mongo
 participant "Source Connector" as Connector
-participant "2026 Taxonomy Matcher" as Taxonomy
+participant "Taxonomy Matcher" as Taxonomy
 
-Operator -> UI : Open source control
-UI -> Auth : GET /sources/page
-Auth -> API : Forward authorized request
-API -> DB : List sorted/paginated sources
-DB --> API : Source records
-API --> UI : Redacted config + authConfigured flag
-
-group Create, edit, enable, or disable
-  Operator -> UI : Edit source fields and signal config
-  UI -> Auth : POST /sources or PUT /sources/{id}
-  Auth -> API : Forward request
-  API -> Guardrails : Validate type, config, and secret paths
-  alt Secret-like field/value detected
-    Guardrails --> API : Reject with redacted reason
-    API --> UI : 400; no source write
-  else Valid source configuration
-    Guardrails --> API : Accepted
-    API -> DB : Create/update source
-    DB --> API : Persisted source
-    API --> UI : Redacted saved source
-  end
-  opt Checkbox toggle
-    UI -> Auth : POST /sources/{id}/toggle?enabled=...
-    Auth -> API : Forward request
-    API -> DB : Persist enabled state
-    API --> UI : Updated source
-  end
+Operator -> UI : list or edit sources
+UI -> Auth : source request
+Auth -> API : forward authorized request
+API -> App : typed command/query
+App -> Guards : validate type, URL, config, and secret classification
+alt Invalid or secret-like input
+  Guards --> UI : 400; no write
+else Valid command
+  App -> Mongo : indexed list or native create/update/toggle
+  Mongo --> App : persisted source
+  App --> UI : redacted source projection
 end
 
-group Connector test and signal preview
-  Operator -> UI : Test scrape + signal preview
+opt Connector preview
   UI -> Auth : POST /sources/test-scrape
-  Auth -> API : Forward source id/config
-  API -> Guardrails : Reject embedded secrets before connector call
-  API -> Connector : Fetch bounded preview records
-  Connector --> API : Records, warnings, and errors
+  Auth -> API : validated request
+  API -> Connector : fetch bounded untrusted records
+  Connector --> API : records + warnings
   loop Each preview record
-    API -> Taxonomy : Evaluate include/exclude terms, packs, min score
-    Taxonomy --> API : Signals, jargon score, trend pack, accepted/skip reason
+    API -> Taxonomy : evaluate signal policy
+    Taxonomy --> API : score, pack, and explicit outcome
   end
-  API --> UI : Preview items + accepted/rejected counts
+  API --> UI : non-persistent preview results
 end
-
-UI --> Operator : Show persisted state and preview outcome
 @enduml
-

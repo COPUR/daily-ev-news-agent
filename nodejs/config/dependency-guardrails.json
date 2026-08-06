@@ -2,9 +2,8 @@
   "schemaVersion": 1,
   "inventoryFile": "nodejs/config/dependency-inventory.json",
   "allowedDependencies": [
+    "@elastic/elasticsearch",
     "@mozilla/readability",
-    "@prisma/adapter-better-sqlite3",
-    "@prisma/client",
     "amqplib",
     "axios",
     "cheerio",
@@ -14,10 +13,12 @@
     "jose",
     "jsdom",
     "kafkajs",
+    "mongoose",
     "node-cron",
     "openai",
     "pino",
     "playwright",
+    "redis",
     "rss-parser",
     "zod"
   ],
@@ -29,7 +30,6 @@
     "@types/node",
     "@types/supertest",
     "@vitest/coverage-v8",
-    "prisma",
     "supertest",
     "tsx",
     "typescript",
@@ -38,7 +38,8 @@
   "requiredDependencies": [
     "amqplib",
     "kafkajs",
-    "zod"
+    "zod",
+    "mongoose"
   ],
   "forbiddenDependencies": [
     "pg",
@@ -51,11 +52,9 @@
     "knex",
     "kysely",
     "drizzle-orm",
-    "mongoose",
     "bull",
     "bullmq",
     "nats",
-    "redis",
     "ioredis"
   ],
   "runtimeUnusedAllowlist": [],
@@ -70,8 +69,7 @@
       "typeorm",
       "knex",
       "kysely",
-      "drizzle-orm",
-      "mongoose"
+      "drizzle-orm"
     ],
     "requiredMessagingDependencies": [
       "amqplib",

@@ -11,8 +11,8 @@ export interface RunPublishingInput {
 
 export interface RunPublishingResult {
   selectedCount: number;
-  selectedArticleIds: number[];
-  generatedPostId?: number;
+  selectedArticleIds: string[];
+  generatedPostId?: string;
   reusedExistingPost: boolean;
-  outputLanguage: "en";
+  outputLanguage: "en" | "tr";
 }

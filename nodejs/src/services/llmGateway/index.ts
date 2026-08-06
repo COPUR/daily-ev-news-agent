@@ -20,6 +20,10 @@ export type {
   LlmGatewayPromptRequest,
   LlmGatewayProvider,
   LlmGatewayResponse,
+  LlmGatewayTaskExecutionPolicy,
+  LlmGatewayTaskRequest,
+  LlmGatewayTaskResponse,
+  LlmGatewayTaskToolMode,
 } from "./types.js";
 export type { LlmGatewayPort, LlmProviderStrategyPort } from "./ports.js";
 export { buildSingleTurnPrompt, createDefaultLlmProviderStrategies } from "./strategies.js";

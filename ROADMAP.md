@@ -1,21 +1,34 @@
 # Roadmap
 
-Last updated: 2026-02-11
+Last reviewed: 2026-08-06
 
 ## Direction
-Project direction is **Node.js-only runtime** in `/nodejs`, focused on reliability, observability, and delivery quality.
 
-## Phases
+The supported product is a Node.js modular monolith with DDD/hexagonal
+boundaries, native Mongoose/MongoDB persistence, a transactional outbox, and
+human-authorized external publication. Kafka/RabbitMQ, Redis, Elasticsearch, and
+model providers remain derived or optional integrations.
 
-| Phase | Window | Goal | Exit criteria |
-|---|---|---|---|
-| Phase 1 (current) | 2026-02-17 to 2026-03-01 | Runtime hardening | Stable end-to-end pipeline + dashboard + newsletter lifecycle in Node |
-| Phase 2 | 2026-03-02 to 2026-03-16 | Quality guardrails | Coverage gates, CI reliability, deterministic local runbook |
-| Phase 3 | 2026-03-17 to 2026-03-31 | Ops maturity | Recovery drills, observability baselines, publishing auditability |
-| Phase 4 | 2026-04-01 to 2026-04-20 | Scale readiness | Performance tuning and deployment simplification |
+## Milestones
 
-## Active outcomes
-1. Keep Node API + dashboard contract stable for local and docker runtimes.
-2. Validate multilingual scraping (TR/EN/CN/RU/EU languages) through enrichment and ranking.
-3. Maintain runbook and CI/CD docs aligned with production behavior.
-4. Enforce repository hygiene with Node-only guardrails and coverage gates.
+| Milestone | Outcome | State |
+| --- | --- | --- |
+| Native persistence cutover | MongoDB is sole authority; Prisma/SQLite/JSON stores decommissioned and reconciled | Completed |
+| Architecture consolidation | Bounded contexts, ports/adapters, native indexes, distribution policy, diagrams, and guardrails | Completed locally |
+| Production reliability | Multi-member MongoDB, TLS/auth, backup/PITR, restore/failover, capacity and alert evidence | Next |
+| Editorial quality | Blocked-source fallback, signal calibration, harness evaluation, trace correlation | Planned |
+| Projection/event operations | Inbox coverage, Redis/search replay, broker/DLQ chaos drills | Planned |
+| Measured scale | Retention first; partition/shard only after evidence and ADR | Conditional |
+
+## Decision rules
+
+1. One authoritative MongoDB write path; all projections are rebuildable.
+2. No SQL compatibility layer, speculative index, cache authority, or unmeasured
+   sharding.
+3. AI output remains untrusted and cannot authorize publishing, configuration,
+   secrets, migration, catalog administration, or infrastructure.
+4. Every production claim requires tests or operational evidence for the failure
+   mode it covers.
+
+Actionable work is tracked in [BACKLOG.md](BACKLOG.md); architecture decisions and
+migration evidence are indexed in [docs/README.md](docs/README.md).

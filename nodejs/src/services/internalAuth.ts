@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import net from "node:net";
 import type { Request } from "express";
-import { prisma } from "../db/client.js";
+import { InternalAuthTokenModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
 import { redactSensitive } from "../utils/redact.js";
 import { logger } from "../utils/logger.js";
@@ -592,37 +592,31 @@ export async function authenticate(
     };
     const token = signJwt(payload, config.jwtSecret);
 
-    await prisma.internalAuthToken.updateMany({
-      where: {
+    await InternalAuthTokenModel.updateMany({
         username: config.username,
         tokenActive: true,
-        OR: [{ expiresAt: { lte: now } }, { revokedAt: { not: null } }],
-      },
-      data: {
+        $or: [{ expiresAt: { $lte: now } }, { revokedAt: { $ne: null } }],
+      }, { $set: {
         tokenActive: false,
         revokedAt: now,
         revokedReason: "expired_or_revoked_cleanup",
-      },
-    });
+      } },
+    );
 
-    await prisma.internalAuthToken.updateMany({
-      where: { username: config.username, tokenActive: true },
-      data: {
+    await InternalAuthTokenModel.updateMany({ username: config.username, tokenActive: true }, { $set: {
         tokenActive: false,
         revokedAt: now,
         revokedReason: "replaced_on_authenticate",
-      },
-    });
+      } },
+    );
 
-    await prisma.internalAuthToken.create({
-      data: {
+    await InternalAuthTokenModel.create({
         username: config.username,
         jti: payload.jti,
         tokenHash: tokenHash(token),
         tokenActive: true,
         issuedAt: new Date(iat * 1000),
         expiresAt: new Date(exp * 1000),
-      },
     });
 
     logger.info(
@@ -682,9 +676,7 @@ export async function authorizeRequest(request: Request, metadata?: RequestMetad
   const token = parseBearerToken(request);
   const payload = verifyJwt(token, config);
   const now = new Date();
-  const record = await prisma.internalAuthToken.findUnique({
-    where: { jti: payload.jti },
-  });
+  const record = await InternalAuthTokenModel.findOne({ jti: payload.jti }).lean() as Record<string, any> | null;
 
   if (!record || !record.tokenActive) {
     throw new InternalAuthError(401, "token_inactive", "Token is not active");
@@ -693,25 +685,20 @@ export async function authorizeRequest(request: Request, metadata?: RequestMetad
     throw new InternalAuthError(401, "token_invalid", "Token subject mismatch");
   }
   if (record.expiresAt.getTime() <= now.getTime()) {
-    await prisma.internalAuthToken.updateMany({
-      where: { id: record.id, tokenActive: true },
-      data: {
+    await InternalAuthTokenModel.updateOne({ _id: record._id, tokenActive: true }, { $set: {
         tokenActive: false,
         revokedAt: now,
         revokedReason: "expired",
         lastUsedAt: now,
-      },
-    });
+      } },
+    );
     throw new InternalAuthError(401, "token_expired", "Token is expired");
   }
   if (!safeEqualString(record.tokenHash, tokenHash(token))) {
     throw new InternalAuthError(401, "token_invalid", "Token hash mismatch");
   }
 
-  await prisma.internalAuthToken.update({
-    where: { id: record.id },
-    data: { lastUsedAt: now },
-  });
+  await InternalAuthTokenModel.updateOne({ _id: record._id, tokenActive: true }, { $set: { lastUsedAt: now } });
 
   logger.debug(
     {
@@ -736,15 +723,13 @@ export async function logout(request: Request): Promise<InternalAuthContext> {
   const metadata = extractRequestMetadata(request);
   const context = await authorizeRequest(request, metadata);
   const now = new Date();
-  await prisma.internalAuthToken.updateMany({
-    where: { jti: context.jti, tokenActive: true },
-    data: {
+  await InternalAuthTokenModel.updateOne({ jti: context.jti, tokenActive: true }, { $set: {
       tokenActive: false,
       revokedAt: now,
       revokedReason: "logout",
       lastUsedAt: now,
-    },
-  });
+    } },
+  );
   logger.info(
     {
       username: context.username,

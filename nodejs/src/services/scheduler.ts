@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import cron, { type ScheduledTask } from "node-cron";
-import { RunTrigger } from "@prisma/client";
+import { RunTrigger } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
 import { runPipeline } from "./pipeline.js";

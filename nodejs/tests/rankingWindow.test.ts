@@ -1,12 +1,13 @@
-import { ArticleStatus, Topic, type Article } from "@prisma/client";
+import { ArticleStatus, Topic, type ArticleRecord as Article } from "../src/domain/persistence.js";
 import { describe, expect, it } from "vitest";
 import { selectTopArticles } from "../src/services/ranking.js";
 
-function makeArticle(id: number, publishedAt: Date | null, title: string): Article {
+function makeArticle(value: number, publishedAt: Date | null, title: string): Article {
   const now = new Date("2026-02-17T12:00:00Z");
+  const id = value.toString(16).padStart(24, "0");
   return {
     id,
-    sourceId: 1,
+    sourceId: "000000000000000000000010",
     rawItemId: null,
     title,
     url: `https://example.com/${id}`,
@@ -17,8 +18,8 @@ function makeArticle(id: number, publishedAt: Date | null, title: string): Artic
     summary: title,
     fullText: title,
     language: "en",
-    tagsJson: "[]",
-    entitiesJson: "{}",
+    tags: [],
+    entities: {},
     topic: Topic.EV,
     sentiment: null,
     simhashValue: null,
@@ -27,11 +28,11 @@ function makeArticle(id: number, publishedAt: Date | null, title: string): Artic
     status: ArticleStatus.new,
     clusterId: null,
     relevanceScore: null,
-    signalsJson: null,
+    signals: null,
     jargonScore: null,
     trendPack: null,
     is2026Trend: false,
-    extractedFactsJson: "{}",
+    extractedFacts: {},
     createdAt: now,
     updatedAt: now,
   };
@@ -48,14 +49,14 @@ describe("ranking date window", () => {
       makeArticle(5, null, "unknown date"),
     ];
 
-    const clusterSizes = new Map<number, number>(articles.map((article) => [article.id, 1]));
+    const clusterSizes = new Map<string, number>(articles.map((article) => [article.id, 1]));
     const selected = selectTopArticles(articles, clusterSizes, 1, 10, 10, { lookbackDays: 3, now });
     const selectedIds = new Set(selected.map((article) => article.id));
 
-    expect(selectedIds.has(1)).toBe(true);
-    expect(selectedIds.has(2)).toBe(true);
-    expect(selectedIds.has(3)).toBe(false);
-    expect(selectedIds.has(4)).toBe(false);
-    expect(selectedIds.has(5)).toBe(false);
+    expect(selectedIds.has("000000000000000000000001")).toBe(true);
+    expect(selectedIds.has("000000000000000000000002")).toBe(true);
+    expect(selectedIds.has("000000000000000000000003")).toBe(false);
+    expect(selectedIds.has("000000000000000000000004")).toBe(false);
+    expect(selectedIds.has("000000000000000000000005")).toBe(false);
   });
 });

@@ -118,6 +118,22 @@ const state = {
     username: initialInternalAuth.username,
     expiresAt: initialInternalAuth.expiresAt,
   },
+  installation: {
+    step: "sources",
+    readiness: null,
+  },
+  debugger: {
+    step: "baseline",
+    checks: [],
+    latestRun: null,
+    logs: [],
+    recommendation: null,
+  },
+  administration: {
+    step: "access",
+    schedulerJobs: [],
+    configs: [],
+  },
   tableState: {
     runs: { limit: 20, offset: 0, sortBy: "startedAt", sortDir: "desc" },
     sources: { limit: 50, offset: 0, sortBy: "priority", sortDir: "asc" },
@@ -181,6 +197,38 @@ for (const tab of tabs) {
     try {
       const tabName = tab.dataset.tab;
       activateTab(tabName);
+      const advancedMenu = tab.closest("details");
+      if (advancedMenu instanceof HTMLDetailsElement) advancedMenu.open = false;
+      if (tabName === "setup") {
+        await refreshSetup();
+      }
+      if (tabName === "review") {
+        await refreshReviewSummary();
+      }
+      if (tabName === "operations") {
+        await refreshOperationsSummary();
+      }
+      if (tabName === "debugger") {
+        await refreshDebugger();
+      }
+      if (tabName === "administration") {
+        await refreshAdministration();
+      }
+      if (tabName === "overview") {
+        await refreshOverview();
+      }
+      if (tabName === "sources") {
+        await refreshSources();
+      }
+      if (tabName === "observability") {
+        await refreshObservability();
+      }
+      if (tabName === "config") {
+        await refreshConfig();
+      }
+      if (tabName === "logs") {
+        await refreshLogs();
+      }
       if (tabName === "newsletter") {
         await refreshNewsletter();
       }
@@ -189,6 +237,9 @@ for (const tab of tabs) {
       }
       if (tabName === "xusers") {
         await refreshXUsers();
+      }
+      if (tabName === "x-api") {
+        syncXApiRequestFields();
       }
       if (tabName === "cpo-sources") {
         await refreshCpoSources();
@@ -221,12 +272,505 @@ for (const tab of tabs) {
   });
 }
 
+function setSetupText(id, message) {
+  const element = document.getElementById(id);
+  if (element) element.textContent = String(message || "");
+}
+
+function setSetupHtml(id, html) {
+  const element = document.getElementById(id);
+  if (element) element.innerHTML = html;
+}
+
+function setupInputValue(id) {
+  return String(document.getElementById(id)?.value || "").trim();
+}
+
+function hasXWriteCredentials(secrets) {
+  const oauth1Keys = ["TWITTER_API_KEY", "TWITTER_API_SECRET", "TWITTER_ACCESS_TOKEN", "TWITTER_ACCESS_TOKEN_SECRET"];
+  return Boolean(secrets.get("TWITTER_USER_ACCESS_TOKEN")) || oauth1Keys.every((key) => secrets.get(key));
+}
+
+function setupSourcePayload() {
+  const sourceType = setupInputValue("setupSourceType") === "scrape" ? "scrape" : "rss";
+  const rawUrl = setupInputValue("setupSourceUrl");
+  if (!rawUrl) throw new Error("Provide a feed or page URL.");
+
+  let url;
+  try {
+    url = new URL(rawUrl).toString();
+  } catch {
+    throw new Error("Provide a valid http or https URL.");
+  }
+  if (!/^https?:$/i.test(new URL(url).protocol)) {
+    throw new Error("Source URL must use http or https.");
+  }
+
+  const name = setupInputValue("setupSourceName") || new URL(url).hostname.replace(/^www\./, "");
+  const pollingMinutes = clampNumber(setupInputValue("setupSourcePolling") || "1440", 60, 10_080);
+  const configJson = sourceType === "rss"
+    ? { url }
+    : {
+      listUrls: [url],
+      sameDomainOnly: true,
+      linkLimit: 25,
+      scrapeRssFallback: true,
+      resolveArticleDates: true,
+    };
+
+  return {
+    sourceType,
+    name,
+    enabled: true,
+    priority: 100,
+    pollingMinutes,
+    tagsJson: ["ev", "news"],
+    configJson,
+  };
+}
+
+function setupSourceFingerprint(payload) {
+  return JSON.stringify({ sourceType: payload.sourceType, name: payload.name, configJson: payload.configJson });
+}
+
+function renderSetupSourcePreview(result) {
+  if (!result) {
+    setSetupHtml("setupSourcePreview", "");
+    return;
+  }
+  const warnings = Array.isArray(result.warnings) ? result.warnings : [];
+  const errors = Array.isArray(result.errors) ? result.errors : [];
+  const items = Array.isArray(result.items) ? result.items.slice(0, 3) : [];
+  const itemList = items.length
+    ? `<ul>${items.map((item) => `<li>${escapeHtml(truncateText(item.title || item.url || "Untitled", 140))}</li>`).join("")}</ul>`
+    : "";
+  const notices = [
+    ...warnings.map((item) => `<li class="warn">${escapeHtml(String(item))}</li>`),
+    ...errors.map((item) => `<li class="error">${escapeHtml(String(item))}</li>`),
+  ].join("");
+
+  setSetupHtml(
+    "setupSourcePreview",
+    `<div class="setup-preview-summary"><strong>${escapeHtml(String(result.sourceType || "source"))}</strong><span>${escapeHtml(String(result.fetchedCount ?? 0))} found</span><span>${escapeHtml(String(result.acceptedCount ?? 0))} match editorial filters</span></div>${notices ? `<ul class="setup-notices">${notices}</ul>` : ""}${itemList}`,
+  );
+}
+
+function sourceLabel(source) {
+  const config = source?.configJson || {};
+  const url = source?.sourceType === "rss" ? config.url : Array.isArray(config.listUrls) ? config.listUrls[0] : "";
+  return `${escapeHtml(String(source?.name || "Unnamed source"))}<span>${escapeHtml(String(url || source?.sourceType || ""))}</span>`;
+}
+
+async function refreshSetupSources() {
+  const page = await fetchJson("/sources/page?limit=100&offset=0&sortBy=priority&sortDir=asc");
+  const sources = Array.isArray(page?.items) ? page.items : [];
+  const enabled = sources.filter((source) => source.enabled).length;
+  setSetupText("setupSourcesStatus", `${enabled} enabled source${enabled === 1 ? "" : "s"}`);
+  setSetupHtml(
+    "setupSourcesList",
+    sources.length
+      ? `<div class="setup-list-heading">Configured sources</div><ul>${sources.slice(0, 12).map((source) => `<li>${sourceLabel(source)}</li>`).join("")}</ul>`
+      : `<p class="muted">No source saved yet.</p>`,
+  );
+  return sources;
+}
+
+function setupConfigMap(configs) {
+  return new Map((Array.isArray(configs) ? configs : []).map((item) => [String(item?.key || ""), String(item?.value || "")]));
+}
+
+function setupSecretsMap(secrets) {
+  return new Map((Array.isArray(secrets) ? secrets : []).map((item) => [String(item?.key || ""), Boolean(item?.configured)]));
+}
+
+function setupProviderDetails(provider) {
+  const normalized = String(provider || "none").toLowerCase();
+  const configKey = {
+    openai: "OPENAI_MODEL",
+    ollama: "OLLAMA_MODEL",
+    huggingface: "HUGGINGFACE_MODEL_ID",
+    xai: "XAI_MODEL",
+  }[normalized] || null;
+  const secretKey = {
+    openai: "OPENAI_API_KEY",
+    huggingface: "HUGGINGFACE_API_KEY",
+    xai: "XAI_API_KEY",
+  }[normalized] || null;
+  return { provider: normalized, configKey, secretKey };
+}
+
+function syncSetupProviderFields() {
+  const details = setupProviderDetails(setupInputValue("setupLlmProvider"));
+  const apiKeyField = document.getElementById("setupLlmKeyField");
+  const apiKeyInput = document.getElementById("setupLlmApiKey");
+  if (apiKeyField) apiKeyField.hidden = !details.secretKey;
+  if (apiKeyInput) apiKeyInput.disabled = !details.secretKey;
+}
+
+async function loadSetupRuntimeConfig() {
+  if (!state.internalAuth.token) {
+    setSetupText("setupLlmStatus", "Unlock secure settings to load provider and account status.");
+    setSetupText("setupXStatus", "Unlock secure settings before storing X developer credentials.");
+    return { configs: new Map(), secrets: new Map(), authenticated: false };
+  }
+
+  const [configs, secrets] = await Promise.all([fetchJson("/system/config"), fetchJson("/system/secrets")]);
+  const config = setupConfigMap(configs);
+  const secret = setupSecretsMap(secrets);
+  const provider = config.get("LLM_PROVIDER") || "none";
+  const providerDetails = setupProviderDetails(provider);
+
+  const setValue = (id, value) => {
+    const input = document.getElementById(id);
+    if (input && value != null) input.value = String(value);
+  };
+  setValue("setupLlmProvider", provider);
+  setValue("setupLlmModel", providerDetails.configKey ? config.get(providerDetails.configKey) || "" : "");
+  setValue("setupLanguage", config.get("DAILY_POST_LANGUAGE") || "en");
+  setValue("setupCharacterBudget", config.get("DAILY_POST_MAX_CHARACTERS") || "1800");
+  setValue("setupPersona", config.get("EDITORIAL_PERSONA") || "Concise, factual EV newsroom editor");
+  setValue("setupXHandle", config.get("TWITTER_POST_HANDLE") || "");
+  syncSetupProviderFields();
+
+  const providerReady = provider === "none" || !providerDetails.secretKey || secret.get(providerDetails.secretKey);
+  setSetupText("setupLlmStatus", providerReady ? `${provider} ready` : `${provider} API key required`);
+  const xWriteReady = hasXWriteCredentials(secret);
+  setSetupText("setupXStatus", xWriteReady ? "X API v2 write credentials configured" : "X publishing not configured");
+  return { configs: config, secrets: secret, authenticated: true };
+}
+
+function renderSetupPreflight(args) {
+  const sourceReady = args.sources.filter((source) => source.enabled).length > 0;
+  const provider = args.configs.get("LLM_PROVIDER") || "none";
+  const providerDetails = setupProviderDetails(provider);
+  const providerReady = provider === "none" || !providerDetails.secretKey || args.secrets.get(providerDetails.secretKey);
+  const xWriteReady = hasXWriteCredentials(args.secrets);
+  const health = args.health?.status || "unknown";
+  const rows = [
+    [sourceReady, "Sources", sourceReady ? `${args.sources.filter((source) => source.enabled).length} enabled` : "Add and validate a source"],
+    [providerReady, "Draft generation", providerReady ? `${provider} configured` : `${provider} API key missing`],
+    [xWriteReady, "X publishing", xWriteReady ? "X API v2 ready; still approval-gated" : "Optional; remains disabled"],
+    [health !== "fail", "Service health", health],
+  ];
+  setSetupHtml(
+    "setupPreflight",
+    `<div class="preflight-grid">${rows.map(([ok, label, detail]) => `<div class="preflight-row"><span class="preflight-mark ${ok ? "ok" : "warn"}">${ok ? "Ready" : "Needs input"}</span><strong>${escapeHtml(String(label))}</strong><span>${escapeHtml(String(detail))}</span></div>`).join("")}</div>`,
+  );
+  const ready = sourceReady && providerReady && health !== "fail";
+  setSetupText("setupPreflightStatus", ready ? "Ready for a draft run" : "Complete required inputs");
+  setSetupText("setupStatus", ready ? "setup ready" : "setup incomplete");
+  return { ready, sourceReady, providerReady, xWriteReady, health };
+}
+
+const INSTALL_WIZARD_STEPS = ["sources", "editorial", "account", "preflight"];
+
+function installationStepReadiness(step, readiness) {
+  if (step === "sources") return Boolean(readiness?.sourceReady);
+  if (step === "editorial") return Boolean(readiness?.providerReady);
+  if (step === "account") return true;
+  return Boolean(readiness?.ready);
+}
+
+function renderInstallationWizard() {
+  const currentStep = state.installation.step;
+  const readiness = state.installation.readiness;
+  const currentIndex = Math.max(0, INSTALL_WIZARD_STEPS.indexOf(currentStep));
+  const progress = document.getElementById("installWizardProgress");
+  const stepStatus = document.getElementById("installWizardStepStatus");
+  const backButton = document.getElementById("installBackBtn");
+  const continueButton = document.getElementById("installContinueBtn");
+
+  document.querySelectorAll("[data-install-panel]").forEach((panel) => {
+    panel.hidden = panel.getAttribute("data-install-panel") !== currentStep;
+  });
+  document.querySelectorAll("[data-install-step]").forEach((button) => {
+    const step = button.getAttribute("data-install-step");
+    const complete = installationStepReadiness(step, readiness);
+    button.classList.toggle("active", step === currentStep);
+    button.classList.toggle("wizard-step-ready", complete);
+    button.setAttribute("aria-selected", String(step === currentStep));
+  });
+
+  const labels = {
+    sources: "Sources",
+    editorial: "Editorial profile",
+    account: "X account",
+    preflight: "Preflight",
+  };
+  if (progress) progress.textContent = `Step ${currentIndex + 1} of ${INSTALL_WIZARD_STEPS.length}: ${labels[currentStep]}`;
+  if (stepStatus) {
+    stepStatus.textContent = installationStepReadiness(currentStep, readiness)
+      ? currentStep === "account" && !readiness?.xWriteReady
+        ? "Optional: X posting can be configured later."
+        : "Step ready."
+      : "Complete the required input for this step.";
+  }
+  if (backButton) backButton.disabled = currentIndex === 0;
+  if (continueButton) continueButton.textContent = currentStep === "preflight" ? "Open review" : "Continue";
+}
+
+function selectInstallationStep(step, requireCurrentReady = false) {
+  if (!INSTALL_WIZARD_STEPS.includes(step)) return;
+  const currentStep = state.installation.step;
+  if (requireCurrentReady && !installationStepReadiness(currentStep, state.installation.readiness)) {
+    setSetupText("installWizardStepStatus", "Complete this step before continuing.");
+    return;
+  }
+  state.installation.step = step;
+  renderInstallationWizard();
+}
+
+function advanceInstallationWizard(direction) {
+  const currentIndex = Math.max(0, INSTALL_WIZARD_STEPS.indexOf(state.installation.step));
+  if (direction > 0 && currentIndex === INSTALL_WIZARD_STEPS.length - 1) {
+    activateTab("review");
+    refreshReviewSummary().catch((error) => setSetupText("reviewStatus", String(error)));
+    return;
+  }
+  const nextIndex = Math.max(0, Math.min(INSTALL_WIZARD_STEPS.length - 1, currentIndex + direction));
+  selectInstallationStep(INSTALL_WIZARD_STEPS[nextIndex], direction > 0);
+}
+
+async function refreshSetup() {
+  const [sources, runtime] = await Promise.all([
+    refreshSetupSources(),
+    loadSetupRuntimeConfig().catch((error) => {
+      setSetupText("setupLlmStatus", `Secure settings unavailable: ${String(error)}`);
+      setSetupText("setupXStatus", "Secure settings unavailable");
+      return { configs: new Map(), secrets: new Map(), authenticated: false };
+    }),
+  ]);
+  let health = null;
+  try {
+    health = await fetchJson("/health/verbose?probe=false", { timeoutMs: 10_000 });
+  } catch {
+    health = { status: "fail" };
+  }
+  const readiness = renderSetupPreflight({ sources, configs: runtime.configs, secrets: runtime.secrets, health });
+  state.installation.readiness = readiness;
+  renderInstallationWizard();
+  return readiness;
+}
+
+function requireSetupAdmin() {
+  if (state.internalAuth.token) return;
+  throw new Error("Authenticate in Administration before saving provider or X credentials.");
+}
+
+async function saveSetupSource() {
+  const payload = setupSourcePayload();
+  if (state.setupSourcePreviewFingerprint !== setupSourceFingerprint(payload)) {
+    throw new Error("Validate this source before saving it.");
+  }
+  await fetchJson("/sources", { method: "POST", body: JSON.stringify(payload) });
+  state.setupSourcePreviewFingerprint = null;
+  renderSetupSourcePreview(null);
+  const nameInput = document.getElementById("setupSourceName");
+  const urlInput = document.getElementById("setupSourceUrl");
+  if (nameInput) nameInput.value = "";
+  if (urlInput) urlInput.value = "";
+  await refreshSetup();
+}
+
+async function saveSetupEditorialProfile() {
+  requireSetupAdmin();
+  const provider = setupProviderDetails(setupInputValue("setupLlmProvider"));
+  const model = setupInputValue("setupLlmModel");
+  const language = setupInputValue("setupLanguage") === "tr" ? "tr" : "en";
+  const characterBudget = clampNumber(setupInputValue("setupCharacterBudget") || "1800", 280, 5000);
+  const persona = setupInputValue("setupPersona");
+  if (!persona) throw new Error("Provide an editorial persona.");
+
+  const updates = [
+    ["LLM_PROVIDER", provider.provider],
+    ["DAILY_POST_LANGUAGE", language],
+    ["DAILY_POST_MAX_CHARACTERS", String(characterBudget)],
+    ["EDITORIAL_PERSONA", persona],
+  ];
+  if (provider.configKey && model) updates.push([provider.configKey, model]);
+  await Promise.all(updates.map(([key, value]) => fetchJson(`/system/config/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    body: JSON.stringify({ value }),
+  })));
+
+  const apiKey = setupInputValue("setupLlmApiKey");
+  if (provider.secretKey && apiKey) {
+    await fetchJson(`/system/secrets/${encodeURIComponent(provider.secretKey)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value: apiKey }),
+    });
+    const keyInput = document.getElementById("setupLlmApiKey");
+    if (keyInput) keyInput.value = "";
+  }
+  await refreshSetup();
+}
+
+async function saveSetupXConnection() {
+  requireSetupAdmin();
+  const handle = setupInputValue("setupXHandle").replace(/^@+/, "");
+  if (!handle) throw new Error("Provide the managed X account handle.");
+  await fetchJson("/system/config/TWITTER_POST_HANDLE", {
+    method: "PUT",
+    body: JSON.stringify({ value: handle }),
+  });
+
+  const secretInputs = [
+    ["setupXBearerToken", "TWITTER_BEARER_TOKEN"],
+    ["setupXUserAccessToken", "TWITTER_USER_ACCESS_TOKEN"],
+    ["setupXApiKey", "TWITTER_API_KEY"],
+    ["setupXApiSecret", "TWITTER_API_SECRET"],
+    ["setupXAccessToken", "TWITTER_ACCESS_TOKEN"],
+    ["setupXAccessTokenSecret", "TWITTER_ACCESS_TOKEN_SECRET"],
+  ];
+  for (const [inputId, secretKey] of secretInputs) {
+    const value = setupInputValue(inputId);
+    if (!value) continue;
+    await fetchJson(`/system/secrets/${encodeURIComponent(secretKey)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    });
+    const input = document.getElementById(inputId);
+    if (input) input.value = "";
+  }
+  await refreshSetup();
+}
+
+async function refreshReviewSummary() {
+  const page = await fetchJson("/newsletter/documents/page?limit=20&offset=0&sortBy=updated_at&sortDir=desc");
+  const documents = Array.isArray(page?.items) ? page.items : [];
+  const counts = documents.reduce((acc, doc) => {
+    const status = String(doc?.status || "draft");
+    acc[status] = (acc[status] || 0) + 1;
+    return acc;
+  }, {});
+  const draftCount = Number(counts.draft || 0) + Number(counts.preauth || 0);
+  setSetupText("reviewStatus", draftCount ? `${draftCount} awaiting review` : "queue clear");
+  setSetupHtml(
+    "reviewSummary",
+    documents.length
+      ? `<div class="review-counts"><strong>${escapeHtml(String(documents.length))}</strong><span>recent documents</span><span>${escapeHtml(String(draftCount))} awaiting editorial decision</span></div><ul>${documents.slice(0, 5).map((doc) => `<li><strong>${escapeHtml(String(doc.post_date || ""))}</strong><span>${escapeHtml(String(doc.status || "draft"))}</span></li>`).join("")}</ul>`
+      : `<p class="muted">No newsletter drafts yet.</p>`,
+  );
+}
+
+async function refreshOperationsSummary() {
+  const [runs, sources, health] = await Promise.all([
+    fetchJson("/pipeline/runs/page?limit=1&offset=0&sortBy=startedAt&sortDir=desc"),
+    fetchJson("/sources/page?limit=100&offset=0&sortBy=priority&sortDir=asc"),
+    fetchJson("/health/verbose?probe=false", { timeoutMs: 10_000 }).catch(() => ({ status: "fail" })),
+  ]);
+  const latestRun = Array.isArray(runs?.items) ? runs.items[0] : null;
+  const sourceRows = Array.isArray(sources?.items) ? sources.items : [];
+  const enabledSources = sourceRows.filter((source) => source.enabled).length;
+  setSetupText("operationsStatus", health?.status === "fail" ? "attention needed" : String(health?.status || "unknown"));
+  setSetupHtml(
+    "operationsSummary",
+    `<dl class="operations-grid"><div><dt>Enabled sources</dt><dd>${escapeHtml(String(enabledSources))}</dd></div><div><dt>Latest run</dt><dd>${escapeHtml(String(latestRun?.status || "none"))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(latestRun?.startedAt ? formatDateTime(latestRun.startedAt) : "-")}</dd></div><div><dt>Service</dt><dd>${escapeHtml(String(health?.status || "unknown"))}</dd></div></dl>`,
+  );
+}
+
+function bindSetupActions() {
+  document.getElementById("setupLlmProvider")?.addEventListener("change", syncSetupProviderFields);
+  document.getElementById("setupSourcePreviewBtn")?.addEventListener("click", async () => {
+    const button = document.getElementById("setupSourcePreviewBtn");
+    try {
+      const payload = setupSourcePayload();
+      if (button) button.disabled = true;
+      setSetupText("setupSourcesStatus", "Validating source...");
+      const result = await fetchJson("/sources/test-scrape", {
+        method: "POST",
+        body: JSON.stringify({
+          sourceType: payload.sourceType,
+          name: payload.name,
+          configJson: payload.configJson,
+          limit: 5,
+        }),
+        timeoutMs: 60_000,
+      });
+      renderSetupSourcePreview(result);
+      const hasErrors = Array.isArray(result?.errors) && result.errors.length > 0;
+      state.setupSourcePreviewFingerprint = hasErrors ? null : setupSourceFingerprint(payload);
+      setSetupText("setupSourcesStatus", hasErrors ? "Source needs correction" : "Validated; ready to save");
+    } catch (error) {
+      state.setupSourcePreviewFingerprint = null;
+      renderSetupSourcePreview(null);
+      setSetupText("setupSourcesStatus", String(error));
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+
+  document.getElementById("setupSourceSaveBtn")?.addEventListener("click", async () => {
+    try {
+      await saveSetupSource();
+      setSetupText("setupSourcesStatus", "Source saved");
+    } catch (error) {
+      setSetupText("setupSourcesStatus", String(error));
+    }
+  });
+
+  document.getElementById("setupLlmSaveBtn")?.addEventListener("click", async () => {
+    try {
+      await saveSetupEditorialProfile();
+      setSetupText("setupLlmStatus", "Editorial profile saved");
+    } catch (error) {
+      setSetupText("setupLlmStatus", String(error));
+    }
+  });
+
+  document.getElementById("setupXSaveBtn")?.addEventListener("click", async () => {
+    try {
+      await saveSetupXConnection();
+      setSetupText("setupXStatus", "X connection saved");
+    } catch (error) {
+      setSetupText("setupXStatus", String(error));
+    }
+  });
+
+  document.getElementById("setupRefreshBtn")?.addEventListener("click", () => refreshSetup().catch((error) => {
+    setSetupText("setupPreflightStatus", String(error));
+  }));
+  document.getElementById("setupRunBtn")?.addEventListener("click", async () => {
+    const preflight = await refreshSetup();
+    if (!preflight.sourceReady) {
+      setSetupText("setupPreflightStatus", "Add and validate at least one source before the first run.");
+      return;
+    }
+    await startPipelineRun(setupInputValue("setupLanguage"));
+  });
+  document.getElementById("reviewRefreshBtn")?.addEventListener("click", () => refreshReviewSummary().catch((error) => setSetupText("reviewStatus", String(error))));
+  document.getElementById("reviewOpenBtn")?.addEventListener("click", async () => {
+    activateTab("newsletter");
+    await refreshNewsletter();
+  });
+  document.querySelectorAll("[data-install-step]").forEach((button) => {
+    button.addEventListener("click", () => selectInstallationStep(button.getAttribute("data-install-step")));
+  });
+  document.getElementById("installBackBtn")?.addEventListener("click", () => advanceInstallationWizard(-1));
+  document.getElementById("installContinueBtn")?.addEventListener("click", () => advanceInstallationWizard(1));
+  document.querySelectorAll("[data-open-tab]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const tabName = button.getAttribute("data-open-tab");
+      if (!tabName) return;
+      activateTab(tabName);
+      if (tabName === "sources") await refreshSources();
+      if (tabName === "observability") await refreshObservability();
+      if (tabName === "logs") await refreshLogs();
+      if (tabName === "config") await refreshConfig();
+      if (tabName === "debugger") await refreshDebugger();
+      if (tabName === "administration") await refreshAdministration();
+    });
+  });
+}
+
 function isInternalProtectedPath(pathname) {
   const cleanPath = String(pathname || "").split("?")[0];
   return cleanPath === "/system/config"
     || cleanPath.startsWith("/system/config/")
     || cleanPath === "/system/secrets"
-    || cleanPath.startsWith("/system/secrets/");
+    || cleanPath.startsWith("/system/secrets/")
+    || cleanPath === "/scheduler/jobs"
+    || cleanPath.startsWith("/scheduler/jobs/");
 }
 
 function persistInternalAuthSession() {
@@ -254,21 +798,43 @@ function renderInternalAuthStatus(message) {
   statusEl.textContent = String(message || "");
 }
 
+function renderAdministrationAuthStatus(message) {
+  const statusEl = document.getElementById("adminAuthStatus");
+  if (statusEl) statusEl.textContent = String(message || "");
+}
+
 function syncInternalAuthUi() {
-  const loginBtn = document.getElementById("internalAuthLoginBtn");
-  const logoutBtn = document.getElementById("internalAuthLogoutBtn");
-  const protectedActionButtons = ["configUpdateBtn", "secretSetBtn", "secretClearBtn"]
+  const loginButtons = ["internalAuthLoginBtn", "adminAuthLoginBtn"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  const logoutButtons = ["internalAuthLogoutBtn", "adminAuthLogoutBtn"]
+    .map((id) => document.getElementById(id))
+    .filter(Boolean);
+  const protectedActionButtons = [
+    "configUpdateBtn",
+    "secretSetBtn",
+    "secretClearBtn",
+    "adminSchedulerRefreshBtn",
+    "adminRuntimeRefreshBtn",
+    "adminRuntimeSaveBtn",
+  ]
     .map((id) => document.getElementById(id))
     .filter(Boolean);
   const hasToken = Boolean(state.internalAuth.token);
-  if (loginBtn) loginBtn.disabled = false;
-  if (logoutBtn) logoutBtn.disabled = !hasToken;
+  loginButtons.forEach((button) => {
+    button.disabled = false;
+  });
+  logoutButtons.forEach((button) => {
+    button.disabled = !hasToken;
+  });
   protectedActionButtons.forEach((button) => {
     button.disabled = !hasToken;
   });
 
   if (!hasToken) {
     renderInternalAuthStatus("Not authenticated for internal config/secrets API.");
+    renderAdministrationAuthStatus("Locked. Authenticate to inspect or change administrator controls.");
+    setSetupText("administrationStatus", "locked");
     return;
   }
 
@@ -276,7 +842,10 @@ function syncInternalAuthUi() {
     ? ` token expires ${formatDateTime(state.internalAuth.expiresAt)}`
     : "";
   const userLabel = state.internalAuth.username ? ` as ${state.internalAuth.username}` : "";
-  renderInternalAuthStatus(`Authenticated${userLabel}.${expiresLabel}`);
+  const message = `Authenticated${userLabel}.${expiresLabel}`;
+  renderInternalAuthStatus(message);
+  renderAdministrationAuthStatus(message);
+  setSetupText("administrationStatus", "authenticated");
 }
 
 function setInternalAuthSession(session) {
@@ -933,6 +1502,9 @@ function renderCharts(metrics) {
       <div class="card"><strong>Recovered steps</strong><div>${metrics.recovery?.recoveredSteps ?? 0}</div></div>
       <div class="card"><strong>Failed steps</strong><div>${metrics.recovery?.failedSteps ?? 0}</div></div>
       <div class="card"><strong>Retry attempts</strong><div>${metrics.recovery?.totalRetryAttempts ?? 0}</div></div>
+      <div class="card"><strong>Harness runs</strong><div>${metrics.editorialHarness?.totalRuns ?? 0}</div></div>
+      <div class="card"><strong>Harness blocked</strong><div>${metrics.editorialHarness?.blockedRuns ?? 0}</div></div>
+      <div class="card"><strong>Harness avg. ms</strong><div>${metrics.editorialHarness?.averageCompletedDurationMs ?? "-"}</div></div>
     </div>
   `;
 }
@@ -3257,6 +3829,281 @@ async function refreshObservability() {
   renderCharts(metrics);
 }
 
+const DEBUGGER_WIZARD_STEPS = ["baseline", "evidence", "remediate"];
+const ADMINISTRATION_WIZARD_STEPS = ["access", "scheduler", "runtime"];
+const WIZARD_DOM_PREFIX = {
+  debugger: "debug",
+  administration: "admin",
+};
+
+function wizardStatusClass(status) {
+  const normalized = String(status || "unknown").toLowerCase();
+  if (normalized === "ok" || normalized === "ready") return "status-authorized";
+  if (normalized === "warn" || normalized === "skip") return "status-preauth";
+  if (normalized === "fail" || normalized === "error") return "status-deleted";
+  return "status-draft";
+}
+
+function setWizardStep(kind, steps, step) {
+  if (!steps.includes(step)) return;
+  const domPrefix = WIZARD_DOM_PREFIX[kind];
+  if (!domPrefix) return;
+  state[kind].step = step;
+  document.querySelectorAll(`[data-${domPrefix}-panel]`).forEach((panel) => {
+    panel.hidden = panel.getAttribute(`data-${domPrefix}-panel`) !== step;
+  });
+  document.querySelectorAll(`[data-${domPrefix}-step]`).forEach((button) => {
+    const active = button.getAttribute(`data-${domPrefix}-step`) === step;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  const label = step.charAt(0).toUpperCase() + step.slice(1);
+  const progressId = kind === "debugger" ? "debuggerStepStatus" : "administrationStepStatus";
+  setSetupText(progressId, `Step ${steps.indexOf(step) + 1} of ${steps.length}: ${label}`);
+  const backId = kind === "debugger" ? "debuggerBackBtn" : "administrationBackBtn";
+  const nextId = kind === "debugger" ? "debuggerContinueBtn" : "administrationContinueBtn";
+  const index = steps.indexOf(step);
+  const backButton = document.getElementById(backId);
+  const continueButton = document.getElementById(nextId);
+  if (backButton) backButton.disabled = index === 0;
+  if (continueButton) continueButton.textContent = index === steps.length - 1 ? "Return to first step" : "Continue";
+}
+
+function advanceWizard(kind, steps, direction) {
+  const currentIndex = Math.max(0, steps.indexOf(state[kind].step));
+  if (direction > 0 && currentIndex === steps.length - 1) {
+    setWizardStep(kind, steps, steps[0]);
+    return;
+  }
+  const next = steps[Math.max(0, Math.min(steps.length - 1, currentIndex + direction))];
+  setWizardStep(kind, steps, next);
+}
+
+function debuggerRecommendationFor(check) {
+  const id = String(check?.id || "");
+  const category = String(check?.category || "");
+  if (id.startsWith("security.") || id.startsWith("eventing.") || category === "security") {
+    return {
+      tab: "administration",
+      label: "Administration Wizard",
+      reason: "Review authenticated runtime configuration and scheduler controls.",
+    };
+  }
+  if (id.startsWith("integration.x") || id.startsWith("llm.")) {
+    return {
+      tab: "setup",
+      label: "Installation Wizard",
+      reason: "Review the provider or X account configuration without publishing anything.",
+    };
+  }
+  if (id.includes("scraper") || id.includes("source")) {
+    return {
+      tab: "sources",
+      label: "Sources workspace",
+      reason: "Validate the affected source and inspect its connector output.",
+    };
+  }
+  return {
+    tab: "operations",
+    label: "Operations",
+    reason: "Review the latest pipeline state and use logs for the affected run.",
+  };
+}
+
+function renderDebuggerChecks(checks) {
+  const root = document.getElementById("debuggerChecks");
+  if (!root) return;
+  if (!checks.length) {
+    root.innerHTML = `<p class="muted">No diagnostics returned.</p>`;
+    return;
+  }
+  root.innerHTML = `<div class="table"><table><thead><tr><th>status</th><th>check</th><th>category</th><th>message</th><th>latency</th></tr></thead><tbody>${checks.map((check) => `
+    <tr>
+      <td><span class="status-chip ${wizardStatusClass(check.status)}">${escapeHtml(String(check.status || "unknown"))}</span></td>
+      <td class="mono">${escapeHtml(String(check.id || ""))}</td>
+      <td>${escapeHtml(String(check.category || ""))}</td>
+      <td>${escapeHtml(String(check.message || ""))}</td>
+      <td class="mono">${check.latencyMs == null ? "-" : `${escapeHtml(String(check.latencyMs))}ms`}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
+
+function renderDebuggerEvidence() {
+  const root = document.getElementById("debuggerEvidence");
+  if (!root) return;
+  const latestRun = state.debugger.latestRun;
+  const logs = state.debugger.logs;
+  const runSummary = latestRun
+    ? `<dl class="wizard-summary"><div><dt>Run</dt><dd class="mono">${escapeHtml(String(latestRun.id || ""))}</dd></div><div><dt>Status</dt><dd>${escapeHtml(String(latestRun.status || ""))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(formatDateTime(latestRun.startedAt))}</dd></div><div><dt>Errors</dt><dd>${escapeHtml(String(latestRun.errorsCount ?? 0))}</dd></div></dl>`
+    : `<p class="muted">No pipeline run recorded.</p>`;
+  const logRows = logs.length
+    ? `<div class="table"><table><thead><tr><th>time</th><th>level</th><th>step</th><th>message</th></tr></thead><tbody>${logs.map((log) => `
+      <tr><td class="mono">${escapeHtml(formatDateTime(log.ts))}</td><td>${escapeHtml(String(log.level || ""))}</td><td>${escapeHtml(String(log.step || ""))}</td><td>${escapeHtml(truncateText(log.message || "", 260))}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="muted">No warning or error logs found in the current window.</p>`;
+  root.innerHTML = `${runSummary}<h4>Recent warnings and errors</h4>${logRows}`;
+}
+
+function renderDebuggerRemediation() {
+  const root = document.getElementById("debuggerRemediation");
+  const button = document.getElementById("debuggerOpenRemediationBtn");
+  const recommendation = state.debugger.recommendation;
+  if (!root) return;
+  if (!recommendation) {
+    root.innerHTML = `<p class="muted">No remediation is required from the latest baseline.</p>`;
+    if (button) button.disabled = true;
+    return;
+  }
+  root.innerHTML = `<dl class="wizard-summary"><div><dt>Recommended workflow</dt><dd>${escapeHtml(recommendation.label)}</dd></div><div><dt>Why</dt><dd>${escapeHtml(recommendation.reason)}</dd></div></dl>`;
+  if (button) button.disabled = false;
+}
+
+async function refreshDebugger() {
+  const status = document.getElementById("debuggerStatus");
+  if (status) status.textContent = "running";
+  try {
+    const [health, runs, warnings, errors] = await Promise.all([
+      fetchJson("/health/verbose?probe=false", { timeoutMs: 10_000 }),
+      fetchJson("/pipeline/runs/page?limit=1&offset=0&sortBy=startedAt&sortDir=desc"),
+      fetchJson("/system/logs/page?limit=25&offset=0&sortBy=ts&sortDir=desc&level=warning"),
+      fetchJson("/system/logs/page?limit=25&offset=0&sortBy=ts&sortDir=desc&level=error"),
+    ]);
+    const checks = Array.isArray(health?.checks) ? health.checks : [];
+    const issues = checks.filter((check) => ["warn", "fail"].includes(String(check?.status || "")));
+    state.debugger.checks = checks;
+    state.debugger.latestRun = Array.isArray(runs?.items) ? runs.items[0] || null : null;
+    state.debugger.logs = [...(Array.isArray(errors?.items) ? errors.items : []), ...(Array.isArray(warnings?.items) ? warnings.items : [])]
+      .sort((left, right) => String(right?.ts || "").localeCompare(String(left?.ts || "")))
+      .slice(0, 40);
+    state.debugger.recommendation = issues.length ? debuggerRecommendationFor(issues[0]) : null;
+    renderDebuggerChecks(checks);
+    renderDebuggerEvidence();
+    renderDebuggerRemediation();
+    if (status) status.textContent = issues.some((check) => check.status === "fail") ? "attention needed" : issues.length ? "warnings" : "healthy";
+  } catch (error) {
+    const message = String(error instanceof Error ? error.message : error);
+    setSetupHtml("debuggerChecks", `<p class="muted">Diagnostics failed: ${escapeHtml(message)}</p>`);
+    if (status) status.textContent = "unavailable";
+  }
+  setWizardStep("debugger", DEBUGGER_WIZARD_STEPS, state.debugger.step);
+}
+
+function renderAdministrationScheduler(items) {
+  const root = document.getElementById("adminSchedulerTable");
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = `<p class="muted">No scheduler jobs returned.</p>`;
+    return;
+  }
+  root.innerHTML = `<div class="table"><table><thead><tr><th>job</th><th>cron (UTC)</th><th>enabled</th><th>last run</th><th>last error</th><th>actions</th></tr></thead><tbody>${items.map((item) => `
+    <tr data-admin-scheduler-job="${escapeHtml(String(item.id || ""))}">
+      <td><strong>${escapeHtml(String(item.label || item.id || ""))}</strong><div class="muted mono">${escapeHtml(String(item.id || ""))}</div></td>
+      <td><input data-admin-scheduler-expression value="${escapeHtml(String(item.expression || ""))}" /></td>
+      <td><label class="inline-check"><input type="checkbox" data-admin-scheduler-enabled ${item.enabled ? "checked" : ""} /> <span>${item.enabled ? "enabled" : "disabled"}</span></label></td>
+      <td class="mono">${item.lastRunAt ? escapeHtml(formatDateTime(item.lastRunAt)) : "-"}</td>
+      <td>${escapeHtml(truncateText(item.lastError || "-", 140))}</td>
+      <td><div class="row table-actions"><button type="button" data-admin-scheduler-action="apply">Apply</button><button type="button" data-admin-scheduler-action="run">Run once</button></div></td>
+    </tr>`).join("")}</tbody></table></div>`;
+
+  root.querySelector("table")?.addEventListener("click", async (event) => {
+    const button = event.target.closest("button[data-admin-scheduler-action]");
+    if (!button) return;
+    const action = String(button.dataset.adminSchedulerAction || "");
+    const row = button.closest("tr[data-admin-scheduler-job]");
+    const jobId = String(row?.dataset.adminSchedulerJob || "");
+    if (!jobId) return;
+    const status = document.getElementById("adminSchedulerStatus");
+    const prompt = action === "run"
+      ? `Run ${jobId} now? This dispatches the scheduled job once.`
+      : `Apply the reviewed schedule for ${jobId}?`;
+    if (!window.confirm(prompt)) return;
+    button.disabled = true;
+    try {
+      if (action === "run") {
+        await fetchJson(`/scheduler/jobs/${encodeURIComponent(jobId)}/run`, { method: "POST" });
+        if (status) status.textContent = `Dispatched ${jobId}.`;
+      } else {
+        const expression = String(row?.querySelector("[data-admin-scheduler-expression]")?.value || "").trim();
+        const enabled = Boolean(row?.querySelector("[data-admin-scheduler-enabled]")?.checked);
+        await fetchJson(`/scheduler/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PUT",
+          body: JSON.stringify({ expression, enabled }),
+        });
+        if (status) status.textContent = `Updated ${jobId}.`;
+      }
+      await refreshAdministrationScheduler();
+    } catch (error) {
+      if (status) status.textContent = `Administration action failed: ${String(error)}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function refreshAdministrationScheduler() {
+  const status = document.getElementById("adminSchedulerStatus");
+  if (!state.internalAuth.token) {
+    if (status) status.textContent = "Authenticate before inspecting scheduler jobs.";
+    return;
+  }
+  try {
+    if (status) status.textContent = "Loading schedules...";
+    const payload = await fetchJson("/scheduler/jobs");
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    state.administration.schedulerJobs = items;
+    renderAdministrationScheduler(items);
+    if (status) status.textContent = `${items.length} scheduler job${items.length === 1 ? "" : "s"} loaded.`;
+  } catch (error) {
+    if (status) status.textContent = `Unable to load schedules: ${String(error)}`;
+  }
+}
+
+function renderAdministrationRuntime(configs) {
+  const root = document.getElementById("adminRuntimeTable");
+  if (!root) return;
+  const permittedKeys = new Set(["LOG_LEVEL", "REQUEST_TIMEOUT_SECONDS", "DAILY_POST_LANGUAGE", "AI_HARNESS_SHADOW_MODE", "EVENT_OUTBOX_DISPATCHER_ENABLED"]);
+  const items = (Array.isArray(configs) ? configs : []).filter((item) => permittedKeys.has(String(item?.key || "")));
+  if (!items.length) {
+    root.innerHTML = `<p class="muted">No named runtime settings available.</p>`;
+    return;
+  }
+  root.innerHTML = `<div class="table"><table><thead><tr><th>setting</th><th>value</th><th>description</th></tr></thead><tbody>${items.map((item) => `
+    <tr><td class="mono">${escapeHtml(String(item.key || ""))}</td><td>${escapeHtml(String(item.value || ""))}</td><td>${escapeHtml(String(item.description || ""))}</td></tr>`).join("")}</tbody></table></div>`;
+}
+
+function syncAdministrationRuntimeValue() {
+  const key = String(document.getElementById("adminRuntimeKey")?.value || "");
+  const item = state.administration.configs.find((config) => String(config?.key || "") === key);
+  const input = document.getElementById("adminRuntimeValue");
+  if (input && item) input.value = String(item.value ?? "");
+}
+
+async function refreshAdministrationRuntime() {
+  const status = document.getElementById("adminRuntimeStatus");
+  if (!state.internalAuth.token) {
+    if (status) status.textContent = "Authenticate before inspecting runtime configuration.";
+    return;
+  }
+  try {
+    if (status) status.textContent = "Loading runtime configuration...";
+    const configs = await fetchJson("/system/config");
+    state.administration.configs = Array.isArray(configs) ? configs : [];
+    renderAdministrationRuntime(state.administration.configs);
+    syncAdministrationRuntimeValue();
+    if (status) status.textContent = "Named runtime settings loaded.";
+  } catch (error) {
+    if (status) status.textContent = `Unable to load runtime configuration: ${String(error)}`;
+  }
+}
+
+async function refreshAdministration() {
+  syncInternalAuthUi();
+  if (!state.internalAuth.token) {
+    setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
+    return;
+  }
+  await Promise.all([refreshAdministrationScheduler(), refreshAdministrationRuntime()]);
+  setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
+}
+
 async function refreshConfig() {
   syncInternalAuthUi();
   const hasToken = Boolean(state.internalAuth.token);
@@ -3353,6 +4200,95 @@ function bindAdminActions() {
     document.getElementById("secretValueInput").value = "";
     await refreshConfig();
   });
+}
+
+function openDebuggerRecommendation() {
+  const recommendation = state.debugger.recommendation;
+  if (!recommendation) return;
+  activateTab(recommendation.tab);
+  if (recommendation.tab === "setup") refreshSetup().catch(() => null);
+  if (recommendation.tab === "sources") refreshSources().catch(() => null);
+  if (recommendation.tab === "operations") refreshOperationsSummary().catch(() => null);
+  if (recommendation.tab === "administration") refreshAdministration().catch(() => null);
+}
+
+function bindDebuggerWizardActions() {
+  document.querySelectorAll("[data-debug-step]").forEach((button) => {
+    button.addEventListener("click", () => setWizardStep("debugger", DEBUGGER_WIZARD_STEPS, button.getAttribute("data-debug-step")));
+  });
+  document.getElementById("debuggerRunBtn")?.addEventListener("click", refreshDebugger);
+  document.getElementById("debuggerEvidenceBtn")?.addEventListener("click", refreshDebugger);
+  document.getElementById("debuggerBackBtn")?.addEventListener("click", () => advanceWizard("debugger", DEBUGGER_WIZARD_STEPS, -1));
+  document.getElementById("debuggerContinueBtn")?.addEventListener("click", () => advanceWizard("debugger", DEBUGGER_WIZARD_STEPS, 1));
+  document.getElementById("debuggerOpenRemediationBtn")?.addEventListener("click", openDebuggerRecommendation);
+  document.getElementById("debuggerOpenLogsBtn")?.addEventListener("click", async () => {
+    activateTab("logs");
+    await refreshLogs();
+  });
+  setWizardStep("debugger", DEBUGGER_WIZARD_STEPS, state.debugger.step);
+}
+
+function bindAdministrationWizardActions() {
+  const loginButton = document.getElementById("adminAuthLoginBtn");
+  const logoutButton = document.getElementById("adminAuthLogoutBtn");
+
+  document.querySelectorAll("[data-admin-step]").forEach((button) => {
+    button.addEventListener("click", () => setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, button.getAttribute("data-admin-step")));
+  });
+  document.getElementById("administrationBackBtn")?.addEventListener("click", () => advanceWizard("administration", ADMINISTRATION_WIZARD_STEPS, -1));
+  document.getElementById("administrationContinueBtn")?.addEventListener("click", () => advanceWizard("administration", ADMINISTRATION_WIZARD_STEPS, 1));
+
+  loginButton?.addEventListener("click", async () => {
+    const username = String(document.getElementById("adminAuthUserInput")?.value || "").trim();
+    const password = String(document.getElementById("adminAuthPassInput")?.value || "");
+    if (!username || !password) {
+      renderAdministrationAuthStatus("Provide the internal API username and password.");
+      return;
+    }
+    loginButton.disabled = true;
+    try {
+      await loginInternalAuth(username, password);
+      const passwordInput = document.getElementById("adminAuthPassInput");
+      if (passwordInput) passwordInput.value = "";
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
+      setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, "scheduler");
+    } catch (error) {
+      renderAdministrationAuthStatus(`Authentication failed: ${String(error)}`);
+      clearInternalAuthSession();
+    } finally {
+      loginButton.disabled = false;
+      syncInternalAuthUi();
+    }
+  });
+
+  logoutButton?.addEventListener("click", async () => {
+    logoutButton.disabled = true;
+    await logoutInternalAuth();
+    await Promise.all([refreshConfig(), refreshAdministration()]);
+    logoutButton.disabled = false;
+  });
+
+  document.getElementById("adminSchedulerRefreshBtn")?.addEventListener("click", refreshAdministrationScheduler);
+  document.getElementById("adminRuntimeRefreshBtn")?.addEventListener("click", refreshAdministrationRuntime);
+  document.getElementById("adminRuntimeKey")?.addEventListener("change", syncAdministrationRuntimeValue);
+  document.getElementById("adminRuntimeSaveBtn")?.addEventListener("click", async () => {
+    const key = String(document.getElementById("adminRuntimeKey")?.value || "").trim();
+    const value = String(document.getElementById("adminRuntimeValue")?.value || "");
+    const status = document.getElementById("adminRuntimeStatus");
+    if (!key) return;
+    if (!window.confirm(`Save ${key} with the displayed value?`)) return;
+    try {
+      await fetchJson(`/system/config/${encodeURIComponent(key)}`, {
+        method: "PUT",
+        body: JSON.stringify({ value }),
+      });
+      if (status) status.textContent = `${key} saved.`;
+      await Promise.all([refreshAdministrationRuntime(), refreshConfig(), refreshSetup()]);
+    } catch (error) {
+      if (status) status.textContent = `Runtime update failed: ${String(error)}`;
+    }
+  });
+  setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
 }
 
 function parseJsonInput(value, fallbackValue) {
@@ -3798,7 +4734,12 @@ async function refreshCpoSchedulerJobs() {
     renderCpoSchedulerJobsTable(items);
     if (statusEl) statusEl.textContent = `Scheduler jobs: ${items.length}`;
   } catch (error) {
-    if (statusEl) statusEl.textContent = `Failed to load scheduler jobs: ${String(error)}`;
+    const message = String(error?.message || error);
+    if (statusEl) {
+      statusEl.textContent = /401|auth_required/i.test(message)
+        ? "Authenticate in Administration to load scheduler jobs."
+        : `Failed to load scheduler jobs: ${message}`;
+    }
     renderCpoSchedulerJobsTable([]);
   }
 }
@@ -4513,6 +5454,93 @@ function bindXUserActions() {
     const data = await fetchJson(`/x/preview?${query.toString()}`);
     renderXPreview(data);
   });
+}
+
+function xApiInputValue(id) {
+  return String(document.getElementById(id)?.value || "").trim();
+}
+
+function setXApiFieldVisibility(selector, visible) {
+  document.querySelectorAll(selector).forEach((element) => {
+    element.hidden = !visible;
+  });
+}
+
+function syncXApiRequestFields() {
+  const operation = xApiInputValue("xApiOperation") || "create_post";
+  const isCreate = operation === "create_post";
+  const isSinglePost = operation === "get_post" || operation === "delete_post";
+  setXApiFieldVisibility(".x-api-create-field", isCreate);
+  setXApiFieldVisibility(".x-api-post-id-field", isSinglePost);
+  setXApiFieldVisibility(".x-api-post-ids-field", operation === "get_posts_by_ids");
+  setXApiFieldVisibility(".x-api-user-field", operation === "get_user_posts");
+  setXApiFieldVisibility(".x-api-fields-field", operation !== "create_post" && operation !== "delete_post");
+}
+
+function xApiRequestPayload() {
+  return {
+    operation: xApiInputValue("xApiOperation") || "create_post",
+    text: xApiInputValue("xApiText"),
+    postId: xApiInputValue("xApiPostId"),
+    postIds: xApiInputValue("xApiPostIds"),
+    userId: xApiInputValue("xApiUserId"),
+    maxResults: xApiInputValue("xApiMaxResults"),
+    fields: xApiInputValue("xApiFields"),
+    replyToPostId: xApiInputValue("xApiReplyToPostId"),
+    quotePostId: xApiInputValue("xApiQuotePostId"),
+    replySettings: xApiInputValue("xApiReplySettings"),
+    madeWithAi: Boolean(document.getElementById("xApiMadeWithAi")?.checked),
+  };
+}
+
+async function buildXApiRequest() {
+  const output = document.getElementById("xApiRequestOutput");
+  const status = document.getElementById("xApiRequestStatus");
+  const copyButton = document.getElementById("xApiCopyBtn");
+  const manualComposer = document.getElementById("xApiManualComposer");
+  if (status) status.textContent = "Generating request...";
+  if (manualComposer) {
+    manualComposer.classList.add("hidden");
+    manualComposer.removeAttribute("href");
+  }
+
+  try {
+    const request = await fetchJson("/x/api-request", {
+      method: "POST",
+      body: JSON.stringify(xApiRequestPayload()),
+    });
+    if (output) output.value = String(request?.curl || "");
+    if (copyButton) copyButton.disabled = !output?.value;
+    if (manualComposer && request?.manualComposerUrl) {
+      manualComposer.href = String(request.manualComposerUrl);
+      manualComposer.classList.remove("hidden");
+    }
+    if (status) status.textContent = `${String(request?.method || "")} ${String(request?.url || "")} ready`;
+  } catch (error) {
+    if (output) output.value = "";
+    if (copyButton) copyButton.disabled = true;
+    if (status) status.textContent = String(error instanceof Error ? error.message : error);
+  }
+}
+
+function bindXApiActions() {
+  const operation = document.getElementById("xApiOperation");
+  operation?.addEventListener("change", syncXApiRequestFields);
+  document.getElementById("xApiBuildBtn")?.addEventListener("click", buildXApiRequest);
+  document.getElementById("xApiCopyBtn")?.addEventListener("click", async () => {
+    const output = document.getElementById("xApiRequestOutput");
+    const status = document.getElementById("xApiRequestStatus");
+    if (!output?.value) return;
+    try {
+      await navigator.clipboard.writeText(output.value);
+      if (status) status.textContent = "Request copied to clipboard.";
+    } catch {
+      output.focus();
+      output.select();
+      if (status) status.textContent = "Select the generated request and copy it manually.";
+    }
+  });
+  syncXApiRequestFields();
 }
 
 async function refreshLogs() {
@@ -5627,6 +6655,10 @@ async function followPipelineRun(runId) {
         const post = output?.post || null;
         const selectedArticles = output?.selectedArticles || [];
         const newsletter = output?.newsletter || null;
+        const outputLanguage = String(
+          post?.metadataJson?.output_language || summary?.summaryJson?.outputLanguage || "en",
+        ).toLowerCase() === "tr" ? "tr" : "en";
+        const languageLabel = outputLanguage === "tr" ? "Turkish" : "English";
 
         const summaryCard = `
           <div class="nl-panel-soft">
@@ -5662,7 +6694,7 @@ async function followPipelineRun(runId) {
 
         const postPreview = post
           ? `<div class="nl-panel-soft">
-              <h5>Draft Post (English)</h5>
+              <h5>Draft Post (${languageLabel})</h5>
               <div class="nl-rendered">${renderMarkdownLite(post.contentMarkdown || "")}</div>
             </div>`
           : `<div class="nl-panel-soft"><h5>Draft Post</h5><p class="muted">No post generated.</p></div>`;
@@ -5671,7 +6703,7 @@ async function followPipelineRun(runId) {
           <div class="pipeline-summary-grid">
             ${summaryCard}
             <div class="nl-panel-soft">
-              <h5>Selected News (English)</h5>
+              <h5>Selected News (${languageLabel})</h5>
               ${newsList}
             </div>
           </div>
@@ -5684,7 +6716,7 @@ async function followPipelineRun(runId) {
           html,
           post ? `Post date: ${post.postDate || ""}` : "",
           {
-            canApproveConvert: Boolean(newsletter?.documentId && newsletter?.collectionId),
+            canApproveConvert: outputLanguage === "en" && Boolean(newsletter?.documentId && newsletter?.collectionId),
             canOpenNewsletter: Boolean(newsletter?.documentId),
           },
         );
@@ -5768,16 +6800,21 @@ async function followPipelineRun(runId) {
   }
 }
 
-async function startPipelineRun() {
-  const runBtn = document.getElementById("runPipelineBtn");
-  if (runBtn) runBtn.disabled = true;
+async function startPipelineRun(requestedLanguage = "") {
+  const runButtons = ["runPipelineBtn", "setupRunBtn"]
+    .map((id) => document.getElementById(id))
+    .filter((button) => button instanceof HTMLButtonElement);
+  runButtons.forEach((button) => {
+    button.disabled = true;
+  });
   setPipelinePanelVisible(true);
   resetPipelinePanel();
 
   try {
+    const outputLanguage = requestedLanguage === "tr" ? "tr" : requestedLanguage === "en" ? "en" : undefined;
     const outcome = await fetchJson("/pipeline/run/async", {
       method: "POST",
-      body: JSON.stringify({ forcePost: false }),
+      body: JSON.stringify({ forcePost: false, ...(outputLanguage ? { outputLanguage } : {}) }),
     });
     const runId = outcome.runId;
     appendPipelineLog(`Started pipeline run: ${runId}`);
@@ -5785,11 +6822,13 @@ async function startPipelineRun() {
   } catch (error) {
     appendPipelineLog(`ERROR: ${String(error)}`);
   } finally {
-    if (runBtn) runBtn.disabled = false;
+    runButtons.forEach((button) => {
+      button.disabled = false;
+    });
   }
 }
 
-document.getElementById("runPipelineBtn").addEventListener("click", startPipelineRun);
+document.getElementById("runPipelineBtn").addEventListener("click", () => startPipelineRun());
 
 document.getElementById("pipelineHideBtn")?.addEventListener("click", () => {
   setPipelinePanelVisible(false);
@@ -5832,6 +6871,7 @@ document.getElementById("trNewsSearchInput")?.addEventListener("keydown", (event
 document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs);
 
 async function bootstrap() {
+  bindSetupActions();
   bindNewsActions();
   bindLocalLlmActions();
   bindLlmEditorActions();
@@ -5840,7 +6880,10 @@ async function bootstrap() {
   bindCpoPipelineActions();
   bindCpoResultActions();
   bindXUserActions();
+  bindXApiActions();
   bindAdminActions();
+  bindDebuggerWizardActions();
+  bindAdministrationWizardActions();
   bindVersionStudioActions();
   try {
     await ensureTaxonomyPacksLoaded();
@@ -5851,23 +6894,9 @@ async function bootstrap() {
   }
   await updateHealth();
   const bootstrapTasks = [
-    ["overview", refreshOverview()],
-    ["sources", refreshSources()],
-    ["cpo-sources", refreshCpoSources()],
-    ["cpo-pipeline", refreshCpoPipelinePlan()],
-    ["cpo-scheduler-jobs", refreshCpoSchedulerJobs()],
-    ["cpo-results", refreshCpoResults()],
-    ["xusers", refreshXUsers()],
-    ["news", refreshNews()],
-    ["news-tr", refreshTurkishNews()],
-    ["local-llm", refreshLocalLlm()],
-    ["llm-editor", refreshLlmEditor()],
-    ["observability", refreshObservability()],
-    ["config", refreshConfig()],
-    ["logs", refreshLogs()],
-    ["newsletter", refreshNewsletter()],
-    ["newsletter-tr", refreshNewsletterTr()],
-    ["versions", refreshVersionStudio()],
+    ["setup", refreshSetup()],
+    ["review", refreshReviewSummary()],
+    ["operations", refreshOperationsSummary()],
   ];
   const settled = await Promise.allSettled(bootstrapTasks.map((item) => item[1]));
   const failures = settled

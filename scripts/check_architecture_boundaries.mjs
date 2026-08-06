@@ -210,9 +210,6 @@ function runChecks() {
       .map((item) => normalizeCycleKey(item))
       .filter(Boolean),
   );
-  const allowedDedupPrismaImporters = new Set(
-    (Array.isArray(config.allowedDedupPrismaImporters) ? config.allowedDedupPrismaImporters : []).map((item) => toPosix(item)),
-  );
 
   const files = walkFiles(SRC_DIR);
   const fileRelativePaths = files.map((filePath) => toPosix(path.relative(ROOT, filePath)));
@@ -221,7 +218,7 @@ function runChecks() {
 
   let importCount = 0;
   let crossDomainViolationCount = 0;
-  let prismaBoundaryViolationCount = 0;
+  let legacyPersistenceViolationCount = 0;
   let importCycleViolationCount = 0;
 
   for (const filePath of files) {
@@ -257,19 +254,11 @@ function runChecks() {
         }
       }
 
-      const isDedupFile = importerRel.startsWith("nodejs/src/services/dedupEngine/");
-      const isCpoFile = importerRel.startsWith("nodejs/src/services/cpoPricingEngine/");
-      const importsPrismaPackage = packageName === "@prisma/client";
-      const importsPrismaClient = targetRel === "nodejs/src/db/client.ts";
-
-      if (isDedupFile && (importsPrismaPackage || importsPrismaClient) && !allowedDedupPrismaImporters.has(importerRel)) {
-        prismaBoundaryViolationCount += 1;
-        errors.push(`Prisma boundary violation in dedup domain: ${importerRel} imports ${specifier}`);
-      }
-
-      if (isCpoFile && (importsPrismaPackage || importsPrismaClient)) {
-        prismaBoundaryViolationCount += 1;
-        errors.push(`Prisma boundary violation in cpo domain: ${importerRel} imports ${specifier}`);
+      const forbiddenLegacyPackage = ["@prisma/client", "@prisma/adapter-better-sqlite3", "prisma", "sqlite3", "better-sqlite3"].includes(packageName || "");
+      const forbiddenLegacyTarget = targetRel === "nodejs/src/db/client.ts" || /(?:^|\/)prisma(?:\/|$)/.test(targetRel || "");
+      if (forbiddenLegacyPackage || forbiddenLegacyTarget) {
+        legacyPersistenceViolationCount += 1;
+        errors.push(`Decommissioned persistence import: ${importerRel} imports ${specifier}`);
       }
     }
   }
@@ -287,10 +276,9 @@ function runChecks() {
       importCount,
       crossDomainRuleCount: forbiddenCrossDomainImports.length,
       crossDomainViolationCount,
-      prismaBoundaryViolationCount,
+      legacyPersistenceViolationCount,
       importCycleViolationCount,
       allowedImportCycleCount: allowedImportCycles.size,
-      allowedDedupPrismaImporterCount: allowedDedupPrismaImporters.size,
     },
   };
 }

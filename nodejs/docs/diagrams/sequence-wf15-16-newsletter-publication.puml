@@ -1,58 +1,50 @@
 @startuml SequenceNewsletterPublication
-title WF-15 and WF-16 / UC5 and UC6 - Authorize and Post Newsletter Variant
+title WF-15 and WF-16 / UC5 and UC6 - Authorize and Publish Newsletter
 hide footbox
 autonumber "<b>[00]"
 skinparam shadowing false
-skinparam maxMessageSize 115
 
-actor "Editor" as Editor
+actor Editor
 participant "SPA / Dashboard" as UI
-participant "OAuth/DPoP Middleware" as Auth
-participant "Newsletter Router" as API
+participant "Auth Boundary" as Auth
 participant "Newsletter Application" as Service
-participant "Citation + State Guardrails" as Guardrails
-collections "Newsletter Store" as Store
-database "SQLite Sources + PipelineLog" as DB
+participant "Citation + State Guardrails" as Guards
+database "MongoDB newsletter_documents" as Mongo
 participant "X Publisher" as Publisher
-participant "X API\n(external)" as X
+participant "X API" as X
 
-group WF-15 Authorize variant
-  Editor -> UI : Approve collection/language variant
+group Authorize variant
+  Editor -> UI : approve collection/language variant
   UI -> Auth : POST /documents/{id}/authorize
-  Auth -> API : Forward authorization command
-  API -> Service : authorize(document, collection, language)
-  Service -> Guardrails : Require preauth variant and complete citations
-  alt Guardrail violation
-    Guardrails --> UI : 400/409; remain draft/preauth
-  else Authorized
-    Service -> Store : Persist authorized status + version + audit
-    API -> DB : Mark contributing sources fetched for pipeline run
-    Store --> UI : Authorized document
+  Auth -> Service : authorization command + actor
+  Service -> Guards : require preauth state and citations
+  alt Violation
+    Guards --> UI : 400/409; unchanged
+  else Valid
+    Service -> Mongo : atomic authorized state + version + audit
+    Mongo --> UI : authorized document
   end
 end
 
-group WF-16 Publish authorized variant
-  Editor -> UI : Post selected variant to X
+group Publish authorized variant
+  Editor -> UI : explicitly post selected variant
   UI -> Auth : POST /documents/{id}/post-to-x
-  Auth -> API : Forward publish command
-  API -> Service : postDocumentToX(collection, language)
-  Service -> Store : Load authorized variant and publication state
-  Service -> Guardrails : Validate state, citations, text, and credentials readiness
-  alt Not authorized or invalid content
-    Guardrails --> UI : Reject before external side effect
-  else Ready to publish
-    Service -> Publisher : Create constrained post
-    Publisher -> X : POST post
-    alt X returns post id
-      X --> Publisher : Post id
-      Publisher -> X : Verify post by id
-      X --> Publisher : Verified metadata
-      Service -> Store : Mark posted + save id/url/correlation/audit
-      Store --> UI : Posted document
-    else X rejects or is unavailable
-      X --> Publisher : Error/timeout
-      Service -> Store : Preserve authorized safe state + audit failure
-      Service --> UI : Safe error; retry requires operator decision
+  Auth -> Service : publication command
+  Service -> Mongo : load authorized state and prior delivery
+  Service -> Guards : validate text, citations, state, credentials
+  alt Not publishable
+    Guards --> UI : reject before side effect
+  else Ready
+    Service -> Publisher : constrained post request
+    Publisher -> X : create and verify post
+    alt Confirmed
+      X --> Publisher : post id + URL
+      Service -> Mongo : record posted state + audit
+      Mongo --> UI : published document
+    else Failure or ambiguous outcome
+      X --> Publisher : error / timeout
+      Service -> Mongo : durable failure evidence; preserve safe state
+      Service --> UI : operator reconciliation required
     end
   end
 end

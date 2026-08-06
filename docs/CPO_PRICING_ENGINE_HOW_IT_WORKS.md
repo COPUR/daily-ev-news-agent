@@ -1,6 +1,6 @@
 # CPO Pricing Engine - How It Works
 
-Last updated: 2026-02-26
+Last reviewed: 2026-08-06
 
 ## 1) What this service does
 
@@ -10,7 +10,7 @@ It does 5 things end-to-end:
 
 1. Selects enabled CPO sources from catalog + UI config.
 2. Runs CPO scrapers/parsers in parallel.
-3. Persists normalized pricing and policy snapshots into a NoSQL JSON store (3NF-inspired collections).
+3. Persists normalized pricing and policy snapshots into reference-oriented MongoDB collections.
 4. Compares latest vs previous snapshots and calculates amount/percent changes.
 5. Creates notifications when pricing changes.
 
@@ -60,25 +60,25 @@ How seeding works:
 
 Result: every catalog CPO has a source config record, and only enabled ones enter run plans.
 
-## 5) Data model (NoSQL, 3NF-inspired)
+## 5) Data model (MongoDB, reference-first)
 
-Persistence file:
-
-- `CPO_PRICING_NOSQL_PATH` (default: `./.runtime/cpo_pricing_engine.json`)
+MongoDB is authoritative. CPO concepts with independent lifecycles are separate
+collections linked by indexed stable identifiers; bounded comparison/audit output
+is not converted through a relational compatibility adapter.
 
 Collections:
 
-- `cpoSourceConfigs`: UI-managed source controls (enabled, scraperKey, targetUrlHint, tenantId).
-- `cpoRegistry`: master CPO rows + pointers to latest snapshots/events.
-- `pricingSnapshots`: deduplicated pricing versions by fingerprint.
-- `pricingProducts`: normalized product catalog per CPO.
-- `pricingLines`: tariff rows linked to snapshot and product.
-- `policySnapshots`: deduplicated policy versions by fingerprint.
-- `policyClauses`: normalized policy clauses (prereq, penalty, idle_parking, etc).
-- `reviewEvents`: immutable run history with warnings + invariant violations.
-- `priceComparisons`: run-level comparison summary.
-- `comparisonLines`: line-level change details (amount and percent).
-- `notifications`: change alerts created after comparison.
+- `cpo_source_configs`: UI-managed source controls (`enabled`, `scraperKey`, `targetUrlHint`, `tenantId`).
+- `cpo_registry`: master CPO documents and latest-snapshot/event pointers.
+- `cpo_pricing_snapshots`: deduplicated pricing versions by fingerprint.
+- `cpo_pricing_products`: normalized product authority per CPO.
+- `cpo_pricing_lines`: tariff documents linked to snapshot and product.
+- `cpo_policy_snapshots`: deduplicated policy versions by fingerprint.
+- `cpo_policy_clauses`: normalized policy clauses (`prereq`, `penalty`, `idle_parking`, etc.).
+- `cpo_review_events`: immutable run history with warnings and invariant violations.
+- `cpo_price_comparisons`: run-level comparison summary.
+- `cpo_comparison_lines`: line-level change details (amount and percent).
+- `cpo_notifications`: change alerts created after comparison.
 
 ### Product identity
 
@@ -122,7 +122,7 @@ Strict mode behavior:
 
 Plan output includes tenants and source config payload used for run.
 
-### Step B: Apply shard assignment (horizontal scale)
+### Step B: Apply worker partition assignment (horizontal application scale)
 
 Shard config from env:
 
@@ -130,11 +130,14 @@ Shard config from env:
 - `CPO_ENGINE_SHARD_COUNT`
 - `CPO_ENGINE_SHARD_INDEX`
 
-Tenants are hashed to shard buckets. Each instance only processes its shard slice.
+Tenants are hashed to worker buckets. Each instance only processes its assigned
+slice. The environment variable names retain `SHARD` for compatibility, but this
+is application scheduling and does not mean the MongoDB collections are sharded.
 
 ### Step C: Acquire pipeline lease (optional)
 
-Distributed lease via SQLite table `RuntimeLease` prevents same shard from running concurrently across replicas.
+The atomically claimed MongoDB `runtime_leases` collection prevents the same shard
+from running concurrently across replicas. Expired leases have a TTL index.
 
 Controls:
 
@@ -253,7 +256,7 @@ Tab: `tab-cpo-results`
 ## 12) How to add a new CPO parser
 
 1. Implement parser/reviewer in `nodejs/src/services/cpoPricing/<cpo>.ts`.
-2. Register it in `nodejs/src/services/cpoPricing/index.ts` canonical reviewers map.
+2. Register it in the `nodejs/src/services/cpoPricingEngine/` reviewer/parser composition map.
 3. Add tests under `nodejs/tests/` for parser behavior and policy extraction.
 4. Add/adjust enablement entry in `nodejs/config/cpo-scraper-enablement.json`.
 5. Re-run pipeline plan and source run from UI/API.

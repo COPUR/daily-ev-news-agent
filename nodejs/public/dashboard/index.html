@@ -10,9 +10,8 @@
   <body>
     <header class="app-header">
       <h1>Daily EV News Agent</h1>
-      <p>Node.js dashboard for sources, pipeline, observability, newsletter workflow, and revision governance.</p>
+      <p>Configure sources, review the editorial queue, and operate the pipeline.</p>
       <div class="row top-actions">
-        <button id="runPipelineBtn">Run Pipeline</button>
         <span id="healthBadge">checking...</span>
       </div>
       <section id="pipelineRunPanel" class="pipeline-run-panel hidden" aria-live="polite">
@@ -31,26 +30,378 @@
     </header>
 
     <nav class="tab-nav">
-      <button data-tab="overview" class="active">Overview</button>
-      <button data-tab="sources">Sources</button>
-      <button data-tab="cpo-sources">CPO Sources</button>
-      <button data-tab="cpo-pipeline">CPO Pipeline</button>
-      <button data-tab="cpo-results">CPO Results</button>
-      <button data-tab="xusers">X Users</button>
-      <button data-tab="news">News</button>
-      <button data-tab="news-tr">TR News</button>
-      <button data-tab="local-llm">Local LLM</button>
-      <button data-tab="llm-editor">LLM Editor</button>
-      <button data-tab="observability">Observability</button>
-      <button data-tab="newsletter">Newsletter</button>
-      <button data-tab="newsletter-tr">TR Newsletter</button>
-      <button data-tab="versions">Version Studio</button>
-      <button data-tab="config">Config & Secrets</button>
-      <button data-tab="logs">Logs</button>
+      <button data-tab="setup" class="active">Install</button>
+      <button data-tab="review">Review</button>
+      <button data-tab="operations">Operations</button>
+      <button data-tab="debugger">Debugger</button>
+      <button data-tab="administration">Administration</button>
+      <details class="advanced-nav">
+        <summary>Advanced</summary>
+        <div class="advanced-nav-menu">
+          <button data-tab="overview">Overview</button>
+          <button data-tab="sources">Sources</button>
+          <button data-tab="xusers">X Sources</button>
+          <button data-tab="x-api">X API v2</button>
+          <button data-tab="news">News</button>
+          <button data-tab="news-tr">TR News</button>
+          <button data-tab="newsletter">Newsletter Workspace</button>
+          <button data-tab="newsletter-tr">TR Newsletter</button>
+          <button data-tab="observability">Observability</button>
+          <button data-tab="logs">Logs</button>
+          <button data-tab="config">Config & Secrets</button>
+          <button data-tab="local-llm">Local LLM</button>
+          <button data-tab="llm-editor">LLM Editor</button>
+          <button data-tab="versions">Version Studio</button>
+          <button data-tab="cpo-sources">CPO Sources</button>
+          <button data-tab="cpo-pipeline">CPO Pipeline</button>
+          <button data-tab="cpo-results">CPO Results</button>
+        </div>
+      </details>
     </nav>
 
     <main class="app-main">
-      <section id="tab-overview" class="tab active">
+      <section id="tab-setup" class="tab setup-tab active">
+        <header class="section-heading">
+          <div>
+            <h2>Installation Wizard</h2>
+            <p>Configure, validate, and launch a draft-only first run in four deliberate steps.</p>
+          </div>
+          <div class="section-heading-actions">
+            <button type="button" data-open-tab="administration">Unlock secure settings</button>
+            <span id="setupStatus" class="status-chip">checking setup</span>
+          </div>
+        </header>
+
+        <div class="wizard-step-nav" role="tablist" aria-label="Installation steps">
+          <button type="button" data-install-step="sources" class="active" role="tab">1 Sources</button>
+          <button type="button" data-install-step="editorial" role="tab">2 Editorial</button>
+          <button type="button" data-install-step="account" role="tab">3 X account</button>
+          <button type="button" data-install-step="preflight" role="tab">4 Preflight</button>
+        </div>
+        <p id="installWizardProgress" class="wizard-progress" aria-live="polite"></p>
+
+        <div id="installWizardPanels" class="setup-steps" aria-label="Installation steps">
+          <section class="setup-step" data-install-panel="sources" aria-labelledby="setup-sources-title">
+            <div class="step-number">1</div>
+            <div class="setup-step-content">
+              <div class="setup-step-heading">
+                <div>
+                  <h3 id="setup-sources-title">News sources</h3>
+                  <p>Use RSS where available. Scrape creates a conservative same-domain collector.</p>
+                </div>
+                <span id="setupSourcesStatus" class="muted"></span>
+              </div>
+              <div class="setup-fields source-setup-fields">
+                <label>Collection method
+                  <select id="setupSourceType">
+                    <option value="rss">RSS feed</option>
+                    <option value="scrape">Website or newsletter page</option>
+                  </select>
+                </label>
+                <label>Source name
+                  <input id="setupSourceName" placeholder="InsideEVs" autocomplete="off" />
+                </label>
+                <label class="setup-wide">Feed or page URL
+                  <input id="setupSourceUrl" type="url" placeholder="https://example.com/feed" inputmode="url" autocomplete="url" />
+                </label>
+                <label>Polling
+                  <select id="setupSourcePolling">
+                    <option value="360">Every 6 hours</option>
+                    <option value="720">Every 12 hours</option>
+                    <option value="1440" selected>Daily</option>
+                  </select>
+                </label>
+              </div>
+              <div class="setup-actions">
+                <button id="setupSourcePreviewBtn" type="button">Validate source</button>
+                <button id="setupSourceSaveBtn" type="button">Save source</button>
+              </div>
+              <div id="setupSourcePreview" class="setup-result" aria-live="polite"></div>
+              <div id="setupSourcesList" class="setup-list"></div>
+            </div>
+          </section>
+
+          <section class="setup-step" data-install-panel="editorial" aria-labelledby="setup-llm-title">
+            <div class="step-number">2</div>
+            <div class="setup-step-content">
+              <div class="setup-step-heading">
+                <div>
+                  <h3 id="setup-llm-title">LLM and editorial profile</h3>
+                  <p>Choose the model used for draft and per-item X rewrites.</p>
+                </div>
+                <span id="setupLlmStatus" class="muted"></span>
+              </div>
+              <div class="setup-fields">
+                <label>Provider
+                  <select id="setupLlmProvider">
+                    <option value="none">Rule-based only</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="ollama">Ollama</option>
+                    <option value="huggingface">Hugging Face</option>
+                    <option value="xai">xAI</option>
+                  </select>
+                </label>
+                <label>Model
+                  <input id="setupLlmModel" placeholder="Provider default" autocomplete="off" />
+                </label>
+                <label class="setup-wide" id="setupLlmKeyField">API key
+                  <input id="setupLlmApiKey" type="password" placeholder="Stored encrypted; never shown again" autocomplete="new-password" />
+                </label>
+                <label>Language
+                  <select id="setupLanguage">
+                    <option value="en">English</option>
+                    <option value="tr">Turkish</option>
+                  </select>
+                </label>
+                <label>Draft character budget
+                  <input id="setupCharacterBudget" type="number" min="280" max="5000" value="1800" inputmode="numeric" />
+                </label>
+                <label class="setup-wide">Editorial persona
+                  <input id="setupPersona" value="Concise, factual EV newsroom editor" maxlength="500" autocomplete="off" />
+                </label>
+              </div>
+              <div class="setup-actions">
+                <button id="setupLlmSaveBtn" type="button">Save editorial profile</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="setup-step" data-install-panel="account" aria-labelledby="setup-x-title">
+            <div class="step-number">3</div>
+            <div class="setup-step-content">
+              <div class="setup-step-heading">
+                <div>
+                  <h3 id="setup-x-title">Managed X account</h3>
+                  <p>Provide X developer credentials for a managed account. Publishing stays per-item and approval-gated.</p>
+                </div>
+                <span id="setupXStatus" class="muted"></span>
+              </div>
+              <div class="setup-fields">
+                <label>Account handle
+                  <input id="setupXHandle" placeholder="@your_account" autocomplete="off" />
+                </label>
+                <label>Read bearer token (X sources)
+                  <input id="setupXBearerToken" type="password" placeholder="Optional for X source ingestion" autocomplete="new-password" />
+                </label>
+                <label>X API v2 user access token
+                  <input id="setupXUserAccessToken" type="password" placeholder="Preferred for approved posting" autocomplete="new-password" />
+                </label>
+                <label>OAuth 1.0a API key
+                  <input id="setupXApiKey" type="password" placeholder="Consumer key" autocomplete="new-password" />
+                </label>
+                <label>OAuth 1.0a API secret
+                  <input id="setupXApiSecret" type="password" placeholder="Consumer secret" autocomplete="new-password" />
+                </label>
+                <label>OAuth 1.0a access token
+                  <input id="setupXAccessToken" type="password" placeholder="Access token" autocomplete="new-password" />
+                </label>
+                <label>OAuth 1.0a access token secret
+                  <input id="setupXAccessTokenSecret" type="password" placeholder="Access token secret" autocomplete="new-password" />
+                </label>
+              </div>
+              <div class="setup-actions">
+                <button id="setupXSaveBtn" type="button">Save X connection</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="setup-step setup-first-run" data-install-panel="preflight" aria-labelledby="setup-run-title">
+            <div class="step-number">4</div>
+            <div class="setup-step-content">
+              <div class="setup-step-heading">
+                <div>
+                  <h3 id="setup-run-title">Preflight and first run</h3>
+                  <p>Validate configuration, then create the first editorial draft for review.</p>
+                </div>
+                <span id="setupPreflightStatus" class="muted"></span>
+              </div>
+              <div id="setupPreflight" class="setup-preflight" aria-live="polite"></div>
+              <div class="setup-actions">
+                <button id="setupRefreshBtn" type="button">Refresh checks</button>
+                <button id="setupRunBtn" type="button">Run first pipeline</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <footer class="wizard-footer">
+          <button id="installBackBtn" type="button">Back</button>
+          <span id="installWizardStepStatus" class="muted"></span>
+          <button id="installContinueBtn" type="button">Continue</button>
+        </footer>
+      </section>
+
+      <section id="tab-review" class="tab">
+        <header class="section-heading">
+          <div>
+            <h2>Review queue</h2>
+            <p>Drafts stay here until an editor authorizes them. X posts require a separate approved news item.</p>
+          </div>
+          <span id="reviewStatus" class="status-chip">loading</span>
+        </header>
+        <div id="reviewSummary" class="review-summary"></div>
+        <div class="setup-actions">
+          <button id="reviewRefreshBtn" type="button">Refresh queue</button>
+          <button id="reviewOpenBtn" type="button">Open review workspace</button>
+        </div>
+      </section>
+
+      <section id="tab-operations" class="tab">
+        <header class="section-heading">
+          <div>
+            <h2>Operations</h2>
+            <p>Current sources, pipeline health, and recent run state.</p>
+          </div>
+          <span id="operationsStatus" class="status-chip">loading</span>
+        </header>
+        <div id="operationsSummary" class="operations-summary"></div>
+        <div class="setup-actions">
+          <button id="runPipelineBtn" type="button">Run pipeline</button>
+          <button type="button" data-open-tab="sources">Sources</button>
+          <button type="button" data-open-tab="debugger">Debugger</button>
+          <button type="button" data-open-tab="logs">Logs</button>
+          <button type="button" data-open-tab="administration">Administration</button>
+        </div>
+      </section>
+
+      <section id="tab-debugger" class="tab">
+        <header class="section-heading">
+          <div>
+            <h2>Debugger Wizard</h2>
+            <p>Collect runtime evidence, isolate the failing boundary, then open the appropriate controlled workflow.</p>
+          </div>
+          <span id="debuggerStatus" class="status-chip">not run</span>
+        </header>
+        <div class="wizard-step-nav" role="tablist" aria-label="Debugger steps">
+          <button type="button" data-debug-step="baseline" class="active" role="tab">1 Baseline</button>
+          <button type="button" data-debug-step="evidence" role="tab">2 Evidence</button>
+          <button type="button" data-debug-step="remediate" role="tab">3 Remediate</button>
+        </div>
+
+        <section class="wizard-stage" data-debug-panel="baseline">
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Baseline checks</h3>
+              <p>Runs non-billable health checks. External provider calls are not made unless explicitly requested elsewhere.</p>
+            </div>
+            <button id="debuggerRunBtn" type="button">Run diagnostics</button>
+          </div>
+          <div id="debuggerChecks" class="wizard-output"><p class="muted">Run diagnostics to inspect storage, security, runtime, integration, and eventing checks.</p></div>
+        </section>
+
+        <section class="wizard-stage" data-debug-panel="evidence" hidden>
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Failure evidence</h3>
+              <p>Shows the latest pipeline outcome and recent warnings or errors. Values are redacted by the API.</p>
+            </div>
+            <button id="debuggerEvidenceBtn" type="button">Refresh evidence</button>
+          </div>
+          <div id="debuggerEvidence" class="wizard-output"><p class="muted">Run baseline checks first.</p></div>
+        </section>
+
+        <section class="wizard-stage" data-debug-panel="remediate" hidden>
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Controlled next step</h3>
+              <p>The debugger does not change configuration or dispatch workloads. It directs an operator to the relevant protected workflow.</p>
+            </div>
+          </div>
+          <div id="debuggerRemediation" class="wizard-output"><p class="muted">Run diagnostics to select a next step.</p></div>
+          <div class="setup-actions">
+            <button id="debuggerOpenRemediationBtn" type="button" disabled>Open recommended workflow</button>
+            <button id="debuggerOpenLogsBtn" type="button">Open logs</button>
+          </div>
+        </section>
+        <footer class="wizard-footer">
+          <button id="debuggerBackBtn" type="button">Back</button>
+          <span id="debuggerStepStatus" class="muted"></span>
+          <button id="debuggerContinueBtn" type="button">Continue</button>
+        </footer>
+      </section>
+
+      <section id="tab-administration" class="tab">
+        <header class="section-heading">
+          <div>
+            <h2>Administration Wizard</h2>
+            <p>Authenticate once, then inspect schedules and apply controlled runtime configuration changes.</p>
+          </div>
+          <span id="administrationStatus" class="status-chip">locked</span>
+        </header>
+        <div class="wizard-step-nav" role="tablist" aria-label="Administration steps">
+          <button type="button" data-admin-step="access" class="active" role="tab">1 Access</button>
+          <button type="button" data-admin-step="scheduler" role="tab">2 Schedules</button>
+          <button type="button" data-admin-step="runtime" role="tab">3 Runtime</button>
+        </div>
+
+        <section class="wizard-stage" data-admin-panel="access">
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Administrator access</h3>
+              <p>Authentication is required before reading or changing schedules, runtime configuration, or secrets.</p>
+            </div>
+          </div>
+          <div class="admin-auth-grid">
+            <label>Internal API username
+              <input id="adminAuthUserInput" autocomplete="username" />
+            </label>
+            <label>Internal API password
+              <input id="adminAuthPassInput" type="password" autocomplete="current-password" />
+            </label>
+          </div>
+          <div class="setup-actions">
+            <button id="adminAuthLoginBtn" type="button">Authenticate</button>
+            <button id="adminAuthLogoutBtn" type="button">Logout</button>
+            <button type="button" data-open-tab="config">Open secure configuration</button>
+          </div>
+          <p id="adminAuthStatus" class="wizard-progress" aria-live="polite"></p>
+        </section>
+
+        <section class="wizard-stage" data-admin-panel="scheduler" hidden>
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Scheduled jobs</h3>
+              <p>Apply a reviewed cron expression or explicitly run a job once. Both actions require authentication and an explicit confirmation.</p>
+            </div>
+            <button id="adminSchedulerRefreshBtn" type="button">Refresh schedules</button>
+          </div>
+          <p id="adminSchedulerStatus" class="wizard-progress"></p>
+          <div id="adminSchedulerTable" class="wizard-output"><p class="muted">Authenticate to inspect scheduler jobs.</p></div>
+        </section>
+
+        <section class="wizard-stage" data-admin-panel="runtime" hidden>
+          <div class="wizard-stage-heading">
+            <div>
+              <h3>Runtime configuration</h3>
+              <p>Use named, non-secret settings here. Secrets remain in the dedicated encrypted store.</p>
+            </div>
+            <button id="adminRuntimeRefreshBtn" type="button">Refresh runtime</button>
+          </div>
+          <div class="admin-runtime-form">
+            <label>Setting
+              <select id="adminRuntimeKey">
+                <option value="LOG_LEVEL">LOG_LEVEL</option>
+                <option value="REQUEST_TIMEOUT_SECONDS">REQUEST_TIMEOUT_SECONDS</option>
+                <option value="DAILY_POST_LANGUAGE">DAILY_POST_LANGUAGE</option>
+                <option value="AI_HARNESS_SHADOW_MODE">AI_HARNESS_SHADOW_MODE</option>
+                <option value="EVENT_OUTBOX_DISPATCHER_ENABLED">EVENT_OUTBOX_DISPATCHER_ENABLED</option>
+              </select>
+            </label>
+            <label>Value
+              <input id="adminRuntimeValue" autocomplete="off" />
+            </label>
+            <button id="adminRuntimeSaveBtn" type="button">Save setting</button>
+          </div>
+          <p id="adminRuntimeStatus" class="wizard-progress"></p>
+          <div id="adminRuntimeTable" class="wizard-output"><p class="muted">Authenticate to inspect runtime configuration.</p></div>
+        </section>
+        <footer class="wizard-footer">
+          <button id="administrationBackBtn" type="button">Back</button>
+          <span id="administrationStepStatus" class="muted"></span>
+          <button id="administrationContinueBtn" type="button">Continue</button>
+        </footer>
+      </section>
+
+      <section id="tab-overview" class="tab">
         <h2>Overview</h2>
         <div id="statsCards" class="cards"></div>
         <h3>Latest Post</h3>
@@ -205,6 +556,63 @@
         </div>
         <div id="xPreviewOutput"></div>
         <div id="xUsersTable"></div>
+      </section>
+
+      <section id="tab-x-api" class="tab">
+        <h2>X API v2 Request Builder</h2>
+        <p class="muted">Generate an unsigned request. Credentials stay in the server-side secret store and approved publishing remains a separate action.</p>
+        <div class="x-api-fields">
+          <label>Endpoint
+            <select id="xApiOperation">
+              <option value="create_post">POST /2/tweets - create post</option>
+              <option value="get_post">GET /2/tweets/:id - get post</option>
+              <option value="get_posts_by_ids">GET /2/tweets?ids - get posts</option>
+              <option value="get_user_posts">GET /2/users/:id/tweets - user posts</option>
+              <option value="delete_post">DELETE /2/tweets/:id - delete post</option>
+            </select>
+          </label>
+          <label class="x-api-create-field x-api-wide">Post text
+            <textarea id="xApiText" rows="4" maxlength="280" placeholder="Draft a post for manual review"></textarea>
+          </label>
+          <label class="x-api-post-id-field">Post ID
+            <input id="xApiPostId" inputmode="numeric" placeholder="numeric post ID" />
+          </label>
+          <label class="x-api-post-ids-field">Post IDs
+            <input id="xApiPostIds" placeholder="comma-separated numeric IDs" />
+          </label>
+          <label class="x-api-user-field">User ID
+            <input id="xApiUserId" inputmode="numeric" placeholder="numeric user ID" />
+          </label>
+          <label class="x-api-user-field">Max results
+            <input id="xApiMaxResults" type="number" min="5" max="100" value="10" inputmode="numeric" />
+          </label>
+          <label class="x-api-fields-field">Post fields
+            <input id="xApiFields" value="id,text,created_at,public_metrics" placeholder="id,text,created_at" />
+          </label>
+          <label class="x-api-create-field">Reply to post ID
+            <input id="xApiReplyToPostId" inputmode="numeric" placeholder="optional numeric post ID" />
+          </label>
+          <label class="x-api-create-field">Quote post ID
+            <input id="xApiQuotePostId" inputmode="numeric" placeholder="optional numeric post ID" />
+          </label>
+          <label class="x-api-create-field">Reply audience
+            <select id="xApiReplySettings">
+              <option value="">default</option>
+              <option value="everyone">everyone</option>
+              <option value="mentionedUsers">mentioned users</option>
+              <option value="following">accounts followed</option>
+            </select>
+          </label>
+          <label class="x-api-create-field inline-check"><input id="xApiMadeWithAi" type="checkbox" /> Made with AI</label>
+        </div>
+        <div class="row x-api-actions">
+          <button id="xApiBuildBtn" type="button">Generate request</button>
+          <button id="xApiCopyBtn" type="button" disabled>Copy request</button>
+          <a id="xApiManualComposer" class="hidden" target="_blank" rel="noreferrer">Open manual composer</a>
+          <a href="https://developer.x.com/apitools/api" target="_blank" rel="noreferrer">Open X API tool</a>
+        </div>
+        <p id="xApiRequestStatus" class="muted" aria-live="polite">Choose an endpoint and parameters.</p>
+        <textarea id="xApiRequestOutput" class="x-api-request-output" rows="14" readonly placeholder="Generated cURL request appears here"></textarea>
       </section>
 
       <section id="tab-news" class="tab">

@@ -364,7 +364,7 @@ async function runUat() {
     const verbose = await request("GET", "/health/verbose?probe=false");
     const checks = Array.isArray(verbose.json?.checks) ? verbose.json.checks : [];
     const ids = new Set(checks.map((check) => String(check?.id || "")));
-    for (const id of ["database.prisma", "scheduler.cron", "sanity.scraper", "sanity.news_converter"]) {
+    for (const id of ["database.mongodb", "scheduler.cron", "sanity.scraper", "sanity.news_converter"]) {
       assert(ids.has(id), `GET /health/verbose missing check: ${id}`);
     }
 

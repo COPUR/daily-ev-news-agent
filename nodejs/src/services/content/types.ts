@@ -1,4 +1,4 @@
-import { ArticleStatus, Topic } from "@prisma/client";
+import type { ArticleStatus, Topic } from "../../domain/persistence.js";
 
 export type ContentInvariantSeverity = "error" | "warning";
 
@@ -10,20 +10,20 @@ export interface ContentInvariantViolation {
 }
 
 export interface ContentRawItemRecord {
-  id: number;
-  sourceId: number;
+  id: string;
+  sourceId: string;
   title: string;
   url: string;
   normalizedUrl: string;
   publishedAt: Date | null;
   author: string | null;
   summary: string | null;
-  rawPayload: string | null;
+  rawPayload: Record<string, unknown> | null;
 }
 
 export interface ContentSourceRecord {
-  id: number;
-  tagsJson: string | null;
+  id: string;
+  tags: string[];
 }
 
 export interface ContentSignalSnapshot {
@@ -34,12 +34,13 @@ export interface ContentSignalSnapshot {
   accepted: boolean;
   skipReason: string | null;
   minSignalScore: number;
-  signalsJson: Record<string, unknown> | null;
+  signals: Record<string, unknown> | null;
 }
 
 export interface ContentArticleCreateInput {
-  sourceId: number;
-  rawItemId: number;
+  sourceId: string;
+  rawItemId: string;
+  ingestionRunId: string;
   title: string;
   url: string;
   normalizedUrl: string;
@@ -48,14 +49,14 @@ export interface ContentArticleCreateInput {
   author: string | null;
   summary: string | null;
   language: string;
-  tagsJson: string | null;
+  tags: string[];
   topic: Topic;
   status: ArticleStatus;
-  signalsJson: string | null;
+  signals: Record<string, unknown> | null;
   jargonScore: number | null;
   trendPack: string | null;
   is2026Trend: boolean;
-  extractedFactsJson: string | null;
+  extractedFacts: Record<string, unknown> | null;
 }
 
 export interface ContentNormalizationResult {
@@ -67,7 +68,7 @@ export interface ContentNormalizationResult {
 }
 
 export interface ContentEnrichmentCandidate {
-  id: number;
+  id: string;
 }
 
 export interface ContentEnrichmentResult {

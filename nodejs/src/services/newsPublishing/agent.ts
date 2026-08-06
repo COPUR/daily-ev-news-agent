@@ -117,6 +117,7 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
       `Title: ${safeInput.title}`,
       `Summary: ${safeInput.summary}`,
       `Source URL: ${sourceUrl}`,
+      `Editorial persona: ${trimInput(env.EDITORIAL_PERSONA, 500)}`,
       "Write one factual, engaging X post. Use only supplied facts; do not infer numbers or claims.",
       "Include the exact source URL. Keep the complete post at or below 280 characters.",
       'Return only strict JSON: {"text":"..."}',

@@ -3,7 +3,7 @@ import type { JsonRecord } from "../../types/domain.js";
 export type IngestionSourceType = "rss" | "scrape" | "x" | "grok" | string;
 
 export interface IngestionSource {
-  id: number;
+  id: string;
   name: string;
   sourceType: IngestionSourceType;
   pollingMinutes: number;
@@ -19,11 +19,11 @@ export interface IngestionSignalSnapshot {
   accepted: boolean;
   skipReason: string | null;
   minSignalScore: number;
-  signalsJson: Record<string, unknown>;
+  signals: Record<string, unknown>;
 }
 
 export interface IngestionRawItemInput {
-  sourceId: number;
+  sourceId: string;
   runId: string;
   externalId: string | null;
   title: string;
@@ -39,5 +39,5 @@ export interface IngestionRunResult {
   itemsIngested: number;
   errorsCount: number;
   sources: JsonRecord[];
-  sourceIdsForDue: number[];
+  sourceIdsForDue: string[];
 }

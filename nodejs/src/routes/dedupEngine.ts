@@ -18,12 +18,12 @@ function sendRouteError(reply: any, error: unknown, fallbackStatus = 400) {
 export function createDedupEngineRouter() {
   const router = Router();
 
-  router.get("/health", (_request, reply) => {
+  router.get("/health", async (_request, reply) => {
     reply.json({
       status: "ok",
       service: "dedup-engine",
-      latestRun: dedupEngineService.getLatestRun(),
-      stats: dedupEngineService.getStats(),
+      latestRun: await dedupEngineService.getLatestRun(),
+      stats: await dedupEngineService.getStats(),
       utcTime: new Date().toISOString(),
     });
   });
@@ -32,8 +32,8 @@ export function createDedupEngineRouter() {
     reply.json(dedupEngineService.getSchemaDescriptor());
   });
 
-  router.get("/runs/latest", (_request, reply) => {
-    const latest = dedupEngineService.getLatestRun();
+  router.get("/runs/latest", async (_request, reply) => {
+    const latest = await dedupEngineService.getLatestRun();
     if (!latest) {
       reply.status(404).json({ detail: "No dedup run found." });
       return;

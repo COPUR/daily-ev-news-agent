@@ -1,31 +1,28 @@
-@startuml DailyEvNewsAgentSystemContext
+@startuml C4SystemContext
 !include <C4/C4_Context>
 
 title Daily EV News Agent - C4 Level 1 System Context
 LAYOUT_LANDSCAPE()
 
-Person(editor, "Editor / Operator", "Reviews news, edits newsletters, approves content, and publishes approved items.")
-Person(admin, "Platform Administrator", "Manages sources, policy, credentials, health, and recovery.")
-Person_Ext(automation, "Automation", "Controlled scripts or external schedulers that trigger API workflows.")
+Person(editor, "Editor / Operator", "Reviews news, authorizes newsletters, and approves individual publications.")
+Person(admin, "Platform Administrator", "Manages sources, policies, secrets, health, recovery, and deployment.")
+Person_Ext(automation, "Controlled Automation", "Triggers documented workflows through authenticated APIs or schedulers.")
 
-System(daily_ev, "Daily EV News Agent", "Ingests, enriches, deduplicates, ranks, curates, and publishes EV news.")
+System(daily_ev, "Daily EV News Agent", "Ingests, enriches, deduplicates, ranks, curates, and publishes EV news and CPO pricing intelligence.")
+System_Ext(keycloak, "Keycloak Identity Provider", "Issues OAuth access tokens and DPoP-bound authorization context.")
+System_Ext(news_sources, "News and Pricing Sources", "RSS, web pages, X reads, Grok discovery, and CPO tariff sources.")
+System_Ext(llm, "Model Providers", "Local or hosted inference behind the application LLM gateway.")
+System_Ext(x_api, "X API", "Reads sources and creates/verifies explicitly approved posts.")
+System_Ext(consumers, "Event Consumers", "Consume versioned, at-least-once Kafka or RabbitMQ messages idempotently.")
 
-System_Ext(keycloak, "Keycloak Identity Provider", "Authenticates users and issues DPoP-bound OAuth access tokens.")
-System_Ext(news_sources, "News Providers", "RSS feeds, web sites, X read API, and Grok-discovered sources.")
-System_Ext(llm, "LLM Providers", "Local/Ollama, OpenAI, Hugging Face, and xAI generation services.")
-System_Ext(search, "Serper Search", "Optional related-link discovery.")
-System_Ext(x_api, "X API", "Reads source records and creates/verifies approved posts.")
-System_Ext(event_consumers, "Event Consumers", "Downstream services consuming versioned Kafka event contracts.")
-
-Rel(editor, daily_ev, "Curates and publishes EV news", "HTTPS")
-Rel(admin, daily_ev, "Administers and monitors", "HTTPS")
+Rel(editor, daily_ev, "Curates and publishes approved content", "HTTPS")
+Rel(admin, daily_ev, "Administers and observes", "HTTPS")
 Rel(automation, daily_ev, "Triggers controlled workflows", "HTTPS/JSON")
-Rel(daily_ev, keycloak, "Uses for login and token verification", "OIDC/OAuth 2.1, JWKS, DPoP")
-Rel(daily_ev, news_sources, "Collects source records and content", "HTTPS, RSS/XML, HTML, JSON")
-Rel(daily_ev, llm, "Requests guarded generation and adjudication", "HTTPS/JSON")
-Rel(daily_ev, search, "Finds optional related links", "HTTPS/JSON")
-Rel(daily_ev, x_api, "Reads, creates, and verifies posts", "HTTPS/JSON")
-Rel(daily_ev, event_consumers, "Publishes versioned integration events", "Kafka protocol")
+Rel(daily_ev, keycloak, "Verifies identity and authorization", "OIDC/OAuth 2.1, JWKS, DPoP")
+Rel(daily_ev, news_sources, "Collects untrusted records", "HTTPS, RSS/XML, HTML, JSON")
+Rel(daily_ev, llm, "Requests policy-guarded inference", "HTTPS/JSON")
+Rel(daily_ev, x_api, "Reads and publishes with human approval", "HTTPS/JSON")
+Rel(daily_ev, consumers, "Publishes committed integration events", "Kafka/RabbitMQ")
 
 SHOW_LEGEND()
 @enduml

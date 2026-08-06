@@ -1,229 +1,43 @@
 # Implementation Documentation
 
-This is the implementation-level guide for the active Node.js runtime.
+## Persistence boundary
 
-## 1) Implementation Scope
+MongoDB is the sole application authority. Schemas and workload-shaped indexes
+live in [`../src/infrastructure/mongodb/models.ts`](../src/infrastructure/mongodb/models.ts).
+Connection, pool, topology, and transaction policy live in
+[`../src/infrastructure/mongodb/connection.ts`](../src/infrastructure/mongodb/connection.ts).
+Domain-facing conversion belongs in infrastructure mappers or bounded-context
+adapters; domain/application modules expose plain values and opaque identities.
 
-Primary runtime paths:
-- `src/server.ts`
-- `src/routes/api.ts`
-- `src/services/*`
-- `src/config/env.ts`
-- `prisma/schema.prisma`
-- `public/dashboard/*`
+## Adding a persisted capability
 
-Primary persistence:
-- Relational: SQLite via Prisma
-- Document: `.runtime/newsletter_documents.json`
+1. Name the owning aggregate, invariant, idempotency key, and transaction
+   boundary in the application service.
+2. Define or extend a domain port without importing Mongoose types.
+3. Implement native document reads/writes in an infrastructure adapter. Do not
+   translate table-shaped repositories into collections mechanically.
+4. Store shared mutable data once and reference it; embed only bounded data owned
+   by the aggregate.
+5. Add an index only for a named filter/sort/uniqueness requirement and include
+   its query-plan check when the path is critical.
+6. Co-write an outbox record in the business transaction when an integration
+   event must follow the mutation.
+7. Test schema rejection, duplicate/idempotent delivery, rollback, concurrent
+   claims or optimistic version conflicts, orphan detection, and outage behavior.
+8. Update the collection distribution policy and operational documentation.
 
-## 2) Runtime Bootstrap
-
-1. Load environment schema (`src/config/env.ts`)
-2. Connect Prisma (`src/db/client.ts`)
-3. Start scheduler (`src/services/scheduler.ts`)
-4. Start Express server and static dashboard (`src/server.ts`)
-
-### Boot sequence diagram
-
-```mermaid
-sequenceDiagram
-    participant ENV as env.ts
-    participant SRV as server.ts
-    participant DB as prisma
-    participant SCH as scheduler
-    participant HTTP as express
-
-    ENV-->>SRV: validated config
-    SRV->>DB: $connect()
-    SRV->>SCH: startScheduler()
-    SRV->>HTTP: app.listen()
-```
-
-## 3) Service Implementation Details
-
-### 3.1 API Router (`src/routes/api.ts`)
-
-Main route groups:
-- Health and diagnostics: `/health`, `/health/verbose`
-- Runtime admin: `/system/config`, `/system/secrets`
-- Source CRUD/health: `/sources`, `/sources/health`
-- News and clusters: `/articles/page`, `/articles/:id/status`, `/clusters/:id`
-- Pipeline control and logs: `/pipeline/run`, `/pipeline/run/async`, `/pipeline/runs/*`
-- Observability: `/system/metrics`, `/system/recovery`, `/system/logs/recent`, `/stats`
-- Daily posts: `/posts/latest`, `/posts/:postDate`
-- Newsletter workflow: `/newsletter/documents/*`
-
-Design choices:
-- Thin controller, heavy service-layer logic
-- Structured error payloads (`{ detail: ... }`)
-- Runtime probes aggregated in `health/verbose`
-
-### 3.2 Pipeline (`src/services/pipeline.ts`)
-
-Execution stages:
-1. `ingestSources` (RSS/scrape/X/Grok connectors)
-2. `normalizeRawItems` (RawItem -> Article)
-3. `enrichArticles` (full-text, facts, language/topic)
-4. `deduplicateRecent`
-5. `rankAndGeneratePost`
-6. `newsletterStore().upsertPipelineDraft`
-
-Date window rule:
-- Effective news date filtering is controlled by `INGEST_LOOKBACK_DAYS` and enforced as UTC date-only (today inclusive) during ingestion and selection.
-
-Guarantees:
-- A `PipelineRun` row is created before execution.
-- Each stage persists logs in `PipelineLog`.
-- Run finalization always updates success/failure and counters.
-
-### 3.3 Connectors
-
-- `rss.ts`: RSS parsing and item normalization.
-- `scrape.ts`: selector-based list crawling with robots checks.
-- `x.ts`: official X API ingestion (when bearer token configured).
-- `grok.ts`: xAI prompt-driven discovery of EV news links.
-
-Pattern usage:
-- `retrievalTools.ts` implements reusable fetch patterns inspired by workflow tooling:
-  - `textRetrievalTool`
-  - `urlRetrievalTool`
-- Block detection and resolved URL tracking are passed into enrichment metadata.
-
-### 3.4 Enrichment (`src/services/enrichment.ts`)
-
-Responsibilities:
-- Full text extraction (`extraction.ts`)
-- Topic classification and fact extraction
-- Retrieval metadata persistence (`blocked`, `reason`, `resolved_url`)
-- Optional related links enrichment via Serper
-
-### 3.5 Dedup + Ranking
-
-- `dedup.ts`: URL, title, SimHash, embedding similarity and cluster assignment.
-- `ranking.ts`: weighted topic/entity scoring and top-N selection bounded by env config.
-
-### 3.6 Daily Post and Refinement
-
-- `postGeneration.ts`
-  - Builds deterministic `citation_catalog` (`A1..An`)
-  - Calls configured provider or falls back rule-based
-  - Enforces citation coverage in markdown/text
-- `newsletterRefine.ts`
-  - Provider-agnostic refine prompt and JSON parsing
-  - Keeps citation tokens stable
-  - Supports TR/EN editing flow
-
-### 3.7 Newsletter Store (`src/services/newsletterStore.ts`)
-
-Core capabilities:
-- Upsert pipeline draft by `post_date`/`daily_post_id`
-- Maintain per-language variants
-- Validate citation coverage before approval/post
-- Append version history snapshots
-- Append audit transaction events
-- Handle status transitions:
-  - Document: `draft -> authorized -> posted` (+ `manual_posted`, `deleted`)
-  - Variant: `draft -> preauth -> authorized -> posted`
-
-### 3.8 X Publisher (`src/services/xPublisher.ts`)
-
-Flow:
-1. Build constrained post text (<= 280 chars)
-2. Create tweet via X API
-3. Verify tweet exists by id
-4. Return publish metadata (id, URL, timestamp)
-
-Failure behavior:
-- Throws typed errors (`XPublishError`)
-- Caller preserves safe state (authorized draft not lost)
-
-## 4) Dashboard Implementation
-
-Files:
-- `public/dashboard/index.html`
-- `public/dashboard/app.js`
-- `public/dashboard/style.css`
-
-Tabs implemented:
-- Overview, Sources, News, Observability, Newsletter, Version Studio, Config & Secrets, Logs
-
-Version Studio behavior:
-- Selects `versionId`
-- Displays payload snapshot, metadata, inferred transaction events, and related integration logs
-
-## 5) Data Persistence Implementation
-
-Relational (Prisma models):
-- `Source`, `RawItem`, `Article`, `DedupCluster`, `RelatedLink`
-- `DailyPost`, `DailyPostItem`
-- `PipelineRun`, `PipelineLog`
-
-Document store schema includes:
-- document status and metadata
-- collections with `news[]`, `citation_catalog[]`, `language_variants[]`
-- `versions[]` snapshots
-- `audit[]` transaction history
-
-## 6) Error Recovery and Idempotency
-
-Implemented patterns:
-- Stage-level error logging with persisted run summary
-- Connector-level warnings/errors without stopping entire run where safe
-- Re-run support with `forcePost` behavior
-- Posting failures keep draft/authorized state (no destructive rollback)
-- Citation validation gates authorization/post transitions
-
-## 7) Build, Test, Run
-
-From `$REPO_ROOT/nodejs`:
+## Executable guardrails
 
 ```bash
-npm install
-npm run prisma:generate
-npm run prisma:push
-npm run seed
-npm run build
-npm test
-npm run dev
+npm run storage:guardrails
+npm run mongo:distribution-policy
+npm run mongo:indexes
+npm run mongo:reconcile
+npm run mongo:query-plans
+npm run mongo:distribution-readiness
+npm run verify:fast
 ```
 
-Sanity checks:
-- `GET /health`
-- `GET /health/verbose?probe=false`
-  - verify `sanity.scraper` and `sanity.news_converter` checks
-- `POST /pipeline/run/async`
-- `GET /system/logs/recent?step=ingestion&level=error`
-- `GET /system/logs/recent?step=turkish_news`
-- Dashboard at `/dashboard/`
-
-## 8) Extension Guide
-
-### Add a new source connector
-
-1. Add `SourceType` enum value in Prisma schema.
-2. Implement `src/services/connectors/<new>.ts` returning `ConnectorResult`.
-3. Wire connector in `ingestSources()` switch.
-4. Add source config handling in UI/API docs.
-5. Add tests and health probe if external credentials are required.
-
-### Add a new LLM provider
-
-1. Extend `LLM_PROVIDER` enum in `env.ts`.
-2. Implement provider call in `postGeneration.ts` and `newsletterRefine.ts`.
-3. Add probe in `/health/verbose`.
-4. Add runtime config/secrets docs and UI keys.
-
-### Add a new editorial status rule
-
-1. Update status transition checks in `newsletterStore.ts`.
-2. Preserve backward compatibility for existing documents.
-3. Add version/audit annotation for the new action.
-4. Add regression tests for valid/invalid transitions.
-
-## 9) Related Documentation
-
-- `ARCHITECTURE_UML.md`
-- `DATA_JOURNEY.md`
-- `RUNTIME_OPERATIONS.md`
-- `INTEGRATION_MAP.md`
-- `DEPENDENCY_MAP.md`
+The project rejects relational compatibility adapters, local JSON authority,
+unmeasured sharding, speculative indexes, and independent database/broker writes.
+See [ADR-0010](../../docs/architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md).

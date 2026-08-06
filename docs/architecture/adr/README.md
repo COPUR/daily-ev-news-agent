@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR)
 
-Last updated: 2026-02-26
+Last reviewed: 2026-08-06
 
 This folder contains accepted architecture decisions for DDD/EDA extraction phases.
 
@@ -8,15 +8,16 @@ This folder contains accepted architecture decisions for DDD/EDA extraction phas
 
 | ADR | Phase | Status | Title |
 |---|---|---|---|
-| [ADR-0001]($REPO_ROOT/docs/architecture/adr/ADR-0001-ph0-event-envelope-observability.md) | PH-0 | Accepted | Canonical Event Envelope and Baseline Observability |
-| [ADR-0002]($REPO_ROOT/docs/architecture/adr/ADR-0002-ph1-api-router-decomposition.md) | PH-1 | Accepted | API Router Decomposition and Thin Controllers |
-| [ADR-0003]($REPO_ROOT/docs/architecture/adr/ADR-0003-ph2-ingestion-application-boundary.md) | PH-2 | Accepted | Ingestion Application Boundary and Connector Ports |
-| [ADR-0004]($REPO_ROOT/docs/architecture/adr/ADR-0004-ph3-content-service-boundary.md) | PH-3 | Accepted | Content Service Boundary and Transition Invariants |
-| [ADR-0005]($REPO_ROOT/docs/architecture/adr/ADR-0005-ph4-publishing-service-boundary.md) | PH-4 | Accepted | Publishing Service Boundary for Ranking and Post Generation |
-| [ADR-0006]($REPO_ROOT/docs/architecture/adr/ADR-0006-ph5-newsletter-aggregate-boundary.md) | PH-5 | Accepted | Newsletter Aggregate/Application Separation |
-| [ADR-0007]($REPO_ROOT/docs/architecture/adr/ADR-0007-ph6-llm-gateway-abstraction.md) | PH-6 | Accepted | Provider-Agnostic LLM Gateway and Policy Enforcement |
-| [ADR-0008]($REPO_ROOT/docs/architecture/adr/ADR-0008-ph7-platform-admin-boundary.md) | PH-7 | Accepted | Platform Admin Boundary and Scheduler Command/Event Path |
-| [ADR-0009]($REPO_ROOT/docs/architecture/adr/ADR-0009-ph8-eda-hardening-scaling-readiness.md) | PH-8 | Accepted | EDA Hardening for Idempotency, Outbox, and Scaling Readiness |
+| [ADR-0001](ADR-0001-ph0-event-envelope-observability.md) | PH-0 | Accepted | Canonical Event Envelope and Baseline Observability |
+| [ADR-0002](ADR-0002-ph1-api-router-decomposition.md) | PH-1 | Accepted | API Router Decomposition and Thin Controllers |
+| [ADR-0003](ADR-0003-ph2-ingestion-application-boundary.md) | PH-2 | Accepted | Ingestion Application Boundary and Connector Ports |
+| [ADR-0004](ADR-0004-ph3-content-service-boundary.md) | PH-3 | Accepted | Content Service Boundary and Transition Invariants |
+| [ADR-0005](ADR-0005-ph4-publishing-service-boundary.md) | PH-4 | Accepted | Publishing Service Boundary for Ranking and Post Generation |
+| [ADR-0006](ADR-0006-ph5-newsletter-aggregate-boundary.md) | PH-5 | Accepted | Newsletter Aggregate/Application Separation |
+| [ADR-0007](ADR-0007-ph6-llm-gateway-abstraction.md) | PH-6 | Accepted | Provider-Agnostic LLM Gateway and Policy Enforcement |
+| [ADR-0008](ADR-0008-ph7-platform-admin-boundary.md) | PH-7 | Accepted | Platform Admin Boundary and Scheduler Command/Event Path |
+| [ADR-0009](ADR-0009-ph8-eda-hardening-scaling-readiness.md) | PH-8 | Accepted | EDA Hardening for Idempotency, Outbox, and Scaling Readiness |
+| [ADR-0010](../ADR-0010-MONGODB-NATIVE-PERSISTENCE.md) | Persistence | Accepted | MongoDB-native authoritative persistence and SQL decommission |
 
 ## Template
 

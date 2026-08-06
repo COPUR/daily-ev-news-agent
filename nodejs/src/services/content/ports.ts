@@ -1,4 +1,4 @@
-import { ArticleStatus } from "@prisma/client";
+import type { ArticleStatus } from "../../domain/persistence.js";
 import type {
   ContentArticleCreateInput,
   ContentDedupRequestResult,
@@ -9,7 +9,7 @@ import type {
 
 export interface ContentNormalizationPersistencePort {
   listRawItemsByRunId(runId: string): Promise<ContentRawItemRecord[]>;
-  loadSource(sourceId: number): Promise<ContentSourceRecord | null>;
+  loadSource(sourceId: string): Promise<ContentSourceRecord | null>;
   createArticle(input: ContentArticleCreateInput): Promise<void>;
 }
 
@@ -19,12 +19,12 @@ export interface ContentEnrichmentPersistencePort {
 }
 
 export interface ContentEnricherPort {
-  enrichArticle(articleId: number): Promise<void>;
+  enrichArticle(articleId: string): Promise<void>;
 }
 
 export interface ContentStatusTransitionPersistencePort {
-  loadArticleStatus(articleId: number): Promise<ArticleStatus | null>;
-  persistArticleStatus(articleId: number, status: ArticleStatus): Promise<void>;
+  loadArticleStatus(articleId: string): Promise<ArticleStatus | null>;
+  persistArticleStatus(articleId: string, status: ArticleStatus): Promise<void>;
 }
 
 export interface ContentDedupRunnerPort {

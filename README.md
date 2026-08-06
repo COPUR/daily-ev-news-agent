@@ -3,7 +3,15 @@
 Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and API.
 
 ## Current status
-- Node.js stack is the only supported runtime.
+
+- Node.js is the only supported application runtime.
+- MongoDB 8 through Mongoose 9 is the sole application persistence stack.
+- The local Kubernetes manager is Docker Desktop (`docker-desktop` context,
+  kind-backed); the repository does not create a separate kind cluster.
+- Kubernetes data lives on PVC `mongodb-data-mongodb-0`, mounted at `/data/db` in
+  `mongodb-0`. Application pods have no database-file or JSON-authority mount.
+- Prisma, SQLite, and local JSON authorities are decommissioned and blocked by
+  `npm run storage:guardrails`.
 
 ## Compliance defaults
 - Respect `robots.txt` and site terms. Use a polite `USER_AGENT` and rate limiting (`REQUEST_RATE_LIMIT_SECONDS`).
@@ -17,8 +25,8 @@ Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and AP
 cd $REPO_ROOT/nodejs
 cp .env.example .env
 npm install
-npm run prisma:generate
-npm run prisma:push
+npm run storage:guardrails
+npm run mongo:indexes
 npm run seed
 npm run dev
 ```
@@ -71,7 +79,26 @@ docker compose up --build
 
 Compose starts:
 - API on `http://localhost:8000`
+- MongoDB 8 as a single-node replica set on `mongodb://127.0.0.1:27017`
 - bundled local LLM mock on `http://localhost:8081` (OpenAI-compatible + Ollama-compatible endpoints for health/smoke runs)
+
+## Local Kubernetes
+
+The local profile targets the active `docker-desktop` Kubernetes context. Docker
+Desktop uses kind internally as its cluster provider. The profile deploys MongoDB
+8 as a replica-set StatefulSet with a persistent claim, plus the Node application
+and a local LLM compatibility service.
+
+```bash
+./scripts/k8s-local-up.sh
+kubectl -n daily-ev-news port-forward service/daily-ev-news-agent 8000:8000
+```
+
+Open `http://127.0.0.1:8000/dashboard/`. The deployment guide, operational
+boundaries, and state-resilience diagram are in:
+
+- [`k8s/README.md`](k8s/README.md)
+- [`docs/architecture/KUBERNETES_STATE_RESILIENCE.md`](docs/architecture/KUBERNETES_STATE_RESILIENCE.md)
 
 ## Cluster boot (App + Turkish Gemma)
 
@@ -109,19 +136,22 @@ Optional overrides:
 - Ranking priority:
   `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other`.
 - Exactly one daily post per day (Markdown + plain text, `en`/`tr`).
-- Newsletter document lifecycle in local NoSQL:
+- Newsletter document lifecycle in MongoDB:
   document-level `draft -> authorized -> posted` (+ `manual_posted`, `deleted`),
   with per-language variant flow `draft -> preauth -> authorized -> posted`.
 - Dashboard pages for sources, history, observability/charts, logs, and runtime config/secrets.
 
 ## CI/CD
-- GitHub Actions workflows:
-- `CI`: uses Node 24 LTS + npm cache, runs principles verification, Prisma generate/push (SQLite), `npm test`, `npm run test:tdd:services` (service coverage guards), `npm run build`, in-job UAT workflow smoke (`npm run test:uat` against a local app + local LLM mock), Docker build, and compose smoke.
+
+- `CI`: uses Node 24 LTS + npm cache, starts a MongoDB replica set, synchronizes
+  indexes, runs documentation/storage/architecture/distribution guardrails,
+  `npm test`, service coverage checks, a clean build, UAT, image build, and
+  Compose smoke.
   - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
   - `Secret Scan`: gitleaks scanning.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
 - Gitpod + ChatGPT Atlas UAT shortcut: `cd nodejs && GITPOD_WORKSPACE_URL=https://<workspace>.gitpod.io ATLAS_API_KEY=... npm run test:uat:gitpod:atlas`.
-- Note: CI sets `DATABASE_URL` to an ephemeral SQLite file so Prisma commands work without secrets.
+- MongoDB migration, data reconciliation, query-plan, and decommission evidence is in [`docs/architecture/MONGODB_MIGRATION_REPORT.md`](docs/architecture/MONGODB_MIGRATION_REPORT.md).
 - Branch naming is enforced in CI (`scripts/check_branch_naming.mjs`).
 - Repository anonymity/security literal hygiene is enforced in CI (`scripts/check_repo_hygiene.mjs`) to block absolute user paths, external emails, and secret-like literals.
 - Dependency guardrail check: `node scripts/check_dependency_guardrails.mjs` (enforces allowlist + forbidden dependency policy + inventory/policy coverage from `nodejs/config/dependency-inventory.json`).
@@ -129,27 +159,14 @@ Optional overrides:
 - Boundary checklist check: `node scripts/check_boundary_checklist.mjs` (blocks route->repository and cross-domain repository coupling).
 - DDD/Hex anti-pattern guardrail check: `node scripts/check_ddd_hex_guardrails.mjs` (blocks new generic `utils/helpers` anti-patterns inside bounded contexts).
 
-## Migration documents
-- Node docs index: `$REPO_ROOT/nodejs/docs/README.md`
-- Node C4 Tier 2 application architecture: `$REPO_ROOT/nodejs/docs/C4_TIER2_APPLICATION.md`
-- Node use-case/workflow sequence diagrams: `$REPO_ROOT/nodejs/docs/USE_CASE_SEQUENCE_DIAGRAMS.md`
-- Node architecture and UML: `$REPO_ROOT/nodejs/docs/ARCHITECTURE_UML.md`
-- Node API catalogue: `$REPO_ROOT/nodejs/docs/API_CATALOGUE.md`
-- Node integration map: `$REPO_ROOT/nodejs/docs/INTEGRATION_MAP.md`
-- Node dependency map: `$REPO_ROOT/nodejs/docs/DEPENDENCY_MAP.md`
-- Node implementation documentation: `$REPO_ROOT/nodejs/docs/IMPLEMENTATION_DOCUMENTATION.md`
-- Node data journey: `$REPO_ROOT/nodejs/docs/DATA_JOURNEY.md`
-- Node runtime operations: `$REPO_ROOT/nodejs/docs/RUNTIME_OPERATIONS.md`
-- Node deployment guide: `$REPO_ROOT/nodejs/docs/DEPLOYMENT_GUIDE.md`
-- Node CI/CD guide: `$REPO_ROOT/nodejs/docs/CI_CD.md`
-- Repo security/anonymity plan: `$REPO_ROOT/docs/REPO_SECURITY_ANONYMITY_PLAN.md`
-- Node security RBAC/token guide: `$REPO_ROOT/nodejs/docs/SECURITY_RBAC_TOKEN_MANAGEMENT.md`
-- Node security architecture UML: `$REPO_ROOT/nodejs/docs/SECURITY_ARCHITECTURE_UML.md`
-- Node diagram sources (PlantUML): `$REPO_ROOT/nodejs/docs/diagrams/README.md`
-- Node runbook: `$REPO_ROOT/nodejs/README.md`
-- Node UAT workflow inventory: `$REPO_ROOT/nodejs/docs/UAT_WORKFLOWS.md`
-- CPO pricing engine implementation guide: `$REPO_ROOT/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
-- DDD + hexagonal microservices refactor plan: `$REPO_ROOT/docs/DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md`
+## Documentation
+
+- [Documentation index](docs/README.md)
+- [Node runtime documentation](nodejs/docs/README.md)
+- [PlantUML sources and rendered diagrams](nodejs/docs/diagrams/README.md)
+- [MongoDB migration and decommission report](docs/architecture/MONGODB_MIGRATION_REPORT.md)
+- [MongoDB-native persistence decision](docs/architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
+- [Local Kubernetes deployment](k8s/README.md)
 
 ## Dashboard URL
 - Start API/server with `npm run dev` in `/nodejs`

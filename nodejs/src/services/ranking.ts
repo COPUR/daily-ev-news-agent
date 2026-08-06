@@ -1,5 +1,4 @@
-import { ArticleStatus, Topic, type Article } from "@prisma/client";
-import { parseJson } from "../utils/json.js";
+import { ArticleStatus, Topic, type ArticleRecord } from "../domain/persistence.js";
 import { ingestionWindowUtc, isWithinIngestionWindow } from "./newsDatePolicy.js";
 
 const ENTITY_PRIORITY: Array<[string, RegExp, number]> = [
@@ -20,9 +19,9 @@ const TOPIC_PRIORITY = new Map<Topic, number>([
   [Topic.OTHER, 3],
 ]);
 
-function articleText(article: Article): string {
-  const facts = parseJson<Record<string, unknown>>(article.extractedFactsJson, {});
-  const entities = parseJson<Record<string, unknown>>(article.entitiesJson, {});
+function articleText(article: ArticleRecord): string {
+  const facts = article.extractedFacts ?? {};
+  const entities = article.entities ?? {};
   return [
     article.title,
     article.summary ?? "",
@@ -34,7 +33,7 @@ function articleText(article: Article): string {
     .toLowerCase();
 }
 
-function priorityScore(article: Article): number {
+function priorityScore(article: ArticleRecord): number {
   const text = articleText(article);
   for (const [, pattern, score] of ENTITY_PRIORITY) {
     if (pattern.test(text)) {
@@ -52,15 +51,15 @@ function recencyScore(publishedAt: Date | null): number {
   return 1 / (1 + ageHours / 12);
 }
 
-function factsRichness(article: Article): number {
-  const facts = parseJson<{ numbers?: unknown[]; who?: unknown[] }>(article.extractedFactsJson, {});
+function factsRichness(article: ArticleRecord): number {
+  const facts = (article.extractedFacts ?? {}) as { numbers?: unknown[]; who?: unknown[] };
   const numbers = Array.isArray(facts.numbers) ? facts.numbers.length : 0;
   const who = Array.isArray(facts.who) ? facts.who.length : 0;
   return Math.min(1, numbers * 0.1 + who * 0.08);
 }
 
-function trendBoost(article: Article): number {
-  const signals = parseJson<Record<string, unknown>>(article.signalsJson, {});
+function trendBoost(article: ArticleRecord): number {
+  const signals = article.signals ?? {};
   const jargonFromSignals = Number(signals.jargonScore ?? 0);
   const jargonScore = Number.isFinite(Number(article.jargonScore))
     ? Number(article.jargonScore)
@@ -77,9 +76,9 @@ function trendBoost(article: Article): number {
   return trendFlagBoost + packBoost + jargonBoost;
 }
 
-export function scoreArticle(article: Article, clusterSize: number): number {
+export function scoreArticle(article: ArticleRecord, clusterSize: number): number {
   const priority = priorityScore(article);
-  const recency = recencyScore(article.publishedAt);
+  const recency = recencyScore(article.publishedAt ?? null);
   const facts = factsRichness(article);
   const impact = Math.min(1, Math.log1p(Math.max(1, clusterSize)) / 1.2);
   const trend = trendBoost(article);
@@ -92,13 +91,13 @@ export function scoreArticle(article: Article, clusterSize: number): number {
 }
 
 export function selectTopArticles(
-  articles: Article[],
-  clusterSizes: Map<number, number>,
+  articles: ArticleRecord[],
+  clusterSizes: Map<string, number>,
   minItems: number,
   maxItems: number,
   desiredItems: number,
   options?: { lookbackDays?: number; now?: Date },
-): Article[] {
+): ArticleRecord[] {
   const now = options?.now ?? new Date();
   const lookbackRaw = Number(options?.lookbackDays ?? 3);
   const lookbackDays = Number.isFinite(lookbackRaw) ? Math.max(0, Math.floor(lookbackRaw)) : 3;

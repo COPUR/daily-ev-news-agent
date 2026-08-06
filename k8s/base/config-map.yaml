@@ -1,0 +1,49 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: daily-ev-news-agent-config
+  labels:
+    app.kubernetes.io/name: daily-ev-news-agent
+    app.kubernetes.io/component: api
+data:
+  APP_NAME: Daily EV News Agent
+  APP_HOST: 0.0.0.0
+  APP_PORT: "8000"
+  CORS_ALLOWED_ORIGINS_CSV: http://localhost:8000,http://127.0.0.1:8000
+  SERVE_DASHBOARD_STATIC: "true"
+  MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0
+  MONGODB_REQUIRE_REPLICA_SET: "true"
+  MONGODB_AUTO_INDEX: "false"
+  MONGODB_MAX_POOL_SIZE: "40"
+  MONGODB_MIN_POOL_SIZE: "2"
+  LOG_LEVEL: info
+  RUNTIME_CONFIG_WRITABLE: "false"
+  REQUEST_TIMEOUT_SECONDS: "25"
+  REQUEST_RATE_LIMIT_SECONDS: "1.5"
+  INGEST_LOOKBACK_DAYS: "3"
+  ENRICH_MAX_PER_RUN: "250"
+  ENRICH_CONCURRENCY: "6"
+  EXTRACTION_MIN_CHARS: "800"
+  EXTRACTION_JS_RENDER_FALLBACK: "true"
+  DAILY_POST_HOUR_UTC: "0"
+  DAILY_POST_MINUTE_UTC: "5"
+  DAILY_ITEMS_MIN: "3"
+  DAILY_ITEMS_MAX: "7"
+  DAILY_ITEMS_DEFAULT: "5"
+  LLM_PROVIDER: none
+  LOCAL_LLM_BASE_URL: http://daily-ev-news-llm:8081
+  LOCAL_LLM_MODEL: local-model
+  LOCAL_LLM_TIMEOUT_SECONDS: "30"
+  OLLAMA_BASE_URL: ""
+  OLLAMA_MODEL: ""
+  DEDUP_AI_PROVIDER: none
+  SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: "true"
+  INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: "true"
+  OAUTH2_DPOP_ENABLED: "false"
+  OAUTH2_BYPASS_PATHS_CSV: /health,/health/verbose
+  CPO_ENGINE_SHARD_COUNT: "1"
+  CPO_ENGINE_SHARD_INDEX: "0"
+  CPO_PIPELINE_LOCK_ENABLED: "true"
+  EVENT_OUTBOX_ENABLED: "false"
+  EVENT_OUTBOX_DISPATCHER_ENABLED: "false"
+  EVENT_GUARDRAIL_MONGODB_ONLY: "true"

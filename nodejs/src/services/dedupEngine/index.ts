@@ -1,9 +1,8 @@
 import { env } from "../../config/env.js";
-import { prisma } from "../../db/client.js";
 import { createConfiguredDedupAiJudge } from "./aiJudge.js";
 import { DEFAULT_DEDUP_DECISION_POLICY } from "./domain.js";
-import { PrismaDedupArticleGateway } from "./prismaGateway.js";
-import { DedupEngineNoSqlRepository } from "./repository.js";
+import { MongooseDedupArticleGateway } from "./mongooseGateway.js";
+import { DedupEngineMongoRepository } from "./repository.js";
 import { DedupEngineService } from "./service.js";
 
 const dedupDecisionPolicy = {
@@ -12,8 +11,8 @@ const dedupDecisionPolicy = {
 };
 
 export const dedupEngineService = new DedupEngineService(
-  new PrismaDedupArticleGateway(prisma),
-  new DedupEngineNoSqlRepository(),
+  new MongooseDedupArticleGateway(),
+  new DedupEngineMongoRepository(),
   undefined,
   createConfiguredDedupAiJudge(),
   dedupDecisionPolicy,

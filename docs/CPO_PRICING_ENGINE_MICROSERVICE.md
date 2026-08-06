@@ -1,15 +1,15 @@
 # CPO Pricing Engine Microservice
 
-Last updated: 2026-02-25
+Last reviewed: 2026-08-06
 
-Detailed implementation walk-through is documented in:
-- `$REPO_ROOT/docs/CPO_PRICING_ENGINE_HOW_IT_WORKS.md`
+Detailed implementation walk-through:
+[CPO Pricing Engine - How It Works](CPO_PRICING_ENGINE_HOW_IT_WORKS.md).
 
 ## 1) Goal
 Build a general-purpose CPO pricing microservice that:
 - runs per-CPO pricing scrapers/parsers,
-- persists policy and pricing as separate NoSQL collections per CPO,
-- keeps normalized data in a 3NF-inspired structure,
+- persists policy and pricing as separate MongoDB collections per CPO,
+- keeps shared authority in reference-oriented MongoDB collections,
 - supports latest + history + batch review APIs.
 
 ## 2) Generalist Service Approach
@@ -24,7 +24,7 @@ The service is designed as a reusable engine, not a single-CPO script:
 - `Failure isolation`: batch runs continue even if one CPO parser fails.
 
 ## 2.1) Kafka-like Engine Topology
-Low-coupling, high-cohesion flow is implemented with topic-based in-memory bus and consumer groups:
+Low-coupling, high-cohesion orchestration uses a topic-based application bus and consumer groups:
 - Topic `pricing.scrape.requested` -> consumer group `scraper-workers` (parallel workers per tenant/CPO)
 - Topic `pricing.scrape.completed` -> consumer group `aggregator-workers` (parallel ingest with SSoT commit lock)
 - Topic `pricing.scrape.failed` -> consumer group `tenant-failure-summary`
@@ -37,9 +37,14 @@ This mirrors Kafka semantics:
 - configurable concurrency
 - asynchronous event fan-out
 
-Single Source of Truth guarantee:
-- writes to normalized collections are serialized with a commit mutex in aggregator stage.
-- scraper stage remains parallel while persistence remains consistent.
+Single-source-of-truth guarantee:
+- scraper work may run in parallel, but each CPO persistence unit commits its
+  snapshots, lines, review, comparison, notification, and required outbox state
+  through a bounded MongoDB transaction;
+- a MongoDB-backed runtime lease prevents two replicas from executing the same
+  configured worker partition concurrently;
+- `CPO_ENGINE_SHARD_COUNT` describes application worker partitions, not MongoDB
+  storage sharding.
 
 ## 2.2) Catalog + Enablement Alignment
 Source configs are now seeded from an EPDK catalog CSV and an explicit enablement file:
@@ -51,7 +56,7 @@ Guardrail note:
 - Sanitization command: `cd nodejs && npm run sanitize:cpo-catalog`
 
 Runtime behavior:
-- All catalog CPOs are projected into `cpoSourceConfigs`.
+- All catalog CPOs are projected into `cpo_source_configs`.
 - `tenantId` is enforced as `tenantId = cpoKey` (each scraper is a tenant).
 - Only CPO keys in enablement list and with implemented scraper adapters are enabled by default.
 - UI toggles can still override enabled/disabled state after initial seed.
@@ -59,59 +64,63 @@ Runtime behavior:
   - canonical scrapers (`solarsarj`, `zes`, ...),
   - plus generic catalog scrapers for every remaining CPO key.
 
-## 3) NoSQL Schema (3NF-inspired)
-Even in document storage, data is normalized into linked collections to avoid update anomalies.
+## 3) MongoDB schema (reference-first)
+
+Shared entities are stored once in linked collections to avoid update anomalies.
+The references below are application-enforced and indexed; MongoDB does not
+provide foreign-key constraints, so `npm run mongo:reconcile` verifies the
+critical edges.
 
 ### Collections
-1. `cpoRegistry`
-- PK: `cpoKey`
+1. `cpo_registry`
+- Identity: `cpoKey`
 - Purpose: master CPO record and pointers to latest snapshots/events.
 
-2. `pricingSnapshots`
-- PK: `id`
-- FK: `cpoKey -> cpoRegistry.cpoKey`
+2. `cpo_pricing_snapshots`
+- Identity: `id`
+- Reference: `cpoKey -> cpo_registry.cpoKey`
 - Purpose: deduplicated pricing versions per CPO.
 
-3. `pricingLines`
-- PK: `id`
-- FK: `pricingSnapshotId -> pricingSnapshots.id`
-- FK: `cpoKey -> cpoRegistry.cpoKey`
+3. `cpo_pricing_lines`
+- Identity: `id`
+- Reference: `pricingSnapshotId -> cpo_pricing_snapshots.id`
+- Reference: `cpoKey -> cpo_registry.cpoKey`
 - Purpose: normalized AC/DC/HPC tariff lines.
 
-4. `policySnapshots`
-- PK: `id`
-- FK: `cpoKey -> cpoRegistry.cpoKey`
+4. `cpo_policy_snapshots`
+- Identity: `id`
+- Reference: `cpoKey -> cpo_registry.cpoKey`
 - Purpose: deduplicated policy versions per CPO.
 
-5. `policyClauses`
-- PK: `id`
-- FK: `policySnapshotId -> policySnapshots.id`
-- FK: `cpoKey -> cpoRegistry.cpoKey`
+5. `cpo_policy_clauses`
+- Identity: `id`
+- Reference: `policySnapshotId -> cpo_policy_snapshots.id`
+- Reference: `cpoKey -> cpo_registry.cpoKey`
 - Purpose: policy clause records (`prereq`, `penalty`, `guest_pricing`, etc.).
 
-6. `reviewEvents`
-- PK: `id`
-- FK: `cpoKey -> cpoRegistry.cpoKey`
-- FK: `pricingSnapshotId -> pricingSnapshots.id`
-- FK: `policySnapshotId -> policySnapshots.id`
+6. `cpo_review_events`
+- Identity: `id`
+- Reference: `cpoKey -> cpo_registry.cpoKey`
+- Reference: `pricingSnapshotId -> cpo_pricing_snapshots.id`
+- Reference: `policySnapshotId -> cpo_policy_snapshots.id`
 - Purpose: immutable run history with notes/warnings/invariant violations.
 
-7. `priceComparisons`
-- PK: `id`
-- FK: `reviewEventId -> reviewEvents.id`
-- FK: `fromPricingSnapshotId -> pricingSnapshots.id`
-- FK: `toPricingSnapshotId -> pricingSnapshots.id`
+7. `cpo_price_comparisons`
+- Identity: `id`
+- Reference: `reviewEventId -> cpo_review_events.id`
+- Reference: `fromPricingSnapshotId -> cpo_pricing_snapshots.id`
+- Reference: `toPricingSnapshotId -> cpo_pricing_snapshots.id`
 - Purpose: summary comparison for each run (changed lines, net delta, max percent change).
 
-8. `comparisonLines`
-- PK: `id`
-- FK: `comparisonId -> priceComparisons.id`
+8. `cpo_comparison_lines`
+- Identity: `id`
+- Reference: `comparisonId -> cpo_price_comparisons.id`
 - Purpose: line-level deltas with `deltaAmountTlPerKwh` and `deltaPercent`.
 
-9. `notifications`
-- PK: `id`
-- FK: `comparisonId -> priceComparisons.id`
-- FK: `reviewEventId -> reviewEvents.id`
+9. `cpo_notifications`
+- Identity: `id`
+- Reference: `comparisonId -> cpo_price_comparisons.id`
+- Reference: `reviewEventId -> cpo_review_events.id`
 - Purpose: generated alerts for detected pricing changes.
 
 ## 4) DDD and Invariants
@@ -166,13 +175,19 @@ Response includes:
 - per-tenant summary for operational monitoring
 
 ## 7) Storage Config
-- Env key: `CPO_PRICING_NOSQL_PATH`
-- Default: `./.runtime/cpo_pricing_engine.json`
+- MongoDB authority: `MONGODB_URI`
+- Replica-set enforcement: `MONGODB_REQUIRE_REPLICA_SET=true`
+
+Critical CPO history and line queries are covered by compound indexes such as
+`(cpoKey, createdAt, id)`, `(comparisonId, id)`, and
+`(pricingSnapshotId, productId, id)`. Run `npm run mongo:query-plans` after query
+or index changes. MongoDB storage sharding remains deferred until the measured
+distribution gates pass.
 
 ## 8) Professional Backlog (Engine Track)
 | ID | Priority | Area | Task | Status |
 |---|---|---|---|---|
-| CPE-001 | P0 | Domain | Normalize pricing/policy into 3NF-inspired NoSQL collections | ✅ Done |
+| CPE-001 | P0 | Domain | Normalize pricing/policy into reference-oriented MongoDB collections | ✅ Done |
 | CPE-002 | P0 | Service | Add engine service with single + batch review orchestration | ✅ Done |
 | CPE-003 | P0 | API | Publish microservice endpoints for review/latest/history/schema | ✅ Done |
 | CPE-004 | P0 | Quality | Add invariant validation and persist violations per event | ✅ Done |
@@ -182,7 +197,7 @@ Response includes:
 | CPE-008 | P1 | Coverage | Add parser onboarding contract for new CPO adapters | 🔄 Next |
 | CPE-009 | P1 | Scheduler | Add periodic batch job and retry strategy | 🔄 Next |
 | CPE-010 | P1 | Alerting | Add anomaly detection on sudden pricing/policy changes | 🔄 Next |
-| CPE-011 | P2 | Scale | Add optional external NoSQL backend (Mongo/DocumentDB adapter) | 🔄 Planned |
+| CPE-011 | P2 | Scale | Make MongoDB the authoritative reference-oriented store | ✅ Done |
 
 ## 9) TDD Coverage Gate
 Command:

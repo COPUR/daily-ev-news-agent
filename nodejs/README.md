@@ -5,8 +5,8 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 ## Stack
 - Node.js 24.15+ LTS (24.18.0 pinned in CI and containers)
 - ExpressJS API + static dashboard
-- Prisma ORM
-- SQLite default DB (`file:./data/ev_news_node.db`)
+- Mongoose 9 with MongoDB 8
+- MongoDB replica-set authority with native ObjectId references and transactions
 - `node-cron` scheduler
 - Optional LLM providers: OpenAI, Ollama, Hugging Face, xAI (Grok)
 
@@ -15,7 +15,7 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Expanded source catalog seeded for EV/AV/Tesla/AI signals (Tesla/AV + OpenAI/NVIDIA/HF + policy/research feeds).
 - 2026 taxonomy packs for Reasoning Models + Physical AI (NVIDIA/Tesla/OpenAI/General) with per-source signal scoring.
 - Enrichment: full-text extraction, key facts, optional related links via Serper.
-- Enrichment persists `signalsJson`, `jargonScore`, `trendPack`, and `is2026Trend`.
+- Enrichment persists native `signals`, `jargonScore`, `trendPack`, and `is2026Trend` fields.
 - Content domain boundary: normalization + enrichment run through `src/services/content/application.ts` with invariant checks.
 - Article status transitions are guarded by content invariants (`new/duplicate/ignored/selected`) and invalid transitions are rejected.
 - Dedup: deterministic decision model over URL/title/SimHash/embedding, with optional AI tie-break only for ambiguous pairs.
@@ -23,7 +23,7 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Priority order baseline:
   `Tesla > Hypercars > NVIDIA > Openpilot > BYD > AV > Vehicle Software > BMS > Battery > SDV > EV > Other`.
 - One daily post in `en` or `tr` with citations.
-- Newsletter lifecycle in local NoSQL document store:
+- Newsletter lifecycle in MongoDB:
   document-level `draft -> authorized -> posted`, plus `manual_posted` and `deleted`,
   with per-language variant `post_status` flow `draft -> preauth -> authorized -> posted`.
 - Per-news X publishing: each approved collection item is rewritten by a guarded multimodal agent, published at most once, and persisted in `posted_news`.
@@ -47,8 +47,7 @@ Inspired by tool/workflow patterns but implemented as code services:
 cd $REPO_ROOT/nodejs
 cp .env.example .env
 npm install
-npm run prisma:generate
-npm run prisma:push
+npm run mongo:indexes
 npm run seed
 npm run dev
 ```
@@ -144,7 +143,7 @@ npm run sanitize:cpo-catalog
 
 ## 2026 Trend Config
 
-`Source.configJson` now supports:
+The MongoDB `sources.config` document supports:
 - `includeKeywords: string[]`
 - `excludeKeywords: string[]`
 - `termPacks: string[]`
@@ -208,14 +207,14 @@ Workflow:
 1. Approve a source article in the Newsletter tab.
 2. Select the output language and click `Rewrite + Post to X` on that article.
 3. The agent uses a validated RSS media URL with OpenAI/xAI vision when available; otherwise it records a text-only fallback.
-4. The service reserves one language-independent dedupe key before calling X and finalizes the `posted_news` row as `posted`, `failed`, or `uncertain`.
+4. The service reserves one language-independent dedupe key before calling X and finalizes the `posted_news` document as `posted`, `failed`, or `uncertain`.
 
 Guardrails:
 
 - The exact source URL is mandatory and the complete output must be at most 280 characters.
 - Secret-like literals, email addresses, and phone numbers block the side effect.
 - Image inputs require public HTTPS DNS resolution and reject private hosts, credentials, nonstandard ports, and signed/secret query parameters.
-- `posting` and `uncertain` rows cannot be retried automatically, preventing duplicate posts after ambiguous X timeouts.
+- `posting` and `uncertain` documents cannot be retried automatically, preventing duplicate posts after ambiguous X timeouts.
 - X and LLM credentials remain runtime-only; `posted_news` stores only compact policy hashes/decisions, never raw requests or secrets.
 
 ## Turkish refine via Hugging Face (YTU)
@@ -237,7 +236,16 @@ Then restart API/dashboard.
 npm test
 ```
 
-Current suite includes URL normalization and dedup clustering tests.
+The suite covers domain invariants, MongoDB transactions and references,
+reconciliation/query plans, event idempotency, catalog/CPO services, security,
+editorial harness policy, routing, and external-side-effect guardrails.
+
+Documentation and diagram parity:
+
+```bash
+npm run docs:guardrails
+plantuml -checkonly docs/diagrams/*.puml
+```
 
 Service-level TDD coverage guards (CI-enforced):
 
@@ -291,7 +299,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-The compose stack also launches a lightweight local LLM mock service at `http://localhost:8081` so `/health/verbose` and local LLM dashboard flows can run without a heavyweight model.
+The Compose stack starts MongoDB 8 as `rs0` and launches a lightweight local LLM
+mock service at `http://localhost:8081` so `/health/verbose` and local LLM dashboard
+flows can run without a heavyweight model.
 
 For real Turkish Gemma in a separate Dockerized LLM service (cluster mode), use the root script:
 
@@ -300,21 +310,14 @@ cd $REPO_ROOT
 ./scripts/cluster-up.sh
 ```
 
-## Roadmap and migration docs
-- `docs/README.md`
-- `docs/C4_TIER2_APPLICATION.md`
-- `docs/USE_CASE_SEQUENCE_DIAGRAMS.md`
-- `docs/ARCHITECTURE_UML.md`
-- `docs/API_CATALOGUE.md`
-- `docs/INTEGRATION_MAP.md`
-- `docs/DEPENDENCY_MAP.md`
-- `docs/IMPLEMENTATION_DOCUMENTATION.md`
-- `docs/DATA_JOURNEY.md`
-- `docs/RUNTIME_OPERATIONS.md`
-- `docs/DEPLOYMENT_GUIDE.md`
-- `docs/CI_CD.md`
-- `docs/SECURITY_ARCHITECTURE_UML.md`
-- `docs/SECURITY_RBAC_TOKEN_MANAGEMENT.md`
-- `docs/diagrams/README.md`
-- `docs/NODE_MIGRATION_ROADMAP.md`
-- `docs/NODE_MIGRATION_PLAN.md`
+## Documentation
+
+- [Node documentation index](docs/README.md)
+- [Architecture and persistence](docs/ARCHITECTURE_UML.md)
+- [C4 containers/deployment](docs/C4_TIER2_APPLICATION.md)
+- [Use-case diagrams](docs/USE_CASE_SEQUENCE_DIAGRAMS.md)
+- [API catalogue](docs/API_CATALOGUE.md)
+- [Operations and deployment](docs/RUNTIME_OPERATIONS.md)
+- [PlantUML sources and SVG renders](docs/diagrams/README.md)
+- [Repository documentation index](../docs/README.md)
+- [MongoDB migration report](../docs/architecture/MONGODB_MIGRATION_REPORT.md)

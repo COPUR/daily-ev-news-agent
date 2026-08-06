@@ -11,18 +11,23 @@ Triggers:
 - Manual (`workflow_dispatch`)
 
 Stages:
-1. **Quality (Node 20)**
+1. **Quality (Node 24)**
    - Install Node dependencies (`npm ci`) with npm cache
    - `node ../scripts/check_branch_naming.mjs` (enforces branch naming convention)
    - `node ../scripts/check_repo_hygiene.mjs` (anonymity + security literal leak guard)
    - `node ../scripts/verify_principles.mjs`
-   - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + NoSQL/messaging policy)
+   - `node ../scripts/check_dependency_guardrails.mjs` (allowlist + inventory + MongoDB/messaging policy)
    - `node ../scripts/check_architecture_boundaries.mjs`
    - `node ../scripts/check_boundary_checklist.mjs`
    - `node ../scripts/check_ddd_hex_guardrails.mjs`
-   - `npm run prisma:generate`
-   - `npm run prisma:push`
-   - `npm run migrate:nosql:smoke -- --dedup-run-id=dedup_legacy_sql_bootstrap_ci`
+   - `npm run docs:guardrails` (Markdown links, route catalogue, active storage terminology, PlantUML source/render parity)
+   - `npm run storage:guardrails`
+   - `npm run mongo:distribution-policy`
+   - start MongoDB 8 and initialize replica set `rs0`
+   - `npm run mongo:indexes`
+   - `npm run mongo:reconcile`
+   - `npm run mongo:query-plans`
+   - `npm run mongo:distribution-readiness`
    - `npm test`
    - `npm run test:tdd:services` (service-level TDD/coverage guards)
    - `npm run build`
@@ -77,7 +82,15 @@ Image:
 - `cd nodejs && npm run ddd:guardrails`
 - `cd nodejs && npm run test:node-only`
 - `cd nodejs && npm run test:tdd:services`
-- `cd nodejs && npm run migrate:nosql:smoke`
+- `cd nodejs && npm run storage:guardrails`
+- `cd nodejs && npm run docs:guardrails`
+- `plantuml -checkonly nodejs/docs/diagrams/*.puml`
+- `plantuml -tsvg -o rendered nodejs/docs/diagrams/*.puml`
+- `cd nodejs && npm run mongo:distribution-policy`
+- `cd nodejs && npm run mongo:indexes`
+- `cd nodejs && npm run mongo:reconcile`
+- `cd nodejs && npm run mongo:query-plans`
+- `cd nodejs && npm run mongo:distribution-readiness`
 - `cd nodejs && npm run test:uat`
 
 ## Branch naming standard

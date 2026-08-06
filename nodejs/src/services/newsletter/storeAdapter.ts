@@ -63,7 +63,7 @@ export class NewsletterStoreAdapter implements NewsletterRepositoryPort {
   async approveNewsItem(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     approved: boolean;
     actor?: string;
     note?: string | null;
@@ -86,7 +86,7 @@ export class NewsletterStoreAdapter implements NewsletterRepositoryPort {
   async upsertPipelineDraft(args: {
     runId: string;
     postDate: string;
-    dailyPostId: number;
+    dailyPostId: string;
     outputLanguage: string;
     headline: string;
     contentMarkdown: string;
@@ -97,7 +97,7 @@ export class NewsletterStoreAdapter implements NewsletterRepositoryPort {
     return newsletterStore().upsertPipelineDraft(args);
   }
 
-  async findDocumentByDailyPostId(dailyPostId: number) {
+  async findDocumentByDailyPostId(dailyPostId: string) {
     return newsletterStore().findDocumentByDailyPostId(dailyPostId);
   }
 }

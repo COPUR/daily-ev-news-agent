@@ -40,6 +40,18 @@ export type LlmGatewayChatRequest = {
   minP?: number;
 };
 
+export type LlmGatewayTaskToolMode = "none" | "named-allowlist";
+
+export type LlmGatewayTaskExecutionPolicy = {
+  id: string;
+  toolMode?: LlmGatewayTaskToolMode;
+  allowedToolNames?: string[];
+};
+
+export type LlmGatewayTaskRequest = LlmGatewayChatRequest & {
+  task: LlmGatewayTaskExecutionPolicy;
+};
+
 export type LlmGatewayResponse = {
   provider: LlmGatewayProvider;
   endpointUrl: string | null;
@@ -50,4 +62,12 @@ export type LlmGatewayResponse = {
   content: string;
   reasoning: string | null;
   policyAudit?: LlmPolicyAuditSnapshot;
+};
+
+export type LlmGatewayTaskResponse = LlmGatewayResponse & {
+  task: {
+    id: string;
+    toolMode: LlmGatewayTaskToolMode;
+    allowedToolNames: string[];
+  };
 };

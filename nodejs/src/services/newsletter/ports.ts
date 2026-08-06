@@ -1,4 +1,4 @@
-import type { Article } from "@prisma/client";
+import type { ArticleRecord } from "../../domain/persistence.js";
 import type { CitationReference, JsonRecord, NewsletterDocument } from "../../types/domain.js";
 
 export interface NewsletterRepositoryPort {
@@ -47,7 +47,7 @@ export interface NewsletterRepositoryPort {
   approveNewsItem(args: {
     documentId: string;
     collectionId: string;
-    articleId: number;
+    articleId: string;
     approved: boolean;
     actor?: string;
     note?: string | null;
@@ -64,7 +64,7 @@ export interface NewsletterRepositoryPort {
   upsertPipelineDraft(args: {
     runId: string;
     postDate: string;
-    dailyPostId: number;
+    dailyPostId: string;
     outputLanguage: string;
     headline: string;
     contentMarkdown: string;
@@ -72,13 +72,13 @@ export interface NewsletterRepositoryPort {
     selectedNews: JsonRecord[];
     citationCatalog?: CitationReference[];
   }): Promise<NewsletterDocument>;
-  findDocumentByDailyPostId(dailyPostId: number): Promise<NewsletterDocument | null>;
+  findDocumentByDailyPostId(dailyPostId: string): Promise<NewsletterDocument | null>;
 }
 
 export interface NewsletterArticleVariantPort {
-  findArticlesByIds(articleIds: number[]): Promise<Article[]>;
+  findArticlesByIds(articleIds: string[]): Promise<ArticleRecord[]>;
   upsertTurkishVariant(args: {
-    article: Article;
+    article: ArticleRecord;
     sourceLanguage: string;
     tone: string;
     contextLevel: string;

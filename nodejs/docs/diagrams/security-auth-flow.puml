@@ -1,36 +1,37 @@
-@startuml
-title Security Auth Flow - OAuth2.1 + DPoP and Legacy Internal Auth
+@startuml SecurityAuthFlow
+title Security Authentication and Secret Storage
 skinparam shadowing false
 
 actor User
-participant "SPA UI" as SPA
-participant "Legacy Dashboard" as Dashboard
-participant "Keycloak IdP" as IdP
+participant "SPA" as SPA
+participant "Bundled Dashboard" as Dashboard
+participant "Keycloak" as IdP
 participant "Node API" as API
-database "SQLite\n(InternalAuthSession + RuntimeSecret)" as DB
-collections "DPoP Replay Cache\n(in-memory TTL)" as Replay
+collections "DPoP Replay Cache\nin-memory TTL" as Replay
+database "MongoDB internal_auth_tokens" as Tokens
+database "MongoDB runtime_secrets\nencrypted envelopes" as Secrets
 
-group OAuth2.1 + PKCE + DPoP mode
-  User -> SPA : Login/Register
-  SPA -> SPA : Generate PKCE + DPoP keypair
-  SPA -> IdP : Authorization code request
-  IdP --> SPA : Authorization code
-  SPA -> IdP : Token exchange + DPoP proof
-  IdP --> SPA : Access token (cnf.jkt) + refresh token
-  SPA -> API : Authorization: DPoP <token>\nDPoP: <proof>
-  API -> IdP : Verify JWT via JWKS
-  API -> Replay : Enforce jti replay TTL
-  API --> SPA : Protected API response
+group OAuth 2.1 + PKCE + DPoP
+  User -> SPA : sign in
+  SPA -> SPA : generate PKCE verifier + DPoP key pair
+  SPA -> IdP : authorization request
+  IdP --> SPA : code
+  SPA -> IdP : code exchange + DPoP proof
+  IdP --> SPA : bound access/refresh tokens
+  SPA -> API : Authorization + DPoP proof
+  API -> IdP : verify JWT through JWKS
+  API -> Replay : reject reused jti
+  API --> SPA : authorized response
 end
 
-group Legacy internal auth mode
-  User -> Dashboard : Enter internal credentials
+group Internal administration
+  User -> Dashboard : enter internal credentials
   Dashboard -> API : POST /authenticate
-  API -> DB : Verify hash + issue short-lived JWT
-  API --> Dashboard : Bearer token
-  Dashboard -> API : GET/PUT /system/config* (Bearer)
-  API -> DB : Authorize token session/jti
-  API --> Dashboard : Masked config/secret metadata
+  API -> Tokens : verify hash + persist short-lived token lifecycle
+  API --> Dashboard : bearer token
+  Dashboard -> API : protected config/secret command
+  API -> Tokens : authorize active session/jti
+  API -> Secrets : read metadata or write encrypted envelope
+  API --> Dashboard : masked metadata only
 end
-
 @enduml

@@ -1,5 +1,5 @@
 import { canonicalDomain } from "../utils/url.js";
-import { Topic } from "@prisma/client";
+import { Topic } from "../domain/persistence.js";
 import { textRetrievalTool } from "./retrievalTools.js";
 
 const NUMBER_PATTERN = /\b(\d+(?:\.\d+)?)\s*(kwh|gwh|mwh|km|miles|usd|\$|eur|cny|tl|units|vehicles|percent|%)\b/gi;

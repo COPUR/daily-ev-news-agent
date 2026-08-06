@@ -2,29 +2,20 @@
   "schemaVersion": 1,
   "runtimeDependencies": [
     {
+      "name": "@elastic/elasticsearch",
+      "owner": "catalog-projections",
+      "usage": [
+        "src/services/catalog/projectionAdapters.ts"
+      ],
+      "rationale": "Elasticsearch adapter for post-commit, rebuildable catalog search projections."
+    },
+    {
       "name": "@mozilla/readability",
       "owner": "content",
       "usage": [
         "src/services/retrievalTools.ts"
       ],
       "rationale": "Readable article extraction for enrichment and scrape fallback."
-    },
-    {
-      "name": "@prisma/adapter-better-sqlite3",
-      "owner": "platform",
-      "usage": [
-        "src/db/client.ts"
-      ],
-      "rationale": "Prisma 7 SQLite driver adapter with legacy timestamp compatibility."
-    },
-    {
-      "name": "@prisma/client",
-      "owner": "platform",
-      "usage": [
-        "src/db/client.ts",
-        "src/services/**/prisma*.ts"
-      ],
-      "rationale": "Runtime DB adapter for transitional relational aggregates and metadata."
     },
     {
       "name": "amqplib",
@@ -144,6 +135,14 @@
       "rationale": "RSS feed parsing."
     },
     {
+      "name": "redis",
+      "owner": "catalog-projections",
+      "usage": [
+        "src/services/catalog/projectionAdapters.ts"
+      ],
+      "rationale": "Redis cache-aside invalidation adapter for post-commit catalog projections."
+    },
+    {
       "name": "zod",
       "owner": "platform",
       "usage": [
@@ -151,6 +150,15 @@
         "src/services/**/types.ts"
       ],
       "rationale": "Runtime schema validation."
+    },
+    {
+      "name": "mongoose",
+      "owner": "platform-data",
+      "usage": [
+        "src/infrastructure/mongodb/*.ts",
+        "src/services/**/mongoose*.ts"
+      ],
+      "rationale": "Native MongoDB ODM, schema validation, indexed reference queries, sessions, and transactions."
     }
   ],
   "devDependencies": [
@@ -209,15 +217,6 @@
         "tests"
       ],
       "rationale": "Coverage provider for Vitest guard suites."
-    },
-    {
-      "name": "prisma",
-      "owner": "platform",
-      "usage": [
-        "prisma/*",
-        "npm run prisma:*"
-      ],
-      "rationale": "Schema/migrate/generate CLI tooling."
     },
     {
       "name": "supertest",

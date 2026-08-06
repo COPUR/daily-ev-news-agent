@@ -1,0 +1,57 @@
+# Documentation Index
+
+This index separates current operating guidance from completed migration evidence
+and immutable historical backups. The active runtime is Node.js with native
+Mongoose/MongoDB persistence; Prisma, SQLite, and local JSON authorities are
+decommissioned.
+
+## Start and operate
+
+- [Repository overview](../README.md)
+- [Installation](NEWS_AGENT_INSTALLATION.md)
+- [Runbook](RUNBOOK.md)
+- [CI/CD](CI_CD.md)
+- [Production readiness](PRODUCTION_READINESS.md)
+- [Local Kubernetes](../k8s/README.md)
+- [Node runtime guide](../nodejs/README.md)
+- [Node documentation index](../nodejs/docs/README.md)
+
+## Architecture and reliability
+
+- [MongoDB-native ADR](architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
+- [MongoDB migration and decommission report](architecture/MONGODB_MIGRATION_REPORT.md)
+- [Architecture and documentation consolidation report](DOCUMENTATION_CONSOLIDATION_REPORT.md)
+- [MongoDB migration runbook](architecture/NOSQL_MIGRATION_RUNBOOK.md)
+- [Kubernetes state resilience](architecture/KUBERNETES_STATE_RESILIENCE.md)
+- [Eventing guardrails](architecture/EVENTING_MONGODB_GUARDRAILS.md)
+- [Catalog reliability](architecture/CATALOG_RELIABILITY_ENGINE.md)
+- [DDD/EDA consolidation roadmap](architecture/EDA_DDD_DECOUPLING_ROADMAP_BACKLOG.md)
+- [Architecture decision index](architecture/adr/README.md)
+- [Engineering principles](PRINCIPLES.md)
+- [Engineering harness](engineering/HARNESS.md)
+
+## Product domains
+
+- [CPO pricing engine](CPO_PRICING_ENGINE_HOW_IT_WORKS.md)
+- [CPO microservice design](CPO_PRICING_ENGINE_MICROSERVICE.md)
+- [CPO analysis template](CPO_PRICING_ANALYSIS_TEMPLATE.md)
+- [DDD and hexagonal architecture status](DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md)
+- [AI harness plan](ai-harness/IMPLEMENTATION_PLAN.md)
+- [AI harness backlog](ai-harness/BACKLOG.md)
+- [Dashboard interaction audit](UI_REVISION.md)
+
+## Documentation maintenance
+
+PlantUML sources and generated SVGs live under
+[`nodejs/docs/diagrams/`](../nodejs/docs/diagrams/README.md). Validate active
+Markdown links, storage terminology, route coverage, and diagram source/render
+parity with:
+
+```bash
+node scripts/check_docs_integrity.mjs
+plantuml -checkonly nodejs/docs/diagrams/*.puml
+```
+
+Files under `nodejs/migration-backups/` are recovery or historical evidence.
+They are intentionally excluded from active documentation refactoring and must
+not be treated as executable guidance.

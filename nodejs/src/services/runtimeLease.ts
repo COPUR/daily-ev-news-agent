@@ -1,20 +1,8 @@
 import crypto from "node:crypto";
 import os from "node:os";
-import { prisma } from "../db/client.js";
+import { RuntimeLeaseModel } from "../infrastructure/mongodb/models.js";
 import { logger } from "../utils/logger.js";
 import { formatError } from "../utils/errors.js";
-
-const RUNTIME_LEASE_TABLE = "RuntimeLease";
-let runtimeLeaseTableEnsured = false;
-
-function nowIso(): string {
-  return new Date().toISOString();
-}
-
-function addMs(iso: string, ttlMs: number): string {
-  const base = new Date(iso).getTime();
-  return new Date(base + ttlMs).toISOString();
-}
 
 function normalizeLeaseName(raw: string): string {
   const value = String(raw || "").trim();
@@ -35,25 +23,6 @@ function normalizeTtlMs(value: number): number {
 
 function leaseOwnerId(): string {
   return `${process.env.HOSTNAME || os.hostname()}-${process.pid}`;
-}
-
-async function ensureRuntimeLeaseTable() {
-  if (runtimeLeaseTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "${RUNTIME_LEASE_TABLE}" (
-      "name" TEXT NOT NULL PRIMARY KEY,
-      "ownerId" TEXT NOT NULL,
-      "lockToken" TEXT NOT NULL,
-      "acquiredAt" TEXT NOT NULL,
-      "expiresAt" TEXT NOT NULL,
-      "updatedAt" TEXT NOT NULL
-    );
-  `);
-  await prisma.$executeRawUnsafe(`
-    CREATE INDEX IF NOT EXISTS "${RUNTIME_LEASE_TABLE}_expiresAt_idx"
-    ON "${RUNTIME_LEASE_TABLE}" ("expiresAt");
-  `);
-  runtimeLeaseTableEnsured = true;
 }
 
 export type RuntimeLeaseExecutionResult<T> = {
@@ -80,39 +49,21 @@ async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<
   lockToken: string | null;
   expiresAt: string | null;
 }> {
-  await ensureRuntimeLeaseTable();
   const leaseName = normalizeLeaseName(leaseNameRaw);
   const ttlMs = normalizeTtlMs(ttlMsRaw);
   const ownerId = leaseOwnerId();
   const lockToken = crypto.randomUUID();
-  const acquiredAt = nowIso();
-  const expiresAt = addMs(acquiredAt, ttlMs);
-
-  const updatedCount = Number(
-    await prisma.$executeRaw`
-      UPDATE "RuntimeLease"
-      SET "ownerId" = ${ownerId},
-          "lockToken" = ${lockToken},
-          "acquiredAt" = ${acquiredAt},
-          "expiresAt" = ${expiresAt},
-          "updatedAt" = ${acquiredAt}
-      WHERE "name" = ${leaseName}
-        AND "expiresAt" <= ${acquiredAt}
-    `,
-  );
-  if (updatedCount > 0) {
-    return { acquired: true, leaseName, ownerId, lockToken, expiresAt };
-  }
-
-  const insertedCount = Number(
-    await prisma.$executeRaw`
-      INSERT INTO "RuntimeLease" ("name", "ownerId", "lockToken", "acquiredAt", "expiresAt", "updatedAt")
-      VALUES (${leaseName}, ${ownerId}, ${lockToken}, ${acquiredAt}, ${expiresAt}, ${acquiredAt})
-      ON CONFLICT ("name") DO NOTHING
-    `,
-  );
-  if (insertedCount > 0) {
-    return { acquired: true, leaseName, ownerId, lockToken, expiresAt };
+  const acquiredAt = new Date();
+  const expiresAtDate = new Date(acquiredAt.getTime() + ttlMs);
+  try {
+    const lease = await RuntimeLeaseModel.findOneAndUpdate(
+      { name: leaseName, $or: [{ expiresAt: { $lte: acquiredAt } }, { ownerId, lockToken }] },
+      { $set: { ownerId, lockToken, acquiredAt, expiresAt: expiresAtDate, updatedAt: acquiredAt }, $setOnInsert: { name: leaseName } },
+      { upsert: true, returnDocument: "after" },
+    ).lean();
+    if (lease) return { acquired: true, leaseName, ownerId, lockToken, expiresAt: expiresAtDate.toISOString() };
+  } catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && Number((error as { code?: unknown }).code) === 11000)) throw error;
   }
 
   return {
@@ -127,12 +78,7 @@ async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<
 async function releaseLease(leaseNameRaw: string, lockToken: string | null) {
   if (!lockToken) return;
   const leaseName = normalizeLeaseName(leaseNameRaw);
-  await ensureRuntimeLeaseTable();
-  await prisma.$executeRaw`
-    DELETE FROM "RuntimeLease"
-    WHERE "name" = ${leaseName}
-      AND "lockToken" = ${lockToken}
-  `;
+  await RuntimeLeaseModel.deleteOne({ name: leaseName, lockToken });
 }
 
 export async function runWithRuntimeLease<T>(

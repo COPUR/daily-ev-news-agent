@@ -9,6 +9,8 @@ import {
   simhashHex,
 } from "../src/services/dedupEngine/domain.js";
 
+const oid = (value: number) => value.toString(16).padStart(24, "0");
+
 describe("dedup engine domain", () => {
   it("handles empty/non-array raw payloads and title fallback", () => {
     const empty = buildCandidatesFromRawArticles((null as unknown) as any[]);
@@ -16,7 +18,7 @@ describe("dedup engine domain", () => {
 
     const fallback = buildCandidatesFromRawArticles([
       {
-        id: 99,
+        id: oid(99),
         normalizedUrl: "https://example.com/fallback",
         title: "Fallback title",
         content: "",
@@ -28,7 +30,7 @@ describe("dedup engine domain", () => {
 
     const emptyContent = buildCandidatesFromRawArticles([
       {
-        id: 100,
+        id: oid(100),
         normalizedUrl: "",
         title: "",
         content: "",
@@ -43,7 +45,7 @@ describe("dedup engine domain", () => {
   it("builds fingerprinted candidates from raw articles", () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 1,
+        id: oid(1),
         normalizedUrl: "https://example.com/a",
         title: "Tesla expands battery line",
         content: "tesla battery line expansion",
@@ -52,7 +54,7 @@ describe("dedup engine domain", () => {
     ]);
 
     expect(candidates).toHaveLength(1);
-    expect(candidates[0]?.id).toBe(1);
+    expect(candidates[0]?.id).toBe(oid(1));
     expect(candidates[0]?.embedding.length).toBeGreaterThan(0);
     expect(simhashHex(candidates[0]!.simhash)).toHaveLength(16);
     expect(contentHash(candidates[0]!.content)).toHaveLength(64);
@@ -61,21 +63,21 @@ describe("dedup engine domain", () => {
   it("clusters exact URL duplicates and keeps unrelated items separate", () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 1,
+        id: oid(1),
         normalizedUrl: "https://example.com/a",
         title: "Tesla battery line expansion",
         content: "tesla battery line expansion",
         publishedAt: new Date("2026-02-26T00:00:00.000Z"),
       },
       {
-        id: 2,
+        id: oid(2),
         normalizedUrl: "https://example.com/a",
         title: "Tesla expands battery line",
         content: "tesla expands battery line quickly",
         publishedAt: new Date("2026-02-26T01:00:00.000Z"),
       },
       {
-        id: 3,
+        id: oid(3),
         normalizedUrl: "https://example.com/b",
         title: "Unrelated policy update",
         content: "eu updates autonomous driving policy",
@@ -93,14 +95,14 @@ describe("dedup engine domain", () => {
   it("can match by non-url similarity reasons (title/simhash/embedding)", () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 7,
+        id: oid(7),
         normalizedUrl: "https://example.com/a",
         title: "NVIDIA autonomous stack update",
         content: "nvidia autonomous stack update for av chips",
         publishedAt: new Date("2026-02-26T03:00:00.000Z"),
       },
       {
-        id: 8,
+        id: oid(8),
         normalizedUrl: "https://example.com/b",
         title: "NVIDIA autonomous stack update",
         content: "nvidia autonomous stack update for av chips",
@@ -110,7 +112,7 @@ describe("dedup engine domain", () => {
 
     const clusters = clusterCandidates(candidates);
     expect(clusters).toHaveLength(1);
-    expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([7, 8]);
+    expect(clusters[0]?.members.sort()).toEqual([oid(7), oid(8)]);
     const reasons = clusters[0]?.reasons.join(",") || "";
     expect(reasons).toContain("title");
     expect(reasons).toContain("simhash");
@@ -120,14 +122,14 @@ describe("dedup engine domain", () => {
   it("returns deterministic verdicts for exact, distinct, and ambiguous pairs", () => {
     const [exactA, exactB] = buildCandidatesFromRawArticles([
       {
-        id: 11,
+        id: oid(11),
         normalizedUrl: "https://example.com/same",
         title: "OpenAI agent workflow update",
         content: "openai agent workflow update with safety controls",
         publishedAt: new Date("2026-02-26T03:10:00.000Z"),
       },
       {
-        id: 12,
+        id: oid(12),
         normalizedUrl: "https://example.com/same",
         title: "OpenAI agent workflow update details",
         content: "openai agent workflow update and policy details",
@@ -138,14 +140,14 @@ describe("dedup engine domain", () => {
 
     const [distinctA, distinctB] = buildCandidatesFromRawArticles([
       {
-        id: 21,
+        id: oid(21),
         normalizedUrl: "https://example.com/a",
         title: "Battery recycling policy vote",
         content: "eu parliament votes battery recycling policy",
         publishedAt: new Date("2026-02-26T03:20:00.000Z"),
       },
       {
-        id: 22,
+        id: oid(22),
         normalizedUrl: "https://example.com/b",
         title: "NVIDIA robotics co-design chip launch",
         content: "nvidia launches rubin chip for robotics and physical ai",
@@ -156,14 +158,14 @@ describe("dedup engine domain", () => {
 
     const [borderlineA, borderlineB] = buildCandidatesFromRawArticles([
       {
-        id: 31,
+        id: oid(31),
         normalizedUrl: "https://example.com/c",
         title: "Tesla supervised FSD testing in Austin",
         content: "tesla supervised fsd testing continues in austin with employee fleet",
         publishedAt: new Date("2026-02-26T03:30:00.000Z"),
       },
       {
-        id: 32,
+        id: oid(32),
         normalizedUrl: "https://example.com/d",
         title: "Tesla expands FSD pilot in Austin",
         content: "tesla expands fsd pilot in austin with supervised rides and safety drivers",
@@ -182,14 +184,14 @@ describe("dedup engine domain", () => {
   it("uses the high-precision rule for one strong and two weak signals", () => {
     const [primary, candidate] = buildCandidatesFromRawArticles([
       {
-        id: 33,
+        id: oid(33),
         normalizedUrl: "https://example.com/high-precision-a",
         title: "Tesla robotaxi supervised fleet expands in Austin",
         content: "tesla robotaxi supervised fleet expands in austin with safety drivers",
         publishedAt: null,
       },
       {
-        id: 34,
+        id: oid(34),
         normalizedUrl: "https://example.com/high-precision-b",
         title: "Tesla robotaxi supervised fleet expands in Austin",
         content: "tesla robotaxi supervised fleet expands in austin with additional vehicles",
@@ -223,14 +225,14 @@ describe("dedup engine domain", () => {
   it("uses AI adjudication only for ambiguous pairs and accepts confident duplicate decisions", async () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 41,
+        id: oid(41),
         normalizedUrl: "https://example.com/e",
         title: "NVIDIA VLA pilot announced for warehouse robots",
         content: "nvidia vla pilot announced for warehouse robots with edge deployment plans",
         publishedAt: new Date("2026-02-26T03:40:00.000Z"),
       },
       {
-        id: 42,
+        id: oid(42),
         normalizedUrl: "https://example.com/f",
         title: "Warehouse robotics pilot uses NVIDIA VLA stack",
         content: "warehouse robotics pilot uses nvidia vla stack and edge rollout timeline",
@@ -252,21 +254,21 @@ describe("dedup engine domain", () => {
 
     expect(aiJudge).toHaveBeenCalledTimes(1);
     expect(clusters).toHaveLength(1);
-    expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([41, 42]);
+    expect(clusters[0]?.members.sort()).toEqual([oid(41), oid(42)]);
     expect(clusters[0]?.reasons.join(",")).toContain("ai_provider:local");
   });
 
   it("keeps deterministic duplicate path authoritative without AI invocation", async () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 51,
+        id: oid(51),
         normalizedUrl: "https://example.com/same-url",
         title: "OpenAI launches codex spark features",
         content: "openai launches codex spark features for long horizon tasks",
         publishedAt: new Date("2026-02-26T03:50:00.000Z"),
       },
       {
-        id: 52,
+        id: oid(52),
         normalizedUrl: "https://example.com/same-url",
         title: "Codex spark features launched by OpenAI",
         content: "codex spark features launched by openai for agentic workflows",
@@ -287,27 +289,27 @@ describe("dedup engine domain", () => {
 
     expect(aiJudge).not.toHaveBeenCalled();
     expect(clusters).toHaveLength(1);
-    expect(clusters[0]?.members.sort((a, b) => a - b)).toEqual([51, 52]);
+    expect(clusters[0]?.members.sort()).toEqual([oid(51), oid(52)]);
   });
 
   it("orders multiple ambiguous cluster matches before AI adjudication", async () => {
     const candidates = buildCandidatesFromRawArticles([
       {
-        id: 61,
+        id: oid(61),
         normalizedUrl: "https://example.com/ambiguous-a",
         title: "Battery platform update",
         content: "battery platform update alpha",
         publishedAt: null,
       },
       {
-        id: 62,
+        id: oid(62),
         normalizedUrl: "https://example.com/ambiguous-b",
         title: "Vehicle platform update",
         content: "vehicle platform update beta",
         publishedAt: null,
       },
       {
-        id: 63,
+        id: oid(63),
         normalizedUrl: "https://example.com/ambiguous-c",
         title: "Battery vehicle platform update",
         content: "battery vehicle platform update alpha beta",
@@ -340,7 +342,7 @@ describe("dedup engine domain", () => {
     const unstableCandidate = {
       get id() {
         unstableIdReads += 1;
-        return unstableIdReads === 1 ? 1001 : 9001;
+        return unstableIdReads === 1 ? oid(1001) : oid(9001);
       },
       normalizedUrl: "https://example.com/unstable",
       title: "unstable candidate",
@@ -351,7 +353,7 @@ describe("dedup engine domain", () => {
     } as any;
 
     const stableCandidate = {
-      id: 1002,
+      id: oid(1002),
       normalizedUrl: "https://example.com/stable",
       title: "stable candidate",
       content: "stable candidate content",

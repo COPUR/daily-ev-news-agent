@@ -61,7 +61,7 @@ export async function runCpoPipelineFromSourceConfigs(
   const triggeredBy = String(request.triggeredBy || "manual").trim() || "manual";
   const shard = getCpoEngineShardConfig();
 
-  const basePlan = cpoPricingEngineService.buildPipelinePlan({
+  const basePlan = await cpoPricingEngineService.buildPipelinePlan({
     tenantIds,
     cpoKeys,
     includeDisabled: false,
@@ -140,7 +140,7 @@ export async function runCpoPipelineFromSourceConfigs(
         strictInvariants,
         timeoutMs,
       });
-      cpoPricingEngineService.applyPipelineSourceOutcomes(run.sources);
+      await cpoPricingEngineService.applyPipelineSourceOutcomes(run.sources);
       return run;
     },
   });

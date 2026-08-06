@@ -18,6 +18,5 @@ function run(args) {
   }
 }
 
-run(["run", "prisma:generate"]);
-run(["run", "prisma:push"]);
+run(["run", "mongo:indexes"]);
 run(["run", "seed"]);

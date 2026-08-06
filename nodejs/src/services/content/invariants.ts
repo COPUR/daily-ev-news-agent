@@ -1,4 +1,4 @@
-import { ArticleStatus } from "@prisma/client";
+import { ArticleStatus } from "../../domain/persistence.js";
 import type { ContentInvariantViolation } from "./types.js";
 
 const STATUS_TRANSITIONS: Record<ArticleStatus, ReadonlySet<ArticleStatus>> = {
@@ -23,6 +23,10 @@ function isNonEmptyText(value: unknown): boolean {
   return String(value ?? "").trim().length > 0;
 }
 
+function isObjectId(value: unknown): boolean {
+  return /^[a-f\d]{24}$/i.test(String(value ?? ""));
+}
+
 export function allowedStatusTransitions(from: ArticleStatus): ReadonlySet<ArticleStatus> {
   return STATUS_TRANSITIONS[from];
 }
@@ -30,7 +34,7 @@ export function allowedStatusTransitions(from: ArticleStatus): ReadonlySet<Artic
 export function validateArticleStatusTransition(args: {
   from: ArticleStatus;
   to: ArticleStatus;
-  articleId?: number;
+  articleId?: string;
   reason?: string;
 }): ContentInvariantViolation[] {
   const allowed = allowedStatusTransitions(args.from);
@@ -56,7 +60,7 @@ export function validateArticleStatusTransition(args: {
 export function assertArticleStatusTransition(args: {
   from: ArticleStatus;
   to: ArticleStatus;
-  articleId?: number;
+  articleId?: string;
   reason?: string;
 }): void {
   const violations = validateArticleStatusTransition(args);
@@ -66,27 +70,27 @@ export function assertArticleStatusTransition(args: {
 }
 
 export function validateNormalizationRawItem(args: {
-  rawItemId: number;
-  sourceId: number;
+  rawItemId: string;
+  sourceId: string;
   title: string;
   url: string;
   normalizedUrl: string;
   publishedAt: Date | null;
 }): ContentInvariantViolation[] {
   const violations: ContentInvariantViolation[] = [];
-  if (!Number.isFinite(args.rawItemId) || args.rawItemId <= 0) {
+  if (!isObjectId(args.rawItemId)) {
     violations.push({
       code: "raw_item_id_invalid",
       severity: "error",
-      message: "Raw item id must be a positive integer.",
+      message: "Raw item id must be a valid MongoDB ObjectId.",
       context: { rawItemId: args.rawItemId, sourceId: args.sourceId },
     });
   }
-  if (!Number.isFinite(args.sourceId) || args.sourceId <= 0) {
+  if (!isObjectId(args.sourceId)) {
     violations.push({
       code: "raw_item_source_invalid",
       severity: "error",
-      message: "Raw item source id must be a positive integer.",
+      message: "Raw item source id must be a valid MongoDB ObjectId.",
       context: { rawItemId: args.rawItemId, sourceId: args.sourceId },
     });
   }
@@ -124,4 +128,3 @@ export function validateNormalizationRawItem(args: {
   }
   return violations;
 }
-
