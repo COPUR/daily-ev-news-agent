@@ -1,0 +1,76 @@
+replicas: 1
+
+tempo:
+  reportingEnabled: false
+  memBallastSizeMbs: 0
+  retention: 168h
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090/api/v1/write
+    processor:
+      service_graphs:
+        dimensions: [http.method, http.route]
+      span_metrics:
+        dimensions: [http.method, http.route, http.status_code]
+        enable_target_info: true
+      local_blocks:
+        flush_to_storage: true
+    storage:
+      path: /var/tempo/metrics
+      remote_write:
+        - url: http://kube-prometheus-stack-prometheus.observability.svc.cluster.local:9090/api/v1/write
+          send_exemplars: true
+    traces_storage:
+      path: /var/tempo/generator-wal
+  overrides:
+    defaults:
+      metrics_generator:
+        processors: [service-graphs, span-metrics, local-blocks]
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+      wal:
+        path: /var/tempo/wal
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    readOnlyRootFilesystem: false
+
+securityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+persistence:
+  enabled: true
+  enableStatefulSetAutoDeletePVC: false
+  storageClassName: standard
+  accessModes: [ReadWriteOnce]
+  size: 10Gi
+
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  additionalLabels:
+    observability.daily-ev/enabled: "true"
+    release: kube-prometheus-stack

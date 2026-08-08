@@ -1,27 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
-  axiosGetMock,
   urlRetrievalToolMock,
+  extractUrlsFromHtmlMock,
   fetchWebsiteHtmlMock,
   fetchRssMock,
   discoverFeedCandidatesFromHtmlMock,
 } = vi.hoisted(() => ({
-  axiosGetMock: vi.fn(async () => ({ status: 404, data: "" })),
   urlRetrievalToolMock: vi.fn(),
+  extractUrlsFromHtmlMock: vi.fn(),
   fetchWebsiteHtmlMock: vi.fn(),
   fetchRssMock: vi.fn(),
   discoverFeedCandidatesFromHtmlMock: vi.fn(() => ["https://example.com/feed.xml"]),
 }));
 
-vi.mock("axios", () => ({
-  default: {
-    get: axiosGetMock,
+vi.mock("../src/infrastructure/robots/robotsService.js", () => ({
+  RobotsService: class {
+    async canFetch() { return { allowed: true, crawlDelayMs: null, source: "missing" }; }
   },
 }));
 
 vi.mock("../src/services/retrievalTools.js", () => ({
   urlRetrievalTool: urlRetrievalToolMock,
+  extractUrlsFromHtml: extractUrlsFromHtmlMock,
   fetchWebsiteHtml: fetchWebsiteHtmlMock,
 }));
 
@@ -34,33 +35,28 @@ import { fetchScrape } from "../src/services/connectors/scrape.js";
 
 describe("scrape connector fallback behavior", () => {
   beforeEach(() => {
-    axiosGetMock.mockClear();
     urlRetrievalToolMock.mockReset();
+    extractUrlsFromHtmlMock.mockReset();
     fetchWebsiteHtmlMock.mockReset();
     fetchRssMock.mockReset();
     discoverFeedCandidatesFromHtmlMock.mockClear();
   });
 
   it("uses selector fallback when configured selector returns no links", async () => {
-    urlRetrievalToolMock
-      .mockResolvedValueOnce({
-        response: [],
-        url: "https://example.com/news",
-        blocked: false,
-        blockedReason: null,
-      })
-      .mockResolvedValueOnce({
-        response: [
+    urlRetrievalToolMock.mockResolvedValueOnce({
+      response: [],
+      url: "https://example.com/news",
+      html: "<html><a class='fallback' href='/news/a'>Article A</a></html>",
+      blocked: false,
+      blockedReason: null,
+    });
+    extractUrlsFromHtmlMock.mockReturnValueOnce([
           {
             href: "https://example.com/news/a",
             title: "Article A",
             publishedAt: new Date("2026-02-16T00:00:00.000Z"),
           },
-        ],
-        url: "https://example.com/news",
-        blocked: false,
-        blockedReason: null,
-      });
+        ]);
 
     const result = await fetchScrape(
       {
@@ -78,22 +74,15 @@ describe("scrape connector fallback behavior", () => {
     expect(result.records.length).toBe(1);
     expect(result.records[0]?.url).toBe("https://example.com/news/a");
     expect(result.warnings.some((item) => item.startsWith("selector_fallback_used:https://example.com/news"))).toBe(true);
-    expect(urlRetrievalToolMock).toHaveBeenCalledTimes(2);
+    expect(urlRetrievalToolMock).toHaveBeenCalledTimes(1);
+    expect(extractUrlsFromHtmlMock).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to discovered RSS feed when scrape list page has no links", async () => {
     urlRetrievalToolMock.mockResolvedValue({
       response: [],
       url: "https://example.com/news",
-      blocked: false,
-      blockedReason: null,
-    });
-
-    fetchWebsiteHtmlMock.mockResolvedValue({
-      requestedUrl: "https://example.com/news",
-      finalUrl: "https://example.com/news",
       html: "<html><head><link rel='alternate' type='application/rss+xml' href='/feed.xml'></head></html>",
-      statusCode: 200,
       blocked: false,
       blockedReason: null,
     });
@@ -127,6 +116,34 @@ describe("scrape connector fallback behavior", () => {
     expect(result.records[0]?.payload).toMatchObject({ via: "rss_fallback", listUrl: "https://example.com/news" });
     expect(result.warnings.some((item) => item.startsWith("scrape_rss_fallback_used:https://example.com/news"))).toBe(true);
     expect(fetchRssMock).toHaveBeenCalledWith({ url: "https://example.com/feed.xml" }, "Example Scrape");
+    expect(fetchWebsiteHtmlMock).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits a blocked list page without retrying selector or RSS fallbacks", async () => {
+    urlRetrievalToolMock.mockResolvedValue({
+      response: [],
+      url: "https://example.com/news",
+      html: "<html>Access denied</html>",
+      blocked: true,
+      blockedReason: "status:403",
+    });
+
+    const result = await fetchScrape(
+      {
+        listUrls: ["https://example.com/news"],
+        articleLinkSelector: "a.card-link",
+        resolveArticleDates: false,
+      },
+      "Example Scrape",
+    );
+
+    expect(result.records).toEqual([]);
+    expect(result.warnings).toEqual(["source_blocked:https://example.com/news:status:403"]);
+    expect(result.errors).toEqual(["Could not fetch list page: https://example.com/news"]);
+    expect(urlRetrievalToolMock).toHaveBeenCalledTimes(1);
+    expect(extractUrlsFromHtmlMock).not.toHaveBeenCalled();
+    expect(fetchWebsiteHtmlMock).not.toHaveBeenCalled();
+    expect(fetchRssMock).not.toHaveBeenCalled();
   });
 
   it("skips pagination/list links even when a date is present", async () => {

@@ -1,0 +1,156 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Node 24: Verify",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/node24.sh",
+      "args": ["--version"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Dependencies: Install",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Dependencies: API", "Dependencies: UI"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Dependencies: API",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "ci"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Dependencies: UI",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/ui", "ci"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Infrastructure: Start",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Docker API: Stop", "Infrastructure: Start Services"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker API: Stop",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "--project-directory", "${workspaceFolder}", "stop", "app"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Infrastructure: Start Services",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/start-infrastructure.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "Infrastructure: Stop",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "--project-directory", "${workspaceFolder}", "stop", "mongodb", "llm-mock"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Infrastructure: Logs",
+      "type": "process",
+      "command": "docker",
+      "args": ["compose", "--project-directory", "${workspaceFolder}", "logs", "--follow", "--tail", "100", "mongodb", "llm-mock"],
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "MongoDB: Ensure Indexes",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "run", "mongo:indexes"],
+      "dependsOn": ["Infrastructure: Start"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Local: Prepare API",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Node 24: Verify", "MongoDB: Ensure Indexes"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Kafka: Start",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "run", "eventing:kafka:up"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Kafka: Stop",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "run", "eventing:kafka:down"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Local: Prepare API + Kafka",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Local: Prepare API", "Kafka: Start"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Docker UI: Stop",
+      "type": "process",
+      "command": "docker",
+      "args": [
+        "compose",
+        "--project-directory",
+        "${workspaceFolder}",
+        "-f",
+        "${workspaceFolder}/docker-compose.auth-ui.yml",
+        "stop",
+        "ui"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "UI: Dev",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/ui", "run", "dev", "--", "--host", "127.0.0.1", "--strictPort"],
+      "isBackground": true,
+      "dependsOn": ["Docker UI: Stop"],
+      "problemMatcher": {
+        "owner": "vite",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": ".*",
+          "endsPattern": "Local:.*http://127\\.0\\.0\\.1:5173"
+        }
+      }
+    },
+    {
+      "label": "API: Build",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "run", "build"],
+      "problemMatcher": ["$tsc"]
+    },
+    {
+      "label": "API: Test",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/nodejs", "test"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "UI: Build",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/ide/npm24.sh",
+      "args": ["--prefix", "${workspaceFolder}/ui", "run", "build"],
+      "problemMatcher": ["$tsc"]
+    }
+  ]
+}

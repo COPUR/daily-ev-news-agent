@@ -1,29 +1,73 @@
 import { Client } from "@elastic/elasticsearch";
-import { createClient, type RedisClientType } from "redis";
+import { createClient, createSentinel, type RedisClientType, type RedisSentinelType } from "redis";
 import { env } from "../../config/env.js";
 import { catalogLogger } from "./observability.js";
 import type { CatalogProductCachePort, CatalogProjectionPort } from "./ports.js";
 import type { CatalogProductView } from "./types.js";
 
+type CatalogRedisClient = Pick<RedisClientType, "isOpen" | "isReady" | "connect" | "get" | "set" | "del" | "on">;
+
+export type RedisSentinelNode = {
+  host: string;
+  port: number;
+};
+
+export function parseRedisSentinelNodes(csv: string): RedisSentinelNode[] {
+  const values = csv.split(",").map((value) => value.trim()).filter(Boolean);
+  if (values.length > 16) throw new Error("CATALOG_REDIS_SENTINEL_NODES_CSV accepts at most 16 nodes.");
+
+  const seen = new Set<string>();
+  const nodes: RedisSentinelNode[] = [];
+  for (const value of values) {
+    const match = /^([A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):([0-9]{1,5})$/.exec(value);
+    if (!match) throw new Error(`Invalid Redis Sentinel node: ${value}`);
+    const port = Number(match[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error(`Invalid Redis Sentinel port: ${value}`);
+    }
+    const key = `${match[1].toLowerCase()}:${port}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    nodes.push({ host: match[1], port });
+  }
+  return nodes;
+}
+
 class RedisCatalogCacheProjection implements CatalogProjectionPort, CatalogProductCachePort {
-  private readonly client: RedisClientType;
+  private readonly client: CatalogRedisClient;
+  private readonly closeClient: () => Promise<void>;
   private connecting: Promise<void> | null = null;
 
   constructor(
     private readonly keyPrefix: string,
     private readonly ttlSeconds: number,
-    url: string,
+    connection: { url: string } | { sentinelNodes: RedisSentinelNode[]; sentinelMasterName: string },
   ) {
-    this.client = createClient({
-      url,
-      disableOfflineQueue: true,
-      socket: {
-        connectTimeout: env.CATALOG_REDIS_CONNECT_TIMEOUT_MS,
-        reconnectStrategy: (retries) => Math.min(1_000, 50 * (2 ** Math.min(retries, 4))),
-      },
-    });
-    this.client.on("error", (error) => {
-      catalogLogger.warn({ error: error.message }, "catalog_redis_cache_error");
+    const socket = {
+      connectTimeout: env.CATALOG_REDIS_CONNECT_TIMEOUT_MS,
+      reconnectStrategy: (retries: number) => Math.min(1_000, 50 * (2 ** Math.min(retries, 4))),
+    };
+    if ("sentinelNodes" in connection) {
+      const sentinel = createSentinel({
+        name: connection.sentinelMasterName,
+        sentinelRootNodes: connection.sentinelNodes,
+        masterPoolSize: 2,
+        replicaPoolSize: 0,
+        scanInterval: 5_000,
+        passthroughClientErrorEvents: true,
+        nodeClientOptions: { disableOfflineQueue: true, socket },
+        sentinelClientOptions: { disableOfflineQueue: true, socket },
+      });
+      this.client = sentinel as unknown as CatalogRedisClient;
+      this.closeClient = () => (sentinel as RedisSentinelType).close();
+    } else {
+      const client = createClient({ url: connection.url, disableOfflineQueue: true, socket });
+      this.client = client as CatalogRedisClient;
+      this.closeClient = () => client.quit().then(() => undefined);
+    }
+    this.client.on("error", (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      catalogLogger.warn({ error: message }, "catalog_redis_cache_error");
     });
   }
 
@@ -70,7 +114,7 @@ class RedisCatalogCacheProjection implements CatalogProjectionPort, CatalogProdu
   }
 
   async close(): Promise<void> {
-    if (this.client.isOpen) await this.client.quit();
+    if (this.client.isOpen) await this.closeClient();
   }
 }
 
@@ -129,11 +173,17 @@ export type CatalogProjectionRuntime = {
 export function createCatalogProjectionRuntime(): CatalogProjectionRuntime {
   const delegates: CatalogProjectionPort[] = [];
   let cache: CatalogProductCachePort | null = null;
-  if (env.CATALOG_REDIS_URL) {
+  const sentinelNodes = parseRedisSentinelNodes(env.CATALOG_REDIS_SENTINEL_NODES_CSV);
+  const redisConnection = sentinelNodes.length
+    ? { sentinelNodes, sentinelMasterName: env.CATALOG_REDIS_SENTINEL_MASTER_NAME }
+    : env.CATALOG_REDIS_URL
+      ? { url: env.CATALOG_REDIS_URL }
+      : null;
+  if (redisConnection) {
     const redisCache = new RedisCatalogCacheProjection(
       env.CATALOG_REDIS_KEY_PREFIX,
       env.CATALOG_REDIS_CACHE_TTL_SECONDS,
-      env.CATALOG_REDIS_URL,
+      redisConnection,
     );
     cache = redisCache;
     delegates.push(redisCache);

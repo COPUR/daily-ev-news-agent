@@ -19,6 +19,9 @@ decommissioned.
 ## Architecture and reliability
 
 - [MongoDB-native ADR](architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
+- [Lease-guarded news source workers ADR](architecture/ADR-0011-NEWS-SOURCE-WORKERS.md)
+- [Observability backend ADR](architecture/ADR-0012-OBSERVABILITY-BACKEND.md)
+- [Observability architecture, SLOs, and security](architecture/OBSERVABILITY_ARCHITECTURE.md)
 - [MongoDB migration and decommission report](architecture/MONGODB_MIGRATION_REPORT.md)
 - [Architecture and documentation consolidation report](DOCUMENTATION_CONSOLIDATION_REPORT.md)
 - [MongoDB migration runbook](architecture/NOSQL_MIGRATION_RUNBOOK.md)

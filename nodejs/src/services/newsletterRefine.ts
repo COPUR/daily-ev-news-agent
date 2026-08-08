@@ -659,7 +659,7 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
               minP: env.HUGGINGFACE_MIN_P,
             }
           : {}),
-        ...(activeProvider === "ollama" ? { format: "json" as const } : {}),
+        ...(activeProvider === "ollama" ? { format: "json" as const, thinking: false } : {}),
       });
       return {
         raw: String(completion.content || ""),

@@ -261,6 +261,16 @@
           <button type="button" data-open-tab="logs">Logs</button>
           <button type="button" data-open-tab="administration">Administration</button>
         </div>
+        <section class="operations-proposals" aria-labelledby="scraperImprovementTitle">
+          <div class="section-heading compact-heading">
+            <div>
+              <h3 id="scraperImprovementTitle">Scraper improvement proposals</h3>
+              <p>Qwen proposals remain non-executable. Approval only queues isolated sandbox validation.</p>
+            </div>
+            <button id="scraperImprovementRefreshBtn" type="button">Refresh proposals</button>
+          </div>
+          <div id="scraperImprovementProposals" aria-live="polite"><p class="muted">Loading proposals...</p></div>
+        </section>
       </section>
 
       <section id="tab-debugger" class="tab">
@@ -894,6 +904,20 @@
           <button id="pipelineApproveConvertBtn" type="button">Approve & Convert to TR</button>
           <button id="pipelineOpenNewsletterBtn" type="button">Open Newsletter</button>
         </div>
+      </div>
+    </div>
+
+    <div id="runTraceModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="runTraceTitle">
+      <div class="modal-backdrop" data-close-run-trace="true"></div>
+      <div class="modal-card run-trace-modal-card">
+        <div class="row modal-header">
+          <div>
+            <h3 id="runTraceTitle">Pipeline Trace</h3>
+            <p id="runTraceSubtitle" class="muted"></p>
+          </div>
+          <button id="runTraceCloseBtn" type="button">Close</button>
+        </div>
+        <div id="runTraceBody"><p class="muted">Select a pipeline run to inspect its evidence chain.</p></div>
       </div>
     </div>
 

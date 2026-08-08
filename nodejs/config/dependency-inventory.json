@@ -18,6 +18,38 @@
       "rationale": "Readable article extraction for enrichment and scrape fallback."
     },
     {
+      "name": "@opentelemetry/api",
+      "owner": "platform-observability",
+      "usage": [
+        "src/utils/logger.ts"
+      ],
+      "rationale": "Vendor-neutral active span context for structured trace-log correlation."
+    },
+    {
+      "name": "@opentelemetry/auto-instrumentations-node",
+      "owner": "platform-observability",
+      "usage": [
+        "src/infrastructure/observability/instrumentation.ts"
+      ],
+      "rationale": "OpenTelemetry instrumentation for inbound HTTP and approved infrastructure adapters; prompt capture is explicitly disabled."
+    },
+    {
+      "name": "@opentelemetry/exporter-trace-otlp-http",
+      "owner": "platform-observability",
+      "usage": [
+        "src/infrastructure/observability/instrumentation.ts"
+      ],
+      "rationale": "OTLP/HTTP trace export to the cluster OpenTelemetry Collector."
+    },
+    {
+      "name": "@opentelemetry/sdk-node",
+      "owner": "platform-observability",
+      "usage": [
+        "src/infrastructure/observability/instrumentation.ts"
+      ],
+      "rationale": "OpenTelemetry Node SDK lifecycle and context propagation."
+    },
+    {
       "name": "amqplib",
       "owner": "eventing",
       "usage": [
@@ -125,6 +157,14 @@
         "src/services/connectors/scrape.ts"
       ],
       "rationale": "Optional JS-rendered scraping for dynamic pages."
+    },
+    {
+      "name": "prom-client",
+      "owner": "platform-observability",
+      "usage": [
+        "src/infrastructure/observability/metrics.ts"
+      ],
+      "rationale": "Prometheus exposition, bounded HTTP RED metrics, and Node process metrics."
     },
     {
       "name": "rss-parser",

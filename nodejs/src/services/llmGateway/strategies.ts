@@ -97,6 +97,27 @@ function resolveLocalTimeoutMs(args: { timeoutMs?: number }): number {
   return asNumber(args.timeoutMs) ?? (env.LOCAL_LLM_TIMEOUT_SECONDS * 1000);
 }
 
+function ollamaGenerationOptions(args: {
+  temperature?: number;
+  maxTokens?: number;
+  topP?: number;
+  topK?: number;
+  minP?: number;
+}): Record<string, number> | null {
+  const options: Record<string, number> = {};
+  const temperature = asNumber(args.temperature);
+  const maxTokens = asNumber(args.maxTokens);
+  const topP = asNumber(args.topP);
+  const topK = asNumber(args.topK);
+  const minP = asNumber(args.minP);
+  if (temperature !== undefined) options.temperature = Math.max(0, Math.min(2, temperature));
+  if (maxTokens !== undefined && maxTokens > 0) options.num_predict = Math.min(32_768, Math.floor(maxTokens));
+  if (topP !== undefined) options.top_p = Math.max(0, Math.min(1, topP));
+  if (topK !== undefined && topK > 0) options.top_k = Math.min(1_000, Math.floor(topK));
+  if (minP !== undefined) options.min_p = Math.max(0, Math.min(1, minP));
+  return Object.keys(options).length ? options : null;
+}
+
 function createLocalStrategy(): LlmProviderStrategyPort {
   return {
     provider: "local",
@@ -111,6 +132,8 @@ function createLocalStrategy(): LlmProviderStrategyPort {
         temperature: args.temperature,
         maxTokens: args.maxTokens,
         timeoutMs: args.timeoutMs,
+        format: args.format,
+        thinking: args.thinking,
       });
     },
     async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
@@ -311,11 +334,14 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
         throw new Error("OLLAMA_BASE_URL is missing");
       }
       const model = resolveModel("ollama", args);
+      const options = ollamaGenerationOptions(args);
       const requestBody = {
         model,
         prompt: promptText,
         stream: false,
         ...(args.format === "json" ? { format: "json" } : {}),
+        ...(typeof args.thinking === "boolean" ? { think: args.thinking } : {}),
+        ...(options ? { options } : {}),
       };
       const response = await axios.post(
         `${endpoint.replace(/\/$/, "")}/api/generate`,
@@ -365,10 +391,14 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
         throw new Error("OLLAMA_BASE_URL is missing");
       }
       const model = resolveModel("ollama", args);
+      const options = ollamaGenerationOptions(args);
       const requestBody = {
         model,
         messages: textOnlyMessages(args.messages),
         stream: false,
+        ...(args.format === "json" ? { format: "json" } : {}),
+        ...(typeof args.thinking === "boolean" ? { think: args.thinking } : {}),
+        ...(options ? { options } : {}),
       };
       const response = await axios.post(
         `${endpoint.replace(/\/$/, "")}/api/chat`,

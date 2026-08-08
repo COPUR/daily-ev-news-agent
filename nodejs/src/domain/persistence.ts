@@ -28,6 +28,7 @@ export type ArticleStatus = (typeof ArticleStatus)[keyof typeof ArticleStatus];
 export const RunStatus = {
   running: "running",
   success: "success",
+  partial: "partial",
   failed: "failed",
 } as const;
 export type RunStatus = (typeof RunStatus)[keyof typeof RunStatus];

@@ -21,9 +21,11 @@ import { createPipelineRouter } from "./pipeline.js";
 import { createPlatformAdminRouter } from "./platformAdmin.js";
 import { createPostsRouter } from "./posts.js";
 import { createSourcesRouter } from "./sources.js";
+import { createScraperImprovementsRouter } from "./scraperImprovements.js";
 import { createSystemRouter } from "./system.js";
 import { createOAuthDpopAuthMiddleware } from "../security/oauthDpop.js";
 import { parseBooleanQuery, sendError } from "./http.js";
+import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
 
 function parseArticle(article: Record<string, any>) {
   const { _id, embedding, variants, relatedLinks, ...publicArticle } = article;
@@ -73,12 +75,14 @@ async function loadArticleDetail(articleId: string) {
 export function createApiRouter() {
   const router = Router();
   router.use(createHealthRouter());
+  router.use(createMetricsRouter());
   router.use(createOAuthDpopAuthMiddleware());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
   router.use(createCatalogRouter());
   router.use("/dedup-engine", createDedupEngineRouter());
   router.use(createPlatformAdminRouter());
   router.use(createSourcesRouter());
+  router.use(createScraperImprovementsRouter());
   router.use(createNewsletterRouter({ markSourcesFetchedForRun }));
   router.use(createPipelineRouter());
   router.use(createSystemRouter());

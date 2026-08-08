@@ -16,6 +16,8 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - 2026 taxonomy packs for Reasoning Models + Physical AI (NVIDIA/Tesla/OpenAI/General) with per-source signal scoring.
 - Enrichment: full-text extraction, key facts, optional related links via Serper.
 - Enrichment persists native `signals`, `jargonScore`, `trendPack`, and `is2026Trend` fields.
+- Optional advisory LLM analysis persists only bounded, normalized metadata under
+  `extractedFacts.ai_analysis`; it cannot change deterministic facts, taxonomy, ranking, approval, or publishing.
 - Content domain boundary: normalization + enrichment run through `src/services/content/application.ts` with invariant checks.
 - Article status transitions are guarded by content invariants (`new/duplicate/ignored/selected`) and invalid transitions are rejected.
 - Dedup: deterministic decision model over URL/title/SimHash/embedding, with optional AI tie-break only for ambiguous pairs.
@@ -40,6 +42,40 @@ Inspired by tool/workflow patterns but implemented as code services:
   - RSS fallback for scrape sources: discovers feed links on list pages and ingests via RSS when HTML list extraction is empty.
 - `src/services/enrichment.ts`
   - Persists retrieval status (blocked/reason/resolved URL) inside extracted facts.
+- `src/services/scraperAdvisor.ts`
+  - Uses the central LLM gateway only after repeated scrape failures.
+  - Produces a tool-free, non-executable recommendation from bounded deterministic diagnostics.
+  - Never receives HTML, fetch/browser tools, source mutation, secrets, publishing, or broker access.
+
+### Agentive scraper diagnostics
+
+Enable the advisor only with a configured LLM provider:
+
+- `SCRAPER_ADVISOR_ENABLED=false|true`
+- `SCRAPER_ADVISOR_MIN_FAILURES=2`
+- `SCRAPER_ADVISOR_MAX_PER_RUN=2`
+- `SCRAPER_ADVISOR_TIMEOUT_SECONDS=60`
+
+Completed or failed advisory evidence is included in the ingestion source
+summary and pipeline logs as `scrapeAdvisory`. Recommendations cannot modify
+source configuration. An operator must review the evidence, edit the source,
+run Test Scrape, and save it through the existing authenticated boundary.
+
+### Run trace and governed improvement proposals
+
+The dashboard Run Trace Explorer joins stage logs, source evidence, scraper
+advisories, correlation IDs, sampled OpenTelemetry IDs, and safe AI harness
+metadata without returning prompt/response previews.
+
+- `SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED=false|true`
+- `SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS=60`
+
+When enabled, an operator can ask Qwen for one non-executable improvement plan
+from persisted advisory evidence. Qwen remains `toolMode=none`; the plan is
+limited to allowlisted target areas and cannot contain an executable patch.
+Human decisions require a reason. Approval produces
+`approved_for_sandbox`, which does not edit files, run commands, deploy, or
+hot-replace code. Base deployments keep the feature disabled.
 
 ## Quick start (no Docker)
 
@@ -163,6 +199,24 @@ Example:
 
 Ingestion keeps raw items and marks low-signal normalized articles as `ignored` with explicit skip reasons in metadata.
 
+## News source workers
+
+The built-in catalog restores the historical RSS and scrape sources. Sync is idempotent and preserves an operator's existing `enabled` choices and polling timestamps:
+
+```bash
+npm run sync:news-sources -- --preserve-enabled=true --disable-dummy=true
+```
+
+Worker controls:
+
+- `INGEST_SOURCE_CONCURRENCY=4` bounds parallel source connectors.
+- `NEWS_SOURCE_WORKER_ENABLED=true` enables the due-source scheduler.
+- `NEWS_SOURCE_WORKER_CRON=*/15 * * * *` checks polling windows every 15 minutes.
+- `NEWS_SOURCE_WORKER_LOCK_ENABLED=true` prevents duplicate cycles across replicas using MongoDB leases.
+- `NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP=true` installs or updates catalog configuration without overwriting existing enabled flags.
+
+All RSS and scrape HTTP requests resolve through the public-network HTTP policy. Loopback, private, link-local and metadata endpoints are rejected before connection and on every redirect. Robots rules are cached per origin and evaluated for the configured user agent.
+
 ## Dedup Decision Config
 
 Deterministic dedup is always on and remains the primary authority.  
@@ -181,6 +235,24 @@ Guardrails:
 - Secrets are not persisted by dedup adjudication.
 - AI prompt payload is sanitized to redact token-like literals.
 - If AI fails or confidence is below threshold, dedup falls back to deterministic result.
+
+## Local Qwen 3.5
+
+For the Docker Desktop Kubernetes `local-sentinel` profile, host Ollama
+`qwen3.5:latest` is the shared provider for advisory analysis, ambiguous-only
+dedup, Turkish localization, and daily-post drafting. The overlay enables:
+
+- `LLM_PROVIDER=ollama`
+- `OLLAMA_BASE_URL=http://host.docker.internal:11434`
+- `OLLAMA_MODEL=qwen3.5:latest`
+- `NEWS_ANALYSIS_AI_ENABLED=true`
+- `DEDUP_AI_PROVIDER=ollama`
+
+Structured Qwen calls use `think:false` to keep the final JSON channel bounded
+and parseable. All calls pass through `src/services/llmGateway/`; there are no
+direct provider SDK calls from content or dedup services. Advisory analysis is
+serialized in-process for local GPU stability, and failures are fail-open to the
+deterministic workflow.
 
 ## New API Endpoints
 - `GET /taxonomy/packs` -> list taxonomy groups and packs.
@@ -312,6 +384,7 @@ cd $REPO_ROOT
 
 ## Documentation
 
+- [Observability architecture and SLOs](../docs/architecture/OBSERVABILITY_ARCHITECTURE.md)
 - [Node documentation index](docs/README.md)
 - [Architecture and persistence](docs/ARCHITECTURE_UML.md)
 - [C4 containers/deployment](docs/C4_TIER2_APPLICATION.md)

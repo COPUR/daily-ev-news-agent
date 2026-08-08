@@ -236,7 +236,7 @@ export async function generateArticleVariant(args: {
             minP: env.HUGGINGFACE_MIN_P,
           }
         : {}),
-      ...(which === "ollama" ? { format: "json" as const } : {}),
+      ...(which === "ollama" ? { format: "json" as const, thinking: false } : {}),
     });
     return {
       used: which,

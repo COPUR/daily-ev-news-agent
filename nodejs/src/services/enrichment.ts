@@ -3,6 +3,8 @@ import { ArticleModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
 import { classifyTopic, extractFacts, extractFullTextFromUrl } from "./extraction.js";
 import { evaluate2026Signal, parseSourceSignalConfig } from "./taxonomy.js";
+import { runConfiguredNewsAnalysis } from "./newsAnalysis.js";
+import { logger } from "../utils/logger.js";
 
 export async function enrichArticle(articleId: string): Promise<void> {
   const article = await ArticleModel.findById(articleId).lean() as Record<string, any> | null;
@@ -43,8 +45,39 @@ export async function enrichArticle(articleId: string): Promise<void> {
     },
     signalConfig,
   );
+  let aiAnalysis: Record<string, unknown> = {
+    status: "disabled",
+    advisory: true,
+  };
+  if (env.NEWS_ANALYSIS_AI_ENABLED && env.LLM_PROVIDER !== "none") {
+    try {
+      const result = await runConfiguredNewsAnalysis({
+        title: String(article.title || ""),
+        summary: article.summary ? String(article.summary) : null,
+        fullText: fullText ? String(fullText) : null,
+        url: String(article.url || ""),
+        deterministicFacts: facts,
+      });
+      if (result) aiAnalysis = result;
+    } catch (error) {
+      aiAnalysis = {
+        status: "failed",
+        advisory: true,
+        provider: env.LLM_PROVIDER,
+        model: env.LLM_PROVIDER === "ollama" ? env.OLLAMA_MODEL : null,
+      };
+      logger.warn({
+        event: "news_analysis_failed",
+        articleId: String(article._id),
+        provider: env.LLM_PROVIDER,
+        model: env.LLM_PROVIDER === "ollama" ? env.OLLAMA_MODEL : null,
+        errorType: error instanceof Error ? error.name : "UnknownError",
+      }, "Advisory news analysis failed; deterministic enrichment continues");
+    }
+  }
   const factsWithRetrieval = {
     ...facts,
+    ai_analysis: aiAnalysis,
     retrieval: {
       blocked: retrievalBlocked,
       reason: retrievalBlockedReason,

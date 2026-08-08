@@ -35,6 +35,15 @@ Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
 
+## Antigravity IDE
+
+Open [`daily-ev-news-agent.code-workspace`](daily-ev-news-agent.code-workspace)
+in Antigravity IDE. The included tasks and launch profiles run the API and SPA
+with Node 24, start local MongoDB and the LLM mock, and support TypeScript
+breakpoints for the API, UI, and Vitest. See
+[`docs/ANTIGRAVITY_LOCAL_DEBUG.md`](docs/ANTIGRAVITY_LOCAL_DEBUG.md) for setup,
+debug profiles, and secret-handling constraints.
+
 ## Decoupled SPA + Keycloak (OAuth2.1 + PKCE + DPoP)
 
 UI is now available as a separate SPA microservice in `$REPO_ROOT/ui`.
@@ -166,6 +175,7 @@ Optional overrides:
 - [PlantUML sources and rendered diagrams](nodejs/docs/diagrams/README.md)
 - [MongoDB migration and decommission report](docs/architecture/MONGODB_MIGRATION_REPORT.md)
 - [MongoDB-native persistence decision](docs/architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
+- [Observability architecture and SLOs](docs/architecture/OBSERVABILITY_ARCHITECTURE.md)
 - [Local Kubernetes deployment](k8s/README.md)
 
 ## Dashboard URL

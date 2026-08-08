@@ -82,6 +82,15 @@ const LLM_EDITOR_PRESET_3_PAGES = {
 const LLM_EDITOR_WORDS_PER_TOKEN = 0.72;
 const LLM_EDITOR_CHARS_PER_PAGE = 2500;
 
+// Persistence identities are opaque strings (for example MongoDB ObjectIds), not numbers.
+function normalizeOpaqueId(value) {
+  return String(value ?? "").trim();
+}
+
+function hasOpaqueId(value) {
+  return normalizeOpaqueId(value).length > 0;
+}
+
 const state = {
   selectedArticleId: null,
   selectedNewsletterDoc: null,
@@ -100,6 +109,8 @@ const state = {
   runLogsCache: {},
   versionStudioLayout: "stacked",
   activePipelineRun: null,
+  scraperImprovementProposals: [],
+  activeRunTraceId: null,
   sourcesCache: [],
   xUsersCache: [],
   cpoSourceConfigs: [],
@@ -654,20 +665,107 @@ async function refreshReviewSummary() {
 }
 
 async function refreshOperationsSummary() {
-  const [runs, sources, health] = await Promise.all([
+  const [runs, sources, health, proposalsPage] = await Promise.all([
     fetchJson("/pipeline/runs/page?limit=1&offset=0&sortBy=startedAt&sortDir=desc"),
     fetchJson("/sources/page?limit=100&offset=0&sortBy=priority&sortDir=asc"),
     fetchJson("/health/verbose?probe=false", { timeoutMs: 10_000 }).catch(() => ({ status: "fail" })),
+    fetchJson("/scraper-improvements/proposals/page?limit=50&offset=0").catch(() => ({ items: [] })),
   ]);
   const latestRun = Array.isArray(runs?.items) ? runs.items[0] : null;
   const sourceRows = Array.isArray(sources?.items) ? sources.items : [];
   const enabledSources = sourceRows.filter((source) => source.enabled).length;
+  state.scraperImprovementProposals = Array.isArray(proposalsPage?.items) ? proposalsPage.items : [];
   setSetupText("operationsStatus", health?.status === "fail" ? "attention needed" : String(health?.status || "unknown"));
   setSetupHtml(
     "operationsSummary",
-    `<dl class="operations-grid"><div><dt>Enabled sources</dt><dd>${escapeHtml(String(enabledSources))}</dd></div><div><dt>Latest run</dt><dd>${escapeHtml(String(latestRun?.status || "none"))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(latestRun?.startedAt ? formatDateTime(latestRun.startedAt) : "-")}</dd></div><div><dt>Service</dt><dd>${escapeHtml(String(health?.status || "unknown"))}</dd></div></dl>`,
+    `<dl class="operations-grid"><div><dt>Enabled sources</dt><dd>${escapeHtml(String(enabledSources))}</dd></div><div><dt>Latest run</dt><dd>${escapeHtml(String(latestRun?.status || "none"))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(latestRun?.startedAt ? formatDateTime(latestRun.startedAt) : "-")}</dd></div><div><dt>Service</dt><dd>${escapeHtml(String(health?.status || "unknown"))}</dd></div></dl>${latestRun?.id ? `<button type="button" data-inspect-run="${escapeHtml(String(latestRun.id))}">Inspect latest run trace</button>` : ""}`,
   );
+  document.querySelector("#operationsSummary [data-inspect-run]")?.addEventListener("click", async (event) => {
+    await openRunTrace(event.currentTarget.getAttribute("data-inspect-run"));
+  });
+  renderScraperImprovementProposals(state.scraperImprovementProposals);
 }
+
+async function refreshScraperImprovementProposals() {
+  const page = await fetchJson("/scraper-improvements/proposals/page?limit=50&offset=0");
+  state.scraperImprovementProposals = Array.isArray(page?.items) ? page.items : [];
+  renderScraperImprovementProposals(state.scraperImprovementProposals);
+}
+
+function renderScraperImprovementProposals(items) {
+  const root = document.getElementById("scraperImprovementProposals");
+  if (!root) return;
+  if (!items.length) {
+    root.innerHTML = `<p class="muted">No scraper improvement proposals. Create one from a run advisory in Trace Explorer.</p>`;
+    return;
+  }
+  root.innerHTML = `<div class="proposal-list">${items.map((proposal) => {
+    const decisionNote = proposal.status === "approved_for_sandbox"
+      ? "Sandbox validation approved; deployment remains blocked."
+      : proposal.decisionReason || "Decision recorded without runtime mutation.";
+    return `
+    <article class="proposal-card">
+      <div class="row proposal-card-heading">
+        <div><strong>${escapeHtml(proposal.title || "Untitled proposal")}</strong><p>${escapeHtml(proposal.rationale || "")}</p></div>
+        <span class="status-chip ${wizardStatusClass(proposal.status)}">${escapeHtml(proposal.status || "unknown")}</span>
+      </div>
+      <div class="trace-meta-grid">
+        <span>run</span><code>${escapeHtml(proposal.runId || "")}</code>
+        <span>source</span><code>${escapeHtml(proposal.sourceName || proposal.sourceId || "")}</code>
+        <span>risk</span><strong>${escapeHtml(proposal.riskLevel || "unknown")}</strong>
+        <span>model</span><span>${escapeHtml(proposal.model || "-")}</span>
+      </div>
+      ${proposal.status === "proposed" ? `
+        <label>Decision reason
+          <input data-proposal-reason="${escapeHtml(proposal.id)}" maxlength="500" placeholder="Required: why sandbox validation is approved or rejected" />
+        </label>
+        <div class="row proposal-actions">
+          <button type="button" data-proposal-decision="approve" data-proposal-id="${escapeHtml(proposal.id)}">Approve for sandbox</button>
+          <button type="button" class="secondary" data-proposal-decision="reject" data-proposal-id="${escapeHtml(proposal.id)}">Reject</button>
+          <span class="muted" data-proposal-status="${escapeHtml(proposal.id)}"></span>
+        </div>` : `<p class="muted">${escapeHtml(decisionNote)}</p>`}
+    </article>`;
+  }).join("")}</div>`;
+
+  root.querySelectorAll("button[data-proposal-decision]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const proposalId = button.getAttribute("data-proposal-id");
+      const decision = button.getAttribute("data-proposal-decision");
+      const reason = root.querySelector(`[data-proposal-reason="${proposalId}"]`)?.value?.trim?.() || "";
+      const status = root.querySelector(`[data-proposal-status="${proposalId}"]`);
+      if (reason.length < 12) {
+        if (status) status.textContent = "Provide a decision reason of at least 12 characters.";
+        return;
+      }
+      const consequence = decision === "approve"
+        ? "This only approves isolated sandbox validation; it does not deploy or hot-replace code. Continue?"
+        : "Reject this proposal and record the supplied reason?";
+      if (!window.confirm(consequence)) return;
+      try {
+        button.disabled = true;
+        if (status) status.textContent = "Recording audited decision...";
+        await fetchJson(`/scraper-improvements/proposals/${encodeURIComponent(proposalId)}/decision`, {
+          method: "PATCH",
+          body: JSON.stringify({ decision, reason }),
+          timeoutMs: 30_000,
+        });
+        await refreshScraperImprovementProposals();
+        if (state.activeRunTraceId) await openRunTrace(state.activeRunTraceId);
+      } catch (error) {
+        button.disabled = false;
+        if (status) status.textContent = String(error);
+      }
+    });
+  });
+}
+
+document.getElementById("scraperImprovementRefreshBtn")?.addEventListener("click", async () => {
+  try {
+    await refreshScraperImprovementProposals();
+  } catch (error) {
+    setSetupHtml("scraperImprovementProposals", `<p class="error">${escapeHtml(String(error))}</p>`);
+  }
+});
 
 function bindSetupActions() {
   document.getElementById("setupLlmProvider")?.addEventListener("change", syncSetupProviderFields);
@@ -1492,6 +1590,7 @@ function renderCharts(metrics) {
       labels: metrics.runsByDay.map((row) => row.label),
       datasets: [
         { label: "Success", data: metrics.runsByDay.map((row) => row.success), backgroundColor: "#2aa67d" },
+        { label: "Partial", data: metrics.runsByDay.map((row) => row.partial || 0), backgroundColor: "#d49b32" },
         { label: "Failed", data: metrics.runsByDay.map((row) => row.failed), backgroundColor: "#c04b58" },
       ],
     },
@@ -1562,13 +1661,14 @@ function renderRunsTable(page) {
             <th>duration</th>
             <th>items</th>
             <th>errors</th>
+            <th>trace</th>
           </tr>
         </thead>
         <tbody>
           ${items.map((row) => {
-            const summary = row.summaryJson || {};
-            const ingested = summary.itemsIngested ?? summary.items_ingested ?? "";
-            const errors = summary.errorsCount ?? summary.errors_count ?? "";
+            const summary = row.summaryJson || row.summary || {};
+            const ingested = row.itemsIngested ?? summary.itemsIngested ?? summary.items_ingested ?? "";
+            const errors = row.errorsCount ?? summary.errorsCount ?? summary.errors_count ?? "";
             const startedAt = row.startedAt ? formatDateTime(row.startedAt) : "";
             const finishedAt = row.finishedAt ? formatDateTime(row.finishedAt) : "";
             const durationMs = row.finishedAt && row.startedAt ? (new Date(row.finishedAt).getTime() - new Date(row.startedAt).getTime()) : null;
@@ -1582,6 +1682,7 @@ function renderRunsTable(page) {
                 <td class="mono">${escapeHtml(duration)}</td>
                 <td class="mono">${escapeHtml(String(ingested))}</td>
                 <td class="mono">${escapeHtml(String(errors))}</td>
+                <td><button type="button" data-inspect-run="${escapeHtml(String(row.id || ""))}">Inspect</button></td>
               </tr>
             `;
           }).join("")}
@@ -1600,6 +1701,12 @@ function renderRunsTable(page) {
     });
   });
 
+  root.querySelectorAll("button[data-inspect-run]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await openRunTrace(button.getAttribute("data-inspect-run"));
+    });
+  });
+
   root.querySelectorAll("button[data-page-prev]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const table = getTableState(tableKey);
@@ -1615,6 +1722,143 @@ function renderRunsTable(page) {
     });
   });
 }
+
+function closeRunTrace() {
+  const modal = document.getElementById("runTraceModal");
+  modal?.classList.add("hidden");
+  state.activeRunTraceId = null;
+}
+
+function traceStageLabel(stageId) {
+  return ({
+    ingestion: "Fetch & Signal",
+    normalization: "Normalize",
+    enrichment: "Enrich",
+    dedup: "Deduplicate",
+    post_generation: "Rank & Draft",
+  })[stageId] || stageId;
+}
+
+function renderRunTrace(trace, proposals) {
+  const root = document.getElementById("runTraceBody");
+  const subtitle = document.getElementById("runTraceSubtitle");
+  if (!root) return;
+  if (subtitle) subtitle.textContent = `${trace.run.status} · ${trace.run.id}`;
+
+  const timeline = (trace.stages || []).map((stage) => `
+    <article class="run-trace-stage trace-stage-${escapeHtml(stage.status)}">
+      <div class="trace-stage-index">${escapeHtml(traceStageLabel(stage.id))}</div>
+      <strong>${escapeHtml(stage.status)}</strong>
+      <span>${escapeHtml(stage.durationMs == null ? "-" : `${stage.durationMs}ms`)}</span>
+      <small>${escapeHtml(String(stage.logCount || 0))} logs · ${escapeHtml(String(stage.errorCount || 0))} errors</small>
+      ${stage.logs?.length ? `<details><summary>Evidence</summary><div class="trace-log-list">${stage.logs.map((log) => `
+        <div class="trace-log-row"><time>${escapeHtml(log.ts ? formatDateTime(log.ts) : "-")}</time><span class="status-chip">${escapeHtml(log.level)}</span><span>${escapeHtml(log.message)}</span>${log.sourceId ? `<code>${escapeHtml(log.sourceId)}</code>` : ""}</div>
+      `).join("")}</div></details>` : ""}
+    </article>`).join("");
+
+  const advisories = (trace.advisories || []).map((advisory, index) => {
+    const proposal = proposals.find((item) => item.runId === trace.run.id && item.sourceId === advisory.sourceId);
+    return `<article class="trace-advisory">
+      <div class="row proposal-card-heading">
+        <div><strong>Qwen advisory: ${escapeHtml(advisory.action)}</strong><p>${escapeHtml(advisory.diagnosis || "No diagnosis")}</p></div>
+        <span class="status-chip status-preauth">advisory only</span>
+      </div>
+      <div class="trace-meta-grid">
+        <span>source</span><code>${escapeHtml(advisory.sourceId || "-")}</code>
+        <span>confidence</span><span>${escapeHtml(String(advisory.confidence ?? 0))}</span>
+        <span>model</span><span>${escapeHtml(advisory.model || "-")}</span>
+        <span>evidence</span><span>${(advisory.issueCodes || []).map((code) => `<code>${escapeHtml(code)}</code>`).join(" ") || "-"}</span>
+      </div>
+      ${proposal ? `<p><strong>Proposal:</strong> ${escapeHtml(proposal.title)} <span class="status-chip ${wizardStatusClass(proposal.status)}">${escapeHtml(proposal.status)}</span></p>` : `
+        <label>Proposal request reason
+          <input data-trace-proposal-reason="${index}" maxlength="500" placeholder="Required: describe the desired isolated validation" />
+        </label>
+        <div class="row proposal-actions">
+          <button type="button" data-create-scraper-proposal="${index}" data-run-id="${escapeHtml(trace.run.id)}" data-source-id="${escapeHtml(advisory.sourceId || "")}">Ask Qwen for safe proposal</button>
+          <span class="muted" data-trace-proposal-status="${index}"></span>
+        </div>`}
+    </article>`;
+  }).join("");
+
+  const aiRuns = (trace.aiRuns || []).map((run) => `
+    <tr><td><code>${escapeHtml(run.taskId)}</code></td><td>${escapeHtml(run.status)}</td><td>${escapeHtml(run.provider || "-")}</td><td>${escapeHtml(run.model || "-")}</td><td class="mono">${escapeHtml(run.durationMs == null ? "-" : `${run.durationMs}ms`)}</td><td><code>${escapeHtml(run.correlationId || "-")}</code></td></tr>
+  `).join("");
+
+  root.innerHTML = `
+    <div class="trace-run-summary">
+      <div><span>correlationId</span><code>${escapeHtml(trace.run.correlationId || trace.run.id)}</code></div>
+      <div><span>traceId</span><code>${escapeHtml(trace.run.traceId || "not sampled")}</code></div>
+      <div><span>duration</span><strong>${escapeHtml(trace.run.durationMs == null ? "-" : `${trace.run.durationMs}ms`)}</strong></div>
+      <div><span>counts</span><strong>${escapeHtml(`${trace.run.counts.ingested} in · ${trace.run.counts.duplicates} dup · ${trace.run.counts.selected} selected · ${trace.run.counts.errors} errors`)}</strong></div>
+    </div>
+    <h4>Stage evidence</h4>
+    <div class="run-trace-timeline">${timeline}</div>
+    <section class="trace-advisory-section">
+      <h4>Agent advisories</h4>
+      <p class="muted">A proposal is non-executable and does not deploy or hot-replace code. Human approval only permits a future isolated sandbox validation.</p>
+      ${advisories || `<p class="muted">No scraper advisory was recorded for this run.</p>`}
+    </section>
+    <section>
+      <h4>AI execution audit</h4>
+      ${aiRuns ? `<div class="table"><table><thead><tr><th>task</th><th>status</th><th>provider</th><th>model</th><th>duration</th><th>correlation</th></tr></thead><tbody>${aiRuns}</tbody></table></div>` : `<p class="muted">No linked AI harness runs.</p>`}
+    </section>`;
+
+  root.querySelectorAll("button[data-create-scraper-proposal]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const index = button.getAttribute("data-create-scraper-proposal");
+      const reason = root.querySelector(`[data-trace-proposal-reason="${index}"]`)?.value?.trim?.() || "";
+      const status = root.querySelector(`[data-trace-proposal-status="${index}"]`);
+      if (reason.length < 12) {
+        if (status) status.textContent = "Provide a reason of at least 12 characters.";
+        return;
+      }
+      try {
+        button.disabled = true;
+        if (status) status.textContent = "Qwen is preparing a tool-free proposal...";
+        await fetchJson("/scraper-improvements/proposals/from-run", {
+          method: "POST",
+          body: JSON.stringify({
+            runId: button.getAttribute("data-run-id"),
+            sourceId: button.getAttribute("data-source-id"),
+            reason,
+          }),
+          timeoutMs: 120_000,
+        });
+        await refreshScraperImprovementProposals();
+        await openRunTrace(trace.run.id);
+      } catch (error) {
+        button.disabled = false;
+        if (status) status.textContent = String(error);
+      }
+    });
+  });
+}
+
+async function openRunTrace(runId) {
+  const id = normalizeOpaqueId(runId);
+  if (!id) return;
+  const modal = document.getElementById("runTraceModal");
+  const root = document.getElementById("runTraceBody");
+  state.activeRunTraceId = id;
+  modal?.classList.remove("hidden");
+  if (root) root.innerHTML = `<p class="muted">Loading redacted trace evidence...</p>`;
+  try {
+    const [trace, proposalPage] = await Promise.all([
+      fetchJson(`/pipeline/runs/${encodeURIComponent(id)}/trace`),
+      fetchJson("/scraper-improvements/proposals/page?limit=100&offset=0").catch(() => ({ items: [] })),
+    ]);
+    state.scraperImprovementProposals = Array.isArray(proposalPage?.items) ? proposalPage.items : [];
+    renderRunTrace(trace, state.scraperImprovementProposals);
+  } catch (error) {
+    if (root) root.innerHTML = `<p class="error">${escapeHtml(String(error))}</p>`;
+  }
+}
+
+document.getElementById("runTraceCloseBtn")?.addEventListener("click", closeRunTrace);
+document.querySelector("[data-close-run-trace]")?.addEventListener("click", closeRunTrace);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.getElementById("runTraceModal")?.classList.contains("hidden")) closeRunTrace();
+});
 
 function populateSourceForm(source) {
   if (!source) return;
@@ -2196,9 +2440,10 @@ async function refreshNews() {
     return;
   }
 
-  const candidate = state.selectedArticleId && rows.some((row) => Number(row.id) === Number(state.selectedArticleId))
-    ? Number(state.selectedArticleId)
-    : Number(rows[0].id);
+  const selectedArticleId = normalizeOpaqueId(state.selectedArticleId);
+  const candidate = selectedArticleId && rows.some((row) => normalizeOpaqueId(row.id) === selectedArticleId)
+    ? selectedArticleId
+    : normalizeOpaqueId(rows[0].id);
   state.selectedArticleId = candidate;
   const articleIdInput = document.getElementById("newsArticleIdInput");
   if (articleIdInput) articleIdInput.value = String(candidate);
@@ -2267,7 +2512,7 @@ function renderArticlesTable(items, page) {
         </thead>
         <tbody>
           ${rows.map((row) => {
-            const selected = Number(row.id) === Number(state.selectedArticleId);
+            const selected = normalizeOpaqueId(row.id) === normalizeOpaqueId(state.selectedArticleId);
             const publishedAt = row.publishedAt ? formatDateTime(row.publishedAt) : "";
             const status = String(row.status || "");
             const url = String(row.url || "");
@@ -2314,8 +2559,8 @@ function renderArticlesTable(items, page) {
 
   root.querySelectorAll("button[data-open-article]").forEach((button) => {
     button.addEventListener("click", async () => {
-      const articleId = Number(button.getAttribute("data-open-article"));
-      if (!Number.isFinite(articleId)) return;
+      const articleId = normalizeOpaqueId(button.getAttribute("data-open-article"));
+      if (!articleId) return;
       state.selectedArticleId = articleId;
       document.getElementById("newsArticleIdInput").value = String(articleId);
       await showArticleDetail(articleId);
@@ -2326,8 +2571,8 @@ function renderArticlesTable(items, page) {
   root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
     button.addEventListener("click", async (event) => {
       event.stopPropagation();
-      const articleId = Number(button.getAttribute("data-open-local-llm"));
-      if (!Number.isFinite(articleId)) return;
+      const articleId = normalizeOpaqueId(button.getAttribute("data-open-local-llm"));
+      if (!articleId) return;
       await openLocalLlmForArticle(articleId);
     });
   });
@@ -2486,9 +2731,8 @@ async function showArticleDetail(articleId) {
 
     root.querySelectorAll("button[data-enrich-article]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const idRaw = button.getAttribute("data-enrich-article");
-        const nextId = idRaw ? Number(idRaw) : null;
-        if (!Number.isFinite(nextId)) return;
+        const nextId = normalizeOpaqueId(button.getAttribute("data-enrich-article"));
+        if (!nextId) return;
 
         const originalLabel = button.textContent;
         button.disabled = true;
@@ -2507,8 +2751,8 @@ async function showArticleDetail(articleId) {
 
     root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const nextId = Number(button.getAttribute("data-open-local-llm"));
-        if (!Number.isFinite(nextId)) return;
+        const nextId = normalizeOpaqueId(button.getAttribute("data-open-local-llm"));
+        if (!nextId) return;
         await openLocalLlmForArticle(nextId);
       });
     });
@@ -2696,8 +2940,8 @@ async function showTurkishVariantDetail(variantId) {
 
     root.querySelectorAll("button[data-open-original]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const articleId = Number(button.getAttribute("data-open-original"));
-        if (!Number.isFinite(articleId)) return;
+        const articleId = normalizeOpaqueId(button.getAttribute("data-open-original"));
+        if (!articleId) return;
         state.selectedArticleId = articleId;
         activateTab("news");
         await refreshNews();
@@ -2706,8 +2950,8 @@ async function showTurkishVariantDetail(variantId) {
 
     root.querySelectorAll("button[data-open-local-llm]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const articleId = Number(button.getAttribute("data-open-local-llm"));
-        if (!Number.isFinite(articleId)) return;
+        const articleId = normalizeOpaqueId(button.getAttribute("data-open-local-llm"));
+        if (!articleId) return;
         await openLocalLlmForArticle(articleId);
       });
     });
@@ -2717,18 +2961,19 @@ async function showTurkishVariantDetail(variantId) {
 }
 
 async function openLocalLlmForArticle(articleId) {
-  state.selectedLocalLlmArticleId = Number(articleId);
+  const normalizedArticleId = normalizeOpaqueId(articleId);
+  if (!normalizedArticleId) return;
+  state.selectedLocalLlmArticleId = normalizedArticleId;
   activateTab("local-llm");
   const input = document.getElementById("localLlmArticleIdInput");
-  if (input) input.value = String(articleId);
-  await loadLocalLlmArticle(articleId);
+  if (input) input.value = normalizedArticleId;
+  await loadLocalLlmArticle(normalizedArticleId);
   await refreshLocalLlm();
 }
 
 async function refreshLocalLlm() {
   const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
-  const parsed = raw ? Number(raw) : null;
-  state.selectedLocalLlmArticleId = raw && Number.isFinite(parsed) ? parsed : null;
+  state.selectedLocalLlmArticleId = normalizeOpaqueId(raw) || null;
   await Promise.all([
     refreshLocalLlmRuns(),
     refreshLocalLlmSessions(),
@@ -2952,14 +3197,15 @@ function setLlmEditorPreset3Pages() {
 async function loadLocalLlmArticle(articleId) {
   const root = document.getElementById("localLlmArticleContext");
   if (!root) return;
-  if (!Number.isFinite(Number(articleId))) {
+  const normalizedArticleId = normalizeOpaqueId(articleId);
+  if (!normalizedArticleId) {
     root.innerHTML = "<p class=\"muted\">Load an article to attach it as context.</p>";
     return;
   }
 
   root.innerHTML = "<p class=\"muted\">Loading article context...</p>";
   try {
-    const payload = await fetchJson(`/articles/${encodeURIComponent(articleId)}`);
+    const payload = await fetchJson(`/articles/${encodeURIComponent(normalizedArticleId)}`);
     const article = payload.article || {};
     const source = payload.source || {};
     const variants = Array.isArray(payload.variants) ? payload.variants : [];
@@ -3001,8 +3247,8 @@ async function loadLocalLlmArticle(articleId) {
 
     root.querySelectorAll("button[data-open-article]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const nextId = Number(button.getAttribute("data-open-article"));
-        if (!Number.isFinite(nextId)) return;
+        const nextId = normalizeOpaqueId(button.getAttribute("data-open-article"));
+        if (!nextId) return;
         state.selectedArticleId = nextId;
         activateTab("news");
         await refreshNews();
@@ -3038,7 +3284,7 @@ async function sendLocalLlmPrompt() {
   const statusEl = document.getElementById("localLlmPromptStatus");
   const responseEl = document.getElementById("localLlmPromptResponse");
   const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
-  const articleId = articleIdRaw ? Number(articleIdRaw) : null;
+  const articleId = normalizeOpaqueId(articleIdRaw) || null;
 
   const provider = String(document.getElementById("localLlmProviderSelect")?.value || "local").trim().toLowerCase();
   const model = String(document.getElementById("localLlmModelSelect")?.value || "").trim();
@@ -3057,7 +3303,7 @@ async function sendLocalLlmPrompt() {
     const payload = await fetchJson("/local-llm/prompt", {
       method: "POST",
       body: JSON.stringify({
-        articleId: Number.isFinite(articleId) ? articleId : null,
+        articleId,
         includeArticleContext: includeContext,
         label: label || null,
         provider,
@@ -3096,7 +3342,7 @@ async function createLocalLlmSession() {
   const statusEl = document.getElementById("localLlmPromptStatus");
   const btn = document.getElementById("localLlmCreateSessionBtn");
   const articleIdRaw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
-  const articleId = articleIdRaw ? Number(articleIdRaw) : null;
+  const articleId = normalizeOpaqueId(articleIdRaw) || null;
   const includeContext = Boolean(document.getElementById("localLlmIncludeContext")?.checked);
   const provider = String(document.getElementById("localLlmProviderSelect")?.value || "local").trim().toLowerCase();
   const model = String(document.getElementById("localLlmModelSelect")?.value || "").trim();
@@ -3107,7 +3353,7 @@ async function createLocalLlmSession() {
     const payload = await fetchJson("/local-llm/sessions", {
       method: "POST",
       body: JSON.stringify({
-        articleId: Number.isFinite(articleId) ? articleId : null,
+        articleId,
         includeArticleContext: includeContext,
         systemPrompt,
         provider,
@@ -3134,7 +3380,7 @@ async function refreshLocalLlmRuns() {
   const tableKey = "localRuns";
   const table = getTableState(tableKey);
   const articleId = state.selectedLocalLlmArticleId;
-  const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
+  const articleParam = hasOpaqueId(articleId) ? `&articleId=${encodeURIComponent(normalizeOpaqueId(articleId))}` : "";
   const query = new URLSearchParams({
     limit: String(table.limit),
     offset: String(table.offset),
@@ -3245,8 +3491,8 @@ async function showLocalLlmRunDetail(runId) {
       <div class="panel-header">
         <h3>Run ${escapeHtml(String(run.id || "").slice(0, 12))}...</h3>
         <div class="panel-actions">
-          ${Number.isFinite(Number(articleId)) ? `<button class="pill-link" data-open-article="${escapeHtml(String(articleId))}">Open Article</button>` : ""}
-          ${Number.isFinite(Number(articleId)) ? `<button class="pill-link" data-create-session="${escapeHtml(String(articleId))}">Chat</button>` : `<button class="pill-link" data-create-session="">Chat</button>`}
+          ${hasOpaqueId(articleId) ? `<button class="pill-link" data-open-article="${escapeHtml(String(articleId))}">Open Article</button>` : ""}
+          ${hasOpaqueId(articleId) ? `<button class="pill-link" data-create-session="${escapeHtml(String(articleId))}">Chat</button>` : `<button class="pill-link" data-create-session="">Chat</button>`}
         </div>
       </div>
 
@@ -3276,8 +3522,8 @@ async function showLocalLlmRunDetail(runId) {
 
     root.querySelectorAll("button[data-open-article]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const nextId = Number(button.getAttribute("data-open-article"));
-        if (!Number.isFinite(nextId)) return;
+        const nextId = normalizeOpaqueId(button.getAttribute("data-open-article"));
+        if (!nextId) return;
         state.selectedArticleId = nextId;
         activateTab("news");
         await refreshNews();
@@ -3286,10 +3532,10 @@ async function showLocalLlmRunDetail(runId) {
 
     root.querySelectorAll("button[data-create-session]").forEach((button) => {
       button.addEventListener("click", async () => {
-        if (Number.isFinite(Number(articleId))) {
+        if (hasOpaqueId(articleId)) {
           const input = document.getElementById("localLlmArticleIdInput");
           if (input) input.value = String(articleId);
-          state.selectedLocalLlmArticleId = Number(articleId);
+          state.selectedLocalLlmArticleId = normalizeOpaqueId(articleId);
         }
         await createLocalLlmSession();
       });
@@ -3305,7 +3551,7 @@ async function refreshLocalLlmSessions() {
   const tableKey = "localSessions";
   const table = getTableState(tableKey);
   const articleId = state.selectedLocalLlmArticleId;
-  const articleParam = Number.isFinite(Number(articleId)) ? `&articleId=${encodeURIComponent(String(articleId))}` : "";
+  const articleParam = hasOpaqueId(articleId) ? `&articleId=${encodeURIComponent(normalizeOpaqueId(articleId))}` : "";
   const query = new URLSearchParams({
     limit: String(table.limit),
     offset: String(table.offset),
@@ -3447,8 +3693,8 @@ async function showLocalLlmSession(sessionId) {
 
     root.querySelectorAll("button[data-open-article]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const articleId = Number(button.getAttribute("data-open-article"));
-        if (!Number.isFinite(articleId)) return;
+        const articleId = normalizeOpaqueId(button.getAttribute("data-open-article"));
+        if (!articleId) return;
         state.selectedArticleId = articleId;
         activateTab("news");
         await refreshNews();
@@ -3768,8 +4014,8 @@ function bindLocalLlmActions() {
 
   document.getElementById("localLlmLoadArticleBtn")?.addEventListener("click", async () => {
     const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
-    const articleId = raw ? Number(raw) : null;
-    if (!Number.isFinite(articleId)) return;
+    const articleId = normalizeOpaqueId(raw);
+    if (!articleId) return;
     state.selectedLocalLlmArticleId = articleId;
     await loadLocalLlmArticle(articleId);
     await refreshLocalLlm();
@@ -3778,8 +4024,8 @@ function bindLocalLlmActions() {
   document.getElementById("localLlmArticleIdInput")?.addEventListener("keydown", async (event) => {
     if (event.key !== "Enter") return;
     const raw = document.getElementById("localLlmArticleIdInput")?.value?.trim?.() || "";
-    const articleId = raw ? Number(raw) : null;
-    if (!Number.isFinite(articleId)) return;
+    const articleId = normalizeOpaqueId(raw);
+    if (!articleId) return;
     state.selectedLocalLlmArticleId = articleId;
     await loadLocalLlmArticle(articleId);
     await refreshLocalLlm();
@@ -5685,7 +5931,7 @@ function renderArticleTraceCards(news, variant) {
       const language = escapeHtml(article?.language || "");
       const topic = escapeHtml(article?.topic || "Other");
       const active = index === state.selectedSourceIndex;
-      const articleId = Number(article?.article_id || 0);
+      const articleId = normalizeOpaqueId(article?.article_id);
       const approved = String(article?.approval_status || "pending") === "approved";
       const xPostStatus = String(article?.x_post_status || "not_posted");
       const publishBlocked = !approved || ["posting", "posted", "uncertain"].includes(xPostStatus);
@@ -5958,7 +6204,8 @@ function renderNewsletterEditor(doc) {
     });
     document.querySelectorAll("button[data-news-approval]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const articleId = Number(button.getAttribute("data-news-approval"));
+        const articleId = normalizeOpaqueId(button.getAttribute("data-news-approval"));
+        if (!articleId) return;
         const approved = button.getAttribute("data-approved") === "true";
         try {
           button.disabled = true;
@@ -5976,7 +6223,8 @@ function renderNewsletterEditor(doc) {
     });
     document.querySelectorAll("button[data-news-post-x]").forEach((button) => {
       button.addEventListener("click", async () => {
-        const articleId = Number(button.getAttribute("data-news-post-x"));
+        const articleId = normalizeOpaqueId(button.getAttribute("data-news-post-x"));
+        if (!articleId) return;
         try {
           button.disabled = true;
           setActionResult(`Rewriting and publishing news ${articleId}...`);
@@ -6641,7 +6889,13 @@ async function followPipelineRun(runId) {
 
       if (lastStatus !== "running") {
         if (progress) progress.value = 100;
-        if (label) label.textContent = lastStatus === "success" ? "Pipeline completed" : "Pipeline failed";
+        if (label) {
+          label.textContent = lastStatus === "success"
+            ? "Pipeline completed"
+            : lastStatus === "partial"
+              ? "Pipeline completed with source errors"
+              : "Pipeline failed";
+        }
         await refreshOverview();
 
         let output = null;

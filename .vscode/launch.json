@@ -1,0 +1,69 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "API: Debug",
+      "type": "pwa-node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}/scripts/ide/node24.sh",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/nodejs/src/server.ts",
+      "cwd": "${workspaceFolder}/nodejs",
+      "env": {
+        "NODE_ENV": "development",
+        "EVENT_OUTBOX_DISPATCHER_ENABLED": "false"
+      },
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "sourceMaps": true,
+      "skipFiles": ["<node_internals>/**", "${workspaceFolder}/nodejs/node_modules/**"],
+      "preLaunchTask": "Local: Prepare API"
+    },
+    {
+      "name": "API: Debug with Kafka",
+      "type": "pwa-node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}/scripts/ide/node24.sh",
+      "runtimeArgs": ["--import", "tsx"],
+      "program": "${workspaceFolder}/nodejs/src/server.ts",
+      "cwd": "${workspaceFolder}/nodejs",
+      "env": {
+        "NODE_ENV": "development"
+      },
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "sourceMaps": true,
+      "skipFiles": ["<node_internals>/**", "${workspaceFolder}/nodejs/node_modules/**"],
+      "preLaunchTask": "Local: Prepare API + Kafka"
+    },
+    {
+      "name": "UI: Debug in Chrome",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://127.0.0.1:5173",
+      "webRoot": "${workspaceFolder}/ui",
+      "sourceMaps": true,
+      "preLaunchTask": "UI: Dev"
+    },
+    {
+      "name": "API Test: Current File",
+      "type": "pwa-node",
+      "request": "launch",
+      "runtimeExecutable": "${workspaceFolder}/scripts/ide/node24.sh",
+      "program": "${workspaceFolder}/nodejs/node_modules/vitest/vitest.mjs",
+      "args": ["run", "${file}"],
+      "cwd": "${workspaceFolder}/nodejs",
+      "console": "integratedTerminal",
+      "internalConsoleOptions": "neverOpen",
+      "sourceMaps": true,
+      "skipFiles": ["<node_internals>/**", "${workspaceFolder}/nodejs/node_modules/**"]
+    }
+  ],
+  "compounds": [
+    {
+      "name": "Full Stack: Debug",
+      "configurations": ["API: Debug", "UI: Debug in Chrome"],
+      "stopAll": true
+    }
+  ]
+}

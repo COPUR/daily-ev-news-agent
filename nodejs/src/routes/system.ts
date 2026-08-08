@@ -90,10 +90,11 @@ export function createSystemRouter() {
     const runs = runFacets[0] ?? { byDay: [], recovery: [] };
     const harness = harnessFacets[0] ?? { statuses: [], providers: [], completed: [], total: [] };
     const articleDays = countMap(article.byDay);
-    const runDays = new Map<string, { success: number; failed: number }>();
+    const runDays = new Map<string, { success: number; partial: number; failed: number }>();
     for (const row of runs.byDay as Array<{ _id: { day: string; status: string }; count: number }>) {
-      const bucket = runDays.get(row._id.day) ?? { success: 0, failed: 0 };
+      const bucket = runDays.get(row._id.day) ?? { success: 0, partial: 0, failed: 0 };
       if (row._id.status === "success") bucket.success += row.count;
+      else if (row._id.status === "partial") bucket.partial += row.count;
       else bucket.failed += row.count;
       runDays.set(row._id.day, bucket);
     }
@@ -103,7 +104,7 @@ export function createSystemRouter() {
     reply.json({
       days,
       articlesByDay: labels.map((label) => ({ label, value: articleDays.get(label) ?? 0 })),
-      runsByDay: labels.map((label) => ({ label, ...(runDays.get(label) ?? { success: 0, failed: 0 }) })),
+      runsByDay: labels.map((label) => ({ label, ...(runDays.get(label) ?? { success: 0, partial: 0, failed: 0 }) })),
       topicDistribution: article.topics.map((row: any) => ({ label: row._id, value: row.count })),
       statusDistribution: article.statuses.map((row: any) => ({ label: row._id, value: row.count })),
       logLevelDistribution: logLevels.map((row) => ({ label: row._id, value: row.count })),

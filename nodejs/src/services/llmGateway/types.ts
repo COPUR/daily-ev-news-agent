@@ -24,6 +24,7 @@ export type LlmGatewayPromptRequest = {
   topK?: number;
   minP?: number;
   format?: "json" | "text";
+  thinking?: boolean;
 };
 
 export type LlmGatewayChatRequest = {
@@ -38,6 +39,8 @@ export type LlmGatewayChatRequest = {
   topP?: number;
   topK?: number;
   minP?: number;
+  format?: "json" | "text";
+  thinking?: boolean;
 };
 
 export type LlmGatewayTaskToolMode = "none" | "named-allowlist";

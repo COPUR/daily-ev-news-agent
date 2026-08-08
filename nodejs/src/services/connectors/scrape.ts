@@ -1,10 +1,10 @@
-import axios from "axios";
 import type { ConnectorResult } from "../../types/domain.js";
 import { env } from "../../config/env.js";
 import * as cheerio from "cheerio";
-import { fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
+import { extractUrlsFromHtml, fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
 import { discoverFeedCandidatesFromHtml, fetchRss } from "./rss.js";
 import { ingestionWindowBoundsUtc, ingestionWindowUtc, isPaginationLikeTitle, isPaginationLikeUrl } from "../newsDatePolicy.js";
+import { RobotsService } from "../../infrastructure/robots/robotsService.js";
 
 export interface OutOfRangeEarlyStopState {
   // We only start counting out-of-range streaks after seeing at least one item
@@ -42,6 +42,25 @@ export function updateOutOfRangeEarlyStopState(args: {
   return { sawInOrAfterWindowStart, outOfRangeStreak, stopped };
 }
 
+export function expandListUrlTemplates(listUrls: string[], now: Date, lookbackDays: number): string[] {
+  const output = new Set<string>();
+  for (const rawUrl of listUrls) {
+    if (!rawUrl.includes("{YYYYMM}")) {
+      output.add(rawUrl);
+      continue;
+    }
+    const oldest = new Date(now.getTime() - Math.max(0, lookbackDays) * 24 * 60 * 60 * 1000);
+    const cursor = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const oldestMonth = Date.UTC(oldest.getUTCFullYear(), oldest.getUTCMonth(), 1);
+    while (cursor.getTime() >= oldestMonth && output.size < 3) {
+      const month = String(cursor.getUTCMonth() + 1).padStart(2, "0");
+      output.add(rawUrl.replaceAll("{YYYYMM}", `${cursor.getUTCFullYear()}${month}`));
+      cursor.setUTCMonth(cursor.getUTCMonth() - 1);
+    }
+  }
+  return [...output];
+}
+
 function parsePublishedCandidate(raw: string): Date | null {
   const value = String(raw || "").trim();
   if (!value) return null;
@@ -77,41 +96,13 @@ function parsePublishedCandidate(raw: string): Date | null {
   return null;
 }
 
+const robotsService = new RobotsService({
+  userAgent: env.USER_AGENT,
+  timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+});
+
 async function canFetch(url: string): Promise<boolean> {
-  try {
-    const parsed = new URL(url);
-    const robotsUrl = `${parsed.protocol}//${parsed.host}/robots.txt`;
-    const response = await axios.get(robotsUrl, {
-      timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
-      headers: { "User-Agent": env.USER_AGENT },
-      validateStatus: () => true,
-    });
-
-    if (response.status >= 400) {
-      return true;
-    }
-
-    const content = String(response.data ?? "");
-    const lines = content.split(/\r?\n/);
-    let wildcard = false;
-    const disallowed: string[] = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (trimmed.toLowerCase().startsWith("user-agent:")) {
-        wildcard = trimmed.split(":")[1]?.trim() === "*";
-      }
-      if (wildcard && trimmed.toLowerCase().startsWith("disallow:")) {
-        const value = trimmed.split(":")[1]?.trim() ?? "";
-        if (value) {
-          disallowed.push(value);
-        }
-      }
-    }
-
-    return !disallowed.some((rule) => parsed.pathname.startsWith(rule));
-  } catch {
-    return true;
-  }
+  return (await robotsService.canFetch(url)).allowed;
 }
 
 export function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date | null {
@@ -223,7 +214,7 @@ export async function fetchScrape(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
 ): Promise<ConnectorResult> {
-  const listUrls = Array.isArray(sourceConfig.listUrls) ? sourceConfig.listUrls.map(String) : [];
+  const configuredListUrls = Array.isArray(sourceConfig.listUrls) ? sourceConfig.listUrls.map(String) : [];
   const selector = String(sourceConfig.articleLinkSelector ?? "").trim();
   const selectors = Array.isArray(sourceConfig.articleLinkSelectors)
     ? sourceConfig.articleLinkSelectors.map(String).map((value: string) => value.trim()).filter(Boolean)
@@ -255,6 +246,7 @@ export async function fetchScrape(
   const errors: string[] = [];
   const records: ConnectorResult["records"] = [];
   const now = new Date();
+  const listUrls = expandListUrlTemplates(configuredListUrls, now, env.INGEST_LOOKBACK_DAYS);
   const window = ingestionWindowUtc(now, env.INGEST_LOOKBACK_DAYS);
   const windowBounds = ingestionWindowBoundsUtc(now, env.INGEST_LOOKBACK_DAYS);
 
@@ -280,35 +272,32 @@ export async function fetchScrape(
 
     if (extracted.blocked) {
       warnings.push(`source_blocked:${listUrl}:${extracted.blockedReason ?? "unknown"}`);
+      errors.push(`Could not fetch list page: ${listUrl}`);
+      continue;
     }
 
     let responseLinks = extracted.response;
 
     if (!responseLinks.length && selectors.length > 0 && fallbackSelectors.length > 0) {
-      const fallback = await urlRetrievalTool({
-        query: listUrl,
+      const fallbackLinks = extracted.html ? extractUrlsFromHtml({
+        html: extracted.html,
+        baseUrl: extracted.url,
         selectors: fallbackSelectors,
-        jsRender,
         sameDomainOnly,
         allowPatterns,
         denyPatterns,
         limit: linkLimit,
-      });
-      if (fallback.blocked) {
-        warnings.push(`source_blocked:${listUrl}:${fallback.blockedReason ?? "unknown"}`);
-      }
-      if (fallback.response.length > 0) {
-        responseLinks = fallback.response;
+      }) : [];
+      if (fallbackLinks.length > 0) {
+        responseLinks = fallbackLinks;
         warnings.push(`selector_fallback_used:${listUrl}:selectors:${fallbackSelectors.join("|")}`);
       }
     }
 
     // Enhancement: when a page is configured as scrape but only exposes a feed link,
     // fallback to RSS discovery and ingest from that feed.
-    if (!responseLinks.length && scrapeRssFallback) {
-      const page = await fetchWebsiteHtml(listUrl, { jsRender });
-      if (page.html) {
-        const feedCandidates = discoverFeedCandidatesFromHtml(page.html, page.finalUrl);
+    if (!responseLinks.length && scrapeRssFallback && extracted.html) {
+        const feedCandidates = discoverFeedCandidatesFromHtml(extracted.html, extracted.url);
         for (const feedUrl of feedCandidates) {
           const feedResult = await fetchRss({ url: feedUrl }, sourceName);
           for (const text of feedResult.warnings) {
@@ -329,7 +318,6 @@ export async function fetchScrape(
             break;
           }
         }
-      }
     }
 
     if (!responseLinks.length) {

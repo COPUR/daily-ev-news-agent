@@ -1,3 +1,4 @@
+import { shutdownTelemetry } from "./infrastructure/observability/instrumentation.js";
 import http from "node:http";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -12,6 +13,9 @@ import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
 import { recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
+import { NEWS_SOURCE_CATALOG, NEWS_SOURCE_CATALOG_VERSION } from "./services/newsSources/catalog.js";
+import { syncNewsSourceCatalog } from "./services/newsSources/sync.js";
+import { mongoNewsSourceCatalogRepository } from "./infrastructure/mongodb/newsSourceCatalogAdapter.js";
 import { startEventOutboxDispatcher, stopEventOutboxDispatcher } from "./services/eventing/outbox.js";
 import {
   ensureCatalogGuards,
@@ -20,6 +24,7 @@ import {
   stopCatalogBrokerDispatcher,
   stopCatalogProjectionDispatcher,
 } from "./services/catalog/index.js";
+import { observeHttpRequest } from "./infrastructure/observability/metrics.js";
 
 function installRuntimeWarningFilters() {
   const originalEmitWarning = process.emitWarning.bind(process);
@@ -61,6 +66,7 @@ app.use(cors({
 }));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
+app.use(observeHttpRequest);
 
 app.use((request, reply, next) => {
   reply.setHeader("X-Content-Type-Options", "nosniff");
@@ -185,6 +191,15 @@ async function bootstrap() {
   try {
     await connectToDatabase();
     await ensureCatalogGuards();
+    if (env.NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP) {
+      const sourceCatalogSync = await syncNewsSourceCatalog({
+        catalog: NEWS_SOURCE_CATALOG,
+        repository: mongoNewsSourceCatalogRepository,
+        preserveEnabled: true,
+        disableDummySources: env.NEWS_SOURCE_DISABLE_DUMMY_SOURCES,
+      });
+      logger.info({ catalogVersion: NEWS_SOURCE_CATALOG_VERSION, ...sourceCatalogSync }, "news_source_catalog_synced");
+    }
     const hydratedSecrets = await hydrateRuntimeSecretsFromDb();
     if (hydratedSecrets.loaded > 0 || hydratedSecrets.failed > 0) {
       logger.info(hydratedSecrets, "runtime_secret_bootstrap");
@@ -213,6 +228,7 @@ async function bootstrap() {
     logger.info({ host: env.APP_HOST, port: env.APP_PORT }, "server_started");
   } catch (error) {
     logger.error({ error: formatError(error) }, "server_failed");
+    await shutdownTelemetry();
     process.exit(1);
   }
 }
@@ -232,6 +248,7 @@ async function shutdown() {
     server = null;
   }
   await disconnectFromDatabase();
+  await shutdownTelemetry();
 }
 
 process.on("SIGINT", async () => {

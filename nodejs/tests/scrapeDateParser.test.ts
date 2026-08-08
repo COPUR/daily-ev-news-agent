@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { parsePublishedAtFromArticleHtml } from "../src/services/connectors/scrape.js";
+import { expandListUrlTemplates, parsePublishedAtFromArticleHtml } from "../src/services/connectors/scrape.js";
 
 describe("scrape publishedAt parser", () => {
+  it("expands monthly archive templates across a lookback month boundary", () => {
+    expect(expandListUrlTemplates(
+      ["https://www.autohome.com.cn/news/{YYYYMM}/"],
+      new Date("2026-08-02T00:00:00Z"),
+      3,
+    )).toEqual([
+      "https://www.autohome.com.cn/news/202608/",
+      "https://www.autohome.com.cn/news/202607/",
+    ]);
+  });
   it("parses publishDate from embedded JSON (Autohome style)", () => {
     const html = `
       <html><head><script id="__NEXT_DATA__" type="application/json">

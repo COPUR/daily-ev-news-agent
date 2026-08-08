@@ -4,6 +4,10 @@
   "allowedDependencies": [
     "@elastic/elasticsearch",
     "@mozilla/readability",
+    "@opentelemetry/api",
+    "@opentelemetry/auto-instrumentations-node",
+    "@opentelemetry/exporter-trace-otlp-http",
+    "@opentelemetry/sdk-node",
     "amqplib",
     "axios",
     "cheerio",
@@ -18,6 +22,7 @@
     "openai",
     "pino",
     "playwright",
+    "prom-client",
     "redis",
     "rss-parser",
     "zod"

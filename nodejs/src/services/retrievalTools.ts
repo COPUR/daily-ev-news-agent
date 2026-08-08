@@ -1,9 +1,9 @@
-import axios from "axios";
 import * as cheerio from "cheerio";
 import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 import { env } from "../config/env.js";
 import { canonicalDomain, normalizeUrl } from "../utils/url.js";
+import { resolvePublicHttpUrl, secureGetText } from "../infrastructure/http/publicHttpClient.js";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -316,10 +316,19 @@ export async function fetchWebsiteHtml(
 
   if (jsRender) {
     try {
+      await resolvePublicHttpUrl(normalized);
       const { chromium } = await import("playwright");
       const browser = await chromium.launch({ headless: true });
       try {
         const page = await browser.newPage({ userAgent: env.USER_AGENT });
+        await page.route("**/*", async (route) => {
+          try {
+            await resolvePublicHttpUrl(route.request().url());
+            await route.continue();
+          } catch {
+            await route.abort("blockedbyclient");
+          }
+        });
         await page.setExtraHTTPHeaders({ "Accept-Language": headers["Accept-Language"] });
         return await scheduleForHost(normalized, async () => {
           const response = await page.goto(normalized, { waitUntil: "networkidle", timeout: timeoutMs });
@@ -353,21 +362,22 @@ export async function fetchWebsiteHtml(
 
   try {
     return await scheduleForHost(normalized, async () => {
-      const response = await axios.get(normalized, {
-        timeout: timeoutMs,
+      const response = await secureGetText({
+        url: normalized,
+        timeoutMs,
         headers,
         maxRedirects: 5,
-        validateStatus: () => true,
+        maxBytes: 5_000_000,
       });
 
-      const html = typeof response.data === "string" ? response.data : String(response.data ?? "");
-      const finalUrl = response.request?.res?.responseUrl || normalized;
-      const blocked = looksBlocked(response.status, html);
+      const html = response.body;
+      const finalUrl = response.finalUrl;
+      const blocked = looksBlocked(response.statusCode, html);
       return {
         requestedUrl: normalized,
         finalUrl,
         html,
-        statusCode: response.status,
+        statusCode: response.statusCode,
         blocked: blocked.blocked,
         blockedReason: blocked.reason,
       };
@@ -533,6 +543,7 @@ export async function urlRetrievalTool(args: {
 }): Promise<{
   response: RetrievedLink[];
   url: string;
+  html: string | null;
   blocked: boolean;
   blockedReason: string | null;
 }> {
@@ -541,6 +552,7 @@ export async function urlRetrievalTool(args: {
     return {
       response: [],
       url: fetched.finalUrl,
+      html: fetched.html,
       blocked: fetched.blocked,
       blockedReason: fetched.blockedReason,
     };
@@ -558,6 +570,7 @@ export async function urlRetrievalTool(args: {
   return {
     response: links,
     url: fetched.finalUrl,
+    html: fetched.html,
     blocked: fetched.blocked,
     blockedReason: fetched.blockedReason,
   };

@@ -1,0 +1,38 @@
+@startuml ObservabilityC4Container
+!include <C4/C4_Container>
+
+title Daily EV News Agent - Observability Containers
+LAYOUT_LANDSCAPE()
+
+Person(operator, "Operator", "Diagnoses service health and responds to alerts.")
+
+System_Boundary(runtime, "Daily EV News Runtime") {
+  Container(api, "Node API and Workers", "Node.js 24 / Express 5", "Emits RED metrics, structured logs, and sampled OTLP traces.")
+  ContainerDb(mongo, "MongoDB", "MongoDB 8", "Authoritative domain and outbox state; never replaced by telemetry.")
+}
+
+System_Boundary(observability, "Non-Authoritative Observability Plane") {
+  Container(collector, "OpenTelemetry Collector", "Contrib Collector DaemonSet", "Collects logs and traces, enriches Kubernetes context, and removes sensitive data.")
+  Container(prometheus, "Prometheus", "Prometheus Operator", "Scrapes metrics and evaluates recording and alert rules.")
+  Container(alertmanager, "Alertmanager", "Alertmanager", "Groups and routes firing alerts.")
+  ContainerDb(loki, "Loki", "TSDB v13", "Stores searchable logs for seven days.")
+  ContainerDb(tempo, "Tempo", "Tempo 2.10", "Stores sampled distributed traces and generates service metrics.")
+  Container(grafana, "Grafana", "Grafana", "Correlates metrics, logs, exemplars, service maps, and traces.")
+}
+
+Rel(api, mongo, "Commits authoritative state", "MongoDB transaction")
+Rel(api, collector, "Exports sampled traces", "OTLP/HTTP")
+Rel(api, collector, "Writes JSON logs via node stdout", "Kubernetes filelog")
+Rel(prometheus, api, "Scrapes bounded RED metrics", "HTTP /metrics")
+Rel(collector, loki, "Exports redacted logs", "OTLP/HTTP")
+Rel(collector, tempo, "Exports sanitized traces", "OTLP/HTTP")
+Rel(tempo, prometheus, "Remote-writes service graph and span metrics", "Prometheus remote-write")
+Rel(prometheus, alertmanager, "Sends firing alerts", "Alertmanager API")
+Rel(grafana, prometheus, "Queries metrics and exemplars", "PromQL")
+Rel(grafana, loki, "Queries logs", "LogQL")
+Rel(grafana, tempo, "Queries traces", "TraceQL")
+Rel(operator, grafana, "Investigates", "Guarded port-forward")
+Rel(operator, alertmanager, "Acknowledges and inspects", "Guarded port-forward")
+
+SHOW_LEGEND()
+@enduml

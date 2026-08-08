@@ -6,12 +6,13 @@ import {
 } from "../domain/persistence.js";
 import { ArticleModel, PipelineLogModel, PipelineRunModel, RawItemModel, SourceModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
-import { logger } from "../utils/logger.js";
+import { activeTraceContext, logger } from "../utils/logger.js";
 import { normalizeUrl, canonicalDomain } from "../utils/url.js";
 import { enrichArticle } from "./enrichment.js";
 import type { PipelineOutcome, JsonRecord } from "../types/domain.js";
 import { redactSensitive } from "../utils/redact.js";
 import { runIngestionApplication } from "./ingestion/application.js";
+import { createConfiguredScrapeAdvisor } from "./scraperAdvisor.js";
 import { createDefaultIngestionConnectorRegistry } from "./ingestion/connectors.js";
 import { createCanonicalEventEnvelope } from "./eventing/envelope.js";
 import { eventOutboxRepository } from "./eventing/outbox.js";
@@ -21,6 +22,8 @@ import {
   runContentEnrichmentApplication,
 } from "./content/application.js";
 import { publishingService } from "./publishing/index.js";
+import { derivePipelineRunStatus, shouldRunContentStages } from "./pipelineStatus.js";
+import { withPipelineRunTrace } from "../infrastructure/observability/pipelineRunTracing.js";
 
 type IngestionLifecycleEventTopic = "news.raw.ingested" | "ingestion.completed";
 
@@ -90,6 +93,7 @@ async function logStep(args: {
   const { runId, level, step, message, sourceId, payload, durationMs } = args;
   const safeMessage = String(redactSensitive(message));
   const safePayload = payload ? (redactSensitive(payload) as JsonRecord) : undefined;
+  const traceContext = activeTraceContext();
   if (level === "warning") {
     logger.warn({ runId, step, sourceId, payload: safePayload, durationMs, message: safeMessage }, "pipeline_step");
   } else {
@@ -99,11 +103,15 @@ async function logStep(args: {
   await PipelineLogModel.create({
     runId, level, step, sourceId: sourceId ?? null, message: safeMessage,
     payload: safePayload ?? null, durationMs: durationMs ?? null,
+    correlationId: runId,
+    traceId: traceContext?.traceId ?? null,
+    spanId: traceContext?.spanId ?? null,
   });
 }
 
 async function ingestSources(runId: string, options?: { respectPolling?: boolean }) {
   const connectors = createDefaultIngestionConnectorRegistry();
+  const scrapeAdvisor = createConfiguredScrapeAdvisor();
   const sourceMetaById = new Map<string, { sourceName: string; sourceType: string }>();
   let eventOffset = 0;
   const aggregateId = runId;
@@ -115,6 +123,10 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
     lookbackDays: env.INGEST_LOOKBACK_DAYS,
     respectPolling: options?.respectPolling ?? true,
     requestRateLimitMs: Math.round(env.REQUEST_RATE_LIMIT_SECONDS * 1000),
+    sourceConcurrency: env.INGEST_SOURCE_CONCURRENCY,
+    scrapeAdvisor,
+    scrapeAdvisorMinFailures: env.SCRAPER_ADVISOR_MIN_FAILURES,
+    scrapeAdvisorMaxPerRun: env.SCRAPER_ADVISOR_MAX_PER_RUN,
     connectors,
     persistence: {
       async listEnabledSources() {
@@ -132,16 +144,25 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
             sourceType,
             pollingMinutes: source.pollingMinutes,
             lastFetchedAt: source.lastFetchedAt,
+            lastAttemptAt: source.lastAttemptAt,
+            nextAttemptAt: source.nextAttemptAt,
+            consecutiveFailures: source.consecutiveFailures,
             config: source.config && typeof source.config === "object" ? source.config as Record<string, unknown> : {},
           };
         });
       },
       async appendRawItem(item) {
-        const created = await RawItemModel.create({
+        const identity = item.externalId
+          ? { sourceId: item.sourceId, externalId: item.externalId }
+          : { sourceId: item.sourceId, normalizedUrl: item.normalizedUrl };
+        const write = await RawItemModel.updateOne(identity, { $setOnInsert: {
           sourceId: item.sourceId, runId: item.runId, externalId: item.externalId, title: item.title,
           url: item.url, normalizedUrl: item.normalizedUrl, publishedAt: item.publishedAt,
           author: item.author, summary: item.summary, rawPayload: item.rawPayload,
-        });
+        } }, { upsert: true });
+        const row = await RawItemModel.findOne(identity).select({ _id: 1 }).lean() as { _id: unknown } | null;
+        if (!row) throw new Error("Raw item upsert completed without a persisted row");
+        if (write.upsertedCount !== 1) return { id: String(row._id), created: false };
 
         const sourceMeta = sourceMetaById.get(item.sourceId);
         const signalRaw = item.rawPayload?.signal;
@@ -167,7 +188,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
               sourceType: sourceMeta?.sourceType ?? null,
             },
             rawItem: {
-              id: String(created._id),
+              id: String(row._id),
               externalId: item.externalId,
               title: item.title,
               url: item.url,
@@ -188,9 +209,20 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
               : null,
           },
         });
+        return { id: String(row._id), created: true };
       },
       async updateSourceConfig(sourceId, nextConfig) {
         const updated = await SourceModel.updateOne({ _id: sourceId }, { $set: { config: nextConfig } });
+        if (updated.matchedCount !== 1) throw new Error(`Source ${sourceId} was not found.`);
+      },
+      async recordSourceAttempt(sourceId, attempt) {
+        const updated = await SourceModel.updateOne({ _id: sourceId }, { $set: {
+          lastAttemptAt: attempt.attemptedAt,
+          nextAttemptAt: attempt.nextAttemptAt,
+          consecutiveFailures: attempt.consecutiveFailures,
+          lastAttemptOutcome: attempt.outcome,
+          lastAttemptError: attempt.error,
+        } });
         if (updated.matchedCount !== 1) throw new Error(`Source ${sourceId} was not found.`);
       },
     },
@@ -299,18 +331,31 @@ async function enrichArticles(runId: string) {
   });
 }
 
-export async function runPipeline(options?: {
+export type RunPipelineOptions = {
   trigger?: RunTrigger;
   forcePost?: boolean;
   outputLanguage?: "en" | "tr";
   runId?: string;
   respectPolling?: boolean;
-}): Promise<PipelineOutcome> {
-  const runId = options?.runId || crypto.randomUUID();
-  const trigger = options?.trigger || RunTrigger.manual;
-  const startedAt = new Date();
+  skipPublishing?: boolean;
+};
 
-  await PipelineRunModel.create({ _id: runId, trigger, status: RunStatus.running, startedAt });
+async function runPipelineExecution(
+  options: RunPipelineOptions & { runId: string; trigger: RunTrigger },
+): Promise<PipelineOutcome> {
+  const runId = options.runId;
+  const trigger = options.trigger;
+  const startedAt = new Date();
+  const traceContext = activeTraceContext();
+
+  await PipelineRunModel.create({
+    _id: runId,
+    trigger,
+    status: RunStatus.running,
+    startedAt,
+    correlationId: runId,
+    traceId: traceContext?.traceId ?? null,
+  });
 
   let ingest = { itemsIngested: 0, errorsCount: 0, sources: [] as JsonRecord[], sourceIdsForDue: [] as string[] };
   let itemsNormalized = 0;
@@ -330,93 +375,115 @@ export async function runPipeline(options?: {
     });
     await logStep({ runId, level: "info", step: "ingestion", message: "Ingestion completed", durationMs: Date.now() - ingestStart, payload: ingest as unknown as JsonRecord });
 
-    const normalizeStart = Date.now();
-    if (env.VERBOSE_LOGS) {
-      logger.debug({ runId, stage: "normalization", rawItems: ingest.itemsIngested }, "pipeline_stage_started");
-    }
-    const normalizeStats = await normalizeRawItems(runId);
-    itemsNormalized = normalizeStats.created;
-    await logStep({
-      runId,
-      level: "info",
-      step: "normalization",
-      message: "Normalization completed",
-      durationMs: Date.now() - normalizeStart,
-      payload: normalizeStats as unknown as JsonRecord,
-    });
+    if (shouldRunContentStages(ingest.itemsIngested)) {
+      const normalizeStart = Date.now();
+      if (env.VERBOSE_LOGS) {
+        logger.debug({ runId, stage: "normalization", rawItems: ingest.itemsIngested }, "pipeline_stage_started");
+      }
+      const normalizeStats = await normalizeRawItems(runId);
+      itemsNormalized = normalizeStats.created;
+      await logStep({
+        runId,
+        level: "info",
+        step: "normalization",
+        message: "Normalization completed",
+        durationMs: Date.now() - normalizeStart,
+        payload: normalizeStats as unknown as JsonRecord,
+      });
 
-    const enrichStart = Date.now();
-    if (env.VERBOSE_LOGS) {
-      logger.debug({ runId, stage: "enrichment" }, "pipeline_stage_started");
-    }
-    const enrichStats = await enrichArticles(runId);
-    await logStep({
-      runId,
-      level: "info",
-      step: "enrichment",
-      message: "Enrichment completed",
-      durationMs: Date.now() - enrichStart,
-      payload: enrichStats as unknown as JsonRecord,
-    });
+      const enrichStart = Date.now();
+      if (env.VERBOSE_LOGS) {
+        logger.debug({ runId, stage: "enrichment" }, "pipeline_stage_started");
+      }
+      const enrichStats = await enrichArticles(runId);
+      await logStep({
+        runId,
+        level: "info",
+        step: "enrichment",
+        message: "Enrichment completed",
+        durationMs: Date.now() - enrichStart,
+        payload: enrichStats as unknown as JsonRecord,
+      });
 
-    const dedupStart = Date.now();
-    if (env.VERBOSE_LOGS) {
-      logger.debug({ runId, stage: "dedup", lookbackDays: env.INGEST_LOOKBACK_DAYS }, "pipeline_stage_started");
-    }
-    const dedupRequest = await requestDedupRunFromContentApplication({
-      runId,
-      days: env.INGEST_LOOKBACK_DAYS,
-      trigger: "pipeline",
-      runner: {
-        async runRecent(days, options) {
-          const { dedupEngineService } = await import("./dedupEngine/index.js");
-          return dedupEngineService.runRecent(days, options);
+      const dedupStart = Date.now();
+      if (env.VERBOSE_LOGS) {
+        logger.debug({ runId, stage: "dedup", lookbackDays: env.INGEST_LOOKBACK_DAYS }, "pipeline_stage_started");
+      }
+      const dedupRequest = await requestDedupRunFromContentApplication({
+        runId,
+        days: env.INGEST_LOOKBACK_DAYS,
+        trigger: "pipeline",
+        runner: {
+          async runRecent(days, options) {
+            const { dedupEngineService } = await import("./dedupEngine/index.js");
+            return dedupEngineService.runRecent(days, options);
+          },
         },
-      },
-    });
-    duplicatesCount = dedupRequest.duplicatesCount;
-    await logStep({
-      runId,
-      level: "info",
-      step: "dedup",
-      message: "Dedup completed",
-      durationMs: Date.now() - dedupStart,
-      payload: {
-        duplicatesCount,
-        dedupRunId: dedupRequest.dedupRunId,
-        dedupStatus: dedupRequest.dedupStatus,
-        dedupRequestedEventId: dedupRequest.requestedEventId,
-      },
-    });
-
-    const rankingStart = Date.now();
-    if (env.VERBOSE_LOGS) {
-      logger.debug({ runId, stage: "post_generation", forcePost: Boolean(options?.forcePost) }, "pipeline_stage_started");
+      });
+      duplicatesCount = dedupRequest.duplicatesCount;
+      await logStep({
+        runId,
+        level: "info",
+        step: "dedup",
+        message: "Dedup completed",
+        durationMs: Date.now() - dedupStart,
+        payload: {
+          duplicatesCount,
+          dedupRunId: dedupRequest.dedupRunId,
+          dedupStatus: dedupRequest.dedupStatus,
+          dedupRequestedEventId: dedupRequest.requestedEventId,
+        },
+      });
+    } else {
+      for (const step of ["normalization", "enrichment", "dedup"]) {
+        await logStep({
+          runId,
+          level: "info",
+          step,
+          message: `${step[0].toUpperCase()}${step.slice(1)} skipped: no new raw items`,
+          payload: { skipReason: "no_new_raw_items", itemsIngested: ingest.itemsIngested },
+        });
+      }
     }
-    const publishing = await publishingService().runDailyPublishing({
-      runId,
-      forcePost: Boolean(options?.forcePost),
-      lookbackDays: env.INGEST_LOOKBACK_DAYS,
-      dailyItemsMin: env.DAILY_ITEMS_MIN,
-      dailyItemsMax: env.DAILY_ITEMS_MAX,
-      dailyItemsTarget: env.DAILY_ITEMS,
-      outputLanguage: options?.outputLanguage,
-    });
-    selectedCount = publishing.selectedCount;
-    generatedPostId = publishing.generatedPostId;
-    outputLanguage = publishing.outputLanguage;
-    await logStep({
-      runId,
-      level: "info",
-      step: "post_generation",
-      message: "Post generation completed",
-      durationMs: Date.now() - rankingStart,
-      payload: {
-        selectedCount,
-        generatedPostId,
-        reusedExistingPost: publishing.reusedExistingPost,
-      },
-    });
+
+    if (options?.skipPublishing) {
+      await logStep({
+        runId,
+        level: "info",
+        step: "post_generation",
+        message: "Post generation skipped for ingestion worker cycle",
+        payload: { reason: "ingestion_worker_cycle" },
+      });
+    } else {
+      const rankingStart = Date.now();
+      if (env.VERBOSE_LOGS) {
+        logger.debug({ runId, stage: "post_generation", forcePost: Boolean(options?.forcePost) }, "pipeline_stage_started");
+      }
+      const publishing = await publishingService().runDailyPublishing({
+        runId,
+        forcePost: Boolean(options?.forcePost),
+        lookbackDays: env.INGEST_LOOKBACK_DAYS,
+        dailyItemsMin: env.DAILY_ITEMS_MIN,
+        dailyItemsMax: env.DAILY_ITEMS_MAX,
+        dailyItemsTarget: env.DAILY_ITEMS,
+        outputLanguage: options?.outputLanguage,
+      });
+      selectedCount = publishing.selectedCount;
+      generatedPostId = publishing.generatedPostId;
+      outputLanguage = publishing.outputLanguage;
+      await logStep({
+        runId,
+        level: "info",
+        step: "post_generation",
+        message: "Post generation completed",
+        durationMs: Date.now() - rankingStart,
+        payload: {
+          selectedCount,
+          generatedPostId,
+          reusedExistingPost: publishing.reusedExistingPost,
+        },
+      });
+    }
   } catch (error) {
     runError = String(error);
     await logStep({ runId, level: "error", step: "run", message: "Pipeline failed", payload: { error: runError } });
@@ -440,7 +507,7 @@ export async function runPipeline(options?: {
   }
 
   const finishedAt = new Date();
-  const status = runError ? RunStatus.failed : RunStatus.success;
+  const status = derivePipelineRunStatus(runError, ingest.errorsCount);
   await PipelineRunModel.updateOne({ _id: runId }, { $set: {
       status,
       finishedAt,
@@ -469,6 +536,15 @@ export async function runPipeline(options?: {
     errorsCount: ingest.errorsCount + (runError ? 1 : 0),
     generatedPostId,
   };
+}
+
+export async function runPipeline(options?: RunPipelineOptions): Promise<PipelineOutcome> {
+  const runId = options?.runId || crypto.randomUUID();
+  const trigger = options?.trigger || RunTrigger.manual;
+  return withPipelineRunTrace(
+    { runId, trigger },
+    () => runPipelineExecution({ ...options, runId, trigger }),
+  );
 }
 
 export async function markSourcesFetchedForRun(runId: string, reason: string) {

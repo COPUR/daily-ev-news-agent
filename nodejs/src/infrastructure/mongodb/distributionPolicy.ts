@@ -81,6 +81,7 @@ export const mongoDistributionPolicy = {
       collections: [
         "dedup_runs",
         "pipeline_logs",
+        "scraper_improvement_proposals",
         "ai_harness_runs",
         "local_llm_prompt_runs",
         "local_llm_chat_sessions",

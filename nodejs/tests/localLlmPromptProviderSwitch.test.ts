@@ -26,7 +26,7 @@ describe("local LLM prompt provider/model switching", () => {
   });
 
   async function createTestApp() {
-    const router = (await import("../src/routes/api.js")).createApiRouter();
+    const router = (await import("../src/routes/localLlm.js")).createLocalLlmRouter();
     const app = express();
     app.use(express.json({ limit: "2mb" }));
     app.use(router);

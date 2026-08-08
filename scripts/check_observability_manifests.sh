@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RENDER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/daily-ev-observability.XXXXXX")"
+REFRESH_REPOS="${OBSERVABILITY_REFRESH_REPOS:-false}"
+
+if ! command -v helm >/dev/null 2>&1; then
+  echo "Helm is required to validate observability manifests" >&2
+  exit 2
+fi
+
+if [[ "${REFRESH_REPOS}" != "true" && "${REFRESH_REPOS}" != "false" ]]; then
+  echo "OBSERVABILITY_REFRESH_REPOS must be true or false" >&2
+  exit 2
+fi
+
+ensure_helm_repo() {
+  local name="$1"
+  local url="$2"
+  if helm repo list 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -Fxq "${name}"; then
+    if [[ "${REFRESH_REPOS}" == "true" ]]; then
+      helm repo add "${name}" "${url}" --force-update >/dev/null
+    fi
+  else
+    helm repo add "${name}" "${url}" >/dev/null
+  fi
+}
+
+ensure_helm_repo prometheus-community https://prometheus-community.github.io/helm-charts
+ensure_helm_repo grafana https://grafana.github.io/helm-charts
+ensure_helm_repo grafana-community https://grafana-community.github.io/helm-charts
+ensure_helm_repo open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+if [[ "${REFRESH_REPOS}" == "true" ]]; then
+  helm repo update >/dev/null
+fi
+
+render_chart() {
+  local release="$1"
+  local chart="$2"
+  local version="$3"
+  local values="$4"
+  local output="${RENDER_DIR}/${release}.yaml"
+  local diagnostics="${RENDER_DIR}/${release}.stderr"
+  local namespace="observability"
+  [[ "${release}" == "otel-collector" ]] && namespace="observability-agents"
+  local chart_parent="${RENDER_DIR}/${release}-chart"
+  mkdir -p "${chart_parent}"
+  helm pull "${chart}" --version "${version}" --untar --untardir "${chart_parent}"
+  local chart_dir
+  chart_dir="$(find "${chart_parent}" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+  if [[ -z "${chart_dir}" ]]; then
+    echo "Unable to locate downloaded chart for ${release}" >&2
+    exit 3
+  fi
+
+  helm lint "${chart_dir}" --values "${values}" >"${RENDER_DIR}/${release}.lint"
+  helm template "${release}" "${chart_dir}" \
+    --namespace "${namespace}" \
+    --values "${values}" >"${output}" 2>"${diagnostics}"
+
+  if grep -qi "deprecated" "${diagnostics}"; then
+    echo "Deprecated chart detected for ${release}" >&2
+    cat "${diagnostics}" >&2
+    exit 3
+  fi
+  test -s "${output}"
+}
+
+render_chart kube-prometheus-stack prometheus-community/kube-prometheus-stack 88.2.0 \
+  "${ROOT_DIR}/k8s/observability/values/kube-prometheus-stack.yaml"
+render_chart loki grafana/loki 7.2.0 \
+  "${ROOT_DIR}/k8s/observability/values/loki.yaml"
+render_chart tempo grafana-community/tempo 2.2.3 \
+  "${ROOT_DIR}/k8s/observability/values/tempo.yaml"
+render_chart otel-collector open-telemetry/opentelemetry-collector 0.168.0 \
+  "${ROOT_DIR}/k8s/observability/values/otel-collector.yaml"
+
+if grep -RniE '(supersecret|changeme|rootPassword:[[:space:]]+[^[:space:]]|adminPassword:[[:space:]]+[^[:space:]])' \
+  "${ROOT_DIR}/k8s/observability"; then
+  echo "Plaintext credential-like value found in observability manifests" >&2
+  exit 4
+fi
+
+grep -q 'release: kube-prometheus-stack' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'pod-security.kubernetes.io/enforce: privileged' "${ROOT_DIR}/k8s/observability/namespace.yaml"
+grep -q 'readOnly: true' "${RENDER_DIR}/otel-collector.yaml"
+grep -q 'attributes/redact_spans' "${RENDER_DIR}/otel-collector.yaml"
+grep -q 'transform/redact' "${RENDER_DIR}/otel-collector.yaml"
+
+echo "Observability manifest validation passed; rendered output: ${RENDER_DIR}"

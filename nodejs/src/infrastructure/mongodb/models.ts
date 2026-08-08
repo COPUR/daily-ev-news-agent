@@ -28,11 +28,17 @@ const SourceSchema = new Schema(
     config: { type: Schema.Types.Mixed, default: {} },
     auth: { type: Schema.Types.Mixed, default: null },
     lastFetchedAt: { type: Date, default: null },
+    lastAttemptAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: null },
+    consecutiveFailures: { type: Number, default: 0, min: 0 },
+    lastAttemptOutcome: { type: String, enum: ["success", "failed", "skipped"], default: null },
+    lastAttemptError: { type: String, default: null },
   },
   { ...baseOptions, collection: "sources", timestamps: true },
 );
 SourceSchema.index({ enabled: 1, priority: 1, _id: 1 });
 SourceSchema.index({ sourceType: 1, enabled: 1, priority: 1 });
+SourceSchema.index({ enabled: 1, nextAttemptAt: 1, priority: 1 });
 
 const RawItemSchema = new Schema(
   {
@@ -248,6 +254,8 @@ const PipelineRunSchema = new Schema(
     duplicatesCount: { type: Number, default: 0, min: 0 },
     errorsCount: { type: Number, default: 0, min: 0 },
     selectedCount: { type: Number, default: 0, min: 0 },
+    correlationId: { type: String, default: null },
+    traceId: { type: String, default: null },
     summary: { type: Schema.Types.Mixed, default: null },
   },
   { ...baseOptions, collection: "pipeline_runs" },
@@ -265,6 +273,9 @@ const PipelineLogSchema = new Schema(
     message: { type: String, required: true },
     payload: { type: Schema.Types.Mixed, default: null },
     durationMs: { type: Number, default: null },
+    correlationId: { type: String, default: null },
+    traceId: { type: String, default: null },
+    spanId: { type: String, default: null },
   },
   { ...baseOptions, collection: "pipeline_logs" },
 );
@@ -272,6 +283,39 @@ PipelineLogSchema.index({ runId: 1, ts: -1 });
 PipelineLogSchema.index({ level: 1, ts: -1 });
 PipelineLogSchema.index({ step: 1, ts: -1 });
 PipelineLogSchema.index({ sourceId: 1, ts: -1 }, { sparse: true });
+PipelineLogSchema.index({ correlationId: 1, ts: -1 }, { sparse: true });
+PipelineLogSchema.index({ traceId: 1, ts: -1 }, { sparse: true });
+
+const ScraperImprovementProposalSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    runId: { type: String, required: true },
+    sourceId: { type: String, required: true },
+    sourceName: { type: String, required: true },
+    advisoryAction: { type: String, required: true },
+    diagnosis: { type: String, required: true },
+    issueCodes: { type: [String], default: [] },
+    requestedReason: { type: String, required: true },
+    requestedBy: { type: String, required: true },
+    status: { type: String, enum: ["proposed", "approved_for_sandbox", "rejected"], required: true },
+    changeType: { type: String, enum: ["source_config_patch", "selector_fixture", "connector_refactor", "access_policy_review", "no_change"], required: true },
+    title: { type: String, required: true },
+    rationale: { type: String, required: true },
+    targetAreas: { type: [String], default: [] },
+    validationSteps: { type: [String], default: [] },
+    riskLevel: { type: String, enum: ["low", "medium", "high"], required: true },
+    provider: { type: String, required: true },
+    model: { type: String, required: true },
+    durationMs: { type: Number, required: true, min: 0 },
+    createdAt: { type: Date, required: true },
+    decidedAt: { type: Date, default: null },
+    decidedBy: { type: String, default: null },
+    decisionReason: { type: String, default: null },
+  },
+  { ...baseOptions, collection: "scraper_improvement_proposals" },
+);
+ScraperImprovementProposalSchema.index({ runId: 1, sourceId: 1 }, { unique: true });
+ScraperImprovementProposalSchema.index({ status: 1, createdAt: -1 });
 
 const PostedNewsSchema = new Schema(
   {
@@ -940,6 +984,8 @@ export const DedupRunModel = mongoose.models.DedupRun || mongoose.model("DedupRu
 export const DailyPostModel = mongoose.models.DailyPost || mongoose.model("DailyPost", DailyPostSchema);
 export const PipelineRunModel = mongoose.models.PipelineRun || mongoose.model("PipelineRun", PipelineRunSchema);
 export const PipelineLogModel = mongoose.models.PipelineLog || mongoose.model("PipelineLog", PipelineLogSchema);
+export const ScraperImprovementProposalModel = mongoose.models.ScraperImprovementProposal
+  || mongoose.model("ScraperImprovementProposal", ScraperImprovementProposalSchema);
 export const PostedNewsModel = mongoose.models.PostedNews || mongoose.model("PostedNews", PostedNewsSchema);
 export const AiHarnessRunModel = mongoose.models.AiHarnessRun || mongoose.model("AiHarnessRun", AiHarnessRunSchema);
 export const InternalAuthTokenModel = mongoose.models.InternalAuthToken || mongoose.model("InternalAuthToken", InternalAuthTokenSchema);
@@ -982,6 +1028,7 @@ export const authoritativeMongoModels = [
   DailyPostModel,
   PipelineRunModel,
   PipelineLogModel,
+  ScraperImprovementProposalModel,
   PostedNewsModel,
   AiHarnessRunModel,
   InternalAuthTokenModel,

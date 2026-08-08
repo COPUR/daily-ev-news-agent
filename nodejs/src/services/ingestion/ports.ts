@@ -1,5 +1,11 @@
 import type { ConnectorResult, JsonRecord } from "../../types/domain.js";
-import type { IngestionRawItemInput, IngestionSource } from "./types.js";
+import type {
+  IngestionRawItemInput,
+  IngestionSource,
+  IngestionSourceAttemptInput,
+  ScrapeAdvisorInput,
+  ScrapeAdvisorResult,
+} from "./types.js";
 
 export type IngestionConnectorPort = (
   sourceConfig: Record<string, unknown>,
@@ -10,8 +16,9 @@ export type IngestionConnectorRegistry = Record<string, IngestionConnectorPort>;
 
 export interface IngestionPersistencePort {
   listEnabledSources(): Promise<IngestionSource[]>;
-  appendRawItem(item: IngestionRawItemInput): Promise<void>;
+  appendRawItem(item: IngestionRawItemInput): Promise<{ id: string; created: boolean }>;
   updateSourceConfig(sourceId: string, nextConfig: JsonRecord): Promise<void>;
+  recordSourceAttempt(sourceId: string, attempt: IngestionSourceAttemptInput): Promise<void>;
 }
 
 export interface IngestionLoggerPort {
@@ -24,4 +31,8 @@ export interface IngestionLoggerPort {
     payload?: JsonRecord;
     durationMs?: number;
   }): Promise<void>;
+}
+
+export interface IngestionScrapeAdvisorPort {
+  advise(input: ScrapeAdvisorInput): Promise<ScrapeAdvisorResult>;
 }

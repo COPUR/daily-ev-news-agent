@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { RunStatus, RunTrigger, type SortOrder } from "../domain/persistence.js";
-import { ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
+import { AiHarnessRunModel, ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
 import { runPipeline } from "../services/pipeline.js";
+import { buildPipelineTrace } from "../services/pipelineTrace.js";
+import { redactHttpResponseEvidence } from "../infrastructure/http/responseRedaction.js";
 import { newsletterService } from "../services/newsletter/index.js";
 import { sendError } from "./http.js";
 
@@ -93,6 +95,19 @@ export function createPipelineRouter() {
     const run = await PipelineRunModel.findById(request.params.runId).lean();
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
     reply.json(run);
+  });
+
+  router.get("/pipeline/runs/:runId/trace", async (request, reply) => {
+    const runId = String(request.params.runId || "").slice(0, 120);
+    const [run, logs, aiRuns] = await Promise.all([
+      PipelineRunModel.findById(runId).lean() as Promise<Record<string, any> | null>,
+      PipelineLogModel.find({ runId }).sort({ ts: 1, _id: 1 }).limit(2_000).lean() as Promise<Array<Record<string, any>>>,
+      AiHarnessRunModel.find({ pipelineRunId: runId }).sort({ startedAt: 1, _id: 1 })
+        .select({ inputPreview: 0, outputPreview: 0, request: 0, response: 0 })
+        .limit(200).lean() as Promise<Array<Record<string, any>>>,
+    ]);
+    if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
+    return reply.json(buildPipelineTrace({ run, logs, aiRuns }, { redact: redactHttpResponseEvidence }));
   });
 
   router.get("/pipeline/runs/:runId/output", async (request, reply) => {

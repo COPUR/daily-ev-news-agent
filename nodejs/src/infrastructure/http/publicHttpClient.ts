@@ -1,0 +1,120 @@
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import axios, { type AxiosRequestConfig } from "axios";
+
+export class PublicHttpPolicyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PublicHttpPolicyError";
+  }
+}
+
+export type DnsLookup = typeof dns.promises.lookup;
+
+type ResolvedAddress = { address: string; family: number };
+
+export function createPinnedLookup(pinned: ResolvedAddress) {
+  return (_hostname: string, options: dns.LookupOneOptions | dns.LookupAllOptions, callback: (...args: any[]) => void) => {
+    if (options && typeof options === "object" && options.all) {
+      callback(null, [{ address: pinned.address, family: pinned.family }]);
+      return;
+    }
+    callback(null, pinned.address, pinned.family);
+  };
+}
+
+function isPrivateIpv4(address: string): boolean {
+  const parts = address.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
+  const [a, b] = parts;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+    (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0 && parts[2] === 0) ||
+    (a === 192 && b === 0 && parts[2] === 2) || (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && parts[2] === 100) || (a === 203 && b === 0 && parts[2] === 113) || a >= 224;
+}
+
+export function isPrivateNetworkAddress(raw: string): boolean {
+  const address = raw.toLowerCase().split("%")[0];
+  const family = net.isIP(address);
+  if (family === 4) return isPrivateIpv4(address);
+  if (family !== 6) return true;
+  if (address === "::" || address === "::1") return true;
+  if (/^(fc|fd)/.test(address) || /^fe[89ab]/.test(address)) return true;
+  if (address.startsWith("ff") || address.startsWith("2001:db8:")) return true;
+  const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
+  return mapped ? isPrivateIpv4(mapped) : false;
+}
+
+export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = dns.promises.lookup) {
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new PublicHttpPolicyError("URL is invalid");
+  }
+  if (!["http:", "https:"].includes(url.protocol)) throw new PublicHttpPolicyError("URL protocol is not allowed");
+  if (url.username || url.password) throw new PublicHttpPolicyError("URL credentials are not allowed");
+  const hostname = url.hostname.toLowerCase();
+  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
+    throw new PublicHttpPolicyError("Local hostnames are not allowed");
+  }
+
+  const literalFamily = net.isIP(hostname);
+  const addresses = literalFamily
+    ? [{ address: hostname, family: literalFamily }]
+    : await lookup(hostname, { all: true, verbatim: true });
+  if (!addresses.length || addresses.some((entry) => isPrivateNetworkAddress(entry.address))) {
+    throw new PublicHttpPolicyError("URL resolves to a private or reserved network");
+  }
+  return { url, addresses };
+}
+
+export async function secureGetText(args: {
+  url: string;
+  headers?: Record<string, string>;
+  timeoutMs: number;
+  maxRedirects?: number;
+  maxBytes?: number;
+  lookup?: DnsLookup;
+}) {
+  const maxRedirects = Math.max(0, Math.min(args.maxRedirects ?? 5, 8));
+  const maxBytes = Math.max(1024, Math.min(args.maxBytes ?? 5_000_000, 10_000_000));
+  let current = args.url;
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const resolved = await resolvePublicHttpUrl(current, args.lookup);
+    const pinned = resolved.addresses[0];
+    const pinnedLookup = createPinnedLookup(pinned) as any;
+    const config: AxiosRequestConfig = {
+      timeout: args.timeoutMs,
+      headers: args.headers,
+      responseType: "text",
+      maxRedirects: 0,
+      maxContentLength: maxBytes,
+      maxBodyLength: maxBytes,
+      validateStatus: () => true,
+      proxy: false,
+      httpAgent: new http.Agent({ lookup: pinnedLookup }),
+      httpsAgent: new https.Agent({ lookup: pinnedLookup }),
+    };
+    const response = await axios.get<string>(resolved.url.toString(), config);
+    const location = response.headers.location;
+    if (response.status >= 300 && response.status < 400 && location) {
+      if (hop === maxRedirects) throw new PublicHttpPolicyError("Redirect limit exceeded");
+      current = new URL(String(location), resolved.url).toString();
+      continue;
+    }
+    const body = typeof response.data === "string" ? response.data : String(response.data ?? "");
+    return {
+      requestedUrl: args.url,
+      finalUrl: resolved.url.toString(),
+      statusCode: response.status,
+      body,
+      contentType: String(response.headers["content-type"] ?? ""),
+    };
+  }
+  throw new PublicHttpPolicyError("Redirect limit exceeded");
+}

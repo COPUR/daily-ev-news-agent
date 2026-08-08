@@ -6,8 +6,9 @@ import { logger } from "../utils/logger.js";
 import { runPipeline } from "./pipeline.js";
 import { runCpoPipelineFromSourceConfigs } from "./cpoPricingEngine/pipelineSourcesRunner.js";
 import { formatError } from "../utils/errors.js";
+import { runConfiguredNewsSourceWorkerCycle } from "./newsSources/worker.js";
 
-export type SchedulerJobId = "daily_pipeline" | "cpo_sources_hourly";
+export type SchedulerJobId = "daily_pipeline" | "cpo_sources_hourly" | "news_sources_poll";
 type SchedulerRunTrigger = "cron" | "manual";
 
 type SchedulerJobDescriptor = {
@@ -359,8 +360,26 @@ function createJobs() {
     },
   };
 
+  const newsSourcesJob: SchedulerJobDescriptor = {
+    id: "news_sources_poll",
+    label: "News Sources Poll",
+    description: "Runs due RSS and scrape sources through the bounded ingestion worker pool.",
+    timezone: "UTC",
+    expression: ensureCronExpressionValid(env.NEWS_SOURCE_WORKER_CRON),
+    enabled: env.NEWS_SOURCE_WORKER_ENABLED,
+    task: null,
+    running: false,
+    lastRunAt: null,
+    lastRunTrigger: null,
+    lastSuccessAt: null,
+    lastDurationMs: null,
+    lastError: null,
+    run: async () => runConfiguredNewsSourceWorkerCycle(),
+  };
+
   jobMap.set(dailyJob.id, dailyJob);
   jobMap.set(cpoHourlyJob.id, cpoHourlyJob);
+  jobMap.set(newsSourcesJob.id, newsSourcesJob);
 }
 
 function ensureJobsInitialized() {

@@ -1,7 +1,12 @@
 import { coercePublishedAt, ingestionWindowUtc, isWithinIngestionWindow } from "../newsDatePolicy.js";
 import { evaluate2026Signal, parseSourceSignalConfig } from "../taxonomy.js";
 import type { ConnectorResult, JsonRecord } from "../../types/domain.js";
-import type { IngestionConnectorRegistry, IngestionLoggerPort, IngestionPersistencePort } from "./ports.js";
+import type {
+  IngestionConnectorRegistry,
+  IngestionLoggerPort,
+  IngestionPersistencePort,
+  IngestionScrapeAdvisorPort,
+} from "./ports.js";
 import type { IngestionRawItemInput, IngestionRunResult, IngestionSignalSnapshot, IngestionSource } from "./types.js";
 
 export interface RunIngestionApplicationArgs {
@@ -9,6 +14,10 @@ export interface RunIngestionApplicationArgs {
   lookbackDays: number;
   respectPolling: boolean;
   requestRateLimitMs: number;
+  sourceConcurrency?: number;
+  scrapeAdvisor?: IngestionScrapeAdvisorPort | null;
+  scrapeAdvisorMinFailures?: number;
+  scrapeAdvisorMaxPerRun?: number;
   connectors: IngestionConnectorRegistry;
   persistence: IngestionPersistencePort;
   logger: IngestionLoggerPort;
@@ -21,12 +30,22 @@ function sourceIsDue(
   lastFetchedAt: Date | null,
   pollingMinutes: number,
   referenceNow: Date,
+  nextAttemptAt?: Date | null,
 ): { due: boolean; nextDue?: Date } {
+  if (nextAttemptAt && referenceNow.getTime() < nextAttemptAt.getTime()) {
+    return { due: false, nextDue: nextAttemptAt };
+  }
   if (pollingMinutes <= 0 || !lastFetchedAt) {
     return { due: true };
   }
   const nextDue = new Date(lastFetchedAt.getTime() + pollingMinutes * 60_000);
   return { due: referenceNow.getTime() >= nextDue.getTime(), nextDue };
+}
+
+export function sourceFailureBackoffMinutes(consecutiveFailures: number, pollingMinutes: number): number {
+  const failureNumber = Math.max(1, Math.floor(consecutiveFailures));
+  const pollingCap = pollingMinutes > 0 ? pollingMinutes : 360;
+  return Math.min(pollingCap, 15 * (2 ** Math.min(failureNumber - 1, 10)));
 }
 
 function detectUnconfiguredConnector(warnings: string[]): string | null {
@@ -86,16 +105,23 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
 
   let itemsIngested = 0;
   let errorsCount = 0;
-  const sourceSummary: JsonRecord[] = [];
+  const sourceSummary: JsonRecord[] = new Array(sources.length);
   const sourceIdsForDue = new Set<string>();
+  const sourceConcurrency = Math.max(1, Math.min(Math.floor(args.sourceConcurrency ?? 1), 12));
+  const scrapeAdvisorMinFailures = Math.max(1, Math.floor(args.scrapeAdvisorMinFailures ?? 2));
+  const scrapeAdvisorMaxPerRun = Math.max(0, Math.min(10, Math.floor(args.scrapeAdvisorMaxPerRun ?? 1)));
+  let scrapeAdvisorReservations = 0;
 
-  for (const source of sources) {
+  const processSource = async (source: IngestionSource, sourceIndex: number) => {
     const started = Date.now();
     const config = asRecord(source.config);
     const signalConfig = parseSourceSignalConfig(config);
 
-    const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes, now);
+    const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes, now, source.nextAttemptAt);
     if (args.respectPolling && !dueInfo.due) {
+      const skipReason = source.nextAttemptAt && now.getTime() < source.nextAttemptAt.getTime() && Number(source.consecutiveFailures ?? 0) > 0
+        ? "backoff"
+        : "not_due";
       const lastFetched = source.lastFetchedAt?.toISOString() ?? "never";
       const nextDue = dueInfo.nextDue?.toISOString() ?? "unknown";
       await args.logger.logStep({
@@ -103,30 +129,30 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         level: "info",
         step: "ingestion",
         sourceId: source.id,
-        message: `Source skipped (not due): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
+        message: `Source skipped (${skipReason === "backoff" ? "backoff" : "not due"}): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
         payload: {
-          skipReason: "not_due",
+          skipReason,
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
           nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
         },
         durationMs: Date.now() - started,
       });
-      sourceSummary.push({
+      sourceSummary[sourceIndex] = {
         sourceId: source.id,
         sourceName: source.name,
         ingested: 0,
         errors: [],
         warnings: [],
         skipped: true,
-        skipReason: "not_due",
+        skipReason,
         skipDetails: {
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
           nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
         },
-      });
-      continue;
+      };
+      return;
     }
 
     if (!args.respectPolling && !dueInfo.due) {
@@ -154,6 +180,16 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     });
     const unconfigured = detectUnconfiguredConnector(result.warnings);
     if (unconfigured && result.records.length === 0 && result.errors.length === 0) {
+      const nextAttemptAt = source.pollingMinutes > 0
+        ? new Date(now.getTime() + source.pollingMinutes * 60_000)
+        : null;
+      await args.persistence.recordSourceAttempt(source.id, {
+        attemptedAt: now,
+        nextAttemptAt,
+        consecutiveFailures: 0,
+        outcome: "skipped",
+        error: unconfigured,
+      });
       await args.logger.logStep({
         runId: args.runId,
         level: "warning",
@@ -166,7 +202,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         },
         durationMs: Date.now() - started,
       });
-      sourceSummary.push({
+      sourceSummary[sourceIndex] = {
         sourceId: source.id,
         sourceName: source.name,
         fetched: 0,
@@ -178,8 +214,8 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         skipped: true,
         skipReason: "unconfigured",
         skipDetails: { warning: unconfigured },
-      });
-      continue;
+      };
+      return;
     }
 
     let storedRecords = 0;
@@ -238,13 +274,60 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
           signal,
         },
       };
-      await args.persistence.appendRawItem(rawItem);
-      storedRecords += 1;
-      itemsIngested += 1;
+      const appendResult = await args.persistence.appendRawItem(rawItem);
+      if (appendResult.created) {
+        storedRecords += 1;
+        itemsIngested += 1;
+      }
     }
 
     errorsCount += result.errors.length;
-    sourceSummary.push({
+    const sourceOutcome = result.errors.length > 0
+      ? (result.records.length > 0 ? "partial" : "failed")
+      : "success";
+    const consecutiveFailures = result.errors.length > 0
+      ? Math.max(0, Number(source.consecutiveFailures ?? 0)) + 1
+      : 0;
+    const retryMinutes = result.errors.length > 0
+      ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
+      : Math.max(0, source.pollingMinutes);
+    const nextAttemptAt = retryMinutes > 0 ? new Date(now.getTime() + retryMinutes * 60_000) : null;
+    await args.persistence.recordSourceAttempt(source.id, {
+      attemptedAt: now,
+      nextAttemptAt,
+      consecutiveFailures,
+      outcome: result.errors.length > 0 ? "failed" : "success",
+      error: result.errors.length > 0 ? String(result.errors[0]).slice(0, 1_000) : null,
+    });
+    let scrapeAdvisory: JsonRecord | null = null;
+    const shouldRequestScrapeAdvice = Boolean(
+      args.scrapeAdvisor
+      && source.sourceType === "scrape"
+      && result.errors.length > 0
+      && consecutiveFailures >= scrapeAdvisorMinFailures
+      && scrapeAdvisorReservations < scrapeAdvisorMaxPerRun,
+    );
+    if (shouldRequestScrapeAdvice && args.scrapeAdvisor) {
+      scrapeAdvisorReservations += 1;
+      try {
+        scrapeAdvisory = await args.scrapeAdvisor.advise({
+          sourceId: String(source.id),
+          sourceName: source.name,
+          sourceType: String(source.sourceType),
+          sourceConfig: config,
+          recordsCount: result.records.length,
+          warnings: result.warnings,
+          errors: result.errors,
+          consecutiveFailures,
+        }) as unknown as JsonRecord;
+      } catch {
+        scrapeAdvisory = {
+          status: "failed",
+          advisory: true,
+        };
+      }
+    }
+    sourceSummary[sourceIndex] = {
       sourceId: source.id,
       sourceName: source.name,
       fetched: result.records.length,
@@ -258,7 +341,11 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       warnings: result.warnings,
       errors: result.errors,
       skipped: false,
-    });
+      outcome: sourceOutcome,
+      consecutiveFailures,
+      nextAttemptAt: nextAttemptAt?.toISOString() ?? null,
+      ...(scrapeAdvisory ? { scrapeAdvisory } : {}),
+    };
 
     const sourceConfigUpdates = asRecord(result.sourceConfigUpdates);
     await args.persistence.updateSourceConfig(source.id, {
@@ -293,13 +380,31 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       });
     }
 
+    if (scrapeAdvisory) {
+      const completed = scrapeAdvisory.status === "completed";
+      await args.logger.logStep({
+        runId: args.runId,
+        level: completed ? "info" : "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: completed
+          ? `Scrape advisor completed: ${source.name}`
+          : `Scrape advisor unavailable; deterministic ingestion continued: ${source.name}`,
+        payload: { scrapeAdvisory },
+      });
+    }
+
     await args.logger.logStep({
       runId: args.runId,
       level: "info",
       step: "ingestion",
       sourceId: source.id,
-      message: `Source ingested: ${source.name}`,
+      message: sourceOutcome === "success"
+        ? `Source ingested: ${source.name}`
+        : `Source completed with errors: ${source.name}`,
       payload: {
+        outcome: sourceOutcome,
+        errorsCount: result.errors.length,
         fetched: result.records.length,
         ingested: storedRecords,
         skippedMissingPublishedAt,
@@ -308,6 +413,9 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         signalRejectedCount,
         signalRejectedExamples,
         ingestionWindow: window,
+        consecutiveFailures,
+        nextAttemptAt: nextAttemptAt?.toISOString() ?? null,
+        ...(scrapeAdvisory ? { scrapeAdvisory } : {}),
       },
       durationMs: Date.now() - started,
     });
@@ -315,7 +423,18 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     if (args.requestRateLimitMs > 0) {
       await delay(args.requestRateLimitMs);
     }
-  }
+  };
+
+  let nextSourceIndex = 0;
+  const workers = Array.from({ length: Math.min(sourceConcurrency, sources.length) }, async () => {
+    while (true) {
+      const sourceIndex = nextSourceIndex;
+      nextSourceIndex += 1;
+      if (sourceIndex >= sources.length) return;
+      await processSource(sources[sourceIndex], sourceIndex);
+    }
+  });
+  await Promise.all(workers);
 
   return {
     itemsIngested,

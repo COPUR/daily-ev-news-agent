@@ -8,7 +8,61 @@ export interface IngestionSource {
   sourceType: IngestionSourceType;
   pollingMinutes: number;
   lastFetchedAt: Date | null;
+  lastAttemptAt?: Date | null;
+  nextAttemptAt?: Date | null;
+  consecutiveFailures?: number;
   config: JsonRecord;
+}
+
+export interface IngestionSourceAttemptInput {
+  attemptedAt: Date;
+  nextAttemptAt: Date | null;
+  consecutiveFailures: number;
+  outcome: "success" | "failed" | "skipped";
+  error: string | null;
+}
+
+export type ScrapeIssueCode =
+  | "ACCESS_BLOCKED"
+  | "BOT_CHALLENGE"
+  | "LIST_FETCH_FAILED"
+  | "ROBOTS_DENIED"
+  | "SELECTOR_FALLBACK"
+  | "RSS_FALLBACK"
+  | "DATE_MISSING"
+  | "EMPTY_RESULT"
+  | "UNKNOWN_FAILURE";
+
+export type ScrapeAdvisorAction =
+  | "keep_config"
+  | "review_access"
+  | "review_selectors"
+  | "review_official_feed"
+  | "review_date_extraction"
+  | "disable_source"
+  | "manual_review";
+
+export interface ScrapeAdvisorInput {
+  sourceId: string;
+  sourceName: string;
+  sourceType: string;
+  sourceConfig: JsonRecord;
+  recordsCount: number;
+  warnings: string[];
+  errors: string[];
+  consecutiveFailures: number;
+}
+
+export interface ScrapeAdvisorResult {
+  status: "completed";
+  advisory: true;
+  action: ScrapeAdvisorAction;
+  diagnosis: string;
+  confidence: number;
+  issueCodes: ScrapeIssueCode[];
+  provider: string;
+  model: string;
+  durationMs: number;
 }
 
 export interface IngestionSignalSnapshot {

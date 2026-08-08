@@ -1,0 +1,44 @@
+@startuml ObservabilityIncidentSequence
+title Observability Signal and Incident Workflow
+
+actor Operator
+participant "API Client" as Client
+participant "Node API" as API
+database MongoDB
+participant "OTel Collector" as Collector
+database Loki
+database Tempo
+participant Prometheus
+participant Alertmanager
+participant Grafana
+
+Client -> API: HTTP request with trace context
+activate API
+API -> MongoDB: Domain read/write
+MongoDB --> API: Result
+API -> API: Record route-template RED metric
+API -> API: Write structured log with trace_id/span_id
+API -> Collector: Export sampled OTLP spans asynchronously
+API --> Client: HTTP response
+deactivate API
+
+Collector -> Collector: Add Kubernetes attributes
+Collector -> Collector: Delete secrets, query values, DB statements, and model content
+Collector -> Loki: Export redacted container logs
+Collector -> Tempo: Export sanitized spans
+Prometheus -> API: Scrape /metrics
+Tempo -> Prometheus: Remote-write span metrics and exemplars
+Prometheus -> Prometheus: Evaluate SLI and burn-rate rules
+
+alt SLO burn or component failure
+  Prometheus -> Alertmanager: Send firing alert
+  Operator -> Alertmanager: Inspect grouped alert
+  Operator -> Grafana: Open service dashboard
+  Grafana -> Prometheus: Query SLI, resource, and restart metrics
+  Grafana -> Tempo: Query trace or exemplar
+  Grafana -> Loki: Query logs by trace_id and Kubernetes labels
+  Grafana --> Operator: Correlated incident evidence
+else Healthy
+  Prometheus -> Alertmanager: No firing alert
+end
+@enduml

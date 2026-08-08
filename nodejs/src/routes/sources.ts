@@ -15,6 +15,7 @@ import { normalizeUrl } from "../utils/url.js";
 import { normalizeXHandle } from "../utils/x.js";
 import { buildXApiV2Request } from "../services/xApiV2.js";
 import { sendError } from "./http.js";
+import { summarizeSourceHealthLogs, type SourceHealthLog } from "../services/newsSources/health.js";
 
 function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
@@ -114,6 +115,9 @@ export function createSourcesRouter() {
 
   router.get("/sources/health", async (request, reply) => {
     const window = Math.max(5, Math.min(Number(request.query.window ?? 50), 500));
+    const sinceHours = Math.max(1, Math.min(Number(request.query.sinceHours ?? 24), 720));
+    const includeDisabled = String(request.query.includeDisabled ?? "").toLowerCase() === "true";
+    const cutoff = new Date(Date.now() - sinceHours * 60 * 60 * 1000);
     const sourceIdsRaw = request.query.sourceIds ? String(request.query.sourceIds).trim() : "";
     const sourceIds = sourceIdsRaw
       ? sourceIdsRaw
@@ -123,6 +127,7 @@ export function createSourcesRouter() {
       : [];
 
     const filter: Record<string, unknown> = {};
+    if (!includeDisabled) filter.enabled = true;
     if (sourceIds.length) {
       filter._id = { $in: sourceIds };
     }
@@ -130,30 +135,17 @@ export function createSourcesRouter() {
     const sources = await SourceModel.find(filter).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
     const sourceIdList = sources.map((source) => source._id);
     const logsBySource = await PipelineLogModel.aggregate<{ _id: unknown; logs: Array<Record<string, any>> }>([
-      { $match: { sourceId: { $in: sourceIdList }, step: "ingestion" } },
+      { $match: { sourceId: { $in: sourceIdList }, step: "ingestion", ts: { $gte: cutoff } } },
       { $sort: { sourceId: 1, ts: -1 } },
-      { $group: { _id: "$sourceId", logs: { $push: { level: "$level", message: "$message", payload: "$payload" } } } },
+      { $group: { _id: "$sourceId", logs: { $push: { runId: "$runId", ts: "$ts", level: "$level", message: "$message", payload: "$payload" } } } },
       { $project: { logs: { $slice: ["$logs", window] } } },
     ]);
     const logMap = new Map(logsBySource.map((item) => [String(item._id), item.logs]));
 
     const output = [];
     for (const source of sources) {
-      const logs = logMap.get(String(source._id)) ?? [];
-
-      const successCount = logs.filter((item) => item.level === "info" && item.message.startsWith("Source ingested")).length;
-      const skippedCount = logs.filter((item) => item.level === "info" && item.message.startsWith("Source skipped")).length;
-      const warningCount = logs.filter((item) => item.level === "warning").length;
-      const errors = logs.filter((item) => item.level === "error");
-      const errorCount = errors.length;
-      const signalAcceptedCount = logs.reduce((acc, item) => {
-        const payload = item.payload && typeof item.payload === "object" ? item.payload as Record<string, unknown> : {};
-        return acc + Number(payload.signalAcceptedCount ?? 0);
-      }, 0);
-      const signalRejectedCount = logs.reduce((acc, item) => {
-        const payload = item.payload && typeof item.payload === "object" ? item.payload as Record<string, unknown> : {};
-        return acc + Number(payload.signalRejectedCount ?? 0);
-      }, 0);
+      const logs = (logMap.get(String(source._id)) ?? []) as unknown as SourceHealthLog[];
+      const health = summarizeSourceHealthLogs(logs);
 
       output.push({
         sourceId: String(source._id),
@@ -161,14 +153,11 @@ export function createSourcesRouter() {
         enabled: source.enabled,
         lastFetchedAt: source.lastFetchedAt,
         pollingMinutes: source.pollingMinutes,
-        successCount,
-        skippedCount,
-        warningCount,
-        errorCount,
-        signalAcceptedCount,
-        signalRejectedCount,
-        successRate: successCount + errorCount > 0 ? Number((successCount / (successCount + errorCount)).toFixed(4)) : null,
-        lastError: errors[0]?.message ?? null,
+        lastAttemptAt: source.lastAttemptAt ?? null,
+        nextAttemptAt: source.nextAttemptAt ?? null,
+        consecutiveFailures: source.consecutiveFailures ?? 0,
+        lastAttemptOutcome: source.lastAttemptOutcome ?? null,
+        ...health,
       });
     }
 

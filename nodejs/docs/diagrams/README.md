@@ -13,10 +13,12 @@ sources in this directory.
 | C4 system context | `c4-system-context.puml` | `rendered/C4SystemContext.svg` |
 | C4 containers | `c4-container.puml` | `rendered/C4Container.svg` |
 | Docker Desktop Kubernetes deployment | `c4-deployment.puml` | `rendered/C4Deployment.svg` |
+| Metrics, logs, traces, and alerts | `c4-observability.puml` | `rendered/ObservabilityC4Container.svg` |
 | Pipeline/publication interaction | `c4-dynamic-pipeline.puml` | `rendered/C4DynamicPipeline.svg` |
 | Per-news X publication | `news-x-publishing.puml` | `rendered/NewsXPublishing.svg` |
 | Authentication and secrets | `security-auth-flow.puml` | `rendered/SecurityAuthFlow.svg` |
 | WF-01..23 sequences | `sequence-*.puml` | `rendered/Sequence*.svg` |
+| Observability incident correlation | `sequence-observability-incident.puml` | `rendered/ObservabilityIncidentSequence.svg` |
 
 The `.puml` files describe the current MongoDB-native runtime. Historical
 Prisma/SQLite diagrams are intentionally frozen under

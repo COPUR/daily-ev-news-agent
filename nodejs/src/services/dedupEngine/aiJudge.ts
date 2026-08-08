@@ -179,6 +179,8 @@ export function createConfiguredDedupAiJudge(): DedupAiJudge | null {
         temperature: Number.isFinite(temperature) ? temperature : 0,
         maxTokens,
         timeoutMs,
+        format: "json",
+        thinking: false,
         messages: promptMessages(args),
       });
       const resolvedModel = String(response.model || model || "unknown");

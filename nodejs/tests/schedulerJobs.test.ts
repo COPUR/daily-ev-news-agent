@@ -23,6 +23,7 @@ const cronValidateMock = vi.fn((expression: string) => {
 
 const runPipelineMock = vi.fn(async () => {});
 const runCpoPipelineFromSourcesMock = vi.fn(async () => ({ skipped: false }));
+const runNewsSourceWorkerCycleMock = vi.fn(async () => ({ skipped: false, reason: null }));
 
 vi.mock("node-cron", () => ({
   default: {
@@ -41,6 +42,10 @@ vi.mock("../src/services/cpoPricingEngine/pipelineSourcesRunner.js", () => ({
   runCpoPipelineFromSourceConfigs: runCpoPipelineFromSourcesMock,
 }));
 
+vi.mock("../src/services/newsSources/worker.js", () => ({
+  runConfiguredNewsSourceWorkerCycle: runNewsSourceWorkerCycleMock,
+}));
+
 describe("scheduler jobs", () => {
   beforeEach(() => {
     scheduledTasks.length = 0;
@@ -48,22 +53,37 @@ describe("scheduler jobs", () => {
     cronValidateMock.mockClear();
     runPipelineMock.mockClear();
     runCpoPipelineFromSourcesMock.mockClear();
+    runNewsSourceWorkerCycleMock.mockClear();
     vi.resetModules();
   });
 
-  it("starts and registers daily + hourly CPO jobs", async () => {
+  it("starts and registers daily, source worker, and hourly CPO jobs", async () => {
     const scheduler = await import("../src/services/scheduler.js");
     scheduler.startScheduler();
 
     const jobs = scheduler.listSchedulerJobs();
-    expect(jobs.map((job) => job.id)).toEqual(["cpo_sources_hourly", "daily_pipeline"]);
+    expect(jobs.map((job) => job.id)).toEqual(["cpo_sources_hourly", "daily_pipeline", "news_sources_poll"]);
 
     const cpoJob = jobs.find((job) => job.id === "cpo_sources_hourly");
     expect(cpoJob?.expression).toBe("0 * * * *");
     expect(cpoJob?.enabled).toBe(true);
     expect(cpoJob?.scheduled).toBe(true);
 
+    const newsJob = jobs.find((job) => job.id === "news_sources_poll");
+    expect(newsJob?.expression).toBe("*/15 * * * *");
+    expect(newsJob?.enabled).toBe(false);
+    expect(newsJob?.scheduled).toBe(false);
+
     expect(cronScheduleMock).toHaveBeenCalledTimes(2);
+    scheduler.stopScheduler();
+  });
+
+  it("runs the source worker manually through its lease-aware adapter", async () => {
+    const scheduler = await import("../src/services/scheduler.js");
+    scheduler.startScheduler();
+    const result = await scheduler.runSchedulerJobNow("news_sources_poll");
+    expect(result.skipped).toBe(false);
+    expect(runNewsSourceWorkerCycleMock).toHaveBeenCalledTimes(1);
     scheduler.stopScheduler();
   });
 

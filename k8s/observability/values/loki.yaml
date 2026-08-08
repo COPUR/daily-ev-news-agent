@@ -1,0 +1,115 @@
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+  podSecurityContext:
+    fsGroup: 10001
+    fsGroupChangePolicy: OnRootMismatch
+    runAsGroup: 10001
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  analytics:
+    reporting_enabled: false
+  commonConfig:
+    path_prefix: /var/loki
+    replication_factor: 1
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  storage:
+    type: filesystem
+  limits_config:
+    allow_structured_metadata: true
+    reject_old_samples: true
+    reject_old_samples_max_age: 168h
+    retention_period: 168h
+    volume_enabled: true
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  persistence:
+    enabled: true
+    storageClass: standard
+    size: 10Gi
+    whenDeleted: Retain
+    whenScaled: Retain
+
+gateway:
+  enabled: true
+  replicas: 1
+  # Docker Desktop is a single-node cluster. The chart's default surge cannot
+  # place old and new gateway pods together because of hard anti-affinity.
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  podSecurityContext:
+    fsGroup: 101
+    runAsGroup: 101
+    runAsNonRoot: true
+    runAsUser: 101
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+lokiCanary:
+  enabled: true
+
+test:
+  enabled: false
+
+monitoring:
+  dashboards:
+    enabled: true
+    labels:
+      grafana_dashboard: "1"
+  rules:
+    enabled: true
+    labels:
+      observability.daily-ev/enabled: "true"
+      release: kube-prometheus-stack
+    additionalRuleAnnotations:
+      runbook_url: docs/RUNBOOK.md#observability-incident-triage
+  serviceMonitor:
+    enabled: true
+    labels:
+      observability.daily-ev/enabled: "true"
+      release: kube-prometheus-stack
+    interval: 15s

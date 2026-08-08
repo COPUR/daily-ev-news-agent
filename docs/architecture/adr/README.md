@@ -18,6 +18,10 @@ This folder contains accepted architecture decisions for DDD/EDA extraction phas
 | [ADR-0008](ADR-0008-ph7-platform-admin-boundary.md) | PH-7 | Accepted | Platform Admin Boundary and Scheduler Command/Event Path |
 | [ADR-0009](ADR-0009-ph8-eda-hardening-scaling-readiness.md) | PH-8 | Accepted | EDA Hardening for Idempotency, Outbox, and Scaling Readiness |
 | [ADR-0010](../ADR-0010-MONGODB-NATIVE-PERSISTENCE.md) | Persistence | Accepted | MongoDB-native authoritative persistence and SQL decommission |
+| [ADR-0011](../ADR-0011-NEWS-SOURCE-WORKERS.md) | Ingestion | Accepted | Lease-guarded news source workers |
+| [ADR-0012](../ADR-0012-OBSERVABILITY-BACKEND.md) | Operations | Accepted | Local full-stack observability backend |
+| [ADR-0013](../ADR-0013-AGENTIVE-SCRAPER-ADVISOR.md) | Ingestion AI | Accepted | Tool-free agentive scraper advisor |
+| [ADR-0014](../ADR-0014-GOVERNED-SCRAPER-IMPROVEMENT-PROPOSALS.md) | Ingestion AI | Accepted | Governed scraper improvement proposals and run trace explorer |
 
 ## Template
 

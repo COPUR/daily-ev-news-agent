@@ -28,9 +28,26 @@ const schema = z.object({
   REQUEST_RATE_LIMIT_SECONDS: z.coerce.number().default(1.5),
 
   INGEST_LOOKBACK_DAYS: z.coerce.number().default(3),
+  INGEST_SOURCE_CONCURRENCY: z.coerce.number().int().min(1).max(12).default(4),
+  NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP: z.string().default("false"),
+  NEWS_SOURCE_DISABLE_DUMMY_SOURCES: z.string().default("false"),
+  NEWS_SOURCE_WORKER_ENABLED: z.string().default("false"),
+  NEWS_SOURCE_WORKER_CRON: z.string().default("*/15 * * * *"),
+  NEWS_SOURCE_WORKER_LOCK_ENABLED: z.string().default("true"),
+  NEWS_SOURCE_WORKER_LOCK_TTL_MS: z.coerce.number().int().min(60_000).max(3_600_000).default(3_600_000),
+  NEWS_SOURCE_WORKER_LOCK_NAME: z.string().min(3).max(180).regex(/^[a-zA-Z0-9:_\-/]+$/).default("news_source_worker"),
+  SCRAPER_ADVISOR_ENABLED: z.string().default("false"),
+  SCRAPER_ADVISOR_MIN_FAILURES: z.coerce.number().int().min(1).max(20).default(2),
+  SCRAPER_ADVISOR_MAX_PER_RUN: z.coerce.number().int().min(0).max(10).default(2),
+  SCRAPER_ADVISOR_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
+  SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: z.string().default("false"),
+  SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
 
   ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
   ENRICH_CONCURRENCY: z.coerce.number().default(6),
+  NEWS_ANALYSIS_AI_ENABLED: z.string().default("false"),
+  NEWS_ANALYSIS_AI_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(300).default(90),
+  NEWS_ANALYSIS_AI_MAX_INPUT_CHARS: z.coerce.number().int().min(500).max(20000).default(6000),
   PIPELINE_STALE_RUN_MINUTES: z.coerce.number().default(15),
 
   EXTRACTION_MIN_CHARS: z.coerce.number().default(800),
@@ -157,6 +174,8 @@ const schema = z.object({
   CATALOG_BROKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60000).default(2000),
   CATALOG_BROKER_CLAIM_TTL_MS: z.coerce.number().int().min(10000).max(600000).default(60000),
   CATALOG_REDIS_URL: z.string().optional(),
+  CATALOG_REDIS_SENTINEL_NODES_CSV: z.string().default(""),
+  CATALOG_REDIS_SENTINEL_MASTER_NAME: z.string().min(1).max(128).regex(/^[A-Za-z0-9._-]+$/).default("catalogmaster"),
   CATALOG_REDIS_KEY_PREFIX: z.string().default("catalog:v1"),
   CATALOG_REDIS_CACHE_TTL_SECONDS: z.coerce.number().int().min(1).max(86400).default(300),
   CATALOG_REDIS_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(250).max(10000).default(1000),
@@ -204,6 +223,13 @@ const eventGuardrailMongoDbOnly = parseBooleanFlag(parsed.EVENT_GUARDRAIL_MONGOD
 const catalogProjectionDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_PROJECTION_DISPATCHER_ENABLED, false);
 const catalogBrokerDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_BROKER_DISPATCHER_ENABLED, false);
 const catalogAdminRequireInternalAuth = parseBooleanFlag(parsed.CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH, true);
+const newsSourceCatalogSyncOnStartup = parseBooleanFlag(parsed.NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP, false);
+const newsSourceDisableDummySources = parseBooleanFlag(parsed.NEWS_SOURCE_DISABLE_DUMMY_SOURCES, false);
+const newsSourceWorkerEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_ENABLED, false);
+const newsSourceWorkerLockEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_LOCK_ENABLED, true);
+const scraperAdvisorEnabled = parseBooleanFlag(parsed.SCRAPER_ADVISOR_ENABLED, false);
+const scraperImprovementProposalsEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED, false);
+const newsAnalysisAiEnabled = parseBooleanFlag(parsed.NEWS_ANALYSIS_AI_ENABLED, false);
 
 export const env = {
   ...parsed,
@@ -232,6 +258,13 @@ export const env = {
   CATALOG_PROJECTION_DISPATCHER_ENABLED: catalogProjectionDispatcherEnabled,
   CATALOG_BROKER_DISPATCHER_ENABLED: catalogBrokerDispatcherEnabled,
   CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH: catalogAdminRequireInternalAuth,
+  NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP: newsSourceCatalogSyncOnStartup,
+  NEWS_SOURCE_DISABLE_DUMMY_SOURCES: newsSourceDisableDummySources,
+  NEWS_SOURCE_WORKER_ENABLED: newsSourceWorkerEnabled,
+  NEWS_SOURCE_WORKER_LOCK_ENABLED: newsSourceWorkerLockEnabled,
+  SCRAPER_ADVISOR_ENABLED: scraperAdvisorEnabled,
+  SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: scraperImprovementProposalsEnabled,
+  NEWS_ANALYSIS_AI_ENABLED: newsAnalysisAiEnabled,
   EVENT_BROKER_RABBITMQ_TOPICS: parsed.EVENT_BROKER_RABBITMQ_TOPICS_CSV.split(",")
     .map((value) => value.trim())
     .filter(Boolean),

@@ -21,6 +21,7 @@ Stages:
    - `node ../scripts/check_boundary_checklist.mjs`
    - `node ../scripts/check_ddd_hex_guardrails.mjs`
    - `npm run docs:guardrails` (Markdown links, route catalogue, active storage terminology, PlantUML source/render parity)
+   - `npm run observability:guardrails` (pinned Helm lint/render, deprecated chart rejection, telemetry redaction and plaintext credential checks)
    - `npm run storage:guardrails`
    - `npm run mongo:distribution-policy`
    - start MongoDB 8 and initialize replica set `rs0`
@@ -84,6 +85,7 @@ Image:
 - `cd nodejs && npm run test:tdd:services`
 - `cd nodejs && npm run storage:guardrails`
 - `cd nodejs && npm run docs:guardrails`
+- `cd nodejs && npm run observability:guardrails`
 - `plantuml -checkonly nodejs/docs/diagrams/*.puml`
 - `plantuml -tsvg -o rendered nodejs/docs/diagrams/*.puml`
 - `cd nodejs && npm run mongo:distribution-policy`

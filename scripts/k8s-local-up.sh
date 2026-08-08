@@ -68,11 +68,22 @@ kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" set image \
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/mongodb --timeout=240s
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/mongodb-rs-init --timeout=240s
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status deployment/daily-ev-news-llm --timeout=180s
-if [[ "${OVERLAY}" == "local-reliability" ]]; then
+if [[ "${OVERLAY}" == "local-reliability" || "${OVERLAY}" == "local-sentinel" ]]; then
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/redis --timeout=180s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/redpanda --timeout=240s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/rabbitmq --timeout=240s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/redpanda-catalog-topic --timeout=240s
+fi
+if [[ "${OVERLAY}" == "local-sentinel" ]]; then
+  kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait \
+    --for=condition=Ready pod --selector=app.kubernetes.io/name=redis --timeout=240s
+  SENTINEL_MASTER="$(kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" exec redis-0 --container sentinel -- \
+    redis-cli --raw -p 26379 SENTINEL get-master-addr-by-name catalogmaster | paste -sd ':' -)"
+  if [[ -z "${SENTINEL_MASTER}" || "${SENTINEL_MASTER}" != *:6379 ]]; then
+    echo "[k8s] Redis Sentinel did not resolve a writable master: ${SENTINEL_MASTER:-<empty>}" >&2
+    exit 3
+  fi
+  echo "[k8s] Redis Sentinel master: ${SENTINEL_MASTER}"
 fi
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout restart statefulset/daily-ev-news-agent
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/daily-ev-news-agent --timeout=240s

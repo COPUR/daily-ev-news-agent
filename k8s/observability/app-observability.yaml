@@ -1,0 +1,152 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: daily-ev-news-agent
+  namespace: daily-ev-news
+  labels:
+    observability.daily-ev/enabled: "true"
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: daily-ev-news-agent
+    app.kubernetes.io/component: observability
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: daily-ev-news-agent
+      app.kubernetes.io/component: api
+      observability.daily-ev/scrape: "true"
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+      honorLabels: false
+  targetLabels:
+    - app.kubernetes.io/name
+    - app.kubernetes.io/component
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: daily-ev-news-agent-slo
+  namespace: daily-ev-news
+  labels:
+    observability.daily-ev/enabled: "true"
+    release: kube-prometheus-stack
+    app.kubernetes.io/name: daily-ev-news-agent
+    app.kubernetes.io/component: observability
+spec:
+  groups:
+    - name: daily-ev-news-agent.sli
+      interval: 30s
+      rules:
+        - record: daily_ev_news:sli_http_request_rate:rate5m
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[5m]))
+        - record: daily_ev_news:sli_http_error_ratio:rate5m
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*", status_code=~"5.."}[5m])) / clamp_min(sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[5m])), 0.000001)
+        - record: daily_ev_news:sli_http_error_ratio:rate30m
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*", status_code=~"5.."}[30m])) / clamp_min(sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[30m])), 0.000001)
+        - record: daily_ev_news:sli_http_error_ratio:rate1h
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*", status_code=~"5.."}[1h])) / clamp_min(sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[1h])), 0.000001)
+        - record: daily_ev_news:sli_http_error_ratio:rate6h
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*", status_code=~"5.."}[6h])) / clamp_min(sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[6h])), 0.000001)
+        - record: daily_ev_news:sli_http_latency_p95_seconds:rate5m
+          expr: histogram_quantile(0.95, sum by (le) (rate(daily_ev_news_http_request_duration_seconds_bucket{route!~"/(api/)?health.*"}[5m])))
+    - name: daily-ev-news-agent.alerts
+      rules:
+        - alert: DailyEvNewsAgentDown
+          expr: absent(daily_ev_news_application_up{namespace="daily-ev-news"}) or max(daily_ev_news_application_up{namespace="daily-ev-news"}) == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: daily-ev-news-agent
+            slo: availability
+          annotations:
+            summary: Daily EV News Agent is unavailable
+            description: Prometheus has not successfully scraped the application for two minutes.
+            runbook_url: docs/RUNBOOK.md#verify-system-health
+        - alert: DailyEvNewsHighErrorBudgetBurn
+          expr: daily_ev_news:sli_http_request_rate:rate5m > 0.01 and daily_ev_news:sli_http_error_ratio:rate5m > (14.4 * 0.005) and daily_ev_news:sli_http_error_ratio:rate1h > (14.4 * 0.005)
+          for: 2m
+          labels:
+            severity: critical
+            service: daily-ev-news-agent
+            slo: availability
+          annotations:
+            summary: Fast error-budget burn detected
+            description: The 99.5% HTTP availability SLO is burning faster than 14.4x over both 5m and 1h windows.
+            runbook_url: docs/RUNBOOK.md#recover-a-failed-run
+        - alert: DailyEvNewsSustainedErrorBudgetBurn
+          expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[30m])) > 0.01 and daily_ev_news:sli_http_error_ratio:rate30m > (6 * 0.005) and daily_ev_news:sli_http_error_ratio:rate6h > (6 * 0.005)
+          for: 15m
+          labels:
+            severity: warning
+            service: daily-ev-news-agent
+            slo: availability
+          annotations:
+            summary: Sustained error-budget burn detected
+            description: The 99.5% HTTP availability SLO is burning faster than 6x over both 30m and 6h windows.
+            runbook_url: docs/RUNBOOK.md#recover-a-failed-run
+        - alert: DailyEvNewsHighP95Latency
+          expr: daily_ev_news:sli_http_request_rate:rate5m > 0.01 and daily_ev_news:sli_http_latency_p95_seconds:rate5m > 2
+          for: 10m
+          labels:
+            severity: warning
+            service: daily-ev-news-agent
+            slo: latency
+          annotations:
+            summary: HTTP p95 latency exceeds two seconds
+            description: Application p95 latency has exceeded two seconds for ten minutes.
+            runbook_url: docs/RUNBOOK.md#verify-system-health
+        - alert: DailyEvNewsPodRestartLoop
+          expr: increase(kube_pod_container_status_restarts_total{namespace="daily-ev-news", container="api"}[15m]) > 2
+          for: 2m
+          labels:
+            severity: critical
+            service: daily-ev-news-agent
+          annotations:
+            summary: API container is restarting repeatedly
+            description: The API container restarted more than twice in fifteen minutes.
+            runbook_url: docs/RUNBOOK.md#verify-system-health
+        - alert: DailyEvNewsTelemetryExportFailure
+          expr: sum(increase(otelcol_exporter_send_failed_spans_total[10m])) + sum(increase(otelcol_exporter_send_failed_log_records_total[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: telemetry
+          annotations:
+            summary: OpenTelemetry Collector export failures detected
+            description: One or more trace or log records could not be exported during the last ten minutes.
+            runbook_url: docs/RUNBOOK.md#codex-assisted-local-observation
+        - alert: DailyEvNewsPersistentVolumeFilling
+          expr: 100 * kubelet_volume_stats_used_bytes{namespace=~"daily-ev-news|observability"} / clamp_min(kubelet_volume_stats_capacity_bytes{namespace=~"daily-ev-news|observability"}, 1) > 85
+          for: 15m
+          labels:
+            severity: warning
+            service: storage
+          annotations:
+            summary: Persistent volume usage exceeds 85 percent
+            description: A Daily EV News or observability persistent volume is approaching capacity.
+            runbook_url: docs/RUNBOOK.md#operational-checks
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: daily-ev-news-agent-observability-egress
+  namespace: daily-ev-news
+  labels:
+    app.kubernetes.io/name: daily-ev-news-agent
+    app.kubernetes.io/component: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: daily-ev-news-agent
+      app.kubernetes.io/component: api
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability-agents
+      ports:
+        - protocol: TCP
+          port: 4318

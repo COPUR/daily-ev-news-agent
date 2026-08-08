@@ -134,7 +134,7 @@ export async function generateDailyPost(articles: ArticleRecord[], language: "en
         timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
         temperature: provider === "huggingface" ? env.HUGGINGFACE_TEMPERATURE : 0.2,
         maxTokens: 1400,
-        ...(provider === "ollama" ? { format: "json" as const } : {}),
+        ...(provider === "ollama" ? { format: "json" as const, thinking: false } : {}),
       });
 
       const parsed = parseModelJson(completion.content);

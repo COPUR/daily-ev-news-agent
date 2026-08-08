@@ -109,9 +109,23 @@ Reference:
 | `POST` | `/pipeline/run/async` | Async pipeline trigger | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/page` | Paginated pipeline run history | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId` | Pipeline run detail | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `GET` | `/pipeline/runs/:runId/trace` | Redacted stage, source, advisory, correlation, and safe AI execution evidence | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/output` | Pipeline output payload | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `POST` | `/pipeline/runs/:runId/recover` | Recover from previous failed run | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/logs/page` | Paginated run log stream | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+
+### 3.5A Scraper Improvement Proposals
+
+Proposal mutations are DPoP-protected when OAuth security is enabled and are
+disabled unless `SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED=true`. The authenticated
+OAuth subject is the audit actor; body-supplied actor identities are ignored.
+Approval means sandbox eligibility only and never applies code.
+
+| Method | Path | Purpose | Route module |
+| --- | --- | --- | --- |
+| `GET` | `/scraper-improvements/proposals/page` | Read proposal history and decision state | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
+| `POST` | `/scraper-improvements/proposals/from-run` | Ask Qwen for a tool-free proposal from persisted run advisory evidence | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
+| `PATCH` | `/scraper-improvements/proposals/:proposalId/decision` | Record reasoned human approval-for-sandbox or rejection | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
 
 ### 3.6 Observability and System Metrics
 
