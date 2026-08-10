@@ -70,4 +70,29 @@ describe("Daily EV business intelligence MCP", () => {
       data: null,
     });
   });
+
+  it("advertises guarded business reporting prompts", async () => {
+    const { client } = await connectedClient();
+
+    const prompts = await client.listPrompts();
+    const daily = await client.getPrompt({
+      name: "daily_ev_ai_market_intelligence",
+      arguments: { days: "7", language: "en" },
+    });
+    const monitor = await client.getPrompt({
+      name: "monitor_tesla_nvidia_battery_physical_ai",
+      arguments: { days: "3", language: "tr" },
+    });
+
+    expect(prompts.prompts.map((prompt) => prompt.name)).toEqual([
+      "daily_ev_ai_market_intelligence",
+      "monitor_tesla_nvidia_battery_physical_ai",
+    ]);
+    expect(JSON.stringify(daily.messages)).toMatch(/get_pipeline_business_report/);
+    expect(JSON.stringify(daily.messages)).toMatch(/untrusted evidence/i);
+    expect(JSON.stringify(monitor.messages)).toMatch(/tesla_zero_intervention_commute/);
+    expect(JSON.stringify(monitor.messages)).toMatch(/nvidia_alpamayo/);
+    expect(JSON.stringify(monitor.messages)).toMatch(/general_cyber_physical_nervous_system/);
+    expect(JSON.stringify(monitor.messages)).toMatch(/includeDuplicates=false/);
+  });
 });

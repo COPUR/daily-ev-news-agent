@@ -35,6 +35,10 @@ const expectedTools = [
   "get_daily_business_brief",
   "get_pipeline_business_report",
 ];
+const expectedPrompts = [
+  "daily_ev_ai_market_intelligence",
+  "monitor_tesla_nvidia_battery_physical_ai",
+];
 
 function collectTypeScriptFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -57,6 +61,10 @@ for (const pattern of forbiddenExecutionPatterns) {
 const registeredTools = [...mcpSource.matchAll(/registerTool\(\s*["']([^"']+)["']/g)].map((match) => match[1]);
 if (JSON.stringify(registeredTools) !== JSON.stringify(expectedTools)) {
   errors.push(`MCP tool allowlist mismatch: ${JSON.stringify(registeredTools)}`);
+}
+const registeredPrompts = [...mcpSource.matchAll(/registerPrompt\(\s*["']([^"']+)["']/g)].map((match) => match[1]);
+if (JSON.stringify(registeredPrompts) !== JSON.stringify(expectedPrompts)) {
+  errors.push(`MCP prompt allowlist mismatch: ${JSON.stringify(registeredPrompts)}`);
 }
 if (!mcpSource.includes("readOnlyHint: true") || !mcpSource.includes("destructiveHint: false")) {
   errors.push("MCP tools must retain read-only and non-destructive annotations.");
@@ -87,6 +95,7 @@ if (errors.length) {
 console.log(JSON.stringify({
   mcpSourceFiles: mcpFiles.length,
   toolAllowlist: registeredTools,
+  promptAllowlist: registeredPrompts,
   mongoWriteMethodsDetected: 0,
   applicationModelRegistryImports: 0,
   persistedMcpEnvironmentValues: 0,

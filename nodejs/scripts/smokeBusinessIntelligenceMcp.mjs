@@ -23,7 +23,12 @@ transport.stderr?.on("data", (chunk) => {
 try {
   await client.connect(transport);
   const tools = await client.listTools();
+  const prompts = await client.listPrompts();
   const resources = await client.listResources();
+  const monitorPrompt = await client.getPrompt({
+    name: "monitor_tesla_nvidia_battery_physical_ai",
+    arguments: { days: "3", language: "tr" },
+  });
   const news = await client.callTool({
     name: "search_business_news",
     arguments: { days: 3, limit: 5 },
@@ -48,6 +53,8 @@ try {
   console.log(JSON.stringify({
     server: client.getServerVersion(),
     tools: tools.tools.map((tool) => ({ name: tool.name, readOnly: tool.annotations?.readOnlyHint === true })),
+    prompts: prompts.prompts.map((prompt) => prompt.name),
+    monitorPromptReady: monitorPrompt.messages.length === 1,
     resources: resources.resources.map((resource) => resource.uri),
     news: {
       returned: Array.isArray(newsData.items) ? newsData.items.length : 0,

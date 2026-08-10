@@ -16,6 +16,8 @@ all write paths remain behind the existing application adapters.
 | `get_daily_business_brief` | Tool | Read latest or date-specific English/Turkish daily brief and selected evidence | 20 selected articles, bounded report text |
 | `get_pipeline_business_report` | Tool | Read run and source ingestion counters | No raw errors, logs, prompts, or configuration |
 | `business://daily/latest` | Resource | Latest English daily brief | Same minimized contract as the brief tool |
+| `daily_ev_ai_market_intelligence` | Prompt | Build a daily EV/AI market brief from news, daily brief, and pipeline evidence | Read-only, 1-31 day preset windows |
+| `monitor_tesla_nvidia_battery_physical_ai` | Prompt | Monitor Tesla/FSD, NVIDIA, BATTERY/BMS, and Physical AI taxonomy lanes | Read-only, duplicates excluded |
 
 All results contain:
 
@@ -74,6 +76,25 @@ client's MCP settings or `/mcp` menu.
 - "Bugünün Türkçe business brief'ini seçilen haber kanıtlarıyla özetle."
 - "Son ingestion run için kabul/reddedilen signal sayılarını kaynak bazında karşılaştır."
 - "`nvidia_rubin` trend paketindeki duplicate olmayan haberleri göster."
+
+## Business Prompt Presets
+
+Select `daily_ev_ai_market_intelligence` from the connected MCP prompts to produce
+a repeatable executive and engineering brief. The prompt combines the generated
+daily brief, bounded normalized-news evidence, and ingestion-health counters. It
+does not call a provider model from the server; the MCP client performs synthesis
+over the returned evidence.
+
+Select `monitor_tesla_nvidia_battery_physical_ai` for four explicit watch lanes:
+
+- Tesla/FSD company search plus all Tesla taxonomy packs.
+- NVIDIA company search plus all NVIDIA/Physical AI taxonomy packs.
+- `BATTERY` and `BMS` topic searches kept separate.
+- 2026 trend search plus Simulate-then-Procure, IT/OT Convergence, and Cyber-Physical Nervous System packs.
+
+Both prompts require duplicate exclusion, evidence citations, fact/inference
+separation, and explicit reporting of insufficient evidence. Prompt discovery is
+verified by the protocol smoke test.
 
 ## Verification
 
