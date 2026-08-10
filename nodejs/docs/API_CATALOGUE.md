@@ -1,6 +1,6 @@
 # API Catalogue
 
-Last reviewed: 2026-08-08
+Last reviewed: 2026-08-10
 
 This catalogue is the route-level inventory for the Node runtime API.
 
@@ -79,11 +79,19 @@ Reference:
 | `GET` | `/scheduler/jobs` | Scheduler job list/status | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `PUT` | `/scheduler/jobs/:jobId` | Update scheduler expression/enabled flag | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `POST` | `/scheduler/jobs/:jobId/run` | Manual scheduler dispatch | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
+| `GET` | `/system/setup-readiness` | Read-only BAU setup readiness without secret values or masked previews | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `GET` | `/system/config` | List runtime config | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `PUT` | `/system/config/:key` | Update runtime config key | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `GET` | `/system/secrets` | List runtime secret metadata (masked) | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `PUT` | `/system/secrets/:key` | Set runtime secret value | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `DELETE` | `/system/secrets/:key` | Clear runtime secret value | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
+
+`GET /system/setup-readiness` intentionally does not require the internal
+operator session in legacy mode so the dashboard can choose a safe landing page
+before passkey authentication. It returns only the active draft provider and
+boolean credential readiness, is served with `Cache-Control: no-store`, and
+never returns a credential value, masked preview, X account state, or mutable
+configuration. OAuth2/DPoP enforcement still applies when that mode is enabled.
 
 ### 3.2A Passkey Operator Authentication
 

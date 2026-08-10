@@ -14,6 +14,24 @@
       <div class="row top-actions">
         <span id="healthBadge">checking...</span>
       </div>
+      <section
+        id="setupBlockingBanner"
+        class="setup-blocking-banner"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        hidden
+      >
+        <div class="setup-blocking-banner-copy">
+          <strong>BAU setup blocked</strong>
+          <span>Complete these crucial settings:</span>
+          <ul id="setupBlockingBannerItems"></ul>
+        </div>
+        <div class="setup-blocking-banner-actions">
+          <button id="setupBlockingBannerOpenBtn" type="button">Open installation</button>
+          <button id="setupBlockingBannerDismissBtn" type="button" class="secondary">Dismiss</button>
+        </div>
+      </section>
       <section id="pipelineRunPanel" class="pipeline-run-panel hidden" aria-live="polite">
         <div class="row pipeline-run-header">
           <div class="pipeline-progress-wrap">
@@ -30,8 +48,8 @@
     </header>
 
     <nav class="tab-nav">
-      <button data-tab="setup" class="active">Install</button>
-      <button data-tab="review">Review</button>
+      <button data-tab="setup">Install</button>
+      <button data-tab="review" class="active">Review</button>
       <button data-tab="operations">Operations</button>
       <button data-tab="debugger">Debugger</button>
       <button data-tab="administration">Administration</button>
@@ -60,7 +78,7 @@
     </nav>
 
     <main class="app-main">
-      <section id="tab-setup" class="tab setup-tab active">
+      <section id="tab-setup" class="tab setup-tab">
         <header class="section-heading">
           <div>
             <h2>Installation Wizard</h2>
@@ -242,7 +260,7 @@
         </footer>
       </section>
 
-      <section id="tab-review" class="tab">
+      <section id="tab-review" class="tab active">
         <header class="section-heading">
           <div>
             <h2>Review queue</h2>

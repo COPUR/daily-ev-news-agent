@@ -129,6 +129,16 @@ export async function startDashboardFixtureServer() {
     }
     if (url.pathname === "/system/config") return json(response, 200, []);
     if (url.pathname === "/system/secrets") return json(response, 200, []);
+    if (url.pathname === "/system/setup-readiness") {
+      return json(response, 200, {
+        draftGeneration: {
+          provider: "ollama",
+          credentialRequired: false,
+          credentialConfigured: true,
+          ready: true,
+        },
+      });
+    }
     if (url.pathname === "/scheduler/jobs") return json(response, 200, { items: [] });
 
     if (url.pathname === "/sources/page") {

@@ -39,6 +39,13 @@ async function run() {
     await page.open(fixture.baseUrl);
     await driver.executeScript("window.confirm = () => true;");
 
+    const reviewLanding = await page.element("#tab-review");
+    const installationLanding = await page.element("#tab-setup");
+    const setupBanner = await page.element("#setupBlockingBanner");
+    assert.equal(await reviewLanding.isDisplayed(), true, "review should be the default dashboard landing");
+    assert.equal(await installationLanding.isDisplayed(), false, "installation should not be the default landing");
+    assert.equal(await setupBanner.isDisplayed(), false, "complete BAU settings should not show the setup banner");
+
     for (const screen of DASHBOARD_SCREENS) {
       await page.openScreen(screen);
     }

@@ -6,6 +6,11 @@ import {
   hasActiveInternalAuthSession,
   isInternalAuthFailure,
 } from "./hitlPublishingPolicy.js";
+import {
+  DASHBOARD_DEFAULT_TAB,
+  getBauSetupBlockers,
+  SETUP_BLOCKING_BANNER_DURATION_MS,
+} from "./setupLandingPolicy.js";
 
 function resolveApiBase(locationLike) {
   const origin = String(locationLike?.origin || "").replace(/\/+$/, "");
@@ -193,6 +198,7 @@ const state = {
 
 const tabs = document.querySelectorAll("nav button[data-tab]");
 const tabSections = document.querySelectorAll(".tab");
+let setupBlockingBannerTimer = null;
 
 function loadVersionStudioLayout() {
   try {
@@ -230,6 +236,40 @@ function applyVersionStudioLayout(layout) {
 function activateTab(tabName) {
   tabs.forEach((item) => item.classList.toggle("active", item.dataset.tab === tabName));
   tabSections.forEach((section) => section.classList.toggle("active", section.id === `tab-${tabName}`));
+}
+
+function hideSetupBlockingBanner() {
+  if (setupBlockingBannerTimer) {
+    window.clearTimeout(setupBlockingBannerTimer);
+    setupBlockingBannerTimer = null;
+  }
+  const banner = document.getElementById("setupBlockingBanner");
+  if (banner) banner.hidden = true;
+}
+
+function renderSetupBlockingBanner(readiness) {
+  const banner = document.getElementById("setupBlockingBanner");
+  const list = document.getElementById("setupBlockingBannerItems");
+  if (!banner || !list) return;
+
+  const blockers = getBauSetupBlockers(readiness);
+  if (blockers.length === 0) {
+    list.replaceChildren();
+    hideSetupBlockingBanner();
+    return;
+  }
+
+  list.replaceChildren(...blockers.map((blocker) => {
+    const item = document.createElement("li");
+    item.textContent = blocker;
+    return item;
+  }));
+  banner.hidden = false;
+  if (setupBlockingBannerTimer) window.clearTimeout(setupBlockingBannerTimer);
+  setupBlockingBannerTimer = window.setTimeout(
+    hideSetupBlockingBanner,
+    SETUP_BLOCKING_BANNER_DURATION_MS,
+  );
 }
 
 for (const tab of tabs) {
@@ -506,11 +546,17 @@ async function loadSetupRuntimeConfig() {
   return { configs: config, secrets: secret, xOAuthStatus, authenticated: true };
 }
 
+async function loadPublicSetupReadiness() {
+  return fetchJson("/system/setup-readiness", { timeoutMs: 10_000 });
+}
+
 function renderSetupPreflight(args) {
   const sourceReady = args.sources.filter((source) => source.enabled).length > 0;
-  const provider = args.configs.get("LLM_PROVIDER") || "none";
+  const provider = args.configs.get("LLM_PROVIDER") || args.publicReadiness?.draftGeneration?.provider || "none";
   const providerDetails = setupProviderDetails(provider);
-  const providerReady = provider === "none" || !providerDetails.secretKey || args.secrets.get(providerDetails.secretKey);
+  const providerReady = args.authenticated
+    ? provider === "none" || !providerDetails.secretKey || args.secrets.get(providerDetails.secretKey)
+    : args.publicReadiness?.draftGeneration?.ready ?? (provider === "none" || !providerDetails.secretKey);
   const xWriteReady = hasXWriteCredentials(args.secrets, args.xOAuthStatus);
   const health = args.health?.status || "unknown";
   const rows = [
@@ -526,7 +572,7 @@ function renderSetupPreflight(args) {
   const ready = sourceReady && providerReady && health !== "fail";
   setSetupText("setupPreflightStatus", ready ? "Ready for a draft run" : "Complete required inputs");
   setSetupText("setupStatus", ready ? "setup ready" : "setup incomplete");
-  return { ready, sourceReady, providerReady, xWriteReady, health };
+  return { ready, sourceReady, providerReady: Boolean(providerReady), provider, xWriteReady, health };
 }
 
 const INSTALL_WIZARD_STEPS = ["sources", "editorial", "account", "preflight"];
@@ -599,13 +645,14 @@ function advanceInstallationWizard(direction) {
 }
 
 async function refreshSetup() {
-  const [sources, runtime] = await Promise.all([
+  const [sources, runtime, publicReadiness] = await Promise.all([
     refreshSetupSources(),
     loadSetupRuntimeConfig().catch((error) => {
       setSetupText("setupLlmStatus", `Secure settings unavailable: ${String(error)}`);
       setSetupText("setupXStatus", "Secure settings unavailable");
       return { configs: new Map(), secrets: new Map(), authenticated: false };
     }),
+    loadPublicSetupReadiness().catch(() => null),
   ]);
   let health = null;
   try {
@@ -613,9 +660,18 @@ async function refreshSetup() {
   } catch {
     health = { status: "fail" };
   }
-  const readiness = renderSetupPreflight({ sources, configs: runtime.configs, secrets: runtime.secrets, xOAuthStatus: runtime.xOAuthStatus, health });
+  const readiness = renderSetupPreflight({
+    sources,
+    configs: runtime.configs,
+    secrets: runtime.secrets,
+    xOAuthStatus: runtime.xOAuthStatus,
+    authenticated: runtime.authenticated,
+    publicReadiness,
+    health,
+  });
   state.installation.readiness = readiness;
   renderInstallationWizard();
+  renderSetupBlockingBanner(readiness);
   return readiness;
 }
 
@@ -1002,6 +1058,12 @@ function bindScraperImprovementActions() {
 }
 
 function bindSetupActions() {
+  document.getElementById("setupBlockingBannerDismissBtn")?.addEventListener("click", hideSetupBlockingBanner);
+  document.getElementById("setupBlockingBannerOpenBtn")?.addEventListener("click", async () => {
+    hideSetupBlockingBanner();
+    activateTab("setup");
+    await refreshSetup();
+  });
   document.getElementById("setupLlmProvider")?.addEventListener("change", syncSetupProviderFields);
   document.getElementById("setupSourcePreviewBtn")?.addEventListener("click", async () => {
     const button = document.getElementById("setupSourcePreviewBtn");
@@ -8268,6 +8330,7 @@ document.getElementById("trNewsSearchInput")?.addEventListener("keydown", (event
 document.getElementById("logsRefreshBtn").addEventListener("click", refreshLogs);
 
 async function bootstrap() {
+  activateTab(DASHBOARD_DEFAULT_TAB);
   bindSetupActions();
   bindScraperImprovementActions();
   bindNewsActions();

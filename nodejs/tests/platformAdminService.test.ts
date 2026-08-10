@@ -220,6 +220,40 @@ describe("PlatformAdminApplicationService", () => {
     expect(auth.authorizeRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("exposes only secret-safe setup readiness without operator authentication", async () => {
+    const auth = authPortMock();
+    const runtime = runtimePortMock();
+    vi.mocked(runtime.listConfig).mockReturnValue([
+      {
+        key: "LLM_PROVIDER",
+        value: "openai",
+        valueType: "string",
+        description: "provider",
+        choices: ["none", "openai"],
+      },
+    ]);
+    vi.mocked(runtime.listSecrets).mockResolvedValue([
+      { key: "OPENAI_API_KEY", configured: false, maskedPreview: null },
+      { key: "TWITTER_OAUTH2_CLIENT_SECRET", configured: true, maskedPreview: "sec***ret" },
+    ]);
+    const service = new PlatformAdminApplicationService(
+      auth,
+      schedulerPortMock(),
+      runtime,
+      { requireSecretAuth: true },
+    );
+
+    await expect(service.publicSetupReadiness()).resolves.toEqual({
+      draftGeneration: {
+        provider: "openai",
+        credentialRequired: true,
+        credentialConfigured: false,
+        ready: false,
+      },
+    });
+    expect(auth.authorizeRequest).not.toHaveBeenCalled();
+  });
+
   it("rejects a non-ASCII X OAuth client ID before writing to the secret store", async () => {
     const runtime = runtimePortMock();
     const service = new PlatformAdminApplicationService(

@@ -114,6 +114,29 @@ export class PlatformAdminApplicationService {
     return this.runtimePort.listConfig();
   }
 
+  async publicSetupReadiness() {
+    const configs = this.runtimePort.listConfig();
+    const secrets = await this.runtimePort.listSecrets();
+    const provider = String(configs.find((item) => item.key === "LLM_PROVIDER")?.value || "none").toLowerCase();
+    const requiredSecretKey = {
+      openai: "OPENAI_API_KEY",
+      huggingface: "HUGGINGFACE_API_KEY",
+      xai: "XAI_API_KEY",
+    }[provider];
+    const credentialConfigured = requiredSecretKey
+      ? Boolean(secrets.find((item) => item.key === requiredSecretKey)?.configured)
+      : true;
+
+    return {
+      draftGeneration: {
+        provider,
+        credentialRequired: Boolean(requiredSecretKey),
+        credentialConfigured,
+        ready: credentialConfigured,
+      },
+    };
+  }
+
   updateConfig(key: unknown, value: unknown) {
     return this.runtimePort.updateConfig(String(key || ""), String(value ?? ""));
   }

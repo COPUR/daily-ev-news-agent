@@ -81,6 +81,7 @@ app.use((request, reply, next) => {
     || noStorePath === "/business"
     || noStorePath.startsWith("/system/secrets")
     || noStorePath.startsWith("/system/config")
+    || noStorePath === "/system/setup-readiness"
     || noStorePath.startsWith("/oauth/x")
     || noStorePath.startsWith("/api/oauth/x")
     || noStorePath.startsWith("/catalog/")

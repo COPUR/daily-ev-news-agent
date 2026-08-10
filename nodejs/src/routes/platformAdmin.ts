@@ -30,6 +30,14 @@ export function createPlatformAdminRouter() {
     }
   });
 
+  router.get("/system/setup-readiness", async (_, reply) => {
+    try {
+      reply.json(await service.publicSetupReadiness());
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
   router.get("/auth/policy", async (request, reply) => {
     try {
       await service.authorizeSecretAdminAccess(request);
