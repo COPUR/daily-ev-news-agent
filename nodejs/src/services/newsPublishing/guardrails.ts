@@ -7,11 +7,13 @@ function stringContainsSecret(value: string): boolean {
   const text = value.trim();
   if (!text || /^https?:\/\//i.test(text)) return false;
   if (KNOWN_TOKEN_RE.test(text) || JWT_RE.test(text)) return true;
-  return BASE64ISH_RE.test(text)
-    && /[a-z]/.test(text)
-    && /[A-Z]/.test(text)
-    && /\d/.test(text)
-    && /[%+/_=-]/.test(text);
+  const withoutUrls = text.replace(/https?:\/\/[^\s]+/gi, " ");
+  const candidates = withoutUrls.match(/[A-Za-z0-9%+/_=-]{48,}/g) || [];
+  return candidates.some((candidate) =>
+    /[a-z]/.test(candidate)
+    && /[A-Z]/.test(candidate)
+    && /\d/.test(candidate)
+    && /[%+/_=-]/.test(candidate));
 }
 
 export function containsPublishingSecret(value: unknown): boolean {

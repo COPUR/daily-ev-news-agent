@@ -1,4 +1,4 @@
-const PIPELINE_STAGES = ["ingestion", "normalization", "enrichment", "dedup", "post_generation"] as const;
+const PIPELINE_STAGES = ["ingestion", "normalization", "enrichment", "dedup", "post_generation", "turkish_news"] as const;
 
 type JsonRecord = Record<string, any>;
 

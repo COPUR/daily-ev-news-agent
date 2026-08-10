@@ -29,7 +29,10 @@ development and use a durable administrator identity provider in production.
    endpoint treats a disabled event outbox dispatcher as a production failure.
 2. Set `RUNTIME_SECRETS_MASTER_KEY` in the process environment before storing
    any credential through the dashboard. It is intentionally not accepted from
-   the dashboard or an `.env` file.
+   the dashboard or an `.env` file. On macOS development hosts, `npm start` and
+   `npm run dev:all` provision and read this value from the login Keychain item
+   `daily-ev-news-agent.runtime-secrets-master-key`; production deployments do
+   not use this fallback and must inject the value from their secret manager.
 3. Configure internal administrator credentials and sign in through **Unlock
    secure settings**. The setup page never returns stored secrets.
 
@@ -44,12 +47,10 @@ development and use a durable administrator identity provider in production.
 3. In **LLM and editorial profile**, select the provider, model, output
    language, character budget, and editorial persona. Enter an API key only
    for providers that require one, then save the profile.
-4. In **Managed X account**, enter the posting handle and the X developer
-   credentials. `TWITTER_BEARER_TOKEN` is only needed when X is also an input
-   source. Prefer an OAuth 2.0 user access token (`TWITTER_USER_ACCESS_TOKEN`)
-   for the API v2 write path; the OAuth 1.0a API key, API secret, access token,
-   and access token secret remain a compatibility option. This is credential
-   configuration, not an interactive X OAuth browser flow.
+4. In **Managed X account**, enter the OAuth2 Client ID and Client Secret, then
+   select **Connect @steerf0cus with X**. The interactive PKCE callback validates
+   `/2/users/me` and rejects every other account. Legacy bearer/OAuth 1.0a
+   fields remain only for source-ingestion and compatibility paths.
 5. In **Preflight and first run**, resolve required warnings and select **Run
    first pipeline**. The result becomes a newsletter draft in **Review**.
 6. An editor reviews the draft, explicitly authorizes the chosen variant, then

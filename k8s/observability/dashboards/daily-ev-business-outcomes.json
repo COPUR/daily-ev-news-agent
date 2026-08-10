@@ -1,0 +1,113 @@
+{
+  "annotations": {"list": [{"builtIn": 1, "datasource": {"type": "grafana", "uid": "-- Grafana --"}, "enable": true, "hide": true, "iconColor": "rgba(32, 166, 137, 1)", "name": "Business milestones", "type": "dashboard"}]},
+  "description": "Outcome-oriented report for editorial throughput, signal quality, source reliability, and publishing readiness. Telemetry is non-authoritative; use the application for decisions and mutations.",
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [{"title": "Technical operations", "type": "link", "url": "/d/daily-ev-technical-operations"}],
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}, "unit": "short"}},
+      "gridPos": {"h": 5, "w": 4, "x": 0, "y": 0}, "id": 1,
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "max(daily_ev_news_pipeline_last_run_items{kind=\"selected\"})", "refId": "A"}],
+      "title": "Latest Selected Stories", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "orange", "value": null}, {"color": "green", "value": 1}]}, "unit": "short"}},
+      "gridPos": {"h": 5, "w": 4, "x": 4, "y": 0}, "id": 2,
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "max(daily_ev_news_source_last_run_items{kind=\"signal_accepted\"})", "refId": "A"}],
+      "title": "Latest Accepted Signals", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 0.5}, {"color": "green", "value": 0.75}]}, "unit": "percentunit"}},
+      "gridPos": {"h": 5, "w": 4, "x": 8, "y": 0}, "id": 3,
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "sum(daily_ev_news_source_last_run_items{kind=\"signal_accepted\"}) / clamp_min(sum(daily_ev_news_source_last_run_items{kind=~\"signal_accepted|signal_rejected\"}), 1)", "refId": "A"}],
+      "title": "Latest Signal Acceptance", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 0.7}, {"color": "green", "value": 0.9}]}, "unit": "percentunit"}},
+      "gridPos": {"h": 5, "w": 4, "x": 12, "y": 0}, "id": 4,
+      "options": {"colorMode": "background", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "sum(daily_ev_news_source_last_run_attempts{outcome=\"success\"}) / clamp_min(sum(daily_ev_news_source_last_run_attempts{outcome=~\"success|partial|failed\"}), 1)", "refId": "A"}],
+      "title": "Latest Source Success", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "gridPos": {"h": 5, "w": 4, "x": 16, "y": 0}, "id": 5,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "sum(increase(daily_ev_news_editorial_outputs_total{result=\"generated\"}[$__range]))", "refId": "A"}],
+      "title": "New Editorial Outputs", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "gridPos": {"h": 5, "w": 4, "x": 20, "y": 0}, "id": 6,
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}},
+      "targets": [{"expr": "sum(increase(daily_ev_news_pipeline_runs_total[$__range]))", "refId": "A"}],
+      "title": "Completed Runs", "type": "stat"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "ops"}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 5}, "id": 7,
+      "targets": [
+        {"expr": "sum(rate(daily_ev_news_source_items_total{kind=\"fetched\"}[$__rate_interval]))", "legendFormat": "Fetched", "refId": "A"},
+        {"expr": "sum(rate(daily_ev_news_source_items_total{kind=\"signal_accepted\"}[$__rate_interval]))", "legendFormat": "Signal accepted", "refId": "B"},
+        {"expr": "sum(rate(daily_ev_news_pipeline_items_total{kind=\"selected\"}[$__rate_interval]))", "legendFormat": "Selected", "refId": "C"}
+      ],
+      "title": "Content Funnel Throughput", "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 5}, "id": 8,
+      "targets": [{"expr": "sum by (status) (increase(daily_ev_news_pipeline_runs_total[$__range]))", "legendFormat": "{{status}}", "refId": "A"}],
+      "title": "Run Outcomes in Selected Range", "type": "barchart"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 13}, "id": 9,
+      "targets": [{"expr": "sum by (result, language) (increase(daily_ev_news_editorial_outputs_total[$__range]))", "legendFormat": "{{language}} / {{result}}", "refId": "A"}],
+      "title": "Editorial Output Mix", "type": "piechart"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 13}, "id": 10,
+      "targets": [{"expr": "sum by (outcome) (increase(daily_ev_news_source_attempts_total[$__range]))", "legendFormat": "{{outcome}}", "refId": "A"}],
+      "title": "Source Reliability Mix", "type": "piechart"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percentunit"}},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 13}, "id": 11,
+      "targets": [{"expr": "sum(increase(daily_ev_news_source_items_total{kind=\"signal_accepted\"}[$__range])) / clamp_min(sum(increase(daily_ev_news_source_items_total{kind=~\"signal_accepted|signal_rejected\"}[$__range])), 1)", "refId": "A"}],
+      "title": "Signal Acceptance Trend", "type": "gauge"
+    },
+    {
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 21}, "id": 12,
+      "options": {"dedupStrategy": "exact", "enableLogDetails": true, "showCommonLabels": false, "showLabels": false, "showTime": true, "sortOrder": "Descending", "wrapLogMessage": true},
+      "targets": [{"expr": "{k8s_namespace_name=\"daily-ev-news\"} |~ \"(?i)(post generation completed|pipeline.*completed|approved|posted)\"", "queryType": "range", "refId": "A"}],
+      "title": "Editorial Milestones (redacted logs)", "type": "logs"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 41,
+  "tags": ["daily-ev", "business", "editorial", "outcomes"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "title": "Daily EV News Agent - Business Outcomes",
+  "uid": "daily-ev-business-outcomes",
+  "version": 1
+}

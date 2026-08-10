@@ -1,8 +1,6 @@
-import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { NodeSDK } from "@opentelemetry/sdk-node";
+import type { NodeSDK as NodeSdkInstance } from "@opentelemetry/sdk-node";
 
-let telemetrySdk: NodeSDK | null = null;
+let telemetrySdk: NodeSdkInstance | null = null;
 const TELEMETRY_IGNORED_PATH_ROOTS = ["/health", "/metrics", "/api/health", "/api/metrics"];
 
 export function isTelemetryIgnoredPath(rawUrl: string | undefined): boolean {
@@ -29,11 +27,18 @@ function telemetryDisabled(): boolean {
   return ["1", "true", "yes", "on"].includes(String(process.env.OTEL_SDK_DISABLED || "").trim().toLowerCase());
 }
 
-if (!telemetryDisabled() && telemetryEndpointConfigured()) {
-  telemetrySdk = new NodeSDK({
-    traceExporter: new OTLPTraceExporter(),
+async function startTelemetry(): Promise<void> {
+  if (telemetryDisabled() || !telemetryEndpointConfigured()) return;
+
+  const [autoInstrumentation, traceExporter, sdk] = await Promise.all([
+    import("@opentelemetry/auto-instrumentations-node"),
+    import("@opentelemetry/exporter-trace-otlp-http"),
+    import("@opentelemetry/sdk-node"),
+  ]);
+  telemetrySdk = new sdk.NodeSDK({
+    traceExporter: new traceExporter.OTLPTraceExporter(),
     instrumentations: [
-      getNodeAutoInstrumentations({
+      autoInstrumentation.getNodeAutoInstrumentations({
         "@opentelemetry/instrumentation-fs": { enabled: false },
         "@opentelemetry/instrumentation-dns": { enabled: false },
         "@opentelemetry/instrumentation-net": { enabled: false },
@@ -49,6 +54,8 @@ if (!telemetryDisabled() && telemetryEndpointConfigured()) {
   });
   telemetrySdk.start();
 }
+
+await startTelemetry();
 
 export function isTelemetryEnabled(): boolean {
   return telemetrySdk !== null;

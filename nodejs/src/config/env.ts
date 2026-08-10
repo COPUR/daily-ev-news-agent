@@ -1,6 +1,7 @@
 import { config as loadEnv } from "dotenv";
 import path from "node:path";
 import { z } from "zod";
+import { resolveOllamaBaseUrl } from "./llmRuntime.js";
 
 loadEnv({ path: path.resolve(process.cwd(), ".env") });
 
@@ -59,7 +60,7 @@ const schema = z.object({
   DAILY_ITEMS_MAX: z.coerce.number().default(7),
   DAILY_ITEMS_DEFAULT: z.coerce.number().default(5),
 
-  LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("none"),
+  LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("ollama"),
   // Shadow mode is disabled by default. When enabled, the editorial task records
   // observations but cannot influence selection, drafting, approval, or publishing.
   AI_HARNESS_SHADOW_MODE: z.enum(["disabled", "observe"]).default("disabled"),
@@ -71,11 +72,12 @@ const schema = z.object({
   AI_HARNESS_CIRCUIT_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(300),
   DAILY_POST_LANGUAGE: z.enum(["en", "tr"]).default("en"),
   EDITORIAL_PERSONA: z.string().max(500).default("Concise, factual EV newsroom editor"),
-  DAILY_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(5000).default(1800),
+  DAILY_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(1200).default(1200),
+  X_PREMIUM_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(1200).default(1200),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-4o-mini"),
   OLLAMA_BASE_URL: z.string().default("http://localhost:11434"),
-  OLLAMA_MODEL: z.string().default("llama3.1:8b"),
+  OLLAMA_MODEL: z.string().default("qwen3.5:latest"),
   HUGGINGFACE_API_KEY: z.string().optional(),
   HUGGINGFACE_MODEL_ID: z.string().default("ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1"),
   // Optional: if set, run Hugging Face prompts against a user-provisioned endpoint (Inference Endpoints / TGI / vLLM).
@@ -90,7 +92,7 @@ const schema = z.object({
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
   // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
   LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
-  LOCAL_LLM_MODEL: z.string().default("phi4:latest"),
+  LOCAL_LLM_MODEL: z.string().default("qwen3.5:latest"),
   LOCAL_LLM_API_KEY: z.string().optional(),
   LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(300),
   XAI_API_KEY: z.string().optional(),
@@ -111,6 +113,10 @@ const schema = z.object({
   TWITTER_ACCESS_TOKEN: z.string().optional(),
   TWITTER_ACCESS_TOKEN_SECRET: z.string().optional(),
   TWITTER_POST_HANDLE: z.string().optional(),
+  TWITTER_OAUTH2_CLIENT_ID: z.string().optional(),
+  TWITTER_OAUTH2_CLIENT_SECRET: z.string().optional(),
+  TWITTER_OAUTH2_REDIRECT_URI: z.string().default("http://127.0.0.1:8000/oauth/x/callback"),
+  TWITTER_OAUTH2_TOKEN_BUNDLE: z.string().optional(),
 
   SERPER_API_KEY: z.string().optional(),
   SERPER_ENDPOINT: z.string().default("https://google.serper.dev/search"),
@@ -119,7 +125,7 @@ const schema = z.object({
   INTERNAL_AUTH_PASSWORD: z.string().optional(),
   INTERNAL_AUTH_PASSWORD_HASH: z.string().optional(),
   INTERNAL_AUTH_JWT_SECRET: z.string().optional(),
-  INTERNAL_AUTH_TOKEN_TTL_SECONDS: z.coerce.number().default(900),
+  INTERNAL_AUTH_TOKEN_TTL_SECONDS: z.coerce.number().default(10_800),
   INTERNAL_AUTH_MAX_FAILED_ATTEMPTS: z.coerce.number().default(5),
   INTERNAL_AUTH_LOCKOUT_SECONDS: z.coerce.number().default(300),
   INTERNAL_AUTH_MIN_RESPONSE_MS: z.coerce.number().default(250),
@@ -129,6 +135,11 @@ const schema = z.object({
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: z.string().default("true"),
   INTERNAL_AUTH_ISSUER: z.string().default("daily-ev-news-agent.internal"),
   INTERNAL_AUTH_AUDIENCE: z.string().default("internal-api"),
+  INTERNAL_AUTH_PASSKEY_ENABLED: z.string().default("true"),
+  INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: z.string().default("false"),
+  INTERNAL_AUTH_PASSKEY_RP_NAME: z.string().default("Daily EV News Agent"),
+  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().default("http://localhost:8000"),
+  INTERNAL_AUTH_PASSKEY_CHALLENGE_TTL_SECONDS: z.coerce.number().default(120),
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
   OAUTH2_DPOP_ENABLED: z.string().default("false"),
   OAUTH2_ISSUER_URL: z.string().optional(),
@@ -211,6 +222,8 @@ function parseBooleanFlag(value: unknown, fallback: boolean): boolean {
 
 const secretsAuthEnabled = parseBooleanFlag(parsed.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH, true);
 const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK, true);
+const internalAuthPasskeyEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY_ENABLED, true);
+const internalAuthPasskeyBootstrapEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED, false);
 const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, true);
 const mongodbRequireReplicaSet = parseBooleanFlag(parsed.MONGODB_REQUIRE_REPLICA_SET, true);
 const mongodbAutoIndex = parseBooleanFlag(parsed.MONGODB_AUTO_INDEX, false);
@@ -230,9 +243,15 @@ const newsSourceWorkerLockEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_L
 const scraperAdvisorEnabled = parseBooleanFlag(parsed.SCRAPER_ADVISOR_ENABLED, false);
 const scraperImprovementProposalsEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED, false);
 const newsAnalysisAiEnabled = parseBooleanFlag(parsed.NEWS_ANALYSIS_AI_ENABLED, false);
+const ollamaBaseUrl = resolveOllamaBaseUrl({
+  provider: parsed.LLM_PROVIDER,
+  ollamaBaseUrl: parsed.OLLAMA_BASE_URL,
+  localLlmBaseUrl: parsed.LOCAL_LLM_BASE_URL,
+});
 
 export const env = {
   ...parsed,
+  OLLAMA_BASE_URL: ollamaBaseUrl,
   LOG_LEVEL_RESOLVED: resolvedLogLevel,
   VERBOSE_LOGS: verboseLogs,
   CORS_ALLOWED_ORIGINS: parsed.CORS_ALLOWED_ORIGINS_CSV.split(",")
@@ -243,6 +262,11 @@ export const env = {
   MONGODB_AUTO_INDEX: mongodbAutoIndex,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
+  INTERNAL_AUTH_PASSKEY_ENABLED: internalAuthPasskeyEnabled,
+  INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: internalAuthPasskeyBootstrapEnabled,
+  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS: parsed.INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV.split(",")
+    .map((value) => value.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
   OAUTH2_DPOP_ENABLED: oauth2DpopEnabled,
   OAUTH2_REQUIRED_SCOPES: parsed.OAUTH2_REQUIRED_SCOPES_CSV.split(",")
     .map((value) => value.trim())

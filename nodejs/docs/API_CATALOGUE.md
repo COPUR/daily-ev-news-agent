@@ -1,6 +1,6 @@
 # API Catalogue
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-08-08
 
 This catalogue is the route-level inventory for the Node runtime API.
 
@@ -39,6 +39,19 @@ Internal auth-protected endpoints are enforced by platform admin service authori
 2. `/auth/policy`
 3. `/system/config*`
 4. `/system/secrets*`
+5. `/oauth/x/connect`, `/oauth/x/status`, `/oauth/x/refresh`, and `/oauth/x/connection`
+
+The bundled dashboard uses WebAuthn passkeys for operator authentication. The
+passkey ceremony endpoints are mounted before DPoP enforcement because the
+browser has no API token before authentication. They remain bound to an exact
+allowlisted origin and RP ID, require user verification, consume one-time
+short-lived challenges, and issue the same revocable internal session used by
+protected platform-admin routes.
+
+`GET /oauth/x/callback` is intentionally mounted before API DPoP enforcement
+because X redirects the user agent without an API access token. It remains
+state-bound, one-time, TTL-limited, PKCE-verified, and returns only a sanitized
+dashboard redirect. Callback `code` and `state` query values are not logged.
 
 Reference:
 
@@ -59,7 +72,7 @@ Reference:
 
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
-| `POST` | `/authenticate` | Internal auth token issuance | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
+| `POST` | `/authenticate` | Recovery/CLI internal auth token issuance; not used by the dashboard | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `POST` | `/logout` | Internal auth token/session revoke | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `GET` | `/business` | Internal-auth protected business check | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `GET` | `/auth/policy` | Internal auth token/session policy | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
@@ -71,6 +84,38 @@ Reference:
 | `GET` | `/system/secrets` | List runtime secret metadata (masked) | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `PUT` | `/system/secrets/:key` | Set runtime secret value | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
 | `DELETE` | `/system/secrets/:key` | Clear runtime secret value | `$REPO_ROOT/nodejs/src/routes/platformAdmin.ts` |
+
+### 3.2A Passkey Operator Authentication
+
+| Method | Path | Protection | Purpose | Route module |
+| --- | --- | --- | --- | --- |
+| `GET` | `/auth/passkeys/status` | Exact allowed browser origin | Return credential count and local bootstrap availability without credential material | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/registration/options` | Local bootstrap for the first credential; active internal session thereafter | Create a one-use registration challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/registration/verify` | Challenge, exact origin/RP ID, and user verification | Verify attestation and persist only the public credential, counter, transports, and opaque user handle | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/authentication/options` | Exact allowed browser origin | Create a one-use discoverable-credential assertion challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/authentication/verify` | Challenge, exact origin/RP ID, user verification, and signature counter | Verify assertion, update usage/counter, and issue a revocable internal JWT session | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+
+`internal_auth_passkeys` stores public-key credential metadata only;
+`internal_auth_passkey_challenges` has a TTL index and challenges are consumed
+atomically. Biometric data and authenticator private keys never reach the API.
+When the global `Referrer-Policy` suppresses `Referer`, the read-only status
+request may send `X-Passkey-Origin`; ceremony POSTs still require the browser's
+`Origin` header, and every supplied origin is matched against the server-side
+exact allowlist.
+
+For local HTTP development, WebAuthn ceremonies use `http://localhost`; an IP
+address such as `127.0.0.1` is not a valid RP ID and is rejected before options
+are generated. Local `/dashboard` and `/api/dashboard` requests received on
+`127.0.0.1` or `::1` receive a non-cacheable `307` redirect to `localhost`
+while preserving the path and query. This keeps the passkey session on one
+origin without changing API or OAuth callback endpoints.
+
+Base deployments keep first-credential bootstrap disabled. The local-sentinel
+overlay enables it only for private/loopback access. Relevant configuration:
+`INTERNAL_AUTH_PASSKEY_ENABLED`, `INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED`,
+`INTERNAL_AUTH_PASSKEY_RP_NAME`,
+`INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV`, and
+`INTERNAL_AUTH_PASSKEY_CHALLENGE_TTL_SECONDS`.
 
 ### 3.3 Sources, Taxonomy, and X Preview
 
@@ -87,6 +132,33 @@ Reference:
 | `POST` | `/x/api-request` | Build a validated unsigned X API v2 request for explicit operator use | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `POST` | `/sources/:sourceId/toggle` | Enable/disable source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
 | `DELETE` | `/sources/:sourceId` | Delete source | `$REPO_ROOT/nodejs/src/routes/sources.ts` |
+
+### 3.3A Managed X OAuth2 Connection
+
+| Method | Path | Protection | Purpose | Route module |
+| --- | --- | --- | --- | --- |
+| `POST` | `/oauth/x/connect` | Internal admin and DPoP when enabled | Create one encrypted, TTL-bound PKCE attempt and return the X authorization URL | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+| `GET` | `/oauth/x/callback` | Public state/PKCE callback | Exchange code, call `/2/users/me`, enforce `@steerf0cus`, and persist encrypted token bundle | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+| `GET` | `/oauth/x/status` | Internal admin and DPoP when enabled | Return sanitized account/scope/expiry metadata; never tokens | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+| `POST` | `/oauth/x/refresh` | Internal admin and DPoP when enabled | Force an access-token refresh using the encrypted server-managed refresh token, revalidate `/2/users/me`, and return sanitized metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+| `DELETE` | `/oauth/x/connection` | Internal admin and DPoP when enabled | Atomically delete token bundle and deactivate connection metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+
+The token bundle is an AES-256-GCM envelope in the existing `runtime_secrets`
+collection. Non-secret connection metadata is stored in
+`x_oauth_connections`; encrypted PKCE attempts are stored in
+`x_oauth_attempts` with a TTL index. The official XDK is confined to
+`$REPO_ROOT/nodejs/src/infrastructure/x/xdkOAuthProvider.ts`.
+
+`TWITTER_OAUTH2_CLIENT_ID` accepts only a bounded visible-ASCII value copied
+exactly from X Developer Console. The vault write boundary returns
+`invalid_x_client_id` for Unicode homoglyphs or control characters, and the
+OAuth service repeats the check before persisting PKCE state or calling X.
+Lifecycle audit events never include authorization URLs, callback codes,
+state/verifier values, client credentials, or token material.
+If X omits an unchanged refresh token or scope list during rotation, the
+application preserves the previously validated values before atomically saving
+the new access token. The refresh endpoint never accepts or returns token
+material.
 
 ### 3.4 Articles, Variants, and Clusters
 
@@ -119,13 +191,41 @@ Reference:
 Proposal mutations are DPoP-protected when OAuth security is enabled and are
 disabled unless `SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED=true`. The authenticated
 OAuth subject is the audit actor; body-supplied actor identities are ignored.
-Approval means sandbox eligibility only and never applies code.
+Approval means sandbox eligibility only and never applies code. New proposals
+include a server-computed `governance` snapshot with policy version,
+principles, skillsets, clause checks, HITL requirement, sandbox requirement,
+and `toolAuthority=none`. Policy failures return `422` with
+`scraper_improvement_policy_rejected` and do not persist a proposal. List
+responses append a deterministic `workflow` projection to each item plus a
+`workflowSummary`. The capability flags always report
+`sandboxExecutorAvailable=false`, `implementationQueueAvailable=true`, the
+runtime-configured `implementationDispatcherAvailable`, and
+`deploymentExecutorAvailable=false`.
+Each workflow also reports `qwenReviewMode=proposal_only` and
+`qwenReviewRequiredAfterHumanDecision=false`; the summary reports
+`qwenReauditAfterDecision=false`. Approve/reject therefore does not invoke Qwen
+again, while deterministic policy-version, scope, integrity, transition, and
+actor checks remain mandatory.
+Approval of a mutating proposal atomically sets `implementation.status=queued`
+and inserts `scraper.improvement.implementation.requested.v1` into the MongoDB
+outbox. The response includes the opaque `implementation.requestId`; Kafka is
+not part of the HTTP transaction. Rejection and `no_change` approval emit no
+implementation command.
+`workflow.sourceContinuity` reports whether blocked-source recovery is required,
+that source intent must be preserved, and that access circumvention is denied.
+The proposal policy does not reject a fixed operator-approved VPN/static proxy
+mention by keyword: it retains it as a non-executable high-risk review requiring
+written authorization and separate network-security approval. Rotation,
+residential proxies, CAPTCHA/identity bypass, and explicit access evasion remain
+policy failures.
+`workflowSummary.continuityRequired` counts proposals needing an approved
+alternative channel. Stale governance policy versions are blocked.
 
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
-| `GET` | `/scraper-improvements/proposals/page` | Read proposal history and decision state | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
+| `GET` | `/scraper-improvements/proposals/page` | Read proposal, horizontal workflow projection, test specification, governance audit, capability summary, and decision state (`Cache-Control: no-store`) | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
 | `POST` | `/scraper-improvements/proposals/from-run` | Ask Qwen for a tool-free proposal from persisted run advisory evidence | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
-| `PATCH` | `/scraper-improvements/proposals/:proposalId/decision` | Record reasoned human approval-for-sandbox or rejection | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
+| `PATCH` | `/scraper-improvements/proposals/:proposalId/decision` | Record a reasoned human decision; approval atomically queues one bounded implementation command without a second Qwen audit | `$REPO_ROOT/nodejs/src/routes/scraperImprovements.ts` |
 
 ### 3.6 Observability and System Metrics
 
@@ -156,13 +256,25 @@ Approval means sandbox eligibility only and never applies code.
 | `POST` | `/newsletter/documents/:documentId/refine` | LLM refine for target language | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/approve-convert-tr` | Turkish conversion approval flow | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/authorize` | Authorize variant for posting | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
-| `POST` | `/newsletter/documents/:documentId/post-to-x` | Post authorized content to X | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/post-to-x` | Disabled bulk publishing compatibility route; returns `409 hitl_draft_required` | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/news/:articleId/approval` | Approve/revoke one collection news item | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
-| `POST` | `/newsletter/documents/:documentId/news/:articleId/post-to-x` | Guarded agent rewrite and one-item X publication | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/news/:articleId/post-to-x` | Disabled direct-publish compatibility route; returns `409 hitl_draft_required` | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/news/:articleId/prepare-x-post` | Passkey/operator-session protected preflight, guarded Turkish rewrite, and immutable `pending_approval` reservation; never calls X | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `POST` | `/newsletter/documents/:documentId/news/:articleId/approve-and-post-to-x` | Passkey/operator-session protected command bound to `postedNewsId` and `contentHash`; records approval and publishes the exact stored draft without another model call | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `GET` | `/posted-news/page` | Filtered durable per-news X publication ledger | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/manual-posted` | Mark manually posted | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/delete` | Mark deleted | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/rollback` | Rollback to previous version | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+
+Both HITL commands accept only `language=tr` and require an authenticated
+operator session. Preparation performs account/scope/token preflight, creates
+the final text, and persists one language-independent `pending_approval`
+reservation without approving or publishing. The publish confirmation is bound
+to document, collection, article, language, `postedNewsId`, `contentHash`, and
+the managed `@steerf0cus` account. Publishing repeats preflight, records the
+actor, and sends the exact stored text without another model call. `posting` and
+`uncertain` states block automatic retries. Sanitized preflight responses and
+`approvalHistory` never contain access or refresh tokens.
 
 ### 3.9 Local LLM Gateway
 
@@ -235,3 +347,30 @@ Catalog mutation routes require the configured internal authorization boundary.
    - `hasMore`
 3. Health endpoints return status metadata and UTC timestamps.
 4. Secret APIs return masked previews only; secret plaintext is never returned.
+
+## 5) Local MCP Catalogue
+
+The local STDIO MCP server is a separate adapter, not an HTTP route. It is
+started by `$REPO_ROOT/scripts/mcp-business-intelligence.sh` and configured for
+trusted Codex workspaces in `$REPO_ROOT/.codex/config.toml`.
+
+| MCP capability | Type | Purpose | Mutation authority |
+| --- | --- | --- | --- |
+| `search_business_news` | Tool | Bounded search over normalized scraped news | None |
+| `get_daily_business_brief` | Tool | Latest/date-specific generated brief and selected evidence | None |
+| `get_pipeline_business_report` | Tool | Pipeline and per-source ingestion counters | None |
+| `business://daily/latest` | Resource | Latest English daily brief | None |
+| `list_tesla_x_approval_queue` | Tool | Bounded Tesla X draft queue | None |
+| `prepare_tesla_x_drafts` | Tool | Local-Qwen draft preparation | Create idempotent `pending_approval` records only |
+| `review_tesla_x_draft` | Tool | Elicited human approve/reject decision | Conditional approval-state update only; no publishing |
+| `publish_tesla_x_draft` | Tool | Elicited immutable X publication | Conditional `approved|failed -> posting -> posted|failed|uncertain` transition |
+
+MCP contracts exclude raw HTML/full text, embeddings, prompt/model payloads,
+source authentication/configuration, raw errors/logs, audit history, and secret
+collections. See `$REPO_ROOT/docs/BUSINESS_INTELLIGENCE_MCP.md`.
+
+The editorial tools run in the separate `daily_ev_editorial_hitl` STDIO server.
+Review decisions and publication confirmations are not accepted as tool
+arguments; each requires a separate MCP form elicitation. X credentials remain
+inside the encrypted infrastructure adapter and are never returned. See
+`$REPO_ROOT/docs/EDITORIAL_HITL_MCP.md`.

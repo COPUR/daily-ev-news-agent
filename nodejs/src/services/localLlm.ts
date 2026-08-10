@@ -22,6 +22,15 @@ type LocalLlmEndpoint = {
   url: string;
 };
 
+function isConventionalOllamaBaseUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.port === "11434" && (!parsed.pathname || parsed.pathname === "/");
+  } catch {
+    return false;
+  }
+}
+
 function resolveChatCompletionEndpoints(baseUrl: string): LocalLlmEndpoint[] {
   const clean = normalizeBaseUrl(baseUrl);
   if (!clean) {
@@ -41,11 +50,20 @@ function resolveChatCompletionEndpoints(baseUrl: string): LocalLlmEndpoint[] {
   } else if (lower.includes("/v1/")) {
     endpoints.push({ kind: "openai", url: clean });
   } else {
-    endpoints.push({ kind: "openai", url: `${clean}/v1/chat/completions` });
+    const openAi = { kind: "openai", url: `${clean}/v1/chat/completions` } as const;
+    const ollama = { kind: "ollama", url: `${clean}/api/chat` } as const;
+
+    // Ollama's native endpoint supports `think: false`; its OpenAI-compatible
+    // endpoint may leave reasoning enabled for Qwen and exhaust the timeout.
+    if (isConventionalOllamaBaseUrl(clean)) {
+      endpoints.push(ollama, openAi);
+    } else {
+      endpoints.push(openAi, ollama);
+    }
   }
 
-  // Gitpod-friendly fallback: support native Ollama base URL (http://localhost:11434).
-  if (!lower.includes("/v1/")) {
+  // Explicit OpenAI-compatible bases still retain native Ollama as a fallback.
+  if (!lower.includes("/v1/") && !endpoints.some((endpoint) => endpoint.kind === "ollama")) {
     endpoints.push({ kind: "ollama", url: `${clean}/api/chat` });
   }
 
@@ -118,6 +136,7 @@ export async function localChatCompletion(args: {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  jsonSchema?: Record<string, unknown>;
 }): Promise<{
   endpointUrl: string;
   model: string;
@@ -163,11 +182,21 @@ export async function localChatCompletion(args: {
           temperature,
           max_tokens: maxTokens,
           stream: false,
+          ...(args.jsonSchema
+            ? {
+                response_format: {
+                  type: "json_schema",
+                  json_schema: { name: "structured_output", strict: true, schema: args.jsonSchema },
+                },
+              }
+            : {}),
         }
         : {
           model,
           messages: args.messages,
           stream: false,
+          think: false,
+          ...(args.jsonSchema ? { format: args.jsonSchema } : {}),
           options: {
             temperature,
             num_predict: Math.max(1, Math.floor(maxTokens)),

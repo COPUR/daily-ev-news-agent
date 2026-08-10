@@ -66,6 +66,7 @@ const SENSITIVE_KEY_EXACT_RE = /^authorization$/i;
 const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
 const JWT_RE = /([A-Za-z0-9_-]{12,})\.([A-Za-z0-9_-]{12,})\.([A-Za-z0-9_-]{12,})/;
 const BASE64ISH_RE = /[A-Za-z0-9%+/_=-]{48,}/;
+const HTTP_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 
 function normalizeText(value: unknown): string {
   return String(value ?? "").trim();
@@ -152,7 +153,24 @@ function collectSecretFindings(text: string): string[] {
     if (findings.size >= 5) return [...findings];
   }
 
-  const base64Matches = text.match(new RegExp(BASE64ISH_RE, "g")) || [];
+  const urlMatches = text.match(new RegExp(HTTP_URL_RE.source, "gi")) || [];
+  for (const match of urlMatches) {
+    const candidate = match.replace(/[),.;!?]+$/, "");
+    try {
+      const parsed = new URL(candidate);
+      for (const [key, value] of parsed.searchParams) {
+        if (value && isSensitiveKey(key)) {
+          findings.add(`sensitive_url_parameter:${key.toLowerCase()}`);
+          if (findings.size >= 5) return [...findings];
+        }
+      }
+    } catch {
+      // Malformed URLs remain untrusted text and are scanned below.
+    }
+  }
+
+  const textWithoutUrls = text.replace(new RegExp(HTTP_URL_RE.source, "gi"), " ");
+  const base64Matches = textWithoutUrls.match(new RegExp(BASE64ISH_RE, "g")) || [];
   for (const match of base64Matches) {
     if (looksLikeSecretValue(match)) {
       findings.add(`base64_like:${match.slice(0, 8)}...`);

@@ -15,4 +15,6 @@ export interface RunPublishingResult {
   generatedPostId?: string;
   reusedExistingPost: boolean;
   outputLanguage: "en" | "tr";
+  generatedBy?: string;
+  fallbackReason?: string;
 }

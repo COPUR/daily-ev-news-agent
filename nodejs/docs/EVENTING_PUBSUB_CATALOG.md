@@ -28,10 +28,17 @@ Why:
 | `pricing.scrape.failed` | CPO orchestrator | `tenantId` | Process failure event |
 | `pricing.aggregation.completed` | CPO orchestrator | `tenantId` | Process event |
 | `pricing.notification.created` | CPO orchestrator | `tenantId` | Domain/integration event |
+| `scraper.improvement.implementation.requested.v1` | Scraper improvement application | `proposalId` | Internal application command |
 
 Notes:
 - Scheduler command/events (`scheduler.*`) are in-memory scheduler journal events, not Kafka topics.
 - Topic auto-creation is currently enabled by broker defaults in local Redpanda.
+- Scraper implementation approval writes the proposal transition and this
+  command atomically to MongoDB. Kafka availability is not on the HTTP critical
+  path; the existing outbox dispatcher provides at-least-once delivery.
+- The scraper command uses the KafkaJS `LegacyPartitioner` with `proposalId` as
+  key, preserving aggregate ordering. Consumers must additionally claim an
+  inbox/idempotency key before mutating authority.
 
 ## 3) DDD Suitability
 

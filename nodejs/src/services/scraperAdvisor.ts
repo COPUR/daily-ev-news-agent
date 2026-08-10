@@ -6,6 +6,7 @@ import type {
   ScrapeIssueCode,
 } from "./ingestion/types.js";
 import type { IngestionScrapeAdvisorPort } from "./ingestion/ports.js";
+import { SOURCE_CONTINUITY_POLICY } from "./ingestion/sourceContinuity.js";
 import {
   llmGatewayService,
   type LlmGatewayPort,
@@ -82,6 +83,7 @@ function safeSourceConfig(config: Record<string, unknown>): Record<string, unkno
     list_urls: listUrls,
     article_link_selectors: boundedStrings(config.articleLinkSelectors, 8, 180),
     fallback_selectors: boundedStrings(config.fallbackSelectors, 8, 180),
+    rss_fallback_urls: boundedStrings(config.rssFallbackUrls, 5, 300).map(sanitizeUrl),
     same_domain_only: Boolean(config.sameDomainOnly),
     rss_fallback: config.scrapeRssFallback === undefined ? true : Boolean(config.scrapeRssFallback),
     resolve_article_dates: config.resolveArticleDates === undefined ? true : Boolean(config.resolveArticleDates),
@@ -112,7 +114,10 @@ function buildMessages(input: ScrapeAdvisorInput, issueCodes: ScrapeIssueCode[])
         "Return exactly one JSON object with action, diagnosis, confidence, issue_codes.",
         `action must be one of: ${[...ACTIONS].join(", ")}.`,
         "Use only the supplied deterministic_issue_codes as evidence.",
-        "Prefer review actions over disable_source unless repeated evidence strongly supports disabling.",
+        "Always preserve the source definition; quarantine a blocked endpoint and seek an approved alternative channel instead of disabling the source.",
+        "You may recommend an operator-approved static VPN or proxy only as a non-executable review_access proposal with written authorization and unchanged publisher access semantics.",
+        "Never recommend residential proxies, proxy/IP rotation, CAPTCHA bypass, identity spoofing, or access-control evasion.",
+        "For ACCESS_BLOCKED, BOT_CHALLENGE, or ROBOTS_DENIED, recommend review_official_feed or review_access.",
       ].join("\n"),
     },
     {
@@ -122,7 +127,7 @@ function buildMessages(input: ScrapeAdvisorInput, issueCodes: ScrapeIssueCode[])
   ];
 }
 
-function parseResult(content: string): {
+function parseResult(content: string, issueCodes: ScrapeIssueCode[]): {
   action: ScrapeAdvisorAction;
   diagnosis: string;
   confidence: number;
@@ -138,7 +143,11 @@ function parseResult(content: string): {
   }
   const record = parsed as Record<string, unknown>;
   const rawAction = sanitizeText(record.action, 80) as ScrapeAdvisorAction;
-  const action = ACTIONS.has(rawAction) ? rawAction : "manual_review";
+  const parsedAction = ACTIONS.has(rawAction) ? rawAction : "manual_review";
+  const accessRestricted = issueCodes.some((code) => ["ACCESS_BLOCKED", "BOT_CHALLENGE", "ROBOTS_DENIED"].includes(code));
+  const action = parsedAction === "disable_source"
+    ? accessRestricted ? "review_official_feed" : "manual_review"
+    : parsedAction;
   const diagnosis = sanitizeText(record.diagnosis, 600);
   if (!diagnosis) throw new Error("scraper advisor returned an empty diagnosis");
   const rawConfidence = Number(record.confidence);
@@ -173,8 +182,12 @@ export async function analyzeScrapeFailureWithLlm(
   return {
     status: "completed",
     advisory: true,
-    ...parseResult(response.content),
+    ...parseResult(response.content, issueCodes),
     issueCodes,
+    continuityPolicy: {
+      ...SOURCE_CONTINUITY_POLICY,
+      allowedChannels: SOURCE_CONTINUITY_POLICY.allowedChannels,
+    },
     provider: response.provider,
     model: response.model,
     durationMs: response.durationMs,

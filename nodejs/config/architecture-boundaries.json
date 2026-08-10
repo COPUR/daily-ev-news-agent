@@ -77,5 +77,21 @@
       "reason": "Platform admin route must dispatch scheduler commands via platformAdmin service boundary."
     }
   ],
+  "packageImportPolicies": [
+    {
+      "packageName": "@simplewebauthn/server",
+      "allowedImporterPrefixes": [
+        "nodejs/src/infrastructure/webauthn/"
+      ],
+      "reason": "WebAuthn implementation details stay behind the passkey application port and must not enter services or routes."
+    },
+    {
+      "packageName": "@xdevplatform/xdk",
+      "allowedImporterPrefixes": [
+        "nodejs/src/infrastructure/x/"
+      ],
+      "reason": "The official X SDK is an infrastructure adapter dependency and must not enter application/domain services or routes."
+    }
+  ],
   "allowedImportCycles": []
 }

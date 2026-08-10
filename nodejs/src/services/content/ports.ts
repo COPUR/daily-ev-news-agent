@@ -15,7 +15,7 @@ export interface ContentNormalizationPersistencePort {
 
 export interface ContentEnrichmentPersistencePort {
   listArticlesForEnrichment(runId: string, limit: number): Promise<ContentEnrichmentCandidate[]>;
-  countArticlesStillMissingFullText(runId: string): Promise<number>;
+  countArticlesStillMissingEnrichment(runId: string): Promise<number>;
 }
 
 export interface ContentEnricherPort {

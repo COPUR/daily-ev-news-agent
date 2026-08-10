@@ -146,6 +146,49 @@ describe("scrape connector fallback behavior", () => {
     expect(fetchRssMock).not.toHaveBeenCalled();
   });
 
+  it("preserves a blocked source by using only an explicitly configured RSS fallback", async () => {
+    urlRetrievalToolMock.mockResolvedValue({
+      response: [],
+      url: "https://example.com/news",
+      html: "<html>Access denied</html>",
+      blocked: true,
+      blockedReason: "status:403",
+    });
+    fetchRssMock.mockResolvedValue({
+      records: [{
+        externalId: "rss-recovery-1",
+        title: "Recovered through approved feed",
+        url: "https://example.com/news/recovered",
+        publishedAt: new Date("2026-08-09T04:00:00.000Z"),
+        payload: { sourceName: "Example Scrape" },
+      }],
+      warnings: [],
+      errors: [],
+    });
+
+    const result = await fetchScrape({
+      listUrls: ["https://example.com/news"],
+      rssFallbackUrls: ["https://feeds.example.com/news.xml"],
+      articleLinkSelector: "a.card-link",
+      resolveArticleDates: false,
+    }, "Example Scrape");
+
+    expect(fetchRssMock).toHaveBeenCalledWith({ url: "https://feeds.example.com/news.xml" }, "Example Scrape");
+    expect(result.records).toHaveLength(1);
+    expect(result.records[0]?.payload).toMatchObject({
+      via: "configured_rss_fallback",
+      listUrl: "https://example.com/news",
+      fallbackUrl: "https://feeds.example.com/news.xml",
+    });
+    expect(result.warnings).toEqual(expect.arrayContaining([
+      "source_blocked:https://example.com/news:status:403",
+      "scrape_configured_rss_fallback_used:https://example.com/news:https://feeds.example.com/news.xml",
+    ]));
+    expect(result.errors).toEqual([]);
+    expect(extractUrlsFromHtmlMock).not.toHaveBeenCalled();
+    expect(fetchWebsiteHtmlMock).not.toHaveBeenCalled();
+  });
+
   it("skips pagination/list links even when a date is present", async () => {
     urlRetrievalToolMock.mockResolvedValue({
       response: [

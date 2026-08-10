@@ -5,10 +5,12 @@ skinparam shadowing false
 actor User
 participant "SPA" as SPA
 participant "Bundled Dashboard" as Dashboard
+participant "Platform Authenticator\nTouch ID / FIDO2" as Authenticator
 participant "Keycloak" as IdP
 participant "Node API" as API
 collections "DPoP Replay Cache\nin-memory TTL" as Replay
 database "MongoDB internal_auth_tokens" as Tokens
+database "MongoDB passkey public credentials\n+ TTL ceremony challenges" as Passkeys
 database "MongoDB runtime_secrets\nencrypted envelopes" as Secrets
 
 group OAuth 2.1 + PKCE + DPoP
@@ -25,10 +27,17 @@ group OAuth 2.1 + PKCE + DPoP
 end
 
 group Internal administration
-  User -> Dashboard : enter internal credentials
-  Dashboard -> API : POST /authenticate
-  API -> Tokens : verify hash + persist short-lived token lifecycle
-  API --> Dashboard : bearer token
+  User -> Dashboard : choose Use passkey
+  Dashboard -> API : request assertion options
+  API -> Passkeys : persist one-use challenge
+  API --> Dashboard : challenge + RP policy
+  Dashboard -> Authenticator : navigator.credentials.get()
+  Authenticator -> User : local user verification
+  Authenticator --> Dashboard : signed assertion
+  Dashboard -> API : verify assertion
+  API -> Passkeys : atomically consume challenge\nverify public key + update counter
+  API -> Tokens : persist short-lived token lifecycle
+  API --> Dashboard : revocable bearer token
   Dashboard -> API : protected config/secret command
   API -> Tokens : authorize active session/jti
   API -> Secrets : read metadata or write encrypted envelope

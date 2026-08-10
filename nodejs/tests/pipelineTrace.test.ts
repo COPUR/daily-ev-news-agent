@@ -57,6 +57,16 @@ describe("pipeline trace read model", () => {
           durationMs: 400,
           payload: { created: 4 },
         },
+        {
+          _id: "log-3",
+          runId: "run-1",
+          ts: new Date("2026-08-08T09:00:40.000Z"),
+          level: "warning",
+          step: "turkish_news",
+          message: "Turkish conversion completed with rejected model output",
+          durationMs: 700,
+          payload: { converted: 1, rejected: 1 },
+        },
       ],
       aiRuns: [{
         id: "ai-1",
@@ -86,8 +96,10 @@ describe("pipeline trace read model", () => {
       "enrichment",
       "dedup",
       "post_generation",
+      "turkish_news",
     ]);
     expect(trace.stages[0]).toMatchObject({ status: "failed", durationMs: 1200, logCount: 1 });
+    expect(trace.stages.at(-1)).toMatchObject({ id: "turkish_news", status: "attention", logCount: 1 });
     expect(trace.advisories).toEqual([expect.objectContaining({
       sourceId: "source-1",
       action: "review_selectors",

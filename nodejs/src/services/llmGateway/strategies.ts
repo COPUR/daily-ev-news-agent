@@ -133,6 +133,7 @@ function createLocalStrategy(): LlmProviderStrategyPort {
         maxTokens: args.maxTokens,
         timeoutMs: args.timeoutMs,
         format: args.format,
+        jsonSchema: args.jsonSchema,
         thinking: args.thinking,
       });
     },
@@ -145,6 +146,7 @@ function createLocalStrategy(): LlmProviderStrategyPort {
         temperature: args.temperature,
         maxTokens: args.maxTokens,
         timeoutMs: resolveLocalTimeoutMs(args),
+        jsonSchema: args.jsonSchema,
       });
       return {
         provider: "local",
@@ -247,6 +249,8 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
         maxTokens: args.maxTokens,
         timeoutMs: args.timeoutMs,
         topP: args.topP,
+        format: args.format,
+        jsonSchema: args.jsonSchema,
       });
     },
     async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
@@ -276,6 +280,14 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
         temperature: asNumber(args.temperature) ?? 0.2,
         ...(asNumber(args.maxTokens) ? { max_tokens: Math.floor(asNumber(args.maxTokens) as number) } : {}),
         ...(asNumber(args.topP) ? { top_p: asNumber(args.topP) } : {}),
+        ...(provider === "openai" && args.jsonSchema
+          ? {
+              response_format: {
+                type: "json_schema" as const,
+                json_schema: { name: "structured_output", strict: true, schema: args.jsonSchema },
+              },
+            }
+          : args.format === "json" ? { response_format: { type: "json_object" as const } } : {}),
       });
 
       const content = openAiContent(response);
@@ -293,6 +305,7 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
         temperature: asNumber(args.temperature) ?? 0.2,
         maxTokens: asNumber(args.maxTokens) ?? null,
         topP: asNumber(args.topP) ?? null,
+        jsonSchema: args.jsonSchema ?? null,
       };
       const policyAudit = createLlmPolicyAuditSnapshot({
         useCase: `llm_gateway.${provider}.chat`,
@@ -339,7 +352,7 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
         model,
         prompt: promptText,
         stream: false,
-        ...(args.format === "json" ? { format: "json" } : {}),
+        ...(args.jsonSchema ? { format: args.jsonSchema } : args.format === "json" ? { format: "json" } : {}),
         ...(typeof args.thinking === "boolean" ? { think: args.thinking } : {}),
         ...(options ? { options } : {}),
       };
@@ -396,7 +409,7 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
         model,
         messages: textOnlyMessages(args.messages),
         stream: false,
-        ...(args.format === "json" ? { format: "json" } : {}),
+        ...(args.jsonSchema ? { format: args.jsonSchema } : args.format === "json" ? { format: "json" } : {}),
         ...(typeof args.thinking === "boolean" ? { think: args.thinking } : {}),
         ...(options ? { options } : {}),
       };

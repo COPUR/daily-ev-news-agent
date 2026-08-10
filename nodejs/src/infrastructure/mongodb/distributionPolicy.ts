@@ -21,7 +21,7 @@ export type MongoCollectionGroup = {
  * entities until production query sampling proves that key is useful.
  */
 export const mongoDistributionPolicy = {
-  version: "2026-08-05",
+  version: "2026-08-08",
   deploymentTarget: "replica-set" as const,
   shardingDecision: "deferred" as const,
   rationale:
@@ -61,7 +61,11 @@ export const mongoDistributionPolicy = {
         "daily_posts",
         "pipeline_runs",
         "internal_auth_tokens",
+        "internal_auth_passkeys",
+        "internal_auth_passkey_challenges",
         "runtime_secrets",
+        "x_oauth_attempts",
+        "x_oauth_connections",
         "newsletter_documents",
         "catalog_vendors",
         "catalog_categories",

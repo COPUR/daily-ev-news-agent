@@ -5,10 +5,12 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RENDER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/daily-ev-observability.XXXXXX")"
 REFRESH_REPOS="${OBSERVABILITY_REFRESH_REPOS:-false}"
 
-if ! command -v helm >/dev/null 2>&1; then
-  echo "Helm is required to validate observability manifests" >&2
-  exit 2
-fi
+for command in helm kubectl; do
+  if ! command -v "${command}" >/dev/null 2>&1; then
+    echo "${command} is required to validate observability manifests" >&2
+    exit 2
+  fi
+done
 
 if [[ "${REFRESH_REPOS}" != "true" && "${REFRESH_REPOS}" != "false" ]]; then
   echo "OBSERVABILITY_REFRESH_REPOS must be true or false" >&2
@@ -87,5 +89,9 @@ grep -q 'pod-security.kubernetes.io/enforce: privileged' "${ROOT_DIR}/k8s/observ
 grep -q 'readOnly: true' "${RENDER_DIR}/otel-collector.yaml"
 grep -q 'attributes/redact_spans' "${RENDER_DIR}/otel-collector.yaml"
 grep -q 'transform/redact' "${RENDER_DIR}/otel-collector.yaml"
+kubectl kustomize "${ROOT_DIR}/k8s/observability/dashboards" >"${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'Daily EV News Agent - Business Outcomes' "${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'Daily EV News Agent - Technical Operations' "${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'daily_ev_news_source_duration_seconds_bucket' "${RENDER_DIR}/grafana-reports.yaml"
 
 echo "Observability manifest validation passed; rendered output: ${RENDER_DIR}"

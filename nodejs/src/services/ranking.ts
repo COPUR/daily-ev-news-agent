@@ -76,6 +76,59 @@ function trendBoost(article: ArticleRecord): number {
   return trendFlagBoost + packBoost + jargonBoost;
 }
 
+const TITLE_STOP_WORDS = new Set([
+  "a", "an", "and", "at", "by", "for", "from", "in", "is", "of", "on", "the", "to", "with",
+  "bir", "bu", "da", "de", "icin", "ile", "ve",
+]);
+
+function normalizedTitleTokens(title: string): Set<string> {
+  const normalized = String(title || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/(\d+(?:[.,]\d+)?)\s*k\b/g, (_match, value) => {
+      const parsed = Number(String(value).replace(",", "."));
+      return Number.isFinite(parsed) ? String(Math.round(parsed * 1000)) : String(value);
+    })
+    .replace(/(?<=\d),(?=\d{3}\b)/g, "")
+    .replace(/[^a-z0-9]+/g, " ");
+
+  return new Set(normalized
+    .split(/\s+/)
+    .filter((token) => token.length > 1 && !TITLE_STOP_WORDS.has(token)));
+}
+
+function jaccardSimilarity(left: Set<string>, right: Set<string>): number {
+  if (!left.size || !right.size) return 0;
+  let intersection = 0;
+  for (const token of left) {
+    if (right.has(token)) intersection += 1;
+  }
+  return intersection / (left.size + right.size - intersection);
+}
+
+function sharedPriorityEntity(left: string, right: string): boolean {
+  return ENTITY_PRIORITY.some(([, pattern]) => {
+    pattern.lastIndex = 0;
+    const leftMatches = pattern.test(left);
+    pattern.lastIndex = 0;
+    return leftMatches && pattern.test(right);
+  });
+}
+
+function isLikelySameEvent(left: ArticleRecord, right: ArticleRecord): boolean {
+  const leftTokens = normalizedTitleTokens(left.title);
+  const rightTokens = normalizedTitleTokens(right.title);
+  const similarity = jaccardSimilarity(leftTokens, rightTokens);
+  if (similarity >= 0.72) return true;
+
+  const leftNumbers = new Set([...leftTokens].filter((token) => /^\d+$/.test(token)));
+  const sharesNumber = [...rightTokens].some((token) => leftNumbers.has(token));
+  return similarity >= 0.38
+    && sharesNumber
+    && sharedPriorityEntity(left.title, right.title);
+}
+
 export function scoreArticle(article: ArticleRecord, clusterSize: number): number {
   const priority = priorityScore(article);
   const recency = recencyScore(article.publishedAt ?? null);
@@ -123,5 +176,11 @@ export function selectTopArticles(
   });
 
   const cap = Math.max(minItems, Math.min(desiredItems, maxItems));
-  return eligible.slice(0, cap);
+  const selected: ArticleRecord[] = [];
+  for (const candidate of eligible) {
+    if (selected.some((article) => isLikelySameEvent(candidate, article))) continue;
+    selected.push(candidate);
+    if (selected.length >= cap) break;
+  }
+  return selected;
 }

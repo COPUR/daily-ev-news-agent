@@ -297,6 +297,10 @@ export class PublishingApplicationService {
       generatedPostId: dailyPost.id,
       reusedExistingPost: false,
       outputLanguage,
+      generatedBy: generated.provider,
+      ...(typeof generated.promptSnapshot.fallback_reason === "string"
+        ? { fallbackReason: generated.promptSnapshot.fallback_reason }
+        : {}),
     };
   }
 }

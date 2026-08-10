@@ -53,6 +53,8 @@ describe("X API v2 request builder", () => {
       replyToPostId: "123",
       quotePostId: "456",
     })).toThrow(XApiV2RequestError);
-    expect(() => buildXApiV2Request({ operation: "create_post", text: "x".repeat(281) })).toThrow(XApiV2RequestError);
+    expect(buildXApiV2Request({ operation: "create_post", text: "x".repeat(1200) }).body)
+      .toEqual({ text: "x".repeat(1200) });
+    expect(() => buildXApiV2Request({ operation: "create_post", text: "x".repeat(1201) })).toThrow(XApiV2RequestError);
   });
 });

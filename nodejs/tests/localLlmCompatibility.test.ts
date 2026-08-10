@@ -40,7 +40,31 @@ describe("local LLM endpoint compatibility", () => {
     expect(result.content).toBe("hello from openai-compatible");
   });
 
-  it("falls back to native Ollama /api/chat when /v1/chat/completions is not available", async () => {
+  it("prefers native Ollama /api/chat on the conventional Ollama port", async () => {
+    process.env.LOCAL_LLM_BASE_URL = "http://127.0.0.1:11434";
+
+    postMock.mockResolvedValueOnce({
+      data: {
+        message: { role: "assistant", content: "hello from ollama" },
+      },
+    });
+
+    const { localChatCompletion } = await import("../src/services/localLlm.js");
+    const result = await localChatCompletion({
+      messages: [{ role: "user", content: "ping" }],
+      maxTokens: 256,
+      temperature: 0.2,
+    });
+
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:11434/api/chat");
+    const ollamaBody = postMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(ollamaBody.options).toMatchObject({ temperature: 0.2, num_predict: 256 });
+    expect(ollamaBody.think).toBe(false);
+    expect(result.content).toBe("hello from ollama");
+  });
+
+  it("falls back to OpenAI compatibility when native Ollama chat is unavailable", async () => {
     process.env.LOCAL_LLM_BASE_URL = "http://127.0.0.1:11434";
 
     postMock
@@ -51,23 +75,19 @@ describe("local LLM endpoint compatibility", () => {
       })
       .mockResolvedValueOnce({
         data: {
-          message: { role: "assistant", content: "hello from ollama" },
+          choices: [{ message: { content: "hello from compatibility endpoint" } }],
         },
       });
 
     const { localChatCompletion } = await import("../src/services/localLlm.js");
     const result = await localChatCompletion({
       messages: [{ role: "user", content: "ping" }],
-      maxTokens: 256,
-      temperature: 0.2,
     });
 
     expect(postMock).toHaveBeenCalledTimes(2);
-    expect(postMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:11434/v1/chat/completions");
-    expect(postMock.mock.calls[1]?.[0]).toBe("http://127.0.0.1:11434/api/chat");
-    const ollamaBody = postMock.mock.calls[1]?.[1] as Record<string, unknown>;
-    expect(ollamaBody.options).toMatchObject({ temperature: 0.2, num_predict: 256 });
-    expect(result.content).toBe("hello from ollama");
+    expect(postMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:11434/api/chat");
+    expect(postMock.mock.calls[1]?.[0]).toBe("http://127.0.0.1:11434/v1/chat/completions");
+    expect(result.content).toBe("hello from compatibility endpoint");
   });
 
   it("uses explicit native Ollama chat endpoint without OpenAI probe", async () => {
@@ -86,6 +106,7 @@ describe("local LLM endpoint compatibility", () => {
 
     expect(postMock).toHaveBeenCalledTimes(1);
     expect(postMock.mock.calls[0]?.[0]).toBe("http://127.0.0.1:11434/api/chat");
+    expect(postMock.mock.calls[0]?.[1]).toMatchObject({ think: false });
     expect(result.content).toBe("explicit ollama endpoint works");
   });
 });

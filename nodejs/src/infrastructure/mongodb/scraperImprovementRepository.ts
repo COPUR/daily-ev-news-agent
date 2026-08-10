@@ -1,15 +1,73 @@
 import mongoose from "mongoose";
 import type {
   ScraperImprovementEvidence,
+  ScraperImprovementImplementation,
+  ScraperImprovementImplementationRequest,
   ScraperImprovementProposal,
   ScraperImprovementRepositoryPort,
 } from "../../services/scraperImprovement/application.js";
 import {
   PipelineLogModel,
   PipelineRunModel,
+  EventOutboxModel,
   ScraperImprovementProposalModel,
   SourceModel,
 } from "./models.js";
+import { env } from "../../config/env.js";
+import { createCanonicalEventEnvelope } from "../../services/eventing/envelope.js";
+import { buildScraperImprovementImplementationRequestedEvent } from "../../services/scraperImprovement/events.js";
+import { withMongoTransaction } from "./connection.js";
+import {
+  legacyUnverifiedGovernance,
+  type ScraperImprovementGovernanceSnapshot,
+} from "../../services/scraperImprovement/governance.js";
+
+function toGovernance(value: unknown): ScraperImprovementGovernanceSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return legacyUnverifiedGovernance();
+  const row = value as Record<string, any>;
+  if (row.decision !== "allow" || !row.policyVersion) return legacyUnverifiedGovernance();
+  return {
+    policyVersion: String(row.policyVersion),
+    decision: "allow",
+    principlesApplied: Array.isArray(row.principlesApplied) ? row.principlesApplied.map(String) : [],
+    skillsetsApplied: Array.isArray(row.skillsetsApplied) ? row.skillsetsApplied.map(String) : [],
+    checks: Array.isArray(row.checks) ? row.checks.map((check: Record<string, any>) => ({
+      id: String(check.id || "unknown"),
+      passed: check.passed === true,
+      detail: String(check.detail || ""),
+    })) : [],
+    humanApprovalRequired: row.humanApprovalRequired !== false,
+    sandboxRequired: row.sandboxRequired !== false,
+    toolAuthority: "none",
+  };
+}
+
+function nullableIso(value: unknown): string | null {
+  return value ? new Date(value as string | number | Date).toISOString() : null;
+}
+
+function toImplementation(value: unknown): ScraperImprovementImplementation {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      status: "not_requested",
+      requestId: null,
+      requestedAt: null,
+      startedAt: null,
+      finishedAt: null,
+      lastError: null,
+    };
+  }
+  const row = value as Record<string, any>;
+  const validStatuses = new Set(["not_requested", "queued", "running", "succeeded", "failed"]);
+  return {
+    status: validStatuses.has(String(row.status)) ? row.status : "not_requested",
+    requestId: row.requestId == null ? null : String(row.requestId),
+    requestedAt: nullableIso(row.requestedAt),
+    startedAt: nullableIso(row.startedAt),
+    finishedAt: nullableIso(row.finishedAt),
+    lastError: row.lastError == null ? null : String(row.lastError),
+  };
+}
 
 function toProposal(row: Record<string, any>): ScraperImprovementProposal {
   return {
@@ -32,6 +90,8 @@ function toProposal(row: Record<string, any>): ScraperImprovementProposal {
     provider: String(row.provider || ""),
     model: String(row.model || ""),
     durationMs: Math.max(0, Number(row.durationMs || 0)),
+    governance: toGovernance(row.governance),
+    implementation: toImplementation(row.implementation),
     createdAt: new Date(row.createdAt).toISOString(),
     decidedAt: row.decidedAt ? new Date(row.decidedAt).toISOString() : null,
     decidedBy: row.decidedBy == null ? null : String(row.decidedBy),
@@ -47,6 +107,12 @@ export class MongoScraperImprovementRepository implements ScraperImprovementRepo
       _id: id,
       createdAt: new Date(proposal.createdAt),
       decidedAt: proposal.decidedAt ? new Date(proposal.decidedAt) : null,
+      implementation: {
+        ...proposal.implementation,
+        requestedAt: proposal.implementation.requestedAt ? new Date(proposal.implementation.requestedAt) : null,
+        startedAt: proposal.implementation.startedAt ? new Date(proposal.implementation.startedAt) : null,
+        finishedAt: proposal.implementation.finishedAt ? new Date(proposal.implementation.finishedAt) : null,
+      },
     });
     return toProposal(created.toObject());
   }
@@ -70,18 +136,69 @@ export class MongoScraperImprovementRepository implements ScraperImprovementRepo
     decidedAt: string;
     decidedBy: string;
     decisionReason: string;
+    implementationRequest: ScraperImprovementImplementationRequest | null;
   }): Promise<ScraperImprovementProposal | null> {
-    const row = await ScraperImprovementProposalModel.findOneAndUpdate(
-      { _id: input.id, status: "proposed" },
-      { $set: {
-        status: input.status,
-        decidedAt: new Date(input.decidedAt),
-        decidedBy: input.decidedBy,
-        decisionReason: input.decisionReason,
-      } },
-      { new: true },
-    ).lean() as Record<string, any> | null;
-    return row ? toProposal(row) : null;
+    return withMongoTransaction(async (session) => {
+      const implementation = input.implementationRequest
+        ? {
+          status: "queued",
+          requestId: input.implementationRequest.requestId,
+          requestedAt: new Date(input.implementationRequest.requestedAt),
+          startedAt: null,
+          finishedAt: null,
+          lastError: null,
+        }
+        : undefined;
+      const row = await ScraperImprovementProposalModel.findOneAndUpdate(
+        { _id: input.id, status: "proposed" },
+        { $set: {
+          status: input.status,
+          decidedAt: new Date(input.decidedAt),
+          decidedBy: input.decidedBy,
+          decisionReason: input.decisionReason,
+          ...(implementation ? { implementation } : {}),
+        } },
+        { new: true, session },
+      ).lean() as Record<string, any> | null;
+      if (!row) return null;
+
+      if (input.implementationRequest) {
+        const request = input.implementationRequest;
+        const proposal = toProposal(row);
+        const requestedEvent = buildScraperImprovementImplementationRequestedEvent(proposal, request);
+        const envelope = createCanonicalEventEnvelope({
+          eventId: requestedEvent.eventId,
+          idempotencyKey: requestedEvent.idempotencyKey,
+          topic: requestedEvent.topic,
+          key: requestedEvent.key,
+          aggregateId: requestedEvent.aggregateId,
+          correlationId: requestedEvent.correlationId,
+          version: 1,
+          offset: 1,
+          occurredAt: requestedEvent.occurredAt,
+          payload: requestedEvent.payload,
+        });
+        await EventOutboxModel.create([{
+          eventId: envelope.eventId,
+          idempotencyKey: envelope.idempotencyKey,
+          topic: envelope.topic,
+          key: envelope.key,
+          aggregateId: envelope.aggregateId,
+          correlationId: envelope.correlationId,
+          version: envelope.version,
+          offset: envelope.offset,
+          occurredAt: new Date(envelope.occurredAt),
+          publishedAt: new Date(envelope.publishedAt),
+          payload: envelope.payload,
+          source: "scraper-improvement",
+          maxAttempts: env.EVENT_OUTBOX_MAX_ATTEMPTS,
+          status: "pending",
+          nextAttemptAt: new Date(envelope.occurredAt),
+        }], { session });
+      }
+
+      return toProposal(row);
+    });
   }
 }
 

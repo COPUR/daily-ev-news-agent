@@ -1,14 +1,19 @@
 import { Router } from "express";
 import { env } from "../config/env.js";
+import type { ScraperImprovementApplication } from "../services/scraperImprovement/index.js";
+import { ScraperImprovementPolicyError } from "../services/scraperImprovement/governance.js";
 import {
-  scraperImprovementApplication,
-  type ScraperImprovementApplication,
-} from "../services/scraperImprovement/index.js";
+  buildScraperImprovementWorkflow,
+  summarizeScraperImprovementWorkflows,
+} from "../services/scraperImprovement/workflow.js";
 
 function sendMutationError(reply: any, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   const duplicate = Number((error as { code?: number })?.code) === 11000;
-  const status = duplicate || /concurrently|cannot transition/i.test(message)
+  const policyRejected = error instanceof ScraperImprovementPolicyError;
+  const status = policyRejected
+    ? 422
+    : duplicate || /concurrently|cannot transition/i.test(message)
     ? 409
     : /not found/i.test(message)
       ? 404
@@ -16,24 +21,40 @@ function sendMutationError(reply: any, error: unknown) {
         ? 400
         : 500;
   return reply.status(status).json({
-    code: duplicate ? "proposal_already_exists" : "scraper_improvement_error",
+    code: policyRejected
+      ? "scraper_improvement_policy_rejected"
+      : duplicate ? "proposal_already_exists" : "scraper_improvement_error",
     detail: status === 500 ? "Scraper improvement request failed" : message,
   });
 }
 
-export function createScraperImprovementsRouter(options?: {
-  application?: ScraperImprovementApplication;
+export function createScraperImprovementsRouter(options: {
+  application: ScraperImprovementApplication;
   mutationsEnabled?: boolean;
+  implementationDispatcherAvailable?: boolean;
 }) {
   const router = Router();
-  const application = options?.application ?? scraperImprovementApplication;
-  const mutationsEnabled = options?.mutationsEnabled ?? env.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED;
+  const application = options.application;
+  const mutationsEnabled = options.mutationsEnabled ?? env.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED;
+  const implementationDispatcherAvailable = options.implementationDispatcherAvailable
+    ?? (env.EVENT_OUTBOX_ENABLED && env.EVENT_OUTBOX_DISPATCHER_ENABLED);
+
+  router.use("/scraper-improvements", (_request, reply, next) => {
+    reply.setHeader("Cache-Control", "no-store");
+    next();
+  });
 
   router.get("/scraper-improvements/proposals/page", async (request, reply) => {
     const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
     const offset = Math.max(0, Number(request.query.offset ?? 0));
     const items = await application.list({ limit, offset });
-    return reply.json({ items, limit, offset, hasMore: items.length === limit });
+    const workflows = items.map(buildScraperImprovementWorkflow);
+    const itemsWithWorkflow = items.map((proposal, index) => ({ ...proposal, workflow: workflows[index] }));
+    const workflowSummary = summarizeScraperImprovementWorkflows(workflows, {
+      proposalGenerationEnabled: mutationsEnabled,
+      implementationDispatcherAvailable,
+    });
+    return reply.json({ items: itemsWithWorkflow, workflowSummary, limit, offset, hasMore: items.length === limit });
   });
 
   router.post("/scraper-improvements/proposals/from-run", async (request, reply) => {

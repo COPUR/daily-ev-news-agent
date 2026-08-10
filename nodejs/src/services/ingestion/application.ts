@@ -141,10 +141,12 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       sourceSummary[sourceIndex] = {
         sourceId: source.id,
         sourceName: source.name,
+        sourceType: source.sourceType,
         ingested: 0,
         errors: [],
         warnings: [],
         skipped: true,
+        durationMs: Date.now() - started,
         skipReason,
         skipDetails: {
           pollingMinutes: source.pollingMinutes,
@@ -205,6 +207,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       sourceSummary[sourceIndex] = {
         sourceId: source.id,
         sourceName: source.name,
+        sourceType: source.sourceType,
         fetched: 0,
         ingested: 0,
         skippedOutOfRange: 0,
@@ -212,6 +215,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         warnings: result.warnings,
         errors: result.errors,
         skipped: true,
+        durationMs: Date.now() - started,
         skipReason: "unconfigured",
         skipDetails: { warning: unconfigured },
       };
@@ -330,6 +334,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     sourceSummary[sourceIndex] = {
       sourceId: source.id,
       sourceName: source.name,
+      sourceType: source.sourceType,
       fetched: result.records.length,
       ingested: storedRecords,
       skippedMissingPublishedAt,
@@ -341,6 +346,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       warnings: result.warnings,
       errors: result.errors,
       skipped: false,
+      durationMs: Date.now() - started,
       outcome: sourceOutcome,
       consecutiveFailures,
       nextAttemptAt: nextAttemptAt?.toISOString() ?? null,

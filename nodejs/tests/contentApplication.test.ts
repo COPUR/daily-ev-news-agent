@@ -110,7 +110,7 @@ describe("content application", () => {
         async listArticlesForEnrichment() {
           return [{ id: oid(11) }, { id: oid(12) }, { id: oid(13) }, { id: oid(14) }];
         },
-        async countArticlesStillMissingFullText() {
+        async countArticlesStillMissingEnrichment() {
           return 1;
         },
       },

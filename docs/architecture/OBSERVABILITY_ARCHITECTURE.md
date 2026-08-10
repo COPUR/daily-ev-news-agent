@@ -39,11 +39,49 @@ mask workload failures.
 
 - Allowed HTTP labels are method, normalized Express route template, and status
   code.
+- Allowed pipeline and business labels are bounded server-owned values only:
+  `status`, `trigger`, `kind`, `stage`, `outcome`, `source_type`, `result`, and
+  `language`. Unknown input is collapsed to `unknown` or `other` instead of
+  creating a new time series.
 - Article IDs, URLs, query values, titles, source names supplied at runtime,
   request IDs, user IDs, and model names are prohibited metric labels.
 - Unmatched requests collapse to `unmatched`; oversized route templates collapse
   to `oversized_route_template`.
 - Trace IDs and span IDs are log fields, not metric labels.
+
+## Reporting Views
+
+Grafana provisions three read-only views from version-controlled dashboards:
+
+| Report | Audience | Purpose |
+| --- | --- | --- |
+| `Daily EV News Agent - Business Outcomes` | Editorial and product operators | Latest content funnel, 2026 signal acceptance, source reliability, completed runs, and editorial-output mix |
+| `Daily EV News Agent - Technical Operations` | Engineers and SRE | HTTP RED signals, pipeline and connector latency, Node.js pressure, Kubernetes restarts, and redacted warning/error logs |
+| `Daily EV News Agent - Service Overview` | Incident responders | SLO-focused service summary and first-response navigation |
+
+Business counters are process telemetry, not financial or editorial records.
+MongoDB remains authoritative for source items, articles, approvals, and
+publishing state. Counter continuity is provided by Prometheus retention across
+process restarts; latest-run gauges are repopulated when the restarted process
+completes its next meaningful pipeline run. Poll cycles in which every source is
+skipped as not due do not erase the latest business outcome. Dashboard actions
+cannot approve, publish, or change source configuration.
+
+The business report uses these bounded metric families:
+
+- `daily_ev_news_pipeline_runs_total` and
+  `daily_ev_news_pipeline_run_duration_seconds` for run outcomes;
+- `daily_ev_news_pipeline_items_total` and
+  `daily_ev_news_pipeline_last_run_items` for the ingestion-to-selection funnel;
+- `daily_ev_news_source_attempts_total`, `daily_ev_news_source_items_total`, and
+  their latest-run gauges for connector reliability and signal acceptance;
+- `daily_ev_news_editorial_outputs_total` for generated, reused, skipped, or
+  absent editorial output by `en`, `tr`, or `unknown` language.
+
+The technical report combines those pipeline histograms with HTTP RED metrics,
+default Node.js process metrics, kube-state-metrics, and Collector-redacted Loki
+records. It intentionally avoids source-level drill-down because source names
+and URLs are prohibited metric labels.
 
 ## Privacy And Security
 

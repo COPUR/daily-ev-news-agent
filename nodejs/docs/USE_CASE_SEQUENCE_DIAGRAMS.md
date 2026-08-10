@@ -14,6 +14,7 @@ boundary.
 | WF-12..14 / UC4 authoring | `diagrams/sequence-wf12-14-newsletter-authoring.puml` | [Newsletter authoring](diagrams/rendered/SequenceNewsletterAuthoring.svg) |
 | WF-15..16 / UC5, UC6 publication | `diagrams/sequence-wf15-16-newsletter-publication.puml` | [Newsletter publication](diagrams/rendered/SequenceNewsletterPublication.svg) |
 | WF-16A / UC6A per-news publication | `diagrams/sequence-wf16a-per-news-publication.puml` | [Per-news publication](diagrams/rendered/SequencePerNewsPublication.svg) |
+| WF-16B MCP HITL X publication | `diagrams/sequence-wf16b-mcp-hitl-x-publication.puml` | [MCP HITL X publication](diagrams/rendered/SequenceMcpHitlXPublication.svg) |
 | WF-17 / UC7 lifecycle recovery | `diagrams/sequence-wf17-lifecycle-recovery.puml` | [Lifecycle recovery](diagrams/rendered/SequenceLifecycleRecovery.svg) |
 | WF-18 runtime administration | `diagrams/sequence-wf18-runtime-administration.puml` | [Runtime administration](diagrams/rendered/SequenceRuntimeAdministration.svg) |
 | WF-19 local LLM | `diagrams/sequence-wf19-local-llm.puml` | [Local LLM](diagrams/rendered/SequenceLocalLlm.svg) |

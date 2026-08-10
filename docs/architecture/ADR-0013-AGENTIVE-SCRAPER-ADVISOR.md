@@ -47,6 +47,20 @@ execution principal.
 10. Use `SCRAPER_ADVISOR_ENABLED=false` as the deterministic kill switch. The
     Kubernetes base keeps it disabled; only the local Sentinel overlay enables
     it for the configured local Qwen model.
+11. Preserve source intent. A blocked endpoint may be quarantined by backoff,
+    but the source definition is not deleted or automatically disabled.
+12. Permit a fixed operator-approved VPN or static proxy only as a
+    non-executable `review_access` recommendation. It requires written
+    authorization, auditable egress ownership, publisher-terms review,
+    unchanged authentication/robots/rate-limit semantics, and separate
+    network-security approval. Residential proxies, proxy/IP rotation,
+    CAPTCHA bypass, identity spoofing, and access-control circumvention remain
+    prohibited. The advisor deterministically converts `disable_source` into
+    an approved-channel review.
+13. Let the scrape connector try only operator-configured `rssFallbackUrls`.
+    Each candidate is bounded, robots-checked, fetched through the secure HTTP
+    client, and attempted once per source run. Discovery does not authorize a
+    cross-domain fallback automatically.
 
 ## Capability Matrix
 
@@ -54,6 +68,10 @@ execution principal.
 |---|---|---|
 | Read run diagnostics | Bounded warnings, errors, counters, safe config fields | Ingestion port input and redaction |
 | Recommend next action | One allowlisted action plus diagnosis | Strict parser and enum fallback |
+| Preserve blocked source intent | Required | Deterministic continuity projection and source backoff |
+| Use approved alternative feed | Configured HTTPS RSS only | `rssFallbackUrls`, robots policy, secure HTTP client, bounded attempts |
+| Fixed authorized VPN/static proxy review | Non-executable recommendation only | `review_access`, high risk, HITL and network-security approval; no proxy tool/config |
+| Rotation/CAPTCHA/access-control bypass | Denied | Prompt policy, governance clause, no proxy tool/config |
 | Fetch URLs or render pages | Denied | No HTTP/browser tool or port |
 | Change source configuration | Denied | Config persistence port is not exposed |
 | Write long-term memory | Denied | No memory store; run evidence only |
@@ -67,6 +85,8 @@ execution principal.
 - Positive: recurring failures gain concise, model-assisted triage without
   weakening SSRF, robots, config, or publishing controls.
 - Positive: provider outages cannot stop source ingestion or alter retry state.
+- Positive: blocked sources can recover through an explicit official or
+  contractually approved feed without repeatedly stressing the blocked page.
 - Positive: advisory calls and outcomes are visible in existing pipeline run
   evidence without introducing a new persistence authority.
 - Tradeoff: recommendations are intentionally non-executable and require
@@ -75,7 +95,7 @@ execution principal.
   budget bound the current local deployment; a shared inference admission
   controller is required before horizontally scaling advisory calls.
 - Deferred: autonomous selector repair, browser tools, persistent agent memory,
-  and automatic source disablement require a separate approved ADR, stronger
+  and automatic source mutation require a separate approved ADR, stronger
   sandboxing, workload identity, authorization, and incident controls.
 
 ## Related Decisions

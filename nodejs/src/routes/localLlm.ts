@@ -38,6 +38,31 @@ function buildArticleContext(article: Record<string, any> | null) {
 
 type LocalPromptProvider = "local" | "huggingface";
 function parseProvider(value: unknown): LocalPromptProvider { return String(value ?? "").trim().toLowerCase() === "huggingface" ? "huggingface" : "local"; }
+function firstNonEmpty(...values: unknown[]): string {
+  for (const value of values) {
+    const normalized = String(value ?? "").trim();
+    if (normalized) return normalized;
+  }
+  return "";
+}
+function ollamaChatEndpoint(baseUrl: string): string {
+  const normalized = baseUrl.replace(/\/+$/, "");
+  return /\/api\/(chat|generate)$/i.test(normalized) ? normalized : `${normalized}/api/chat`;
+}
+function resolveLocalRuntime(endpointUrl: unknown, model: unknown): { endpointUrl: string; model: string } {
+  const configuredLocalEndpoint = firstNonEmpty(endpointUrl, env.LOCAL_LLM_BASE_URL);
+  const configuredOllamaEndpoint = firstNonEmpty(env.OLLAMA_BASE_URL);
+  const resolvedEndpointUrl = configuredLocalEndpoint
+    || (configuredOllamaEndpoint ? ollamaChatEndpoint(configuredOllamaEndpoint) : "");
+  const resolvedModel = firstNonEmpty(model, env.LOCAL_LLM_MODEL, env.OLLAMA_MODEL);
+  if (!resolvedEndpointUrl) {
+    throw createApiError(400, "Local model endpoint is not configured. Set LOCAL_LLM_BASE_URL or OLLAMA_BASE_URL.", "local_llm_endpoint_missing");
+  }
+  if (!resolvedModel) {
+    throw createApiError(400, "Local model is not configured. Set LOCAL_LLM_MODEL or OLLAMA_MODEL.", "local_llm_model_missing");
+  }
+  return { endpointUrl: resolvedEndpointUrl, model: resolvedModel };
+}
 function parseSortDir(value: unknown): SortOrder { return String(value ?? "").trim().toLowerCase() === "asc" ? "asc" : "desc"; }
 function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): string {
   const raw = String(value ?? "").trim(); return raw && allowed.has(raw) ? raw : fallback;
@@ -51,7 +76,7 @@ export function createLocalLlmRouter() {
       const body = (request.body ?? {}) as any;
       const articleId = body.articleId != null && body.articleId !== "" ? String(body.articleId) : null;
       const includeArticleContext = Boolean(body.includeArticleContext);
-      const store = body.store == null ? false : Boolean(body.store);
+      const store = body.store == null ? true : Boolean(body.store);
       const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
       const userPrompt = String(body.userPrompt ?? body.prompt ?? "").trim();
       if (!userPrompt) return reply.status(400).json({ detail: "userPrompt is required" });
@@ -70,8 +95,13 @@ export function createLocalLlmRouter() {
       if (includeArticleContext && article) messages.push({ role: "system", content: `ARTICLE CONTEXT:\n${buildArticleContext(article)}` });
       messages.push({ role: "user", content: userPrompt });
       const startedAt = Date.now();
-      const resolvedEndpointUrl = provider === "huggingface" ? String(endpointUrl || env.HUGGINGFACE_ENDPOINT_URL || "https://router.huggingface.co") : String(endpointUrl || env.LOCAL_LLM_BASE_URL || "");
-      const resolvedModel = provider === "huggingface" ? String(model || env.HUGGINGFACE_MODEL_ID || "") : String(model || env.LOCAL_LLM_MODEL || "");
+      const localRuntime = provider === "local" ? resolveLocalRuntime(endpointUrl, model) : null;
+      const resolvedEndpointUrl = provider === "huggingface"
+        ? firstNonEmpty(endpointUrl, env.HUGGINGFACE_ENDPOINT_URL, "https://router.huggingface.co")
+        : localRuntime!.endpointUrl;
+      const resolvedModel = provider === "huggingface"
+        ? firstNonEmpty(model, env.HUGGINGFACE_MODEL_ID)
+        : localRuntime!.model;
 
       try {
         if (provider === "huggingface" && !resolvedModel.trim()) throw createApiError(400, "Hugging Face model is required", "hf_model_missing");
@@ -79,7 +109,7 @@ export function createLocalLlmRouter() {
           throw createApiError(400, "HUGGINGFACE_API_KEY is missing. Set it in Config & Secrets or choose provider=local.", "hf_api_key_missing");
         }
         const result = await llmGatewayService.runChat({
-          provider, endpointUrl, apiKey, model, messages, temperature, maxTokens,
+          provider, endpointUrl: resolvedEndpointUrl, apiKey, model: resolvedModel, messages, temperature, maxTokens,
           timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1_000,
           ...(provider === "huggingface" ? { topP: env.HUGGINGFACE_TOP_P, topK: env.HUGGINGFACE_TOP_K, minP: env.HUGGINGFACE_MIN_P } : {}),
         }).catch((error: unknown) => {
@@ -148,8 +178,14 @@ export function createLocalLlmRouter() {
       const provider = parseProvider(body.provider); const systemPrompt = body.systemPrompt != null ? String(body.systemPrompt) : "";
       assertNoSecretsInJson({ systemPrompt }, "Local LLM session");
       const article = articleId && mongoose.isValidObjectId(articleId) ? await ArticleModel.findById(articleId).lean() as Record<string, any> | null : null;
-      const endpointUrl = String(body.endpointUrl || (provider === "huggingface" ? env.HUGGINGFACE_ENDPOINT_URL || "https://router.huggingface.co/v1" : env.LOCAL_LLM_BASE_URL || ""));
-      const model = String(body.model || (provider === "huggingface" ? env.HUGGINGFACE_MODEL_ID : env.LOCAL_LLM_MODEL) || "");
+      const localRuntime = provider === "local" ? resolveLocalRuntime(body.endpointUrl, body.model) : null;
+      const endpointUrl = provider === "huggingface"
+        ? firstNonEmpty(body.endpointUrl, env.HUGGINGFACE_ENDPOINT_URL, "https://router.huggingface.co/v1")
+        : localRuntime!.endpointUrl;
+      const model = provider === "huggingface"
+        ? firstNonEmpty(body.model, env.HUGGINGFACE_MODEL_ID)
+        : localRuntime!.model;
+      if (!model) return reply.status(400).json({ detail: "Hugging Face model is required", code: "hf_model_missing" });
       const title = String(body.title || "").trim() || (article ? `Chat: ${truncateText(article.title, 64)}` : "Local LLM Chat");
       const session = await LocalLlmChatSessionModel.create({ title, articleId: article ? article._id : null,
         articleSnapshot: articleSnapshot(article), endpointUrl, model, systemPrompt: systemPrompt.trim() || null,

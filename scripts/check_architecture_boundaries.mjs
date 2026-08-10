@@ -205,6 +205,9 @@ function runChecks() {
   const forbiddenCrossDomainImports = Array.isArray(config.forbiddenCrossDomainImports)
     ? config.forbiddenCrossDomainImports
     : [];
+  const packageImportPolicies = Array.isArray(config.packageImportPolicies)
+    ? config.packageImportPolicies
+    : [];
   const allowedImportCycles = new Set(
     (Array.isArray(config.allowedImportCycles) ? config.allowedImportCycles : [])
       .map((item) => normalizeCycleKey(item))
@@ -220,6 +223,7 @@ function runChecks() {
   let crossDomainViolationCount = 0;
   let legacyPersistenceViolationCount = 0;
   let importCycleViolationCount = 0;
+  let packageImportPolicyViolationCount = 0;
 
   for (const filePath of files) {
     const importerRel = toPosix(path.relative(ROOT, filePath));
@@ -231,6 +235,24 @@ function runChecks() {
       const localTarget = resolveLocalImport(filePath, specifier);
       const targetRel = localTarget ? toPosix(path.relative(ROOT, localTarget)) : null;
       const packageName = normalizePackageName(specifier);
+
+      for (const policy of packageImportPolicies) {
+        const guardedPackage = normalizeText(policy.packageName);
+        if (!guardedPackage || packageName !== guardedPackage) continue;
+        const allowedPrefixes = Array.isArray(policy.allowedImporterPrefixes)
+          ? policy.allowedImporterPrefixes.map((prefix) => toPosix(String(prefix || ""))).filter(Boolean)
+          : [];
+        if (!allowedPrefixes.some((prefix) => startsWithPrefix(importerRel, prefix))) {
+          packageImportPolicyViolationCount += 1;
+          errors.push(
+            [
+              `Package import boundary violation: ${importerRel} imports ${specifier}`,
+              `allowed=${allowedPrefixes.join(",") || "<none>"}`,
+              `reason=${normalizeText(policy.reason) || "n/a"}`,
+            ].join(" | "),
+          );
+        }
+      }
 
       if (targetRel && scannedFileSet.has(targetRel)) {
         localImportGraph.get(importerRel)?.add(targetRel);
@@ -278,6 +300,8 @@ function runChecks() {
       crossDomainViolationCount,
       legacyPersistenceViolationCount,
       importCycleViolationCount,
+      packageImportPolicyCount: packageImportPolicies.length,
+      packageImportPolicyViolationCount,
       allowedImportCycleCount: allowedImportCycles.size,
     },
   };

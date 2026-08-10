@@ -71,6 +71,18 @@ This exposes Grafana on `http://127.0.0.1:3000`, Prometheus on
 script is stopped. The Grafana password remains in a Kubernetes Secret; use the
 read command printed by `observability-up.sh` and do not redirect it to a file.
 
+Grafana provisions separate reports for different operational roles:
+
+- `http://127.0.0.1:3000/d/daily-ev-business-outcomes` covers the content funnel,
+  signal acceptance, source reliability, run outcomes, and editorial output.
+- `http://127.0.0.1:3000/d/daily-ev-technical-operations` covers HTTP RED,
+  pipeline/connector latency, Node.js health, restarts, and redacted logs.
+- `http://127.0.0.1:3000/d/daily-ev-news-agent` remains the SLO-oriented
+  service overview.
+
+Reports are read-only telemetry views. They do not replace MongoDB-backed
+article, approval, source, or publication records.
+
 The local topology uses persistent single-replica backends because Docker
 Desktop has one failure domain. It provides complete metrics, logs, traces,
 dashboards, SLO evaluation, and alert inspection, but it is not production HA.

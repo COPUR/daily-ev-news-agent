@@ -24,6 +24,8 @@ import {
 import { publishingService } from "./publishing/index.js";
 import { derivePipelineRunStatus, shouldRunContentStages } from "./pipelineStatus.js";
 import { withPipelineRunTrace } from "../infrastructure/observability/pipelineRunTracing.js";
+import { observePipelineRun, observePipelineStage } from "../infrastructure/observability/metrics.js";
+import { pendingArticleEnrichmentFilter } from "../infrastructure/mongodb/articleEnrichmentQuery.js";
 
 type IngestionLifecycleEventTopic = "news.raw.ingested" | "ingestion.completed";
 
@@ -320,12 +322,18 @@ async function enrichArticles(runId: string) {
     },
     persistence: {
       async listArticlesForEnrichment(runKey, limit) {
-        const rows = await ArticleModel.find({ ingestionRunId: runKey, fullText: null, status: { $ne: ArticleStatus.ignored } })
+        const rows = await ArticleModel.find(pendingArticleEnrichmentFilter({
+          ingestionRunId: runKey,
+          status: { $ne: ArticleStatus.ignored },
+        }))
           .sort({ _id: 1 }).limit(limit).select({ _id: 1 }).lean() as Array<{ _id: unknown }>;
         return rows.map((row) => ({ id: String(row._id) }));
       },
-      async countArticlesStillMissingFullText(runKey) {
-        return ArticleModel.countDocuments({ ingestionRunId: runKey, fullText: null, status: { $ne: ArticleStatus.ignored } });
+      async countArticlesStillMissingEnrichment(runKey) {
+        return ArticleModel.countDocuments(pendingArticleEnrichmentFilter({
+          ingestionRunId: runKey,
+          status: { $ne: ArticleStatus.ignored },
+        }));
       },
     },
   });
@@ -363,6 +371,7 @@ async function runPipelineExecution(
   let selectedCount = 0;
   let generatedPostId: string | undefined;
   let outputLanguage: "en" | "tr" = options?.outputLanguage === "tr" ? "tr" : env.DAILY_POST_LANGUAGE;
+  let editorialResult: "generated" | "reused" | "none" | "skipped" = options?.skipPublishing ? "skipped" : "none";
   let runError: string | null = null;
 
   try {
@@ -373,7 +382,9 @@ async function runPipelineExecution(
     ingest = await ingestSources(runId, {
       respectPolling: options?.respectPolling ?? (trigger === RunTrigger.scheduled),
     });
-    await logStep({ runId, level: "info", step: "ingestion", message: "Ingestion completed", durationMs: Date.now() - ingestStart, payload: ingest as unknown as JsonRecord });
+    const ingestDurationMs = Date.now() - ingestStart;
+    observePipelineStage({ stage: "ingestion", outcome: "success", durationMs: ingestDurationMs });
+    await logStep({ runId, level: "info", step: "ingestion", message: "Ingestion completed", durationMs: ingestDurationMs, payload: ingest as unknown as JsonRecord });
 
     if (shouldRunContentStages(ingest.itemsIngested)) {
       const normalizeStart = Date.now();
@@ -382,12 +393,14 @@ async function runPipelineExecution(
       }
       const normalizeStats = await normalizeRawItems(runId);
       itemsNormalized = normalizeStats.created;
+      const normalizeDurationMs = Date.now() - normalizeStart;
+      observePipelineStage({ stage: "normalization", outcome: "success", durationMs: normalizeDurationMs });
       await logStep({
         runId,
         level: "info",
         step: "normalization",
         message: "Normalization completed",
-        durationMs: Date.now() - normalizeStart,
+        durationMs: normalizeDurationMs,
         payload: normalizeStats as unknown as JsonRecord,
       });
 
@@ -396,12 +409,14 @@ async function runPipelineExecution(
         logger.debug({ runId, stage: "enrichment" }, "pipeline_stage_started");
       }
       const enrichStats = await enrichArticles(runId);
+      const enrichDurationMs = Date.now() - enrichStart;
+      observePipelineStage({ stage: "enrichment", outcome: "success", durationMs: enrichDurationMs });
       await logStep({
         runId,
         level: "info",
         step: "enrichment",
         message: "Enrichment completed",
-        durationMs: Date.now() - enrichStart,
+        durationMs: enrichDurationMs,
         payload: enrichStats as unknown as JsonRecord,
       });
 
@@ -421,12 +436,14 @@ async function runPipelineExecution(
         },
       });
       duplicatesCount = dedupRequest.duplicatesCount;
+      const dedupDurationMs = Date.now() - dedupStart;
+      observePipelineStage({ stage: "dedup", outcome: "success", durationMs: dedupDurationMs });
       await logStep({
         runId,
         level: "info",
         step: "dedup",
         message: "Dedup completed",
-        durationMs: Date.now() - dedupStart,
+        durationMs: dedupDurationMs,
         payload: {
           duplicatesCount,
           dedupRunId: dedupRequest.dedupRunId,
@@ -436,6 +453,7 @@ async function runPipelineExecution(
       });
     } else {
       for (const step of ["normalization", "enrichment", "dedup"]) {
+        observePipelineStage({ stage: step, outcome: "skipped", durationMs: 0 });
         await logStep({
           runId,
           level: "info",
@@ -447,6 +465,7 @@ async function runPipelineExecution(
     }
 
     if (options?.skipPublishing) {
+      observePipelineStage({ stage: "post_generation", outcome: "skipped", durationMs: 0 });
       await logStep({
         runId,
         level: "info",
@@ -471,16 +490,21 @@ async function runPipelineExecution(
       selectedCount = publishing.selectedCount;
       generatedPostId = publishing.generatedPostId;
       outputLanguage = publishing.outputLanguage;
+      editorialResult = publishing.reusedExistingPost ? "reused" : generatedPostId ? "generated" : "none";
+      const rankingDurationMs = Date.now() - rankingStart;
+      observePipelineStage({ stage: "post_generation", outcome: "success", durationMs: rankingDurationMs });
       await logStep({
         runId,
         level: "info",
         step: "post_generation",
         message: "Post generation completed",
-        durationMs: Date.now() - rankingStart,
+        durationMs: rankingDurationMs,
         payload: {
           selectedCount,
           generatedPostId,
           reusedExistingPost: publishing.reusedExistingPost,
+          generationProvider: publishing.generatedBy ?? (publishing.reusedExistingPost ? "existing" : null),
+          fallbackReason: publishing.fallbackReason ?? null,
         },
       });
     }
@@ -508,10 +532,11 @@ async function runPipelineExecution(
 
   const finishedAt = new Date();
   const status = derivePipelineRunStatus(runError, ingest.errorsCount);
+  const durationMs = finishedAt.getTime() - startedAt.getTime();
   await PipelineRunModel.updateOne({ _id: runId }, { $set: {
       status,
       finishedAt,
-      durationMs: finishedAt.getTime() - startedAt.getTime(),
+      durationMs,
       itemsIngested: ingest.itemsIngested,
       itemsNormalized,
       duplicatesCount,
@@ -525,6 +550,20 @@ async function runPipelineExecution(
       },
     } },
   );
+
+  observePipelineRun({
+    status,
+    trigger,
+    durationMs,
+    itemsIngested: ingest.itemsIngested,
+    itemsNormalized,
+    duplicatesCount,
+    selectedCount,
+    errorsCount: ingest.errorsCount + (runError ? 1 : 0),
+    outputLanguage,
+    editorialResult,
+    sources: ingest.sources,
+  });
 
   return {
     runId,

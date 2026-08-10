@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import type { SchedulerJobExecutionResult, SchedulerJobId, SchedulerJobStatus } from "../scheduler.js";
+import { isValidXOAuthClientId } from "../xOAuth/clientIdPolicy.js";
 import type { PlatformAdminAuthPort, PlatformAdminRuntimePort, PlatformAdminSchedulerPort } from "./ports.js";
 
 function createPlatformError(statusCode: number, code: string, message: string): Error & { statusCode: number; code: string } {
@@ -121,8 +122,17 @@ export class PlatformAdminApplicationService {
     return this.runtimePort.listSecrets();
   }
 
-  setSecret(key: unknown, value: unknown) {
-    return this.runtimePort.setSecret(String(key || ""), String(value ?? ""));
+  async setSecret(key: unknown, value: unknown) {
+    const normalizedKey = String(key || "");
+    const normalizedValue = String(value ?? "");
+    if (normalizedKey === "TWITTER_OAUTH2_CLIENT_ID" && !isValidXOAuthClientId(normalizedValue)) {
+      throw createPlatformError(
+        400,
+        "invalid_x_client_id",
+        "X OAuth2 client ID must be copied exactly as a visible ASCII value from the X Developer Console",
+      );
+    }
+    return this.runtimePort.setSecret(normalizedKey, normalizedValue);
   }
 
   clearSecret(key: unknown) {

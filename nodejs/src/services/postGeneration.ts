@@ -2,6 +2,7 @@ import type { ArticleRecord } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import type { CitationReference, DailyPostGenerated } from "../types/domain.js";
 import { llmGatewayService, type LlmGatewayProvider } from "./llmGateway/index.js";
+import { logger } from "../utils/logger.js";
 
 function buildCitationCatalog(articles: ArticleRecord[]): CitationReference[] {
   return articles.map((article, idx) => ({
@@ -76,7 +77,13 @@ function buildPrompt(articles: ArticleRecord[], catalog: CitationReference[], la
   ].join("\n");
 }
 
-function fallbackPost(articles: ArticleRecord[], catalog: CitationReference[], language: "en" | "tr"): DailyPostGenerated {
+function fallbackPost(
+  articles: ArticleRecord[],
+  catalog: CitationReference[],
+  language: "en" | "tr",
+  fallbackReason: "no_articles" | "provider_not_configured" | "invalid_model_response" | "provider_request_failed",
+  requestedProvider: string,
+): DailyPostGenerated {
   const headline = language === "tr" ? "Gunluk EV Bulteni" : "Daily EV Briefing";
   const bullets = catalog
     .slice(0, 7)
@@ -90,7 +97,13 @@ function fallbackPost(articles: ArticleRecord[], catalog: CitationReference[], l
     markdown: covered.markdown,
     text: covered.text,
     provider: "rule-based",
-    promptSnapshot: { language, mode: "fallback", citation_catalog: catalog },
+    promptSnapshot: {
+      language,
+      mode: "fallback",
+      fallback_reason: fallbackReason,
+      requested_provider: requestedProvider || "none",
+      citation_catalog: catalog,
+    },
     citationCatalog: catalog,
   };
 }
@@ -115,14 +128,14 @@ function parseModelJson(content: string): { headline: string; content_markdown: 
 
 export async function generateDailyPost(articles: ArticleRecord[], language: "en" | "tr"): Promise<DailyPostGenerated> {
   const catalog = buildCitationCatalog(articles);
+  const configured = String(env.LLM_PROVIDER || "").trim().toLowerCase() || "none";
   if (!articles.length) {
-    return fallbackPost([], [], language);
+    return fallbackPost([], [], language, "no_articles", configured);
   }
 
   const prompt = buildPrompt(articles, catalog, language);
 
   try {
-    const configured = String(env.LLM_PROVIDER || "").trim().toLowerCase();
     const provider = (["openai", "xai", "ollama", "huggingface"].includes(configured)
       ? configured
       : null) as LlmGatewayProvider | null;
@@ -156,10 +169,17 @@ export async function generateDailyPost(articles: ArticleRecord[], language: "en
           citationCatalog: catalog,
         };
       }
+      logger.warn({ requestedProvider: configured, fallbackReason: "invalid_model_response" }, "daily_post_model_fallback");
+      return fallbackPost(articles, catalog, language, "invalid_model_response", configured);
     }
-  } catch {
-    // fallback
+    logger.warn({ requestedProvider: configured, fallbackReason: "provider_not_configured" }, "daily_post_model_fallback");
+    return fallbackPost(articles, catalog, language, "provider_not_configured", configured);
+  } catch (error) {
+    logger.warn({
+      requestedProvider: configured,
+      fallbackReason: "provider_request_failed",
+      errorType: error instanceof Error ? error.name : "unknown",
+    }, "daily_post_model_fallback");
+    return fallbackPost(articles, catalog, language, "provider_request_failed", configured);
   }
-
-  return fallbackPost(articles, catalog, language);
 }

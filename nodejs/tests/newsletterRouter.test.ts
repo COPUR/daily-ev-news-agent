@@ -45,11 +45,103 @@ describe("newsletter router", () => {
     newsPublishingServiceFactoryMock.mockReset();
     newsPublishingServiceFactoryMock.mockReturnValue({
       publishApprovedNews: vi.fn(async () => ({})),
+      prepareNewsForApproval: vi.fn(async () => ({})),
+      approveAndPublishNews: vi.fn(async () => ({})),
       listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
     });
   });
 
-  it("approves and publishes one newsletter news item", async () => {
+  it("prepares an exact X draft before dispatching the separate HITL publish command", async () => {
+    const service = createNewsletterServiceMock();
+    newsletterServiceFactoryMock.mockReturnValue(service);
+    const authorizeHitlPublish = vi.fn(async () => {});
+    const publisher = {
+      publishApprovedNews: vi.fn(async () => ({})),
+      prepareNewsForApproval: vi.fn(async () => ({
+        preview: { item: { id: "posted-42", contentHash: "hash-42", status: "pending_approval" } },
+      })),
+      approveAndPublishNews: vi.fn(async () => ({
+        humanApproval: { actor: "local-operator", account: "steerf0cus" },
+        publication: { item: { id: "posted-42", status: "posted" }, alreadyPosted: false },
+      })),
+      listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
+    };
+    newsPublishingServiceFactoryMock.mockReturnValue(publisher);
+    const app = express();
+    app.use(express.json());
+    app.use(createNewsletterRouter({
+      markSourcesFetchedForRun: async () => {},
+      authorizeHitlPublish,
+    }));
+
+    const prepare = await request(app)
+      .post(`/newsletter/documents/doc-1/news/${articleId}/prepare-x-post`)
+      .send({ collectionId: "collection-1", language: "tr" });
+
+    const response = await request(app)
+      .post(`/newsletter/documents/doc-1/news/${articleId}/approve-and-post-to-x`)
+      .send({
+        collectionId: "collection-1",
+        language: "tr",
+        postedNewsId: "posted-42",
+        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+      });
+
+    expect(prepare.status).toBe(200);
+    expect(publisher.prepareNewsForApproval).toHaveBeenCalledWith({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId,
+      language: "tr",
+    });
+    expect(response.status).toBe(200);
+    expect(authorizeHitlPublish).toHaveBeenCalledTimes(2);
+    expect(publisher.approveAndPublishNews).toHaveBeenCalledWith({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId,
+      language: "tr",
+      actor: "local-operator",
+      postedNewsId: "posted-42",
+      confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+    });
+  });
+
+  it("rejects prepared-draft publishing before application dispatch without an operator session", async () => {
+    newsletterServiceFactoryMock.mockReturnValue(createNewsletterServiceMock());
+    const publisher = {
+      publishApprovedNews: vi.fn(async () => ({})),
+      prepareNewsForApproval: vi.fn(async () => ({})),
+      approveAndPublishNews: vi.fn(async () => ({})),
+      listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
+    };
+    newsPublishingServiceFactoryMock.mockReturnValue(publisher);
+    const authError = Object.assign(new Error("Authorization: Bearer token is required"), {
+      statusCode: 401,
+      code: "auth_required",
+    });
+    const app = express();
+    app.use(express.json());
+    app.use(createNewsletterRouter({
+      markSourcesFetchedForRun: async () => {},
+      authorizeHitlPublish: vi.fn(async () => { throw authError; }),
+    }));
+
+    const response = await request(app)
+      .post(`/newsletter/documents/doc-1/news/${articleId}/approve-and-post-to-x`)
+      .send({
+        collectionId: "collection-1",
+        language: "tr",
+        postedNewsId: "posted-42",
+        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+      });
+
+    expect(response.status).toBe(401);
+    expect(response.body).toMatchObject({ code: "auth_required" });
+    expect(publisher.approveAndPublishNews).not.toHaveBeenCalled();
+  });
+
+  it("approves one item but blocks legacy direct and bulk X publication bypasses", async () => {
     const service = createNewsletterServiceMock();
     newsletterServiceFactoryMock.mockReturnValue(service);
     const publisher = {
@@ -59,26 +151,32 @@ describe("newsletter router", () => {
     newsPublishingServiceFactoryMock.mockReturnValue(publisher);
     const app = express();
     app.use(express.json());
-    app.use(createNewsletterRouter({ markSourcesFetchedForRun: async () => {} }));
+    app.use(createNewsletterRouter({
+      markSourcesFetchedForRun: async () => {},
+      authorizeHitlPublish: async () => {},
+    }));
 
     const approval = await request(app).post(`/newsletter/documents/doc-1/news/${articleId}/approval`).send({
       collectionId: "collection-1",
       approved: true,
     });
-    const publish = await request(app).post(`/newsletter/documents/doc-1/news/${articleId}/post-to-x`).send({
+    const directPublish = await request(app).post(`/newsletter/documents/doc-1/news/${articleId}/post-to-x`).send({
       collectionId: "collection-1",
       language: "en",
+    });
+    const bulkPublish = await request(app).post("/newsletter/documents/doc-1/post-to-x").send({
+      collectionId: "collection-1",
+      language: "tr",
     });
 
     expect(approval.status).toBe(200);
     expect(service.approveNewsItem).toHaveBeenCalledWith(expect.objectContaining({ articleId, approved: true }));
-    expect(publish.status).toBe(200);
-    expect(publisher.publishApprovedNews).toHaveBeenCalledWith({
-      documentId: "doc-1",
-      collectionId: "collection-1",
-      articleId,
-      language: "en",
-    });
+    expect(directPublish.status).toBe(409);
+    expect(directPublish.body).toMatchObject({ code: "hitl_draft_required" });
+    expect(bulkPublish.status).toBe(409);
+    expect(bulkPublish.body).toMatchObject({ code: "hitl_draft_required" });
+    expect(publisher.publishApprovedNews).not.toHaveBeenCalled();
+    expect(service.postDocumentToX).not.toHaveBeenCalled();
   });
 
   it("dispatches approve-convert through application service and marks sources fetched", async () => {
@@ -95,7 +193,7 @@ describe("newsletter router", () => {
     const markSourcesFetchedForRun = vi.fn(async () => {});
     const app = express();
     app.use(express.json());
-    app.use(createNewsletterRouter({ markSourcesFetchedForRun }));
+    app.use(createNewsletterRouter({ markSourcesFetchedForRun, authorizeHitlPublish: async () => {} }));
 
     const response = await request(app).post("/newsletter/documents/doc-99/approve-convert-tr").send({
       collectionId: "collection-1",
@@ -121,7 +219,10 @@ describe("newsletter router", () => {
 
     const app = express();
     app.use(express.json());
-    app.use(createNewsletterRouter({ markSourcesFetchedForRun: async () => {} }));
+    app.use(createNewsletterRouter({
+      markSourcesFetchedForRun: async () => {},
+      authorizeHitlPublish: async () => {},
+    }));
 
     const response = await request(app).post("/newsletter/documents/doc-99/approve-convert-tr").send({});
     expect(response.status).toBe(400);
@@ -136,7 +237,7 @@ describe("newsletter router", () => {
     const markSourcesFetchedForRun = vi.fn(async () => {});
     const app = express();
     app.use(express.json());
-    app.use(createNewsletterRouter({ markSourcesFetchedForRun }));
+    app.use(createNewsletterRouter({ markSourcesFetchedForRun, authorizeHitlPublish: async () => {} }));
 
     const response = await request(app).post("/newsletter/documents/doc-42/authorize").send({
       note: "ok",

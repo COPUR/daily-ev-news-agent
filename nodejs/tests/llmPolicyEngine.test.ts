@@ -45,6 +45,24 @@ describe("llm policy engine", () => {
     expect(promptAudit.evaluation.blockedClauseIds).not.toContain("prompt.safety.no_secret_literals");
   });
 
+  it("does not flag dated article URL paths as base64-like secrets", () => {
+    const promptAudit = buildPromptPolicyAudit({
+      text: "Source: https://electrive.com/2026/08/06/volvo-ex60-in-first-test-silence-is-its-greatest-strength",
+    });
+
+    expect(promptAudit.evaluation.allowed).toBe(true);
+    expect(promptAudit.evaluation.blockedClauseIds).not.toContain("prompt.safety.no_secret_literals");
+  });
+
+  it("still blocks sensitive query parameters in URLs", () => {
+    const promptAudit = buildPromptPolicyAudit({
+      text: "Source: https://example.com/story?access_token=ordinary-value",
+    });
+
+    expect(promptAudit.evaluation.allowed).toBe(false);
+    expect(promptAudit.evaluation.blockedClauseIds).toContain("prompt.safety.no_secret_literals");
+  });
+
   it("creates redacted audit snapshots for request and response payloads", () => {
     const promptAudit = buildPromptPolicyAudit({ text: "Generate summary" });
     const responseAudit = buildResponsePolicyAudit({ text: "OK" });

@@ -17,14 +17,17 @@ describe("article variant Turkish local LLM integration", () => {
       durationMs: 42,
       request: {},
       response: {},
-      content: [
-        "Günlük EV Notu",
-        "- Batarya tarafında önemli bir üretim güncellemesi var.",
-        "- SDV katmanında yazılım optimizasyonu dikkat çekiyor.",
-        "- Maliyet ve verimlilik etkisi filolarda daha belirgin olabilir.",
-        "- Şarj altyapısı uyumu operasyonel planları etkileyebilir.",
-        "Neden önemli? Bu gelişme, hem EV ölçeklenmesini hem de yazılım odaklı araç yol haritalarını etkiler.",
-      ].join("\n"),
+      content: JSON.stringify({
+        title: "Günlük EV Notu",
+        summary: [
+          "- Batarya tarafında önemli bir üretim güncellemesi var.",
+          "- SDV katmanında yazılım optimizasyonu dikkat çekiyor.",
+          "- Maliyet ve verimlilik etkisi filolarda daha belirgin olabilir.",
+          "- Şarj altyapısı uyumu operasyonel planları etkileyebilir.",
+          "Neden önemli? Bu gelişme EV ölçeklenmesini etkiler. Yazılım odaklı yol haritalarını da değiştirir.",
+          "Kaynak: https://example.com/news/ev-1",
+        ].join("\n"),
+      }),
       reasoning: null,
     });
 
@@ -69,11 +72,13 @@ describe("article variant Turkish local LLM integration", () => {
     });
 
     expect(result.provider).toBe("local_llm");
-    expect(localCompletionMock).toHaveBeenCalledTimes(1);
+    expect(localCompletionMock).toHaveBeenCalledTimes(2);
     const calledPrompt = localCompletionMock.mock.calls[0][0]?.messages?.[0]?.content || "";
     expect(String(calledPrompt)).toContain("Rewrite this article for a Turkish daily EV briefing in a playful and teaching in depth but professional tone.");
+    const revisionPrompt = localCompletionMock.mock.calls[1][0]?.messages?.[0]?.content || "";
+    expect(String(revisionPrompt)).toContain("final evidence editor");
+    expect(result.response.rewrite_passes).toBe(2);
     expect(result.output.title).toContain("Günlük EV");
     expect(result.output.summary).toContain("Kaynak: https://example.com/news/ev-1");
   });
 });
-

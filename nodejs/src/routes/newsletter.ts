@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { newsletterService } from "../services/newsletter/index.js";
 import { newsPublishingService } from "../services/newsPublishing/index.js";
 import { sendError } from "./http.js";
@@ -20,6 +20,7 @@ function parseSortBy(
 
 export type NewsletterRouterDependencies = {
   markSourcesFetchedForRun: (runId: string, reason: string) => Promise<unknown>;
+  authorizeHitlPublish: (request: Request) => Promise<void>;
 };
 
 export function createNewsletterRouter(dependencies: NewsletterRouterDependencies) {
@@ -169,17 +170,10 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
   });
 
   router.post("/newsletter/documents/:documentId/post-to-x", async (request, reply) => {
-    try {
-      const body = request.body as any;
-      reply.json(await newsletterService().postDocumentToX({
-        documentId: request.params.documentId,
-        collectionId: body.collectionId,
-        language: body.language,
-        note: body.note,
-      }));
-    } catch (error) {
-      sendError(reply, error);
-    }
+    reply.status(409).json({
+      code: "hitl_draft_required",
+      detail: "Bulk newsletter X publishing is disabled; prepare and approve each Turkish news post separately.",
+    });
   });
 
   router.post("/newsletter/documents/:documentId/news/:articleId/approval", async (request, reply) => {
@@ -202,13 +196,39 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
   });
 
   router.post("/newsletter/documents/:documentId/news/:articleId/post-to-x", async (request, reply) => {
+    reply.status(409).json({
+      code: "hitl_draft_required",
+      detail: "Direct X publishing is disabled; call prepare-x-post and then approve-and-post-to-x.",
+    });
+  });
+
+  router.post("/newsletter/documents/:documentId/news/:articleId/approve-and-post-to-x", async (request, reply) => {
     try {
+      await dependencies.authorizeHitlPublish(request);
       const body = (request.body ?? {}) as any;
-      reply.json(await newsPublishingService().publishApprovedNews({
+      reply.json(await newsPublishingService().approveAndPublishNews({
         documentId: request.params.documentId,
         collectionId: String(body.collectionId || ""),
         articleId: String(request.params.articleId),
-        language: String(body.language || "en"),
+        language: String(body.language || "tr"),
+        actor: request.oauth?.subject || "local-operator",
+        postedNewsId: String(body.postedNewsId || ""),
+        confirmation: String(body.confirmation || ""),
+      }));
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/newsletter/documents/:documentId/news/:articleId/prepare-x-post", async (request, reply) => {
+    try {
+      await dependencies.authorizeHitlPublish(request);
+      const body = (request.body ?? {}) as any;
+      reply.json(await newsPublishingService().prepareNewsForApproval({
+        documentId: request.params.documentId,
+        collectionId: String(body.collectionId || ""),
+        articleId: String(request.params.articleId),
+        language: String(body.language || "tr"),
       }));
     } catch (error) {
       sendError(reply, error);

@@ -2,12 +2,10 @@ import axios from "axios";
 import crypto from "node:crypto";
 import { env } from "../config/env.js";
 import { buildXApiV2Request } from "./xApiV2.js";
+import { XOAuthError, xOAuthService } from "./xOAuth/index.js";
+import { XPublishError } from "./xPublishError.js";
 
-export class XPublishError extends Error {
-  constructor(message: string, public readonly outcome: "failed" | "uncertain" = "failed") {
-    super(message);
-  }
-}
+export { XPublishError } from "./xPublishError.js";
 
 export interface XPublishResult {
   tweetId: string;
@@ -127,16 +125,31 @@ export function buildXPostText(headline: string, contentText: string, language: 
   if (!text) {
     throw new XPublishError("X post content is empty");
   }
-  return text.length <= 280 ? text : `${text.slice(0, 279).trim()}…`;
+  const characters = [...text];
+  return characters.length <= env.X_PREMIUM_POST_MAX_CHARACTERS
+    ? text
+    : `${characters.slice(0, env.X_PREMIUM_POST_MAX_CHARACTERS - 1).join("").trim()}…`;
 }
 
 export async function postToX(text: string): Promise<XPublishResult> {
-  requireCredentials();
-
   const payload = text.trim();
   if (!payload) {
     throw new XPublishError("X post content is empty");
   }
+
+  try {
+    return await xOAuthService().publish(payload);
+  } catch (error) {
+    if (error instanceof XPublishError) throw error;
+    if (error instanceof XOAuthError && error.code !== "x_oauth_not_connected") {
+      throw new XPublishError(error.message, error.outcome);
+    }
+    if (!(error instanceof XOAuthError)) {
+      throw new XPublishError("X OAuth2 publishing preflight failed", "failed");
+    }
+  }
+
+  requireCredentials();
 
   try {
     const createRequest = buildXApiV2Request({ operation: "create_post", text: payload });

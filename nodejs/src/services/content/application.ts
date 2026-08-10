@@ -260,7 +260,7 @@ export async function runContentEnrichmentApplication(args: {
   });
   await Promise.all(workers);
 
-  const missingAfter = await args.persistence.countArticlesStillMissingFullText(args.runId);
+  const missingAfter = await args.persistence.countArticlesStillMissingEnrichment(args.runId);
   return {
     attempted: articles.length,
     enriched,

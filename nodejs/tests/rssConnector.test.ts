@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeKnownRssUrl, discoverFeedCandidatesFromHtml } from "../src/services/connectors/rss.js";
+import { boundedRssItems, canonicalizeKnownRssUrl, discoverFeedCandidatesFromHtml } from "../src/services/connectors/rss.js";
 
 describe("rss connector canonicalization", () => {
   it("rewrites InsideEVs root rss path to machine feed path", () => {
@@ -29,5 +29,16 @@ describe("rss connector canonicalization", () => {
     expect(candidates[0]).toBe("https://example.com/rss/articles/all/");
     expect(candidates).toContain("https://example.com/feed/");
     expect(candidates).toContain("https://example.com/atom.xml");
+  });
+
+  it("sorts newest-first and applies an explicit bounded item limit", () => {
+    const items = [
+      { title: "old", isoDate: "2026-01-01T00:00:00.000Z" },
+      { title: "new", isoDate: "2026-08-10T00:00:00.000Z" },
+      { title: "middle", isoDate: "2026-06-01T00:00:00.000Z" },
+    ];
+
+    expect(boundedRssItems(items, 2).map((item) => item.title)).toEqual(["new", "middle"]);
+    expect(boundedRssItems(items, undefined)).toEqual(items);
   });
 });

@@ -196,6 +196,7 @@ describe("publishing application service", () => {
       generatedPostId: oid(301),
       reusedExistingPost: false,
       outputLanguage: "en",
+      generatedBy: "rule-based",
     });
     expect(postGeneration.generateDailyPost).toHaveBeenCalledTimes(1);
     expect(editorialShadow.observe).toHaveBeenCalledWith({

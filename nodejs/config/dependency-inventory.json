@@ -10,6 +10,14 @@
       "rationale": "Elasticsearch adapter for post-commit, rebuildable catalog search projections."
     },
     {
+      "name": "@modelcontextprotocol/sdk",
+      "owner": "business-intelligence-mcp",
+      "usage": [
+        "src/mcp/*.ts"
+      ],
+      "rationale": "Standards-compliant local STDIO MCP transport for read-only, bounded business news and report queries from Codex."
+    },
+    {
       "name": "@mozilla/readability",
       "owner": "content",
       "usage": [
@@ -48,6 +56,22 @@
         "src/infrastructure/observability/instrumentation.ts"
       ],
       "rationale": "OpenTelemetry Node SDK lifecycle and context propagation."
+    },
+    {
+      "name": "@simplewebauthn/server",
+      "owner": "platform-security",
+      "usage": [
+        "src/infrastructure/webauthn/simpleWebAuthnAdapter.ts"
+      ],
+      "rationale": "WebAuthn option generation and cryptographic assertion verification, isolated behind the passkey application port."
+    },
+    {
+      "name": "@xdevplatform/xdk",
+      "owner": "x-publishing-integration",
+      "usage": [
+        "src/infrastructure/x/xdkOAuthProvider.ts"
+      ],
+      "rationale": "Official X API SDK, isolated to the OAuth2 PKCE and user-context infrastructure adapter."
     },
     {
       "name": "amqplib",
@@ -192,6 +216,15 @@
       "rationale": "Runtime schema validation."
     },
     {
+      "name": "mongodb",
+      "owner": "platform-data",
+      "usage": [
+        "src/infrastructure/mongodb/businessIntelligenceReadRepository.ts",
+        "src/mcp/businessIntelligenceRuntime.ts"
+      ],
+      "rationale": "Lightweight, read-only MCP database access without loading the application-wide Mongoose model registry."
+    },
+    {
       "name": "mongoose",
       "owner": "platform-data",
       "usage": [
@@ -257,6 +290,14 @@
         "tests"
       ],
       "rationale": "Coverage provider for Vitest guard suites."
+    },
+    {
+      "name": "selenium-webdriver",
+      "owner": "qa",
+      "usage": [
+        "tests/e2e/dashboard/*.mjs"
+      ],
+      "rationale": "Browser-level dashboard action coverage against the deterministic E2E fixture server."
     },
     {
       "name": "supertest",

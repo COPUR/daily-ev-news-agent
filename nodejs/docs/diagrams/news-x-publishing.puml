@@ -12,19 +12,26 @@ participant "LLM Provider" as LLM
 database "MongoDB posted_news" as Ledger
 participant "X API" as X
 
-Editor -> Dashboard : approve news item
-Dashboard -> API : POST /news/{articleId}/approval
-API -> Newsletter : persist approval + audit
-Editor -> Dashboard : rewrite + post
-Dashboard -> API : POST /news/{articleId}/post-to-x
-API -> Newsletter : require approved state
+Editor -> Dashboard : prepare Turkish X draft
+Dashboard -> API : POST /news/{articleId}/prepare-x-post
+API -> Service : managed-account preflight
 API -> Ledger : check deterministic dedupe key
-API -> Service : rewrite approved facts
+API -> Service : rewrite source facts
 Service -> Guardrails : validate prompt, DLP, and media URL
 Guardrails -> LLM : bounded text or multimodal request
 LLM --> Guardrails : strict JSON candidate
 Guardrails --> Service : <=280 chars + exact source URL
-Service -> Ledger : reserve unique key, status=posting
+Service -> Ledger : reserve unique key, status=pending_approval
+Service --> Dashboard : exact text + content hash
+Editor -> Dashboard : approve displayed exact text
+Dashboard -> API : POST /news/{articleId}/approve-and-post-to-x\npostedNewsId + contentHash confirmation
+API -> Service : repeat account/scope/expiry preflight
+API -> Newsletter : persist approval + audit
+Service -> Ledger : atomic status=posting
+note right of Service
+  No model call occurs after
+  the human approval decision.
+end note
 Service -> X : create and verify post
 alt X confirms post
   X --> Service : post id + URL

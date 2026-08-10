@@ -65,10 +65,12 @@ Redis and Elasticsearch are derived.
 | DDD-EDA-020 | P0 | Coupling fitness | Cycles and cross-context repository imports fail CI | Completed |
 | DDD-EDA-021 | P0 | Dependency governance | Allowlist/inventory/storage and messaging policy enforced | Completed |
 | DDD-EDA-022 | P1 | Readiness | Secret/outbox/topology misconfiguration is deterministic | Completed |
-| DDD-EDA-023 | P1 | Blocked-source fallback | Repeated source failures resolve to tested fallback or explicit disable rationale | Planned |
+| DDD-EDA-023 | P1 | Blocked-source continuity | Repeated access failures preserve source intent, allow governed fixed-egress review, use tested approved-channel fallback, and prohibit access-control circumvention | Completed |
 | DDD-EDA-024 | P1 | Signal calibration | Measured false negatives improve without reducing precision | Planned |
 | DDD-EDA-025 | P0 | Production MongoDB HA | Restore, primary failover, lag, pool, and multi-worker lease drills pass | Planned |
 | DDD-EDA-026 | P1 | Retention/capacity | Audit/history retention and archival policies meet capacity SLOs | Planned |
+| DDD-EDA-027 | P0 | HITL implementation dispatch | Human approval and a versioned, data-minimized implementation command commit atomically; Qwen is not called after HITL | Completed |
+| DDD-EDA-028 | P0 | Restricted patch executor | Approved proposal resolves to an immutable patch artifact, runs in an isolated worktree with no secrets/production access, records test evidence, and never deploys without a separate approval | Planned |
 
 ## Distribution boundary
 

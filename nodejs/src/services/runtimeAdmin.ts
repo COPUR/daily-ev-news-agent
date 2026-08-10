@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { env } from "../config/env.js";
 import { RuntimeSecretModel } from "../infrastructure/mongodb/models.js";
+import {
+  decryptRuntimeSecret,
+  encryptRuntimeSecret,
+  resolveRuntimeSecretMasterKey,
+} from "../infrastructure/security/runtimeSecretCrypto.js";
 import { logger } from "../utils/logger.js";
 
 type ConfigSpec = {
@@ -45,6 +49,7 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "DAILY_POST_LANGUAGE", type: "string", description: "Output language", choices: ["en", "tr"] },
   { key: "EDITORIAL_PERSONA", type: "string", description: "Editorial voice for generated daily posts" },
   { key: "DAILY_POST_MAX_CHARACTERS", type: "int", description: "Maximum characters for generated daily post content" },
+  { key: "X_PREMIUM_POST_MAX_CHARACTERS", type: "int", description: "Maximum characters for approved Premium X posts" },
   { key: "LLM_PROVIDER", type: "string", description: "Provider", choices: ["none", "openai", "ollama", "huggingface", "xai"] },
   { key: "AI_HARNESS_SHADOW_MODE", type: "string", description: "Editorial harness execution mode", choices: ["disabled", "observe"] },
   { key: "AI_HARNESS_PROVIDER", type: "string", description: "Editorial harness provider", choices: ["local", "huggingface", "openai", "xai", "ollama"] },
@@ -75,9 +80,11 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "DEDUP_AI_TEMPERATURE", type: "float", description: "Dedup AI adjudicator temperature" },
   { key: "DEDUP_AI_CONFIDENCE_THRESHOLD", type: "float", description: "Min AI confidence required to accept ambiguous duplicate match" },
   { key: "TWITTER_POST_HANDLE", type: "string", description: "X handle for post URLs" },
+  { key: "TWITTER_OAUTH2_CLIENT_ID", type: "string", description: "X OAuth2 confidential-client ID" },
+  { key: "TWITTER_OAUTH2_REDIRECT_URI", type: "string", description: "Exact X OAuth2 callback URI" },
   { key: "SERPER_ENDPOINT", type: "string", description: "Serper endpoint" },
   { key: "INTERNAL_AUTH_USERNAME", type: "string", description: "Internal auth username for JWT lifecycle API" },
-  { key: "INTERNAL_AUTH_TOKEN_TTL_SECONDS", type: "int", description: "Internal auth token TTL in seconds" },
+  { key: "INTERNAL_AUTH_TOKEN_TTL_SECONDS", type: "int", description: "Absolute operator session TTL in seconds; defaults to 10800 (3 hours)" },
   { key: "INTERNAL_AUTH_MAX_FAILED_ATTEMPTS", type: "int", description: "Max failed auth attempts before temporary lockout" },
   { key: "INTERNAL_AUTH_LOCKOUT_SECONDS", type: "int", description: "Temporary lockout duration in seconds after max failed auth attempts" },
   { key: "INTERNAL_AUTH_MIN_RESPONSE_MS", type: "int", description: "Minimum response time for /authenticate to reduce timing attacks" },
@@ -127,6 +134,9 @@ const SECRET_KEYS = [
   "TWITTER_API_SECRET",
   "TWITTER_ACCESS_TOKEN",
   "TWITTER_ACCESS_TOKEN_SECRET",
+  "TWITTER_OAUTH2_CLIENT_ID",
+  "TWITTER_OAUTH2_CLIENT_SECRET",
+  "TWITTER_OAUTH2_TOKEN_BUNDLE",
   "SERPER_API_KEY",
   "XAI_API_KEY",
   "INTERNAL_AUTH_PASSWORD",
@@ -137,10 +147,6 @@ const SECRET_KEYS = [
 type SecretKey = (typeof SECRET_KEYS)[number];
 
 const SECRET_KEY_SET = new Set<string>(SECRET_KEYS);
-const SECRET_ENVELOPE_VERSION = "v1";
-const SECRET_ALGORITHM = "aes-256-gcm";
-const SECRET_IV_BYTES = 12;
-
 let runtimeSecretsHydrated = false;
 
 function asSecretKey(key: string): SecretKey {
@@ -225,49 +231,6 @@ function mask(value?: string | null) {
   return `${value.slice(0, 3)}***${value.slice(-2)}`;
 }
 
-function resolveSecretMasterKey(required: true): Buffer;
-function resolveSecretMasterKey(required: false): Buffer | null;
-function resolveSecretMasterKey(required: boolean): Buffer | null {
-  const raw = String(process.env.RUNTIME_SECRETS_MASTER_KEY ?? "").trim();
-  if (!raw) {
-    if (required) {
-      throw new Error(
-        "RUNTIME_SECRETS_MASTER_KEY is required for DB-backed secret storage. " +
-          "Set it as an environment variable (not in .env files).",
-      );
-    }
-    return null;
-  }
-  return createHash("sha256").update(raw).digest();
-}
-
-function encryptSecretValue(plainText: string, key: Buffer): string {
-  const iv = randomBytes(SECRET_IV_BYTES);
-  const cipher = createCipheriv(SECRET_ALGORITHM, key, iv);
-  const encrypted = Buffer.concat([cipher.update(plainText, "utf8"), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return [
-    SECRET_ENVELOPE_VERSION,
-    iv.toString("base64url"),
-    authTag.toString("base64url"),
-    encrypted.toString("base64url"),
-  ].join(".");
-}
-
-function decryptSecretValue(payload: string, key: Buffer): string {
-  const [version, ivB64, authTagB64, encryptedB64] = String(payload || "").split(".");
-  if (!version || !ivB64 || !authTagB64 || !encryptedB64 || version !== SECRET_ENVELOPE_VERSION) {
-    throw new Error("invalid runtime secret envelope");
-  }
-  const iv = Buffer.from(ivB64, "base64url");
-  const authTag = Buffer.from(authTagB64, "base64url");
-  const encrypted = Buffer.from(encryptedB64, "base64url");
-  const decipher = createDecipheriv(SECRET_ALGORITHM, key, iv);
-  decipher.setAuthTag(authTag);
-  const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]);
-  return plain.toString("utf8");
-}
-
 function setRuntimeSecretValue(key: SecretKey, value: string | undefined) {
   if (!value) {
     delete process.env[key];
@@ -285,7 +248,7 @@ function stripSecretFromEnvFile(secretKey: SecretKey) {
   persistEnvMap(map);
 }
 
-export async function hydrateRuntimeSecretsFromDb(force = false) {
+export async function hydrateRuntimeSecretsFromDb(force = false, options: { log?: boolean } = {}) {
   if (runtimeSecretsHydrated && !force) {
     return { loaded: 0, failed: 0, skipped: true };
   }
@@ -295,12 +258,14 @@ export async function hydrateRuntimeSecretsFromDb(force = false) {
     return { loaded: 0, failed: 0, skipped: false };
   }
 
-  const key = resolveSecretMasterKey(false);
+  const key = resolveRuntimeSecretMasterKey(false);
   if (!key) {
-    logger.warn(
-      { count: rows.length },
-      "runtime_secrets_hydration_skipped_missing_master_key",
-    );
+    if (options.log !== false) {
+      logger.warn(
+        { count: rows.length },
+        "runtime_secrets_hydration_skipped_missing_master_key",
+      );
+    }
     runtimeSecretsHydrated = true;
     return { loaded: 0, failed: rows.length, skipped: true };
   }
@@ -311,22 +276,24 @@ export async function hydrateRuntimeSecretsFromDb(force = false) {
     const secretKey = String(row._id);
     if (!SECRET_KEY_SET.has(secretKey)) continue;
     try {
-      const plainText = decryptSecretValue(row.encryptedValue, key);
+      const plainText = decryptRuntimeSecret(row.encryptedValue, key);
       setRuntimeSecretValue(secretKey as SecretKey, plainText);
       loaded += 1;
     } catch (error) {
       failed += 1;
-      logger.error(
-        {
-          key: secretKey,
-          error: String(error instanceof Error ? error.message : error),
-        },
-        "runtime_secret_decrypt_failed",
-      );
+      if (options.log !== false) {
+        logger.error(
+          {
+            key: secretKey,
+            error: String(error instanceof Error ? error.message : error),
+          },
+          "runtime_secret_decrypt_failed",
+        );
+      }
     }
   }
   runtimeSecretsHydrated = true;
-  logger.info({ loaded, failed }, "runtime_secrets_hydrated");
+  if (options.log !== false) logger.info({ loaded, failed }, "runtime_secrets_hydrated");
   return { loaded, failed, skipped: false };
 }
 
@@ -334,7 +301,7 @@ export async function getRuntimeSecretsReadiness() {
   const persistedSecretCount = await RuntimeSecretModel.countDocuments();
   return {
     persistedSecretCount,
-    masterKeyConfigured: Boolean(resolveSecretMasterKey(false)),
+    masterKeyConfigured: Boolean(resolveRuntimeSecretMasterKey(false)),
   };
 }
 
@@ -405,8 +372,8 @@ export async function setSecret(key: string, value: string) {
   const normalized = value.trim();
   if (!normalized) throw new Error("secret value cannot be empty");
 
-  const masterKey = resolveSecretMasterKey(true);
-  const encryptedValue = encryptSecretValue(normalized, masterKey);
+  const masterKey = resolveRuntimeSecretMasterKey(true);
+  const encryptedValue = encryptRuntimeSecret(normalized, masterKey);
   const maskedPreview = mask(normalized);
 
   await RuntimeSecretModel.updateOne({ _id: secretKey }, { $set: { encryptedValue, maskedPreview } }, { upsert: true });

@@ -5,7 +5,9 @@ Primary runtime is now **Node.js** (`/nodejs`) with a local web dashboard and AP
 ## Current status
 
 - Node.js is the only supported application runtime.
-- MongoDB 8 through Mongoose 9 is the sole application persistence stack.
+- MongoDB 8 is the sole authoritative persistence stack. Application write
+  paths use Mongoose 9; the isolated read-only MCP adapter uses the native
+  MongoDB driver with explicit projections.
 - The local Kubernetes manager is Docker Desktop (`docker-desktop` context,
   kind-backed); the repository does not create a separate kind cluster.
 - Kubernetes data lives on PVC `mongodb-data-mongodb-0`, mounted at `/data/db` in
@@ -149,6 +151,32 @@ Optional overrides:
   document-level `draft -> authorized -> posted` (+ `manual_posted`, `deleted`),
   with per-language variant flow `draft -> preauth -> authorized -> posted`.
 - Dashboard pages for sources, history, observability/charts, logs, and runtime config/secrets.
+- Read-only local Business Intelligence MCP for Codex queries over minimized
+  scraped-news, daily-brief, and pipeline-report contracts.
+- Separate Editorial HITL MCP for guarded Tesla X draft preparation, two-stage
+  human approval, and immutable per-news X publication.
+
+## Query Business News from Codex
+
+The trusted project includes `.codex/config.toml`, which registers the local
+STDIO server `daily_ev_business`. Build the runtime, ensure MongoDB is reachable,
+then restart the local Codex client or start a new task:
+
+```bash
+./scripts/ide/npm24.sh --prefix ./nodejs run build
+./scripts/mcp-business-intelligence.sh
+```
+
+The second command is a manual protocol entrypoint and normally remains managed
+by Codex. It exposes only read-only tools; it cannot publish, edit sources,
+access secrets, run code, or call models. Do not store credential-bearing Mongo
+URIs in `.codex/config.toml`. See
+[`docs/BUSINESS_INTELLIGENCE_MCP.md`](docs/BUSINESS_INTELLIGENCE_MCP.md).
+
+Tesla X drafts use the separate `daily_ev_editorial_hitl` server. It prepares
+only `pending_approval` records through local Qwen, requires one MCP form for
+approve/reject, and requires a second hash-bound form before X publication. See
+[`docs/EDITORIAL_HITL_MCP.md`](docs/EDITORIAL_HITL_MCP.md).
 
 ## CI/CD
 
@@ -176,6 +204,10 @@ Optional overrides:
 - [MongoDB migration and decommission report](docs/architecture/MONGODB_MIGRATION_REPORT.md)
 - [MongoDB-native persistence decision](docs/architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
 - [Observability architecture and SLOs](docs/architecture/OBSERVABILITY_ARCHITECTURE.md)
+- [Business Intelligence MCP](docs/BUSINESS_INTELLIGENCE_MCP.md)
+- [Read-only MCP architecture decision](docs/architecture/ADR-0015-READ-ONLY-BUSINESS-INTELLIGENCE-MCP.md)
+- [Editorial HITL MCP](docs/EDITORIAL_HITL_MCP.md)
+- [Editorial HITL MCP architecture decision](docs/architecture/ADR-0016-EDITORIAL-HITL-MCP.md)
 - [Local Kubernetes deployment](k8s/README.md)
 
 ## Dashboard URL

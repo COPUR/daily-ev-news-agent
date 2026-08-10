@@ -1,6 +1,13 @@
 import type { ArticleRecord } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import { llmGatewayService } from "./llmGateway/index.js";
+import {
+  buildSteerf0cusNewsletterPrompt,
+  buildSteerf0cusNewsletterRevisionPrompt,
+  parseSteerf0cusNewsletterOutput,
+  STEERF0CUS_NEWSLETTER_JSON_SCHEMA,
+  type Steerf0cusEvidence,
+} from "./editorialStyle/steerf0cusCommunication.js";
 
 export type ArticleVariantOutput = {
   title: string;
@@ -65,6 +72,20 @@ function buildPrompt(args: {
   article: Pick<ArticleRecord, "title" | "summary" | "fullText" | "url" | "extractedFacts" | "entities">;
 }): string {
   const target = String(args.targetLanguage || "tr").trim().toLowerCase();
+  if (target === "tr") {
+    return buildSteerf0cusNewsletterPrompt({
+      title: args.article.title,
+      url: args.article.url,
+      summary: args.article.summary,
+      fullText: args.article.fullText,
+      facts: args.article.extractedFacts,
+      entities: args.article.entities,
+      sourceLanguage: args.sourceLanguage,
+      targetLanguage: target,
+      tone: args.tone,
+      contextLevel: args.contextLevel,
+    });
+  }
   const languageLabel = target === "tr" ? "Turkish (Turkiye Turkcesi)" : target;
   const tone = String(args.tone || "playful").trim().toLowerCase();
   const contextLevel = String(args.contextLevel || "turkish,daily,automotive,ev").trim().toLowerCase();
@@ -106,51 +127,22 @@ function truncateText(value: string, max = 3200): string {
 export function buildTurkishLocalLlmPrompt(args: {
   article: Pick<ArticleRecord, "title" | "summary" | "fullText" | "url" | "extractedFacts" | "entities">;
 }): string {
-  const context = [
-    `Baslik: ${String(args.article.title || "")}`,
-    `URL: ${String(args.article.url || "")}`,
-    `Ozet: ${String(args.article.summary || "")}`,
-    `Icerik: ${truncateText(String(args.article.fullText || ""))}`,
-    `Cikarilan_Faktlar: ${JSON.stringify(args.article.extractedFacts ?? {})}`,
-    `Varliklar: ${JSON.stringify(args.article.entities ?? {})}`,
-  ].join("\n");
-
-  return [
-    "Rewrite this article for a Turkish daily EV briefing in a playful and teaching in depth but professional tone.",
-    "",
-    "Output format:",
-    "- A short Turkish headline",
-    "- 4-7 bullet insights (each bullet must be grounded in the article context)",
-    "- 'Neden önemli?' (why it matters) in 2-3 sentences",
-    "- End with: Kaynak: <original URL>",
-    "",
-    "Constraints: No copying long phrases verbatim from the article. No invented numbers. Keep it concise.",
-    "",
-    `Original URL: ${String(args.article.url || "")}`,
-    "",
-    "Article context:",
-    context,
-  ].join("\n");
+  return buildSteerf0cusNewsletterPrompt({
+    title: args.article.title,
+    url: args.article.url,
+    summary: args.article.summary,
+    fullText: truncateText(String(args.article.fullText || ""), 6_000),
+    facts: args.article.extractedFacts,
+    entities: args.article.entities,
+    sourceLanguage: "auto",
+    targetLanguage: "tr",
+    tone: "playful",
+    contextLevel: "engineering,technology-investing,development,ev,ai",
+  });
 }
 
 export function parseTurkishLocalLlmOutput(raw: string, fallbackTitle: string, articleUrl: string): ArticleVariantOutput | null {
-  const text = String(raw || "").trim();
-  if (!text) return null;
-
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  let title = lines.find((line) => !line.startsWith("-")) || fallbackTitle;
-  title = title.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").trim() || fallbackTitle;
-
-  let summary = text
-    .replace(/^#+\s*/, "")
-    .trim()
-    .replace(/Kaynak:\s*<original URL>/gi, `Kaynak: ${articleUrl}`);
-
-  if (!/(^|\n)\s*Kaynak:\s*/i.test(summary)) {
-    summary = `${summary}\n\nKaynak: ${articleUrl}`;
-  }
-
-  return { title, summary: summary.trim() };
+  return parseSteerf0cusNewsletterOutput(raw, { title: fallbackTitle, url: articleUrl });
 }
 
 export async function generateArticleVariant(args: {
@@ -208,9 +200,10 @@ export async function generateArticleVariant(args: {
         provider: "local",
         endpointUrl: env.LOCAL_LLM_BASE_URL,
         model: env.LOCAL_LLM_MODEL,
-        messages: [{ role: "user", content: localTurkishPrompt }],
+        messages: [{ role: "user", content: activePrompt }],
         temperature: 0.6,
         maxTokens: 1200,
+        jsonSchema: STEERF0CUS_NEWSLETTER_JSON_SCHEMA,
         timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
       });
       return {
@@ -251,11 +244,28 @@ export async function generateArticleVariant(args: {
     prompt,
     "Important correction:",
     "Return ONLY valid JSON object with exact keys title, summary.",
+    "summary must be one JSON string, not an array, and must satisfy every section and length rule above.",
     "No explanations, no extra keys, no code fences.",
   ].join("\n\n");
 
-  const parseWithRetry = async (raw: string, providerUsed: "huggingface" | "openai" | "xai" | "ollama") => {
-    let parsed = parseVariantJson(raw);
+  const targetLanguage = String(args.targetLanguage || "").trim().toLowerCase();
+  const evidence: Steerf0cusEvidence = {
+    title: args.article.title,
+    url: args.article.url,
+    summary: args.article.summary,
+    fullText: args.article.fullText,
+    facts: args.article.extractedFacts,
+    entities: args.article.entities,
+  };
+  const parseForTarget = (raw: string) => targetLanguage === "tr"
+    ? parseSteerf0cusNewsletterOutput(raw, evidence)
+    : parseVariantJson(raw);
+
+  const parseWithRetry = async (
+    raw: string,
+    providerUsed: "local_llm" | "huggingface" | "openai" | "xai" | "ollama",
+  ) => {
+    let parsed = parseForTarget(raw);
     if (parsed) return { parsed, raw };
 
     // retry once with stricter instruction
@@ -265,14 +275,13 @@ export async function generateArticleVariant(args: {
     }
     const raw2 = retried.raw;
 
-    parsed = parseVariantJson(raw2);
+    parsed = parseForTarget(raw2);
     if (parsed) return { parsed, raw: raw2 };
     return { parsed: null, raw: raw2 };
   };
 
   let lastError: unknown = null;
   const chain: Array<"local_llm" | "huggingface" | "openai" | "xai" | "ollama"> = [];
-  const targetLanguage = String(args.targetLanguage || "").trim().toLowerCase();
   const localConfigured = Boolean(String(env.LOCAL_LLM_BASE_URL || "").trim());
   if (targetLanguage === "tr" && localConfigured) {
     chain.push("local_llm");
@@ -305,19 +314,29 @@ export async function generateArticleVariant(args: {
       if (policyAudit) {
         policyAudits.push(policyAudit);
       }
-      if (used === "local_llm") {
-        const parsed = parseTurkishLocalLlmOutput(raw, args.article.title, args.article.url);
-        if (!parsed) {
-          throw new ArticleVariantError("Local LLM Turkish conversion returned empty content");
+      let candidateRaw = raw;
+      let rewritePasses = 1;
+      if (used === "local_llm" && targetLanguage === "tr") {
+        const revised = await tryProvider(used, buildSteerf0cusNewsletterRevisionPrompt({
+          ...evidence,
+          candidate: raw,
+        }));
+        if (revised.policyAudit) policyAudits.push(revised.policyAudit);
+        candidateRaw = revised.raw;
+        rewritePasses = 2;
+        if (!parseForTarget(candidateRaw)) {
+          const repaired = await tryProvider(used, [
+            buildSteerf0cusNewsletterRevisionPrompt({ ...evidence, candidate: candidateRaw }),
+            "Critical format correction: 'Neden önemli?' must contain exactly two separate sentences, each ending with a period. Keep exactly title and summary keys.",
+          ].join("\n\n"));
+          if (repaired.policyAudit) policyAudits.push(repaired.policyAudit);
+          candidateRaw = repaired.raw;
+          rewritePasses = 3;
         }
-        return {
-          provider: used,
-          request,
-          response: { raw, model, endpoint_url: endpointUrl, policy_audits: policyAudits },
-          output: parsed,
-        };
       }
-      const parsedAttempt = await parseWithRetry(raw, used);
+      const parsedAttempt = used === "local_llm"
+        ? { parsed: parseForTarget(candidateRaw), raw: candidateRaw }
+        : await parseWithRetry(candidateRaw, used);
       if (!parsedAttempt.parsed) {
         throw new ArticleVariantError(`Article variant model did not return valid JSON (provider=${used})`);
       }
@@ -325,7 +344,13 @@ export async function generateArticleVariant(args: {
       return {
         provider: used,
         request,
-        response: { raw: parsedAttempt.raw, model, endpoint_url: endpointUrl, policy_audits: policyAudits },
+        response: {
+          raw: parsedAttempt.raw,
+          model,
+          endpoint_url: endpointUrl,
+          policy_audits: policyAudits,
+          rewrite_passes: rewritePasses,
+        },
         output: parsedAttempt.parsed,
       };
     } catch (error) {

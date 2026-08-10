@@ -26,6 +26,11 @@ import { createSystemRouter } from "./system.js";
 import { createOAuthDpopAuthMiddleware } from "../security/oauthDpop.js";
 import { parseBooleanQuery, sendError } from "./http.js";
 import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
+import { createXOAuthAdminRouter, createXOAuthCallbackRouter } from "./xOAuth.js";
+import { createPasskeyAuthRouter } from "./passkeyAuth.js";
+import { platformAdminService } from "../services/platformAdmin/index.js";
+import { scraperImprovementApplication } from "../services/scraperImprovement/index.js";
+import { pendingArticleEnrichmentFilter } from "../infrastructure/mongodb/articleEnrichmentQuery.js";
 
 function parseArticle(article: Record<string, any>) {
   const { _id, embedding, variants, relatedLinks, ...publicArticle } = article;
@@ -76,14 +81,20 @@ export function createApiRouter() {
   const router = Router();
   router.use(createHealthRouter());
   router.use(createMetricsRouter());
+  router.use(createPasskeyAuthRouter());
+  router.use(createXOAuthCallbackRouter());
   router.use(createOAuthDpopAuthMiddleware());
+  router.use(createXOAuthAdminRouter());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
   router.use(createCatalogRouter());
   router.use("/dedup-engine", createDedupEngineRouter());
   router.use(createPlatformAdminRouter());
   router.use(createSourcesRouter());
-  router.use(createScraperImprovementsRouter());
-  router.use(createNewsletterRouter({ markSourcesFetchedForRun }));
+  router.use(createScraperImprovementsRouter({ application: scraperImprovementApplication }));
+  router.use(createNewsletterRouter({
+    markSourcesFetchedForRun,
+    authorizeHitlPublish: (request) => platformAdminService().authorizeSecretAdminAccess(request),
+  }));
   router.use(createPipelineRouter());
   router.use(createSystemRouter());
   router.use(createPostsRouter());
@@ -151,15 +162,21 @@ export function createApiRouter() {
     const midnightUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const start = new Date(midnightUtc.getTime() - days * 86_400_000);
     const endExclusive = new Date(midnightUtc.getTime() + 86_400_000);
-    const candidates = await ArticleModel.find({ fullText: null, publishedAt: { $gte: start, $lt: endExclusive } })
+    const candidates = await ArticleModel.find(pendingArticleEnrichmentFilter({
+      publishedAt: { $gte: start, $lt: endExclusive },
+    }))
       .sort({ publishedAt: -1, _id: -1 }).limit(limit).select({ _id: 1 }).lean() as Array<{ _id: unknown }>;
     const ids = candidates.map((article) => String(article._id));
     let cursor = 0;
     await Promise.all(Array.from({ length: Math.min(concurrency, ids.length) }, async () => {
       while (cursor < ids.length) { const index = cursor; cursor += 1; await enrichArticle(ids[index]); }
     }));
-    const filled = ids.length ? await ArticleModel.countDocuments({ _id: { $in: ids }, fullText: { $ne: null } }) : 0;
-    reply.json({ attempted: ids.length, filled, stillMissing: ids.length - filled,
+    const [filled, factsFilled] = ids.length ? await Promise.all([
+      ArticleModel.countDocuments({ _id: { $in: ids }, fullText: { $ne: null } }),
+      ArticleModel.countDocuments({ _id: { $in: ids }, extractedFacts: { $ne: null } }),
+    ]) : [0, 0];
+    reply.json({ attempted: ids.length, filled, factsFilled, stillMissing: ids.length - filled,
+      stillMissingFacts: ids.length - factsFilled,
       windowUtc: { startDate: start.toISOString().slice(0, 10), endDate: midnightUtc.toISOString().slice(0, 10) } });
   });
 

@@ -5,6 +5,9 @@ export type ApprovedNewsContext = {
   language: string;
   title: string;
   summary: string;
+  fullText?: string | null;
+  extractedFacts?: Record<string, unknown> | null;
+  entities?: Record<string, unknown> | null;
   url: string;
   topic: string;
   publishedAt: Date | null;
@@ -20,6 +23,20 @@ export type XPostRewriteResult = {
   audit: Record<string, unknown>;
 };
 
+export type HumanApprovalEvidence = {
+  action: "approve_and_publish_x";
+  actor: string;
+  account: string;
+  confirmedAt: string;
+};
+
+export type XPublishingPreflight = {
+  connected: true;
+  username: string;
+  scopes: string[];
+  accessTokenExpiresAt: string;
+};
+
 export type PostedNewsRecord = {
   id: string;
   dedupeKey: string;
@@ -29,7 +46,9 @@ export type PostedNewsRecord = {
   language: string;
   sourceTitle: string;
   sourceUrl: string;
+  sourcePublishedAt?: Date | null;
   rewrittenText: string;
+  contentHash: string;
   mediaUrl: string | null;
   agentProvider: string;
   agentModel: string;
@@ -38,6 +57,7 @@ export type PostedNewsRecord = {
   xPostId: string | null;
   xPostUrl: string | null;
   postedAt: Date | null;
+  approvalHistory?: HumanApprovalEvidence[];
 };
 
 export interface XPostRewriteAgentPort {
@@ -46,13 +66,22 @@ export interface XPostRewriteAgentPort {
 
 export interface NewsPublishingRepositoryPort {
   getApprovedContext(args: { documentId: string; collectionId: string; articleId: string; language: string }): Promise<ApprovedNewsContext>;
+  getReviewContext(args: { documentId: string; collectionId: string; articleId: string; language: string }): Promise<ApprovedNewsContext>;
   findByDedupeKey(dedupeKey: string): Promise<PostedNewsRecord | null>;
+  findById(id: string): Promise<PostedNewsRecord | null>;
   reserve(args: {
     dedupeKey: string;
     context: ApprovedNewsContext;
     rewrite: XPostRewriteResult;
     contentHash: string;
+    humanApproval?: HumanApprovalEvidence;
+    status?: "pending_approval" | "posting";
   }): Promise<{ record: PostedNewsRecord; created: boolean }>;
+  activateForPublishing(args: {
+    id: string;
+    dedupeKey: string;
+    humanApproval: HumanApprovalEvidence;
+  }): Promise<PostedNewsRecord>;
   reactivateFailed(id: string): Promise<PostedNewsRecord>;
   markPosted(id: string, result: { tweetId: string; url: string; postedAt: string }): Promise<PostedNewsRecord>;
   markFailed(id: string, status: "failed" | "uncertain", error: string): Promise<PostedNewsRecord>;
@@ -61,6 +90,21 @@ export interface NewsPublishingRepositoryPort {
 
 export interface XPublisherPort {
   post(text: string): Promise<{ tweetId: string; url: string; postedAt: string }>;
+}
+
+export interface NewsApprovalPort {
+  approveNewsItem(args: {
+    documentId: string;
+    collectionId: string;
+    articleId: string;
+    approved: true;
+    actor: string;
+    note: string;
+  }): Promise<unknown>;
+}
+
+export interface XPublishingPreflightPort {
+  check(): Promise<XPublishingPreflight>;
 }
 
 export interface NewsPublishingAuditPort {

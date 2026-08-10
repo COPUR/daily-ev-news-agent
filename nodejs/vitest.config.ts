@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // Several integration tests intentionally replace process env and Mongoose
+    // model methods. Keep file execution isolated to prevent cross-file races.
+    fileParallelism: false,
     include: ["tests/**/*.test.ts"],
     exclude: [
       "**/node_modules/**",

@@ -65,4 +65,34 @@ describe("Ollama gateway", () => {
     );
     post.mockRestore();
   });
+
+  it("forwards an explicit JSON schema to Ollama structured output", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValueOnce({
+      data: { message: { content: "{\"title\":\"ok\",\"summary\":\"ok\"}" } },
+    } as any);
+    const schema = {
+      type: "object",
+      additionalProperties: false,
+      required: ["title", "summary"],
+      properties: { title: { type: "string" }, summary: { type: "string" } },
+    };
+    const service = new LlmGatewayService(createDefaultLlmProviderStrategies());
+
+    await service.runChat({
+      provider: "ollama",
+      endpointUrl: "http://127.0.0.1:11434",
+      model: "qwen3.5:latest",
+      messages: [{ role: "user", content: "Return a structured EV summary." }],
+      format: "json",
+      jsonSchema: schema,
+      thinking: false,
+    });
+
+    expect(post).toHaveBeenCalledWith(
+      "http://127.0.0.1:11434/api/chat",
+      expect.objectContaining({ format: schema, think: false }),
+      expect.any(Object),
+    );
+    post.mockRestore();
+  });
 });

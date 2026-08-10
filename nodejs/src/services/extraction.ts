@@ -5,10 +5,10 @@ import { textRetrievalTool } from "./retrievalTools.js";
 const NUMBER_PATTERN = /\b(\d+(?:\.\d+)?)\s*(kwh|gwh|mwh|km|miles|usd|\$|eur|cny|tl|units|vehicles|percent|%)\b/gi;
 
 const TOPIC_RULES: Array<{ topic: Topic; keywords: string[] }> = [
-  { topic: Topic.AV, keywords: ["autonomous", "self-driving", "robotaxi", "driverless", "otonom"] },
+  { topic: Topic.AV, keywords: ["autonomous", "self-driving", "robotaxi", "driverless", "otonom", "fsd"] },
   { topic: Topic.VEHICLE_SOFTWARE, keywords: ["vehicle software", "automotive software", "ota", "middleware"] },
   { topic: Topic.BMS, keywords: ["bms", "battery management", "batarya yönetim"] },
-  { topic: Topic.BATTERY, keywords: ["battery", "batarya", "cell", "cathode", "anode", "lfp", "nmc"] },
+  { topic: Topic.BATTERY, keywords: ["battery", "batarya", "cell", "cathode", "anode", "lfp", "nmc", "bess", "energy storage", "battery storage"] },
   { topic: Topic.SDV, keywords: ["software-defined vehicle", "sdv", "yazılım tanımlı araç"] },
   { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "şarj"] },
 ];
@@ -58,13 +58,30 @@ export async function extractFullTextFromUrl(
 }
 
 export function classifyTopic(title: string, summary?: string | null, fullText?: string | null): Topic {
-  const haystack = [title, summary || "", fullText || ""].join(" ").toLowerCase();
+  const sections = [
+    { text: title, weight: 5 },
+    { text: summary || "", weight: 2 },
+    { text: fullText || "", weight: 1 },
+  ];
+  let bestTopic: Topic = Topic.OTHER;
+  let bestScore = 0;
+
   for (const rule of TOPIC_RULES) {
-    if (rule.keywords.some((keyword) => haystack.includes(keyword.toLowerCase()))) {
-      return rule.topic;
+    let score = 0;
+    for (const section of sections) {
+      const normalized = section.text.toLocaleLowerCase("en-US");
+      for (const keyword of rule.keywords) {
+        const escaped = keyword.toLocaleLowerCase("en-US").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+        if (pattern.test(normalized)) score += section.weight;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestTopic = rule.topic;
     }
   }
-  return Topic.OTHER;
+  return bestTopic;
 }
 
 export function extractFacts(title: string, summary: string | null | undefined, fullText: string | null | undefined, url: string) {

@@ -154,7 +154,7 @@
                   </select>
                 </label>
                 <label>Draft character budget
-                  <input id="setupCharacterBudget" type="number" min="280" max="5000" value="1800" inputmode="numeric" />
+                  <input id="setupCharacterBudget" type="number" min="280" max="1200" value="1200" inputmode="numeric" />
                 </label>
                 <label class="setup-wide">Editorial persona
                   <input id="setupPersona" value="Concise, factual EV newsroom editor" maxlength="500" autocomplete="off" />
@@ -178,7 +178,16 @@
               </div>
               <div class="setup-fields">
                 <label>Account handle
-                  <input id="setupXHandle" placeholder="@your_account" autocomplete="off" />
+                  <input id="setupXHandle" value="@steerf0cus" readonly aria-readonly="true" />
+                </label>
+                <label>X OAuth2 Client ID
+                  <input id="setupXOAuthClientId" placeholder="Confidential client ID" autocomplete="off" />
+                </label>
+                <label>X OAuth2 Client Secret
+                  <input id="setupXOAuthClientSecret" type="password" placeholder="Encrypted; never shown again" autocomplete="new-password" />
+                </label>
+                <label class="setup-wide">Callback URI (register this exact value in X)
+                  <input id="setupXOAuthRedirectUri" value="http://127.0.0.1:8000/oauth/x/callback" readonly aria-readonly="true" />
                 </label>
                 <label>Read bearer token (X sources)
                   <input id="setupXBearerToken" type="password" placeholder="Optional for X source ingestion" autocomplete="new-password" />
@@ -200,7 +209,10 @@
                 </label>
               </div>
               <div class="setup-actions">
-                <button id="setupXSaveBtn" type="button">Save X connection</button>
+                <button id="setupXSaveBtn" type="button">Save app credentials</button>
+                <button id="setupXConnectBtn" type="button">Connect @steerf0cus with X</button>
+                <button id="setupXRefreshTokenBtn" type="button">Refresh X access</button>
+                <button id="setupXDisconnectBtn" type="button">Disconnect</button>
               </div>
             </div>
           </section>
@@ -265,9 +277,12 @@
           <div class="section-heading compact-heading">
             <div>
               <h3 id="scraperImprovementTitle">Scraper improvement proposals</h3>
-              <p>Qwen proposals remain non-executable. Approval only queues isolated sandbox validation.</p>
+              <p>Qwen proposals are policy-gated, non-executable, and audited against required principles and engineering skillsets. Approval only queues isolated sandbox validation.</p>
             </div>
-            <button id="scraperImprovementRefreshBtn" type="button">Refresh proposals</button>
+            <div class="proposal-refresh-controls">
+              <button id="scraperImprovementRefreshBtn" type="button">Refresh proposals</button>
+              <span id="scraperImprovementRefreshStatus" class="muted" role="status" aria-live="polite">Not refreshed yet.</span>
+            </div>
           </div>
           <div id="scraperImprovementProposals" aria-live="polite"><p class="muted">Loading proposals...</p></div>
         </section>
@@ -350,19 +365,20 @@
               <p>Authentication is required before reading or changing schedules, runtime configuration, or secrets.</p>
             </div>
           </div>
-          <div class="admin-auth-grid">
-            <label>Internal API username
-              <input id="adminAuthUserInput" autocomplete="username" />
-            </label>
-            <label>Internal API password
-              <input id="adminAuthPassInput" type="password" autocomplete="current-password" />
-            </label>
+          <div class="passkey-access-panel compact-passkey-panel">
+            <span class="passkey-glyph" aria-hidden="true"><span></span><span></span><span></span></span>
+            <div>
+              <strong>Passwordless administrator access</strong>
+              <p>Use Touch ID, Face ID, Windows Hello, or a FIDO2 security key. Biometric data stays on your device.</p>
+            </div>
           </div>
           <div class="setup-actions">
-            <button id="adminAuthLoginBtn" type="button">Authenticate</button>
-            <button id="adminAuthLogoutBtn" type="button">Logout</button>
+            <button id="adminAuthPasskeyBtn" class="security-primary" type="button">Use passkey</button>
+            <button id="adminAuthPasskeyRegisterBtn" type="button">Create first passkey</button>
+            <button id="adminAuthLogoutBtn" type="button">Lock session</button>
             <button type="button" data-open-tab="config">Open secure configuration</button>
           </div>
+          <p id="adminAuthPasskeyStatus" class="passkey-readiness" aria-live="polite"></p>
           <p id="adminAuthStatus" class="wizard-progress" aria-live="polite"></p>
         </section>
 
@@ -582,7 +598,7 @@
             </select>
           </label>
           <label class="x-api-create-field x-api-wide">Post text
-            <textarea id="xApiText" rows="4" maxlength="280" placeholder="Draft a post for manual review"></textarea>
+            <textarea id="xApiText" rows="8" maxlength="1200" placeholder="Draft a Premium engineering-analysis post for manual review"></textarea>
           </label>
           <label class="x-api-post-id-field">Post ID
             <input id="xApiPostId" inputmode="numeric" placeholder="numeric post ID" />
@@ -699,6 +715,7 @@
           </label>
           <label>Model
             <select id="localLlmModelSelect">
+              <option value="qwen3.5:latest" data-provider="local">qwen3.5:latest (local)</option>
               <option value="phi4:latest" data-provider="local">phi4:latest (local)</option>
               <option value="ytu-ce-cosmos/Turkish-Gemma-9b-T1" data-provider="local">ytu-ce-cosmos/Turkish-Gemma-9b-T1 (local)</option>
               <option value="llama3.1:8b" data-provider="local">llama3.1:8b (local)</option>
@@ -721,7 +738,7 @@
             </label>
             <div class="row local-llm-status-row">
               <span id="localLlmPromptStatus" class="muted"></span>
-              <button id="localLlmCreateSessionBtn" type="button">Create Chat Session</button>
+              <button id="localLlmCreateSessionBtn" type="button">Start Chat With Prompt</button>
             </div>
             <label class="nl-field">Response
               <textarea id="localLlmPromptResponse" rows="10" readonly placeholder="Model response will appear here"></textarea>
@@ -833,28 +850,119 @@
         </div>
       </section>
 
-      <section id="tab-config" class="tab">
-        <h2>Config & Secrets</h2>
-        <div class="row">
-          <input id="internalAuthUserInput" placeholder="Internal API username" />
-          <input id="internalAuthPassInput" type="password" placeholder="Internal API password" />
-          <button id="internalAuthLoginBtn">Authenticate</button>
-          <button id="internalAuthLogoutBtn">Logout</button>
-          <span id="internalAuthStatus" class="muted"></span>
+      <section id="tab-config" class="tab security-tab">
+        <header class="security-hero">
+          <div class="security-hero-copy">
+            <span class="security-eyebrow">Runtime security</span>
+            <h2>Credential Vault</h2>
+            <p>Connect providers without exposing stored values. Credentials are write-only here and return to the dashboard as masked metadata.</p>
+          </div>
+          <div class="security-trust-list" aria-label="Credential safeguards">
+            <span>Encrypted at rest</span>
+            <span>Masked after save</span>
+            <span>Admin session required</span>
+          </div>
+        </header>
+
+        <div class="security-console">
+          <section class="security-card security-auth-card" aria-labelledby="vaultAuthHeading">
+            <header class="security-card-header">
+              <span class="security-step" aria-hidden="true">01</span>
+              <div>
+                <p class="security-kicker">Operator access</p>
+                <h3 id="vaultAuthHeading">Unlock with your passkey</h3>
+                <p>Your device verifies you locally, then this dashboard receives a short-lived administration session.</p>
+              </div>
+            </header>
+            <div class="passkey-access-panel">
+              <span class="passkey-glyph" aria-hidden="true"><span></span><span></span><span></span></span>
+              <div class="passkey-access-copy">
+                <strong>Passwordless by design</strong>
+                <p>Touch ID, Face ID, Windows Hello, and FIDO2 security keys are supported. No biometric or private key leaves the authenticator.</p>
+              </div>
+            </div>
+            <div class="security-form-actions passkey-actions">
+              <button id="internalAuthPasskeyBtn" class="security-primary" type="button">Use passkey</button>
+              <button id="internalAuthPasskeyRegisterBtn" class="security-secondary" type="button">Create first passkey</button>
+              <button id="internalAuthLogoutBtn" class="security-secondary" type="button">Lock vault</button>
+            </div>
+            <p id="internalAuthPasskeyStatus" class="passkey-readiness" role="status" aria-live="polite">Checking passkey readiness...</p>
+            <div id="internalAuthStatus" class="security-status is-locked" role="status" aria-live="polite"></div>
+          </section>
+
+          <section class="security-card vault-editor-card" aria-labelledby="vaultEditorHeading">
+            <header class="security-card-header">
+              <span class="security-step" aria-hidden="true">02</span>
+              <div>
+                <p class="security-kicker">Write-only credential entry</p>
+                <h3 id="vaultEditorHeading">Store or rotate a credential</h3>
+                <p>Select an approved integration key. Existing values are never returned to this form.</p>
+              </div>
+              <div class="configured-counter"><strong id="secretConfiguredCount">0</strong><span>configured</span></div>
+            </header>
+            <div class="security-form-grid">
+              <label class="security-field">
+                <span>Integration credential</span>
+                <select id="secretKeyInput" aria-describedby="secretKeyHelp">
+                  <option value="">Authenticate to load keys</option>
+                </select>
+              </label>
+              <p id="secretKeyHelp" class="security-field-help">Only backend-approved secret keys can be persisted.</p>
+              <div class="security-field">
+                <label for="secretValueInput">New secret value</label>
+                <span class="secret-input-shell">
+                  <input id="secretValueInput" type="password" autocomplete="off" placeholder="Enter a new value" spellcheck="false" aria-describedby="secretValueHelp" />
+                  <button type="button" class="secret-visibility-btn" data-secret-visibility="secretValueInput" aria-label="Show secret value" aria-pressed="false">Show</button>
+                </span>
+                <span id="secretValueHelp" class="security-field-help">Choose a credential before entering a value.</span>
+              </div>
+              <div class="security-form-actions">
+                <button id="secretSetBtn" class="security-primary">Save encrypted</button>
+                <button id="secretClearBtn" class="security-danger">Clear selected</button>
+                <button id="secretRefreshBtn" type="button" class="security-secondary">Refresh status</button>
+              </div>
+            </div>
+            <p id="secretActionStatus" class="security-action-status" role="status" aria-live="polite">No credential value is retained in the form.</p>
+            <aside class="security-notice">
+              <strong>Write-only by design</strong>
+              <span>After save, this dashboard clears the field and displays only the backend-provided masked preview.</span>
+            </aside>
+          </section>
         </div>
-        <div class="row">
-          <input id="configKeyInput" placeholder="Config key (e.g. DAILY_POST_LANGUAGE)" />
-          <input id="configValueInput" placeholder="Value" />
-          <button id="configUpdateBtn">Update Config</button>
-        </div>
-        <div id="configTable"></div>
-        <div class="row">
-          <input id="secretKeyInput" placeholder="Secret key (e.g. OPENAI_API_KEY)" />
-          <input id="secretValueInput" placeholder="Secret value" />
-          <button id="secretSetBtn">Set Secret</button>
-          <button id="secretClearBtn">Clear Secret</button>
-        </div>
-        <div id="secretsTable"></div>
+
+        <section class="security-card secret-inventory-card" aria-labelledby="secretInventoryHeading">
+          <header class="security-card-header">
+            <div>
+              <p class="security-kicker">Connection posture</p>
+              <h3 id="secretInventoryHeading">Credential inventory</h3>
+              <p>Review which integrations are ready without revealing their stored values.</p>
+            </div>
+          </header>
+          <div id="secretsTable" class="secret-inventory-grid"><p class="security-empty-state">Authenticate to inspect credential status.</p></div>
+        </section>
+
+        <details class="security-card config-editor-card">
+          <summary>
+            <span class="security-step" aria-hidden="true">03</span>
+            <span><strong>Runtime configuration</strong><small>Advanced non-secret settings</small></span>
+          </summary>
+          <div class="config-editor-body">
+            <div class="security-form-grid config-editor-grid">
+              <label class="security-field">
+                <span>Configuration key</span>
+                <input id="configKeyInput" placeholder="e.g. DAILY_POST_LANGUAGE" />
+              </label>
+              <label class="security-field">
+                <span>Value</span>
+                <input id="configValueInput" placeholder="Runtime value" />
+              </label>
+              <div class="security-form-actions">
+                <button id="configUpdateBtn" class="security-primary">Update configuration</button>
+              </div>
+            </div>
+            <div id="configTable"></div>
+          </div>
+        </details>
       </section>
 
       <section id="tab-logs" class="tab">

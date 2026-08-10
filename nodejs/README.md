@@ -30,6 +30,31 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
   with per-language variant `post_status` flow `draft -> preauth -> authorized -> posted`.
 - Per-news X publishing: each approved collection item is rewritten by a guarded multimodal agent, published at most once, and persisted in `posted_news`.
 - Dashboard tabs: overview, sources, news, local LLM, LLM Editor (reactive long-text chunking), observability, newsletter, config/secrets, logs.
+- Passkey-first dashboard operator access with WebAuthn user verification and
+  revocable short-lived administration sessions; no password form is rendered.
+- Read-only local MCP adapter for Codex business-news, daily-brief, and ingestion-report queries.
+- Separate Editorial HITL MCP adapter for local-Qwen Tesla X drafts, elicited
+  editorial review, and a second hash-bound confirmation before X publication.
+
+## Business Intelligence MCP
+
+From the repository root, build and run the protocol entrypoint:
+
+```bash
+./scripts/ide/npm24.sh --prefix ./nodejs run build
+./scripts/mcp-business-intelligence.sh
+```
+
+Codex starts this process automatically from the trusted project-scoped
+`.codex/config.toml`. The MCP contract is read-only and data-minimized; scraped
+and generated fields are labelled as untrusted evidence. Setup, Kubernetes
+loopback forwarding, tools, examples, and guardrails are documented in
+`docs/BUSINESS_INTELLIGENCE_MCP.md`.
+
+The editorial server is started by `scripts/mcp-editorial-hitl.sh` and is
+documented in `docs/EDITORIAL_HITL_MCP.md`. Its write scope is limited to
+idempotent draft creation, elicited review, and one exact-text X publication
+after a separate action-time form confirmation.
 
 ## Pattern-based crawler modules (non-n8n)
 Inspired by tool/workflow patterns but implemented as code services:
@@ -39,7 +64,7 @@ Inspired by tool/workflow patterns but implemented as code services:
 - `src/services/connectors/scrape.ts`
   - Uses retrieval tool pattern for resilient link discovery.
   - Selector fallback: if strict selectors return no links, retries with `article/main/a` selectors.
-  - RSS fallback for scrape sources: discovers feed links on list pages and ingests via RSS when HTML list extraction is empty.
+  - RSS fallback for scrape sources: discovers same-page feed links when HTML extraction is empty and can try bounded, operator-configured `rssFallbackUrls` when the list endpoint is blocked. Configured feeds remain subject to robots, SSRF, redirect, timeout, and response-size controls.
 - `src/services/enrichment.ts`
   - Persists retrieval status (blocked/reason/resolved URL) inside extracted facts.
 - `src/services/scraperAdvisor.ts`
@@ -73,9 +98,38 @@ metadata without returning prompt/response previews.
 When enabled, an operator can ask Qwen for one non-executable improvement plan
 from persisted advisory evidence. Qwen remains `toolMode=none`; the plan is
 limited to allowlisted target areas and cannot contain an executable patch.
-Human decisions require a reason. Approval produces
-`approved_for_sandbox`, which does not edit files, run commands, deploy, or
-hot-replace code. Base deployments keep the feature disabled.
+Before persistence, application policy `2026-08-09.3` rejects executable/CLI
+instructions and incompatible targets, enforces minimum risk, and injects
+fixture/TDD, SSRF/robots, architecture/DDD, observability, isolated-canary, and
+separate-approval checks. The policy snapshot is shown in the dashboard;
+Qwen cannot self-assert compliance or gain tools from skillset labels. Human
+decisions require a reason. Approval produces `approved_for_sandbox`, sets the
+implementation lifecycle to `queued`, and atomically writes
+`scraper.improvement.implementation.requested.v1` to the MongoDB transactional
+outbox. Kafka downtime does not fail the decision transaction. The current
+proposal does not contain an applicable patch, so this dispatch does not itself
+edit files, run commands, deploy, or hot-replace code. The Operations dashboard shows a horizontal seven-stage
+workflow, operator workload counters, governance evidence, and the complete
+testing specification plus implementation request state. The implementation
+dispatcher is available; patch, sandbox, and deployment executors are explicitly
+marked unavailable. Base deployments keep the feature disabled.
+
+Qwen is proposal-only in this workflow. A human approve/reject decision never
+invokes the model again. The API exposes
+`qwenReviewRequiredAfterHumanDecision=false`; deterministic policy-version,
+scope, integrity, status-transition, and actor-audit checks still run without
+model involvement. Human approval is proposal-scoped and does not grant Qwen
+new tools or general authority.
+
+Blocked-source continuity preserves the source definition while quarantining
+the failing endpoint through deterministic backoff. Qwen may propose a fixed,
+operator-approved VPN or static proxy only as a non-executable, high-risk
+network-path review. Written authorization, fixed auditable egress,
+publisher-terms review, unchanged access semantics, and separate
+network-security approval are mandatory. Residential proxies, proxy/IP
+rotation, CAPTCHA bypass, identity spoofing, and access-control evasion remain
+rejected. Only explicitly configured official or contractually approved
+content alternatives are eligible for human-reviewed fallback.
 
 ## Quick start (no Docker)
 
@@ -91,6 +145,92 @@ npm run dev
 Open:
 - API health: [http://localhost:8000/health](http://localhost:8000/health)
 - Dashboard: [http://localhost:8000/dashboard/](http://localhost:8000/dashboard/)
+
+### Local passkey bootstrap
+
+The base deployment disables first-passkey bootstrap. The `local-sentinel`
+overlay enables it for exact loopback origins only. Open the dashboard at
+`http://localhost:8000/dashboard/`, select **Create first passkey**, complete
+Touch ID/Windows Hello/FIDO2 verification, then select **Use passkey**. Later
+passkeys can be added only while an operator session is active.
+
+Do not persist passkeys, private keys, session tokens, or fallback credentials
+in local files. The server stores only public credential metadata in MongoDB;
+the browser session token remains in `sessionStorage` and is cleared on lock.
+The operator token uses a three-hour absolute TTL by default. Activity does not
+extend it, and lock/logout or server-side revocation ends it immediately.
+
+For direct local starts, `npm run start` and `npm run dev:all` create a JWT
+signing key in process memory when `INTERNAL_AUTH_JWT_SECRET` is absent. The
+key is never written to `.env` or another file and rotates on restart, so an
+existing browser session must authenticate with its passkey again. Production
+does not generate a fallback key and must receive the signing key from its
+managed secret boundary.
+
+## Managed X OAuth2 publishing
+
+The dashboard `Install > X account` step supports the official X OAuth 2.0
+Authorization Code flow with PKCE for the single managed account
+`@steerf0cus`.
+
+Configure the X developer application as follows:
+
+- App type: `Web App, Automated App or Bot` (confidential client)
+- App permission: `Read and write`
+- Exact callback: `http://127.0.0.1:8000/oauth/x/callback`
+- Requested scopes: `tweet.read users.read tweet.write offline.access`
+- Client ID: copy the exact visible-ASCII value from X Developer Console. Do
+  not retype, transliterate, or normalize look-alike Unicode characters.
+
+The X callback remains on the registered loopback-IP URI. Any subsequent local
+dashboard request on `127.0.0.1` is redirected with its query string to
+`http://localhost:8000`, which is the canonical WebAuthn and `sessionStorage`
+origin. API and OAuth callback paths are not redirected.
+
+Workflow:
+
+1. Authenticate in the dashboard `Administration` tab.
+2. Enter the OAuth2 Client ID and Client Secret under `Install > X account`.
+3. Select `Save app credentials`, then `Connect @steerf0cus with X`.
+4. Authorize the app on X. The callback calls `/2/users/me` and rejects any
+   account other than `@steerf0cus`.
+5. The encrypted refresh token is used automatically near access-token expiry;
+   an authenticated operator can also select `Refresh X access` without seeing
+   or entering the refresh token.
+6. Approve a Turkish news item through the existing HITL workflow before
+   selecting its per-item X publish action.
+
+Security and delivery behavior:
+
+- `@xdevplatform/xdk` is isolated to `src/infrastructure/x/`.
+- Client ID, Client Secret, and the encrypted access/refresh token bundle are
+  stored in MongoDB `runtime_secrets`; real values must not be put in `.env`
+  files. This keeps dashboard setup functional when Kubernetes runtime config
+  is read-only.
+- PKCE verifier values are AES-256-GCM encrypted; state is stored only as a
+  SHA-256 hash in a one-time, TTL-bound MongoDB record.
+- Publish preflight validates account ID, username, required scopes, and token
+  expiry. Expiring tokens are refreshed before `POST /2/tweets`; X responses
+  that omit an unchanged refresh token retain the prior encrypted value.
+- OAuth lifecycle logs expose only stable event/error codes, scope counts,
+  expected username, and expiry timestamps. Authorization URLs, codes, PKCE
+  state/verifier values, client credentials, and tokens are never logged.
+- `posted_news` reservation, human approval, and uncertain-delivery retry
+  blocking remain authoritative. The X SDK has automatic retries disabled.
+- Callback query values are omitted from logs and OAuth responses use
+  `Cache-Control: no-store`.
+
+`RUNTIME_SECRETS_MASTER_KEY` must be injected by the process/deployment secret
+manager and must not be stored in a repository or local env file.
+
+On macOS development hosts, `npm start` and `npm run dev:all` read this key from
+the login Keychain item `daily-ev-news-agent.runtime-secrets-master-key`. When
+the item is absent, the launcher creates it once and passes it only to the child
+process environment. The value is never written to `.env`, command arguments,
+application logs, or repository files. Production remains fail-closed and must
+receive the key from its deployment secret manager. Do not delete or rotate the
+Keychain item without re-encrypting persisted `runtime_secrets`; the existing
+encrypted values depend on that key.
 
 ## Kafka + Outbox (verbose local mode)
 
@@ -203,6 +343,8 @@ Ingestion keeps raw items and marks low-signal normalized articles as `ignored` 
 
 The built-in catalog restores the historical RSS and scrape sources. Sync is idempotent and preserves an operator's existing `enabled` choices and polling timestamps:
 
+The catalog includes the TRM Labs Blog as a same-domain scrape source for blockchain intelligence, crypto compliance, and security analysis. Its selectors accept only dated `https://www.trmlabs.com/resources/blog/<slug>` articles; product and navigation links remain outside the ingestion boundary.
+
 ```bash
 npm run sync:news-sources -- --preserve-enabled=true --disable-dummy=true
 ```
@@ -238,6 +380,13 @@ Guardrails:
 
 ## Local Qwen 3.5
 
+The direct local Node runtime defaults to `ollama` with
+`qwen3.5:latest` for both workflow generation and dashboard Local LLM calls.
+The checked-in `.env.example` carries the same non-secret defaults, so
+`npm run dev` and `npm run start` do not require process-only overrides.
+Compose reliability profiles may explicitly replace these values with the
+deterministic `llm-mock` service.
+
 For the Docker Desktop Kubernetes `local-sentinel` profile, host Ollama
 `qwen3.5:latest` is the shared provider for advisory analysis, ambiguous-only
 dedup, Turkish localization, and daily-post drafting. The overlay enables:
@@ -248,11 +397,18 @@ dedup, Turkish localization, and daily-post drafting. The overlay enables:
 - `NEWS_ANALYSIS_AI_ENABLED=true`
 - `DEDUP_AI_PROVIDER=ollama`
 
-Structured Qwen calls use `think:false` to keep the final JSON channel bounded
-and parseable. All calls pass through `src/services/llmGateway/`; there are no
-direct provider SDK calls from content or dedup services. Advisory analysis is
-serialized in-process for local GPU stability, and failures are fail-open to the
-deterministic workflow.
+Structured Qwen calls use `think:false` and provider JSON Schema constraints to
+keep the final JSON channel bounded and parseable. Turkish newsletter and X
+drafting apply the versioned `steerf0cus-communication-v1` prompt policy. The
+first local pass develops an engineering thesis; a second evidence-editor pass
+removes unsupported mechanisms and first-person claims. Newsletter formatting
+may use one final bounded repair pass only when deterministic validation rejects
+the second response. All calls pass through `src/services/llmGateway/`; there
+are no direct provider SDK calls from content or publishing services.
+
+Turkish article variants use strict `{title, summary}` JSON. `summary` contains
+4-7 grounded bullets, a 2-3 sentence `Neden önemli?` section, and the exact
+source line, with a maximum of 1,200 Unicode characters.
 
 ## New API Endpoints
 - `GET /taxonomy/packs` -> list taxonomy groups and packs.
@@ -263,30 +419,39 @@ deterministic workflow.
   - `jargonMin` / `jargonMax`
 - `PATCH /articles/:articleId/status` now enforces content transition invariants and returns `409` for invalid transitions.
 - `POST /newsletter/documents/:documentId/news/:articleId/approval` approves or revokes one news item.
-- `POST /newsletter/documents/:documentId/news/:articleId/post-to-x` rewrites and posts one approved item.
+- `POST /newsletter/documents/:documentId/news/:articleId/prepare-x-post` creates the exact Turkish draft and reserves it as `pending_approval` without calling X.
+- `POST /newsletter/documents/:documentId/news/:articleId/approve-and-post-to-x` publishes only that prepared draft after a hash-bound HITL decision.
+- Legacy direct and bulk `post-to-x` routes return `409 hitl_draft_required`; they cannot bypass draft review.
 - `GET /posted-news/page` returns the durable per-news publication ledger.
 
 Dashboard additions:
 - Sources tab: `Test Scrape + Signals`.
 - News tab: filters for `trendPack`, `is2026Trend`, `jargon`.
 - Logs tab: signal accepted/rejected counters.
-- Newsletter source cards: per-item approval, guarded rewrite/post, and publication status.
+- Newsletter source cards: managed-account preflight, exact Turkish draft preview, separate HITL publish action, and durable publication status.
+- When the operator session is locked, the HITL desk offers inline passkey authentication and keeps every publish action disabled until the protected X preflight succeeds.
 
 ## Per-news X publishing
 
 Workflow:
 
-1. Approve a source article in the Newsletter tab.
-2. Select the output language and click `Rewrite + Post to X` on that article.
-3. The agent uses a validated RSS media URL with OpenAI/xAI vision when available; otherwise it records a text-only fallback.
-4. The service reserves one language-independent dedupe key before calling X and finalizes the `posted_news` document as `posted`, `failed`, or `uncertain`.
+1. Open `Advanced > Newsletter Workspace` and confirm that the HITL X desk reports `@steerf0cus ready`.
+2. Click `X taslağını hazırla`. The agent creates the final Turkish text and the service stores it as `posted_news.pending_approval`; X is not called.
+3. Inspect the exact text, model/mode metadata, source URL, and content fingerprint shown on the card.
+4. Click `Bu metni onayla ve X'te yayınla`. This second click is the explicit human publication decision bound to the stored row and content hash.
+5. The backend revalidates account identity, scopes, and token expiry before persisting approval, regardless of the UI readiness badge.
+6. The service atomically activates the prepared row, posts its exact stored text without another model call, and finalizes it as `posted`, `failed`, or `uncertain`.
 
 Guardrails:
 
-- The exact source URL is mandatory and the complete output must be at most 280 characters.
+- Premium X drafts are bounded by `X_PREMIUM_POST_MAX_CHARACTERS` (default and hard maximum `1200`).
+- The source URL is optional in public text. If the model includes a URL, it must be the one approved source URL and may appear only once; the source remains mandatory in `posted_news` and the audit/review UI.
+- Qwen receives bounded title, summary, full text, extracted facts, and entities. It has no browser, shell, secret, or infrastructure tools; "research" means evidence analysis and cross-checking within that approved context.
+- The `steerf0cus-communication-v1` policy requires one engineering/system thesis, rejects generic PR phrases and unsupported first-person claims, and limits decorative emoji/hashtags.
 - Secret-like literals, email addresses, and phone numbers block the side effect.
 - Image inputs require public HTTPS DNS resolution and reject private hosts, credentials, nonstandard ports, and signed/secret query parameters.
 - `posting` and `uncertain` documents cannot be retried automatically, preventing duplicate posts after ambiguous X timeouts.
+- Every prepared-draft decision records actor, managed account, action, and timestamp in the approval audit; token material is never included.
 - X and LLM credentials remain runtime-only; `posted_news` stores only compact policy hashes/decisions, never raw requests or secrets.
 
 ## Turkish refine via Hugging Face (YTU)
@@ -324,6 +489,26 @@ Service-level TDD coverage guards (CI-enforced):
 ```bash
 npm run test:tdd:services
 ```
+
+Dashboard Selenium E2E uses the production dashboard assets with an in-memory,
+deterministic fixture API. It never reads MongoDB, runtime secrets, X credentials,
+or external providers:
+
+```bash
+npm run test:e2e:dashboard
+```
+
+The suite navigates all dashboard screens and exercises each scraper-management
+controller family, including source preview/CRUD/toggle/priority actions, pipeline
+run feedback, proposal refresh, trace inspection, and approve/reject after dynamic
+re-render. Browser-native passkey ceremonies, external OAuth redirects, and live X
+publishing remain separate security/UAT boundaries. Use
+`npm run test:e2e:dashboard:headed` for interactive local diagnosis.
+
+Local launchers also provide non-secret development defaults: the due-source worker
+is enabled when `NEWS_SOURCE_WORKER_ENABLED` is unset, and `OLLAMA_BASE_URL` is
+derived from `LOCAL_LLM_ENDPOINT` when Ollama is active. Explicit environment values
+always take precedence; no value is persisted to an `.env` file.
 
 Boundary checklist guardrail (route/repository and cross-domain repository coupling):
 

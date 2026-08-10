@@ -59,4 +59,37 @@ describe("ranking date window", () => {
     expect(selectedIds.has("000000000000000000000004")).toBe(false);
     expect(selectedIds.has("000000000000000000000005")).toBe(false);
   });
+
+  it("keeps one representative when separate clusters describe the same event", () => {
+    const now = new Date("2026-02-17T12:00:00Z");
+    const first = makeArticle(
+      11,
+      new Date("2026-02-17T10:00:00Z"),
+      "Tesla FSD completes 25,000 miles without driver intervention",
+    );
+    const duplicate = makeArticle(
+      12,
+      new Date("2026-02-17T09:30:00Z"),
+      "Tesla owner reaches 25K miles on FSD with zero intervention",
+    );
+    const distinct = makeArticle(
+      13,
+      new Date("2026-02-17T09:00:00Z"),
+      "CATL starts production of a new grid battery cell",
+    );
+    const clusterSizes = new Map<string, number>([
+      [first.id, 1],
+      [duplicate.id, 1],
+      [distinct.id, 1],
+    ]);
+
+    const selected = selectTopArticles([first, duplicate, distinct], clusterSizes, 1, 3, 3, {
+      lookbackDays: 3,
+      now,
+    });
+
+    expect(selected).toHaveLength(2);
+    expect(selected.some((article) => article.id === distinct.id)).toBe(true);
+    expect(selected.filter((article) => article.id === first.id || article.id === duplicate.id)).toHaveLength(1);
+  });
 });

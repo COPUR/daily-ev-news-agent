@@ -219,4 +219,18 @@ describe("PlatformAdminApplicationService", () => {
     await service.authorizeSecretAdminAccess({ headers: {} } as any);
     expect(auth.authorizeRequest).toHaveBeenCalledTimes(1);
   });
+
+  it("rejects a non-ASCII X OAuth client ID before writing to the secret store", async () => {
+    const runtime = runtimePortMock();
+    const service = new PlatformAdminApplicationService(
+      authPortMock(),
+      schedulerPortMock(),
+      runtime,
+      { requireSecretAuth: true },
+    );
+
+    await expect(service.setSecret("TWITTER_OAUTH2_CLIENT_ID", "client-\u0445-id"))
+      .rejects.toMatchObject({ code: "invalid_x_client_id", statusCode: 400 });
+    expect(runtime.setSecret).not.toHaveBeenCalled();
+  });
 });

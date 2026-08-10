@@ -84,6 +84,7 @@ helm upgrade --install otel-collector open-telemetry/opentelemetry-collector \
 kubectl --context "${CONTEXT}" apply --filename "${ROOT_DIR}/k8s/observability/agent-network-policy.yaml"
 kubectl --context "${CONTEXT}" apply --filename "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 kubectl --context "${CONTEXT}" apply --filename "${ROOT_DIR}/k8s/observability/grafana-dashboard.yaml"
+kubectl --context "${CONTEXT}" apply --kustomize "${ROOT_DIR}/k8s/observability/dashboards"
 
 echo "[observability] stack ready on context ${CONTEXT}"
 echo "[observability] start local access with: ./scripts/observability-forward.sh"

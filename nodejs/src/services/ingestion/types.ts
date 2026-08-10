@@ -42,6 +42,13 @@ export type ScrapeAdvisorAction =
   | "disable_source"
   | "manual_review";
 
+export type SourceContinuityPolicy = {
+  preserveSource: true;
+  accessCircumventionAllowed: false;
+  approvedAlternativesOnly: true;
+  allowedChannels: readonly ["official_rss", "official_api", "official_newsletter", "approved_syndication"];
+};
+
 export interface ScrapeAdvisorInput {
   sourceId: string;
   sourceName: string;
@@ -60,6 +67,7 @@ export interface ScrapeAdvisorResult {
   diagnosis: string;
   confidence: number;
   issueCodes: ScrapeIssueCode[];
+  continuityPolicy: SourceContinuityPolicy;
   provider: string;
   model: string;
   durationMs: number;

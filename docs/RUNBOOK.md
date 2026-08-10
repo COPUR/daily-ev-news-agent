@@ -33,6 +33,11 @@ Primary runtime is `$REPO_ROOT/nodejs`.
 
 ## Local Qwen 3.5 workflow
 
+Direct local Node runs persist the non-secret defaults
+`LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen3.5:latest`, and
+`LOCAL_LLM_MODEL=qwen3.5:latest` in `.env.example`; an existing ignored `.env`
+must carry the same values. Tokens and encryption keys remain runtime-only.
+
 The `local-sentinel` Kubernetes overlay routes these bounded workflows through
 host Ollama `qwen3.5:latest`:
 
@@ -72,9 +77,13 @@ kubectl -n daily-ev-news rollout restart statefulset/daily-ev-news-agent
 ```
 
 This disables advisory inference and proposal/decision mutations. Existing
-trace and proposal records remain read-only for incident review. An
-`approved_for_sandbox` proposal is not deployed code; no runtime patch executor
-exists.
+trace and proposal records remain read-only for incident review. An approval
+atomically queues `scraper.improvement.implementation.requested.v1`; it is not
+deployed code and no runtime patch executor exists. Inspect the proposal's
+`implementation.requestId` and the matching `event_outbox` record when dispatch
+is delayed. A `422 scraper_improvement_policy_rejected` response means the
+server-owned governance gate rejected Qwen output before persistence. Review
+the clause ID in the response and run trace; do not bypass or weaken the gate.
 
 The next overlay reconcile restores the declared local profile value. Keep the
 base value disabled for non-local environments until separately approved.
@@ -121,17 +130,41 @@ Kubernetes Secret read command printed by the setup script; never persist it.
 Set `OBSERVABILITY_REFRESH_REPOS=true` only when the local Helm index must be
 refreshed; normal reconciles use the cached index and pinned chart versions.
 
+## Grafana business and technical reports
+
+After `observability-forward.sh` is running, open:
+
+- Business outcomes: `http://127.0.0.1:3000/d/daily-ev-business-outcomes`
+- Technical operations: `http://127.0.0.1:3000/d/daily-ev-technical-operations`
+- Service overview: `http://127.0.0.1:3000/d/daily-ev-news-agent`
+
+The business report shows the latest completed content funnel, signal acceptance,
+source-attempt outcomes, completed runs, and editorial output mix. The technical
+report shows HTTP RED metrics, pipeline/stage/connector p95 latency, Node.js
+runtime pressure, pod restarts, and redacted warnings/errors. These are read-only
+operational projections; use MongoDB-backed application screens and APIs for
+authoritative editorial or publishing decisions.
+
+After an application restart, HTTP/runtime panels populate immediately. Latest
+pipeline and source gauges require one completed run with business activity or a
+real connector attempt; no-op polling runs do not erase them. Historical counters
+remain queryable for the Prometheus retention window.
+
 ## Observability incident triage
 
 1. Open Alertmanager at `http://127.0.0.1:9093` and identify the firing rule,
    labels, start time, and runbook link.
-2. Open the `Daily EV News Agent - Service Overview` Grafana dashboard and
-   confirm request rate, 5xx ratio, p95 latency, and pod restarts.
-3. Follow an exemplar or `trace_id` into Tempo, then use the trace-to-logs link
+2. Open `Daily EV News Agent - Technical Operations` for request rate, 5xx ratio,
+   p95 latency, stage/connector latency, pod restarts, and redacted errors. Use
+   `Daily EV News Agent - Service Overview` for the SLO summary.
+3. If the incident concerns missing or low-quality output, compare the same time
+   window in `Daily EV News Agent - Business Outcomes` and inspect the content
+   funnel, signal acceptance, source reliability, and editorial-output result.
+4. Follow an exemplar or `trace_id` into Tempo, then use the trace-to-logs link
    to inspect redacted Loki records for the same request.
-4. Compare the failure window with Kubernetes warning events and dependency
+5. Compare the failure window with Kubernetes warning events and dependency
    readiness in Headlamp or `kubectl`.
-5. Apply the smallest bounded fix, run focused tests and `npm run verify:fast`,
+6. Apply the smallest bounded fix, run focused tests and `npm run verify:fast`,
    then verify that the alert resolves and the SLI recovers.
 
 The local Alertmanager receiver intentionally has no external delivery target.

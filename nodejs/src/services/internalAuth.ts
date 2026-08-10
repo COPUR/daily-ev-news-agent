@@ -359,7 +359,7 @@ function loadConfig(): InternalAuthConfig {
   const jwtSecret = safeString(env.INTERNAL_AUTH_JWT_SECRET);
   const issuer = safeString(env.INTERNAL_AUTH_ISSUER) || "daily-ev-news-agent.internal";
   const audience = safeString(env.INTERNAL_AUTH_AUDIENCE) || "internal-api";
-  const tokenTtlSeconds = Math.max(60, Math.min(Number(env.INTERNAL_AUTH_TOKEN_TTL_SECONDS ?? 900), 86_400));
+  const tokenTtlSeconds = Math.max(60, Math.min(Number(env.INTERNAL_AUTH_TOKEN_TTL_SECONDS ?? 10_800), 86_400));
   const maxFailedAttempts = Math.max(1, Math.min(Number(env.INTERNAL_AUTH_MAX_FAILED_ATTEMPTS ?? 5), 50));
   const lockoutSeconds = Math.max(5, Math.min(Number(env.INTERNAL_AUTH_LOCKOUT_SECONDS ?? 300), 86_400));
   const minResponseMs = Math.max(0, Math.min(Number(env.INTERNAL_AUTH_MIN_RESPONSE_MS ?? 250), 10_000));
@@ -387,14 +387,6 @@ function loadConfig(): InternalAuthConfig {
       "INTERNAL_AUTH_JWT_SECRET is missing or too short (minimum 32 chars)",
     );
   }
-  if (!password && !passwordHash) {
-    throw new InternalAuthError(
-      503,
-      "auth_unconfigured",
-      "Set INTERNAL_AUTH_PASSWORD or INTERNAL_AUTH_PASSWORD_HASH",
-    );
-  }
-
   return {
     username,
     password: password || null,
@@ -534,6 +526,107 @@ function parseBearerToken(request: Request): string {
   return token;
 }
 
+async function issueAuthenticatedSession(
+  config: InternalAuthConfig,
+  metadata: RequestMetadata,
+  authenticationMethod: "password" | "passkey",
+): Promise<InternalAuthAuthenticateResult> {
+  const now = new Date();
+  const iat = currentUnix();
+  const exp = iat + config.tokenTtlSeconds;
+  const payload: JwtPayload = {
+    sub: config.username,
+    jti: randomUUID(),
+    iss: config.issuer,
+    aud: config.audience,
+    iat,
+    exp,
+  };
+  const token = signJwt(payload, config.jwtSecret);
+
+  await InternalAuthTokenModel.updateMany({
+      username: config.username,
+      tokenActive: true,
+      $or: [{ expiresAt: { $lte: now } }, { revokedAt: { $ne: null } }],
+    }, { $set: {
+      tokenActive: false,
+      revokedAt: now,
+      revokedReason: "expired_or_revoked_cleanup",
+    } },
+  );
+
+  await InternalAuthTokenModel.updateMany({ username: config.username, tokenActive: true }, { $set: {
+      tokenActive: false,
+      revokedAt: now,
+      revokedReason: "replaced_on_authenticate",
+    } },
+  );
+
+  await InternalAuthTokenModel.create({
+      username: config.username,
+      jti: payload.jti,
+      tokenHash: tokenHash(token),
+      tokenActive: true,
+      issuedAt: new Date(iat * 1000),
+      expiresAt: new Date(exp * 1000),
+    });
+
+  logger.info(
+    {
+      username: config.username,
+      authenticationMethod,
+      jti: payload.jti,
+      expiresAt: new Date(exp * 1000).toISOString(),
+      clientIp: metadata.clientIp,
+      requestId: metadata.requestId,
+      userAgent: metadata.userAgent,
+    },
+    "internal_auth_authenticated",
+  );
+
+  return {
+    token,
+    tokenType: "Bearer",
+    expiresInSeconds: config.tokenTtlSeconds,
+    issuedAt: new Date(iat * 1000).toISOString(),
+    expiresAt: new Date(exp * 1000).toISOString(),
+  };
+}
+
+export function isPrivateOrLoopbackRequest(request: Request): boolean {
+  const metadata = extractRequestMetadata(request);
+  return metadata.clientIp !== "unknown" && isPrivateOrLoopbackIp(metadata.clientIp);
+}
+
+export async function authenticatePasskeySubject(
+  username: string,
+  request: Request,
+): Promise<InternalAuthAuthenticateResult> {
+  const config = loadConfig();
+  const metadata = extractRequestMetadata(request);
+  try {
+    enforceNetworkPolicy(config, metadata);
+    enforceRequestRateLimit(config, metadata);
+    if (!safeEqualString(safeString(username), config.username)) {
+      throw new InternalAuthError(403, "passkey_subject_invalid", "Passkey subject does not match internal operator");
+    }
+    return await issueAuthenticatedSession(config, metadata, "passkey");
+  } catch (error) {
+    logger.error(
+      {
+        authenticationMethod: "passkey",
+        code: error instanceof InternalAuthError ? error.code : "session_issue_failed",
+        error: redactSensitive(String(error instanceof Error ? error.message : error)),
+        username: safeString(username) || null,
+        clientIp: metadata.clientIp,
+        requestId: metadata.requestId,
+      },
+      "internal_auth_passkey_rejected",
+    );
+    throw error;
+  }
+}
+
 export async function authenticate(
   username: string,
   password: string,
@@ -569,6 +662,13 @@ export async function authenticate(
     if (!normalizedUser || !normalizedPass) {
       throw new InternalAuthError(400, "auth_bad_request", "username and password are required");
     }
+    if (!config.password && !config.passwordHash) {
+      throw new InternalAuthError(
+        503,
+        "auth_unconfigured",
+        "Set INTERNAL_AUTH_PASSWORD or INTERNAL_AUTH_PASSWORD_HASH",
+      );
+    }
 
     // Validate password hash regardless of username match to reduce user-enumeration timing signal.
     const passwordValid = verifyPasswordAgainstConfig(normalizedPass, config);
@@ -579,65 +679,7 @@ export async function authenticate(
     }
     resetFailedAttempts(config);
 
-    const now = new Date();
-    const iat = currentUnix();
-    const exp = iat + config.tokenTtlSeconds;
-    const payload: JwtPayload = {
-      sub: config.username,
-      jti: randomUUID(),
-      iss: config.issuer,
-      aud: config.audience,
-      iat,
-      exp,
-    };
-    const token = signJwt(payload, config.jwtSecret);
-
-    await InternalAuthTokenModel.updateMany({
-        username: config.username,
-        tokenActive: true,
-        $or: [{ expiresAt: { $lte: now } }, { revokedAt: { $ne: null } }],
-      }, { $set: {
-        tokenActive: false,
-        revokedAt: now,
-        revokedReason: "expired_or_revoked_cleanup",
-      } },
-    );
-
-    await InternalAuthTokenModel.updateMany({ username: config.username, tokenActive: true }, { $set: {
-        tokenActive: false,
-        revokedAt: now,
-        revokedReason: "replaced_on_authenticate",
-      } },
-    );
-
-    await InternalAuthTokenModel.create({
-        username: config.username,
-        jti: payload.jti,
-        tokenHash: tokenHash(token),
-        tokenActive: true,
-        issuedAt: new Date(iat * 1000),
-        expiresAt: new Date(exp * 1000),
-    });
-
-    logger.info(
-      {
-        username: config.username,
-        jti: payload.jti,
-        expiresAt: new Date(exp * 1000).toISOString(),
-        clientIp: metadata.clientIp,
-        requestId: metadata.requestId,
-        userAgent: metadata.userAgent,
-      },
-      "internal_auth_authenticated",
-    );
-
-    return {
-      token,
-      tokenType: "Bearer",
-      expiresInSeconds: config.tokenTtlSeconds,
-      issuedAt: new Date(iat * 1000).toISOString(),
-      expiresAt: new Date(exp * 1000).toISOString(),
-    };
+    return await issueAuthenticatedSession(config, metadata, "password");
   } catch (error) {
     if (error instanceof InternalAuthError) {
       const logPayload = {

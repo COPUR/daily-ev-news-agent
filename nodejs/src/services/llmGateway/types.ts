@@ -24,6 +24,7 @@ export type LlmGatewayPromptRequest = {
   topK?: number;
   minP?: number;
   format?: "json" | "text";
+  jsonSchema?: Record<string, unknown>;
   thinking?: boolean;
 };
 
@@ -40,6 +41,7 @@ export type LlmGatewayChatRequest = {
   topK?: number;
   minP?: number;
   format?: "json" | "text";
+  jsonSchema?: Record<string, unknown>;
   thinking?: boolean;
 };
 

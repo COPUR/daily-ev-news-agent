@@ -99,8 +99,23 @@ export function discoverFeedCandidatesFromHtml(html: string, baseUrl: string): s
     .slice(0, 8);
 }
 
-function toRecords(feed: Awaited<ReturnType<typeof parser.parseString>>, sourceName: string) {
-  return (feed.items ?? [])
+export function boundedRssItems<T extends { isoDate?: string; pubDate?: string }>(items: T[], rawLimit: unknown): T[] {
+  if (rawLimit == null || String(rawLimit).trim() === "") return items;
+  const parsedLimit = Number(rawLimit);
+  const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(500, Math.floor(parsedLimit))) : 200;
+  return items
+    .map((item, index) => ({ item, index, timestamp: Date.parse(String(item.isoDate ?? item.pubDate ?? "")) }))
+    .sort((left, right) => {
+      const leftTime = Number.isFinite(left.timestamp) ? left.timestamp : Number.NEGATIVE_INFINITY;
+      const rightTime = Number.isFinite(right.timestamp) ? right.timestamp : Number.NEGATIVE_INFINITY;
+      return rightTime - leftTime || left.index - right.index;
+    })
+    .slice(0, limit)
+    .map(({ item }) => item);
+}
+
+function toRecords(feed: Awaited<ReturnType<typeof parser.parseString>>, sourceName: string, itemLimit?: unknown) {
+  return boundedRssItems(feed.items ?? [], itemLimit)
     .map((entry) => ({
       externalId: entry.id ?? entry.link,
       title: entry.title ?? "Untitled",
@@ -147,7 +162,7 @@ export async function fetchRss(
           const candidate = await fetchFeedPayload(candidateUrl);
           const feed = await parser.parseString(sanitizeXmlForParser(candidate.payload));
           return {
-            records: toRecords(feed, sourceName),
+            records: toRecords(feed, sourceName, sourceConfig.itemLimit),
             warnings: [`RSS fallback used discovered feed URL: ${candidateUrl}`],
             errors: [],
             sourceConfigUpdates: { ...(baseConfigUpdates ?? {}), url: candidateUrl },
@@ -159,7 +174,7 @@ export async function fetchRss(
       throw new Error("HTML endpoint did not expose a readable RSS/Atom feed");
     }
     const feed = await parser.parseString(sanitizeXmlForParser(payload));
-    return { records: toRecords(feed, sourceName), warnings: [], errors: [], sourceConfigUpdates: baseConfigUpdates };
+    return { records: toRecords(feed, sourceName, sourceConfig.itemLimit), warnings: [], errors: [], sourceConfigUpdates: baseConfigUpdates };
   } catch (error) {
     const detail = isInsideEvsMachineFeed(url) && isRecoverableEntityParseError(error)
       ? "feed XML remained malformed after sanitization"

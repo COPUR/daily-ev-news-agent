@@ -286,6 +286,46 @@ PipelineLogSchema.index({ sourceId: 1, ts: -1 }, { sparse: true });
 PipelineLogSchema.index({ correlationId: 1, ts: -1 }, { sparse: true });
 PipelineLogSchema.index({ traceId: 1, ts: -1 }, { sparse: true });
 
+const ScraperImprovementGovernanceCheckSchema = new Schema(
+  {
+    id: { type: String, required: true },
+    passed: { type: Boolean, required: true },
+    detail: { type: String, required: true },
+  },
+  { _id: false },
+);
+
+const ScraperImprovementGovernanceSchema = new Schema(
+  {
+    policyVersion: { type: String, required: true },
+    decision: { type: String, enum: ["allow", "legacy_unverified"], required: true },
+    principlesApplied: { type: [String], default: [] },
+    skillsetsApplied: { type: [String], default: [] },
+    checks: { type: [ScraperImprovementGovernanceCheckSchema], default: [] },
+    humanApprovalRequired: { type: Boolean, required: true },
+    sandboxRequired: { type: Boolean, required: true },
+    toolAuthority: { type: String, enum: ["none"], required: true },
+  },
+  { _id: false },
+);
+
+const ScraperImprovementImplementationSchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: ["not_requested", "queued", "running", "succeeded", "failed"],
+      required: true,
+      default: "not_requested",
+    },
+    requestId: { type: String, default: null },
+    requestedAt: { type: Date, default: null },
+    startedAt: { type: Date, default: null },
+    finishedAt: { type: Date, default: null },
+    lastError: { type: String, default: null, maxlength: 2000 },
+  },
+  { _id: false },
+);
+
 const ScraperImprovementProposalSchema = new Schema(
   {
     _id: { type: String, required: true, immutable: true },
@@ -307,6 +347,8 @@ const ScraperImprovementProposalSchema = new Schema(
     provider: { type: String, required: true },
     model: { type: String, required: true },
     durationMs: { type: Number, required: true, min: 0 },
+    governance: { type: ScraperImprovementGovernanceSchema, required: true },
+    implementation: { type: ScraperImprovementImplementationSchema, required: true },
     createdAt: { type: Date, required: true },
     decidedAt: { type: Date, default: null },
     decidedBy: { type: String, default: null },
@@ -316,6 +358,7 @@ const ScraperImprovementProposalSchema = new Schema(
 );
 ScraperImprovementProposalSchema.index({ runId: 1, sourceId: 1 }, { unique: true });
 ScraperImprovementProposalSchema.index({ status: 1, createdAt: -1 });
+ScraperImprovementProposalSchema.index({ "implementation.status": 1, "implementation.requestedAt": -1 });
 
 const PostedNewsSchema = new Schema(
   {
@@ -327,6 +370,7 @@ const PostedNewsSchema = new Schema(
     language: { type: String, required: true },
     sourceTitle: { type: String, required: true },
     sourceUrl: { type: String, required: true },
+    sourcePublishedAt: { type: Date, default: null },
     rewrittenText: { type: String, required: true },
     mediaUrl: { type: String, default: null },
     contentHash: { type: String, required: true },
@@ -335,6 +379,8 @@ const PostedNewsSchema = new Schema(
     agentMode: { type: String, required: true },
     agentAudit: { type: Schema.Types.Mixed, default: null },
     status: { type: String, default: "posting" },
+    workflowKind: { type: String, default: "newsletter_publish" },
+    approvalHistory: { type: [Schema.Types.Mixed], default: [] },
     xPostId: { type: String, default: null },
     xPostUrl: { type: String, default: null },
     postedAt: { type: Date, default: null },
@@ -342,10 +388,14 @@ const PostedNewsSchema = new Schema(
   },
   { ...baseOptions, collection: "posted_news", timestamps: true },
 );
-PostedNewsSchema.index({ xPostId: 1 }, { unique: true, sparse: true });
+PostedNewsSchema.index(
+  { xPostId: 1 },
+  { unique: true, partialFilterExpression: { xPostId: { $type: "string" } } },
+);
 PostedNewsSchema.index({ newsletterDocumentId: 1, collectionId: 1 });
 PostedNewsSchema.index({ articleId: 1, createdAt: -1 });
 PostedNewsSchema.index({ status: 1, createdAt: -1 });
+PostedNewsSchema.index({ status: 1, sourcePublishedAt: -1, articleId: 1 });
 
 const HarnessStepSchema = new Schema(
   {
@@ -428,6 +478,46 @@ const InternalAuthTokenSchema = new Schema(
 InternalAuthTokenSchema.index({ username: 1, tokenActive: 1 });
 InternalAuthTokenSchema.index({ expiresAt: 1 });
 
+const InternalAuthPasskeySchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    publicKey: { type: Buffer, required: true },
+    counter: { type: Number, required: true, min: 0 },
+    username: { type: String, required: true },
+    userHandle: { type: String, required: true },
+    rpId: { type: String, required: true },
+    displayName: { type: String, required: true, maxlength: 80 },
+    deviceType: { type: String, required: true },
+    backedUp: { type: Boolean, required: true },
+    transports: { type: [String], default: [] },
+    bootstrapCredential: { type: Boolean, default: false },
+    bootstrapMarker: { type: String, default: undefined },
+    lastUsedAt: { type: Date, default: null },
+  },
+  { ...baseOptions, collection: "internal_auth_passkeys", timestamps: true },
+);
+InternalAuthPasskeySchema.index({ username: 1, rpId: 1, createdAt: -1 });
+InternalAuthPasskeySchema.index(
+  { bootstrapMarker: 1 },
+  { unique: true, partialFilterExpression: { bootstrapMarker: { $type: "string" } } },
+);
+
+const InternalAuthPasskeyChallengeSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    ceremony: { type: String, enum: ["registration", "authentication"], required: true },
+    challenge: { type: String, required: true },
+    origin: { type: String, required: true },
+    rpId: { type: String, required: true },
+    username: { type: String, required: true },
+    userHandle: { type: String, default: null },
+    authorization: { type: String, enum: ["bootstrap", "session"], required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { ...baseOptions, collection: "internal_auth_passkey_challenges", timestamps: true },
+);
+InternalAuthPasskeyChallengeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
 const RuntimeSecretSchema = new Schema(
   {
     _id: { type: String, required: true, immutable: true },
@@ -437,6 +527,33 @@ const RuntimeSecretSchema = new Schema(
   { ...baseOptions, collection: "runtime_secrets", timestamps: true },
 );
 RuntimeSecretSchema.index({ updatedAt: -1 });
+
+const XOAuthAttemptSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    encryptedCodeVerifier: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { ...baseOptions, collection: "x_oauth_attempts", timestamps: true },
+);
+XOAuthAttemptSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const XOAuthConnectionSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    status: { type: String, enum: ["active", "disconnected"], required: true },
+    accountId: { type: String, required: true },
+    username: { type: String, required: true },
+    scopes: { type: [String], default: [] },
+    tokenType: { type: String, required: true },
+    accessTokenExpiresAt: { type: Date, required: true },
+    connectedAt: { type: Date, required: true },
+    refreshedAt: { type: Date, default: null },
+    disconnectedAt: { type: Date, default: null },
+  },
+  { ...baseOptions, collection: "x_oauth_connections", timestamps: true },
+);
+XOAuthConnectionSchema.index({ status: 1, username: 1 });
 
 const NewsletterDocumentSchema = new Schema(
   {
@@ -989,7 +1106,13 @@ export const ScraperImprovementProposalModel = mongoose.models.ScraperImprovemen
 export const PostedNewsModel = mongoose.models.PostedNews || mongoose.model("PostedNews", PostedNewsSchema);
 export const AiHarnessRunModel = mongoose.models.AiHarnessRun || mongoose.model("AiHarnessRun", AiHarnessRunSchema);
 export const InternalAuthTokenModel = mongoose.models.InternalAuthToken || mongoose.model("InternalAuthToken", InternalAuthTokenSchema);
+export const InternalAuthPasskeyModel = mongoose.models.InternalAuthPasskey
+  || mongoose.model("InternalAuthPasskey", InternalAuthPasskeySchema);
+export const InternalAuthPasskeyChallengeModel = mongoose.models.InternalAuthPasskeyChallenge
+  || mongoose.model("InternalAuthPasskeyChallenge", InternalAuthPasskeyChallengeSchema);
 export const RuntimeSecretModel = mongoose.models.RuntimeSecret || mongoose.model("RuntimeSecret", RuntimeSecretSchema);
+export const XOAuthAttemptModel = mongoose.models.XOAuthAttempt || mongoose.model("XOAuthAttempt", XOAuthAttemptSchema);
+export const XOAuthConnectionModel = mongoose.models.XOAuthConnection || mongoose.model("XOAuthConnection", XOAuthConnectionSchema);
 export const NewsletterDocumentModel = mongoose.models.NewsletterDocument || mongoose.model("NewsletterDocument", NewsletterDocumentSchema);
 export const LocalLlmPromptRunModel = mongoose.models.LocalLlmPromptRun || mongoose.model("LocalLlmPromptRun", LocalLlmPromptRunSchema);
 export const LocalLlmChatSessionModel = mongoose.models.LocalLlmChatSession || mongoose.model("LocalLlmChatSession", LocalLlmChatSessionSchema);
@@ -1032,7 +1155,11 @@ export const authoritativeMongoModels = [
   PostedNewsModel,
   AiHarnessRunModel,
   InternalAuthTokenModel,
+  InternalAuthPasskeyModel,
+  InternalAuthPasskeyChallengeModel,
   RuntimeSecretModel,
+  XOAuthAttemptModel,
+  XOAuthConnectionModel,
   NewsletterDocumentModel,
   LocalLlmPromptRunModel,
   LocalLlmChatSessionModel,

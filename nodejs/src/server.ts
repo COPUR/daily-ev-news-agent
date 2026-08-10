@@ -25,6 +25,7 @@ import {
   stopCatalogProjectionDispatcher,
 } from "./services/catalog/index.js";
 import { observeHttpRequest } from "./infrastructure/observability/metrics.js";
+import { createDashboardCanonicalOriginMiddleware } from "./infrastructure/http/dashboardCanonicalOrigin.js";
 
 function installRuntimeWarningFilters() {
   const originalEmitWarning = process.emitWarning.bind(process);
@@ -76,9 +77,12 @@ app.use((request, reply, next) => {
   if (
     noStorePath === "/authenticate"
     || noStorePath === "/logout"
+    || noStorePath.startsWith("/auth/passkeys")
     || noStorePath === "/business"
     || noStorePath.startsWith("/system/secrets")
     || noStorePath.startsWith("/system/config")
+    || noStorePath.startsWith("/oauth/x")
+    || noStorePath.startsWith("/api/oauth/x")
     || noStorePath.startsWith("/catalog/")
     || noStorePath.startsWith("/api/catalog/")
   ) {
@@ -108,6 +112,7 @@ app.use((request, reply, next) => {
   const startedAt = Date.now();
   const pathOnly = String(request.path || request.originalUrl || "").split("?")[0];
   const shouldLog = shouldLogHttpPath(pathOnly);
+  const isOAuthCallback = pathOnly.endsWith("/oauth/x/callback");
 
   if (shouldLog && env.VERBOSE_LOGS) {
     logger.debug(
@@ -115,7 +120,7 @@ app.use((request, reply, next) => {
         requestId,
         method: request.method,
         path: pathOnly,
-        query: redactSensitive(request.query),
+        query: isOAuthCallback ? "[REDACTED]" : redactSensitive(request.query),
         body: truncateLogValue(redactSensitive(request.body), 2000),
       },
       "api_request_started",
@@ -132,7 +137,9 @@ app.use((request, reply, next) => {
       statusCode: reply.statusCode,
       durationMs,
       contentLength: Number(reply.getHeader("content-length") || 0),
-      query: env.VERBOSE_LOGS ? redactSensitive(request.query) : undefined,
+      query: env.VERBOSE_LOGS
+        ? isOAuthCallback ? "[REDACTED]" : redactSensitive(request.query)
+        : undefined,
     };
 
     if (reply.statusCode >= 500) {
@@ -151,6 +158,9 @@ const staticRoot = path.resolve(process.cwd(), "public");
 const apiRouter = createApiRouter();
 
 if (env.SERVE_DASHBOARD_STATIC) {
+  // WebAuthn credentials and sessionStorage are origin-bound. Keep local UI
+  // traffic on localhost while allowing X to call its registered loopback URI.
+  app.use(createDashboardCanonicalOriginMiddleware(env.APP_PORT));
   // Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.
   app.use(express.static(staticRoot));
   app.use("/api", express.static(staticRoot));

@@ -33,7 +33,7 @@ function scrape(input: Omit<NewsSourceDefinition, "sourceType">): NewsSourceDefi
   return { sourceType: SourceType.scrape, ...input };
 }
 
-export const NEWS_SOURCE_CATALOG_VERSION = "2026-08-06.1";
+export const NEWS_SOURCE_CATALOG_VERSION = "2026-08-10.2";
 
 export const NEWS_SOURCE_CATALOG: readonly NewsSourceDefinition[] = [
   rss({ name: "Electrek RSS", enabled: true, priority: 40, pollingMinutes: 180, tags: ["EV", "Battery"], config: { url: "https://electrek.co/feed/" } }),
@@ -41,7 +41,7 @@ export const NEWS_SOURCE_CATALOG: readonly NewsSourceDefinition[] = [
   scrape({ name: "ICCT Publications (Scrape)", enabled: true, priority: 30, pollingMinutes: 720, tags: ["EV", "Battery"], config: { listUrls: ["https://theicct.org/publications/"], articleLinkSelector: "a[href*='/publication/']", sameDomainOnly: true, linkLimit: 25 } }),
   scrape({ name: "ChargedEVs Newswire (Scrape)", enabled: true, priority: 55, pollingMinutes: 360, tags: ["EV", "Battery"], config: { listUrls: ["https://chargedevs.com/newswire/"], articleLinkSelector: "a[href*='/newswire/']", sameDomainOnly: true, linkLimit: 30, denyPatterns: ["#", "/category/", "/tag/", "/page/"] } }),
   scrape({ name: "electrive.com (Scrape)", enabled: true, priority: 60, pollingMinutes: 240, tags: ["EV", "Battery", "SDV"], config: { listUrls: ["https://www.electrive.com/"], articleLinkSelector: "a[href*='/202']", sameDomainOnly: true, allowPatterns: ["electrive.com/202"], denyPatterns: ["/wp-content/", "/wp-json/"], linkLimit: 40 } }),
-  scrape({ name: "GreenCarReports (Scrape)", enabled: true, priority: 65, pollingMinutes: 360, tags: ["EV", "Battery"], config: { listUrls: ["https://www.greencarreports.com/news"], articleLinkSelector: "a.title[href^='/news/']", sameDomainOnly: true, denyPatterns: ["/gallery/", "/image/", "/photos/"], linkLimit: 40 } }),
+  scrape({ name: "GreenCarReports (Scrape)", enabled: true, priority: 65, pollingMinutes: 360, tags: ["EV", "Battery"], config: { listUrls: ["https://www.greencarreports.com/news"], articleLinkSelector: "a.title[href^='/news/']", sameDomainOnly: true, denyPatterns: ["/gallery/", "/image/", "/photos/"], linkLimit: 40, scrapeRssFallback: true, rssFallbackUrls: ["https://feeds.highgearmedia.com/?sites=GreenCarReports"] } }),
   scrape({ name: "Automobilwoche (Scrape)", enabled: true, priority: 66, pollingMinutes: 360, tags: ["EV", "Battery", "SDV", "EU"], config: { listUrls: ["https://www.automobilwoche.de/nachrichten", "https://www.automobilwoche.de/"], articleLinkSelectors: ["a[href*='/amw-']", "article a[href]", "main a[href]"], sameDomainOnly: true, allowPatterns: ["automobilwoche.de/", "/amw-"], denyPatterns: ["/author/", "/events/", "/awards/", "/datencenter/", "/tag/", "/kategorie/", "/newsletters", "/abo", "/jobs", "/podcast", "/resizer/", "#"], linkLimit: 60, scrapeRssFallback: true, resolveArticleDates: true, requirePublishedAt: true, articleDateConcurrency: 3 } }),
   scrape({ name: "Autohome China News (Scrape)", enabled: true, priority: 62, pollingMinutes: 240, tags: ["EV", "Battery", "SDV", "AV", "CN"], config: { listUrls: ["https://www.autohome.com.cn/news/{YYYYMM}/"], articleLinkSelector: "a[href*='/news/202'][href*='.html']", articleLinkSelectors: ["a[href*='/news/202'][href*='.html']", "a[href*='autohome.com.cn/news/202'][href*='.html']"], sameDomainOnly: true, allowPatterns: ["autohome.com.cn/news/202", ".html"], denyPatterns: ["#pvareaid", "/dealer/", "/price/", "/spec/", "/video/", "/pic/"], linkLimit: 60, resolveArticleDates: true, requirePublishedAt: true, articleDateConcurrency: 3 } }),
   rss({ name: "CarbonCredits RSS", enabled: true, priority: 70, pollingMinutes: 360, tags: ["EV", "Battery"], config: { url: "https://carboncredits.com/rss" } }),
@@ -60,12 +60,13 @@ export const NEWS_SOURCE_CATALOG: readonly NewsSourceDefinition[] = [
   rss({ name: "TLDR AI", enabled: true, priority: 108, pollingMinutes: 240, tags: ["AI", "Research"], config: { url: "https://tldr.tech/api/rss/ai" } }),
   scrape({ name: "AVIA Newsroom", enabled: true, priority: 109, pollingMinutes: 360, tags: ["AV", "Policy"], config: { listUrls: ["https://www.theavindustry.org/news"], articleLinkSelectors: ["a[href*='/news/']", "article a[href]", "main a[href]"], sameDomainOnly: true, allowPatterns: ["theavindustry.org/news"], denyPatterns: ["/tag/", "/category/", "#"], linkLimit: 50, scrapeRssFallback: true } }),
   scrape({ name: "The Batch (DeepLearning.ai)", enabled: true, priority: 130, pollingMinutes: 360, tags: ["AI", "Research"], config: { listUrls: ["https://www.deeplearning.ai/the-batch/"], articleLinkSelectors: ["a[href*='/the-batch/issue-']", "a[href*='/the-batch/'][href*='-']"], sameDomainOnly: true, allowPatterns: ["deeplearning.ai/the-batch/"], denyPatterns: ["/tag/", "/about/", "/search/", "#"], linkLimit: 80, scrapeRssFallback: true } }),
-  rss({ name: "Hugging Face Blog", enabled: true, priority: 131, pollingMinutes: 360, tags: ["Open Source AI", "AI"], config: { url: "https://huggingface.co/blog/feed.xml" } }),
+  rss({ name: "Hugging Face Blog", enabled: true, priority: 131, pollingMinutes: 360, tags: ["Open Source AI", "AI"], config: { url: "https://huggingface.co/blog/feed.xml", itemLimit: 100 } }),
   rss({ name: "Tesla North", enabled: true, priority: 132, pollingMinutes: 240, tags: ["Tesla", "FSD", "EV"], config: { url: "https://teslanorth.com/feed/" } }),
   scrape({ name: "Wayve News", enabled: true, priority: 133, pollingMinutes: 360, tags: ["AV", "End-to-End", "SDV"], config: { listUrls: ["https://wayve.ai/press/"], articleLinkSelectors: ["a[href*='/press/']", "article a[href]", "main a[href]"], sameDomainOnly: true, allowPatterns: ["wayve.ai/press/"], denyPatterns: ["/tag/", "/category/", "#"], linkLimit: 50, scrapeRssFallback: true } }),
   rss({ name: "The Neuron", enabled: true, priority: 134, pollingMinutes: 360, tags: ["AI", "Policy"], config: { url: "https://www.theneuron.ai/feed" } }),
   rss({ name: "WardsAuto Tech", enabled: true, priority: 135, pollingMinutes: 360, tags: ["AV", "Industry"], config: { url: "https://www.wardsauto.com/feeds/news/" } }),
   rss({ name: "Techpresso", enabled: false, priority: 136, pollingMinutes: 360, tags: ["AI", "Context"], config: { url: "https://www.techpresso.xyz/feed" } }),
+  scrape({ name: "TRM Labs Blog", enabled: true, priority: 137, pollingMinutes: 360, tags: ["Blockchain Intelligence", "Crypto Compliance", "Security"], config: { listUrls: ["https://www.trmlabs.com/resources/blog"], articleLinkSelectors: ["a[href^='/resources/blog/']", "a[href^='https://www.trmlabs.com/resources/blog/']"], sameDomainOnly: true, allowPatterns: ["trmlabs.com/resources/blog/"], denyPatterns: ["#"], linkLimit: 40, resolveArticleDates: true, requirePublishedAt: true, articleDateConcurrency: 3 } }),
   rss({ name: "Energy-Storage.News", enabled: true, priority: 160, pollingMinutes: 360, tags: ["Battery Tech", "Energy Storage"], config: { url: "https://www.energy-storage.news/feed/" } }),
 ];
 
@@ -88,6 +89,14 @@ export function validateNewsSourceCatalog(catalog: readonly NewsSourceDefinition
       const url = new URL(raw);
       if (url.protocol !== "https:") throw new Error(`Catalog URL must use HTTPS: ${source.name}`);
       if (url.username || url.password) throw new Error(`Catalog URL must not contain credentials: ${source.name}`);
+    }
+    const fallbackUrls = source.sourceType === SourceType.scrape && Array.isArray(source.config.rssFallbackUrls)
+      ? source.config.rssFallbackUrls.map(String)
+      : [];
+    for (const raw of fallbackUrls) {
+      const url = new URL(raw);
+      if (url.protocol !== "https:") throw new Error(`Fallback catalog URL must use HTTPS: ${source.name}`);
+      if (url.username || url.password) throw new Error(`Fallback catalog URL must not contain credentials: ${source.name}`);
     }
   }
 }

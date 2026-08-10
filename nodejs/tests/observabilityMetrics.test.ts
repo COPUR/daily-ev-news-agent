@@ -3,6 +3,8 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import {
   createMetricsRouter,
+  observePipelineRun,
+  observePipelineStage,
   observeHttpRequest,
   renderMetrics,
 } from "../src/infrastructure/observability/metrics.js";
@@ -48,5 +50,107 @@ describe("Prometheus HTTP observability", () => {
 
     expect(after).not.toContain('route="/metrics"');
     expect(after).not.toContain('route="/api/metrics"');
+  });
+
+  it("exports bounded business outcomes without source names or identifiers", async () => {
+    observePipelineStage({ stage: "ingestion", outcome: "success", durationMs: 1250 });
+    observePipelineRun({
+      status: "partial",
+      trigger: "scheduled",
+      durationMs: 4250,
+      itemsIngested: 4,
+      itemsNormalized: 3,
+      duplicatesCount: 2,
+      selectedCount: 1,
+      errorsCount: 1,
+      outputLanguage: "tr",
+      editorialResult: "generated",
+      sources: [{
+        sourceId: "6a78b9d151136735ac82ec17",
+        sourceName: "Confidential Partner Feed",
+        sourceType: "rss",
+        outcome: "success",
+        fetched: 12,
+        ingested: 4,
+        signalAcceptedCount: 5,
+        signalRejectedCount: 2,
+        skippedOutOfRange: 5,
+        skippedMissingPublishedAt: 0,
+        durationMs: 900,
+      }],
+    });
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('daily_ev_news_pipeline_runs_total{status="partial",trigger="scheduled",service="daily-ev-news-agent"}');
+    expect(metrics).toContain('daily_ev_news_pipeline_items_total{kind="selected",service="daily-ev-news-agent"}');
+    expect(metrics).toContain('daily_ev_news_source_attempts_total{source_type="rss",outcome="success",service="daily-ev-news-agent"}');
+    expect(metrics).toContain('daily_ev_news_editorial_outputs_total{result="generated",language="tr",service="daily-ev-news-agent"}');
+    expect(metrics).toContain('daily_ev_news_pipeline_stage_duration_seconds_count{service="daily-ev-news-agent",stage="ingestion",outcome="success"}');
+    expect(metrics).not.toContain("Confidential Partner Feed");
+    expect(metrics).not.toContain("6a78b9d151136735ac82ec17");
+  });
+
+  it("collapses unapproved metric dimensions to bounded fallback labels", async () => {
+    observePipelineRun({
+      status: "attacker-status",
+      trigger: "attacker-trigger",
+      durationMs: 1,
+      itemsIngested: 0,
+      itemsNormalized: 0,
+      duplicatesCount: 0,
+      selectedCount: 0,
+      errorsCount: 0,
+      outputLanguage: "xx",
+      editorialResult: "attacker-result",
+      sources: [{ sourceType: "custom-secret-adapter", outcome: "custom-outcome" }],
+    });
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('status="unknown",trigger="unknown"');
+    expect(metrics).toContain('source_type="other",outcome="unknown",service="daily-ev-news-agent"');
+    expect(metrics).toContain('result="unknown",language="unknown"');
+    expect(metrics).not.toContain("custom-secret-adapter");
+    expect(metrics).not.toContain("attacker-result");
+  });
+
+  it("does not let no-op polling runs erase the latest meaningful business outcome", async () => {
+    observePipelineRun({
+      status: "partial",
+      trigger: "api",
+      durationMs: 1200,
+      itemsIngested: 8,
+      itemsNormalized: 7,
+      duplicatesCount: 1,
+      selectedCount: 5,
+      errorsCount: 2,
+      outputLanguage: "tr",
+      editorialResult: "generated",
+      sources: [{
+        sourceType: "rss",
+        outcome: "success",
+        fetched: 12,
+        ingested: 8,
+        signalAcceptedCount: 9,
+        signalRejectedCount: 3,
+      }],
+    });
+    observePipelineRun({
+      status: "success",
+      trigger: "scheduled",
+      durationMs: 20,
+      itemsIngested: 0,
+      itemsNormalized: 0,
+      duplicatesCount: 0,
+      selectedCount: 0,
+      errorsCount: 0,
+      outputLanguage: "tr",
+      editorialResult: "skipped",
+      sources: [{ sourceType: "rss", skipped: true, outcome: "skipped" }],
+    });
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('daily_ev_news_pipeline_last_run_items{kind="selected",service="daily-ev-news-agent"} 5');
+    expect(metrics).toContain('daily_ev_news_source_last_run_items{kind="signal_accepted",service="daily-ev-news-agent"} 9');
+    expect(metrics).toContain('daily_ev_news_source_last_run_attempts{outcome="success",service="daily-ev-news-agent"} 1');
   });
 });

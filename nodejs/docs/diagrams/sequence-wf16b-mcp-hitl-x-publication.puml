@@ -1,0 +1,59 @@
+@startuml SequenceMcpHitlXPublication
+title WF-16B - MCP Editorial Review and Governed X Publication
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+
+actor Human
+participant "Codex STDIO or Grok HTTP" as Client
+participant "OAuth Resource Boundary\n(HTTP only)" as Auth
+participant "Editorial HITL MCP" as MCP
+participant "X Approval Service" as Service
+database "MongoDB posted_news" as Ledger
+participant "Qwen via llmGateway" as Qwen
+participant "X OAuth2 Adapter" as XAdapter
+participant "X API v2" as X
+
+Human -> Client : request recent Tesla X drafts
+Client -> Auth : MCP list/prepare request
+Auth -> Auth : verify issuer, audience, expiry, scope, sub
+Auth -> MCP : authenticated subject (HTTP) / local trust (STDIO)
+MCP -> Service : prepare bounded candidates
+Service -> Qwen : guarded Turkish rewrite
+Qwen --> Service : <=280 chars + exact source URL
+Service -> Ledger : create pending_approval + content SHA-256
+Service --> Client : minimized draft preview
+
+Human -> Client : review one draft
+Client -> MCP : review_tesla_x_draft(draftId)
+MCP -> Human : form elicitation with exact approve/reject phrase
+Human --> MCP : decision + phrase
+MCP -> Service : conditional review command
+Service -> Ledger : pending_approval -> approved|rejected
+
+Human -> Client : publish approved draft
+Client -> MCP : publish_tesla_x_draft(draftId)
+MCP -> Human : second form with full text, hash, @steerf0cus
+Human --> MCP : exact hash-bound publication phrase
+MCP -> Service : actor + confirmation
+Service -> XAdapter : account/scope/expiry preflight
+XAdapter --> Service : @steerf0cus ready
+Service -> Ledger : approved|failed -> posting (conditional)
+note right of Service
+  Exact stored text only.
+  No model call after HITL.
+end note
+Service -> XAdapter : post(exact stored text)
+XAdapter -> X : create and verify post
+alt Confirmed
+  X --> XAdapter : post id + URL
+  Service -> Ledger : posting -> posted
+else Deterministic failure
+  X --> XAdapter : rejected
+  Service -> Ledger : posting -> failed
+else Ambiguous delivery
+  X --> XAdapter : timeout / unverifiable
+  Service -> Ledger : posting -> uncertain
+end
+Service --> Client : final minimized ledger state
+@enduml

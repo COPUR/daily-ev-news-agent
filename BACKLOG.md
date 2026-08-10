@@ -51,6 +51,7 @@ Prisma/SQLite-era implementation instructions.
 | PLAT-003 | P1 | Catalog projections | Run Redis/Elasticsearch dispatcher failure and replay drills | Projection loss/rebuild and stale-event version protection are demonstrated |
 | PLAT-004 | P2 | Distribution | Reassess MongoDB sharding only after an activation gate is met | `analyzeShardKey`, query sampling, uniqueness, transaction, balancer, and failback ADR approved |
 | PLAT-005 | P1 | Secrets | Integrate managed secret provider with workload identity | Short-lived access and audited rotation work without mounted static credentials |
+| PLAT-006 | P0 | Scraper improvement | Implement the restricted consumer for `scraper.improvement.implementation.requested.v1` | Inbox/idempotency, immutable patch artifact, isolated worktree, bounded tests, audit evidence, crash recovery, and no deployment authority are proven |
 
 ## Completed migration baseline
 

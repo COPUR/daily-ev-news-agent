@@ -1,3 +1,5 @@
+import { env } from "../config/env.js";
+
 export type XApiV2Operation =
   | "create_post"
   | "get_post"
@@ -141,7 +143,9 @@ export function buildXApiV2Request(input: XApiV2RequestInput): XApiV2Request {
     case "create_post": {
       const text = stringValue(input.text);
       if (!text) throw new XApiV2RequestError("Post text is required");
-      if ([...text].length > 280) throw new XApiV2RequestError("Post text exceeds the 280-character approval limit");
+      if ([...text].length > env.X_PREMIUM_POST_MAX_CHARACTERS) {
+        throw new XApiV2RequestError("Post text exceeds the configured Premium X approval limit");
+      }
 
       const replyToPostId = stringValue(input.replyToPostId);
       const quotePostId = stringValue(input.quotePostId);

@@ -47,4 +47,7 @@ export const scraperImprovementApplication = createScraperImprovementApplication
 
 export type ScraperImprovementApplication = typeof scraperImprovementApplication;
 export * from "./application.js";
+export * from "./governance.js";
+export * from "./workflow.js";
+export * from "./events.js";
 export { planScraperImprovementWithLlm } from "./planner.js";

@@ -1,0 +1,145 @@
+import { createHash } from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createEditorialHitlMcpServer } from "../src/editorialMcp/editorialHitlMcp.js";
+import type { XApprovalRepositoryPort } from "../src/services/xApproval/ports.js";
+import { XApprovalService } from "../src/services/xApproval/service.js";
+import type { XApprovalDraft } from "../src/services/xApproval/types.js";
+
+const rewrittenText = "Tesla parçaları yeni tünel aracına güç veriyor. https://example.com/tesla";
+const pending: XApprovalDraft = {
+  id: "11111111-1111-4111-8111-111111111111",
+  articleId: "6a76dbc02ddfad953f72af1e",
+  language: "tr",
+  sourceTitle: "Tesla parts power a tunnel vehicle",
+  sourceUrl: "https://example.com/tesla",
+  sourcePublishedAt: "2026-08-08T06:08:55.000Z",
+  rewrittenText,
+  mediaUrl: null,
+  agentProvider: "local",
+  agentModel: "qwen3.5:latest",
+  agentMode: "text",
+  contentHash: createHash("sha256").update(rewrittenText).digest("hex"),
+  status: "pending_approval",
+  xPostId: null,
+  xPostUrl: null,
+  postedAt: null,
+  createdAt: "2026-08-08T14:48:00.000Z",
+  updatedAt: "2026-08-08T14:48:00.000Z",
+};
+
+function repository(): XApprovalRepositoryPort {
+  return {
+    findTeslaCandidates: vi.fn(async () => []),
+    findByArticle: vi.fn(async () => null),
+    createPendingDraft: vi.fn(),
+    listDrafts: vi.fn(async () => [pending]),
+    findById: vi.fn(async () => pending),
+    decide: vi.fn(async (input) => ({ ...pending, status: input.decision === "approve" ? "approved" : "rejected" })),
+    activateForPublishing: vi.fn(async () => ({ ...pending, status: "posting" })),
+    markPosted: vi.fn(async (_id, result) => ({
+      ...pending,
+      status: "posted",
+      xPostId: result.tweetId,
+      xPostUrl: result.url,
+      postedAt: result.postedAt,
+    })),
+    markFailed: vi.fn(async (_id, status) => ({ ...pending, status })),
+  };
+}
+
+describe("Editorial HITL MCP", () => {
+  const closes: Array<() => Promise<void>> = [];
+  afterEach(async () => Promise.all(closes.splice(0).map((close) => close())));
+
+  async function connected(options: { draft?: XApprovalDraft; elicitation?: "review" | "publish" } = {}) {
+    const repo = repository();
+    const selected = options.draft ?? pending;
+    (repo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(selected);
+    const publishing = {
+      preflight: vi.fn(async () => ({
+        connected: true as const,
+        username: "steerf0cus",
+        scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
+        accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
+      })),
+      post: vi.fn(async () => ({
+        tweetId: "1900000000000000000",
+        url: "https://x.com/steerf0cus/status/1900000000000000000",
+        postedAt: "2026-08-08T14:48:00.000Z",
+      })),
+    };
+    const service = new XApprovalService(
+      repo,
+      { rewrite: vi.fn() } as any,
+      () => new Date("2026-08-08T14:48:00.000Z"),
+      publishing,
+    );
+    const server = createEditorialHitlMcpServer(service);
+    const client = new Client({ name: "editorial-hitl-test", version: "1.0.0" }, {
+      capabilities: { elicitation: { form: {} } },
+    });
+    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      expect(request.params.mode).toBe("form");
+      const isPublish = options.elicitation === "publish";
+      expect(request.params.message).toMatch(isPublish ? /Final X publication confirmation/i : /Human review required/i);
+      return {
+        action: "accept" as const,
+        content: isPublish ? {
+          actor: "human-publisher",
+          confirmation: `PUBLISH_X|${selected.id}|${selected.contentHash}|@steerf0cus`,
+        } : {
+          reviewer: "human-reviewer",
+          decision: "approve",
+          confirmation: `APPROVE ${pending.id}`,
+          note: "Reviewed against the source.",
+        },
+      };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    closes.push(async () => { await client.close(); await server.close(); });
+    return { client, repo, publishing };
+  }
+
+  it("exposes bounded preparation, review, and action-time publication tools", async () => {
+    const { client } = await connected();
+    const tools = await client.listTools();
+
+    expect(tools.tools.map((tool) => tool.name)).toEqual([
+      "list_tesla_x_approval_queue",
+      "prepare_tesla_x_drafts",
+      "review_tesla_x_draft",
+      "publish_tesla_x_draft",
+    ]);
+    expect(tools.tools.find((tool) => tool.name === "list_tesla_x_approval_queue")?.annotations?.readOnlyHint).toBe(true);
+    expect(tools.tools.find((tool) => tool.name === "prepare_tesla_x_drafts")?.annotations?.readOnlyHint).toBe(false);
+    expect(tools.tools.find((tool) => tool.name === "publish_tesla_x_draft")?.annotations?.destructiveHint).toBe(true);
+    expect(client.getInstructions()).toMatch(/form elicitation/i);
+  });
+
+  it("changes approval only after the client supplies a human elicitation response", async () => {
+    const { client, repo } = await connected();
+
+    const result = await client.callTool({ name: "review_tesla_x_draft", arguments: { draftId: pending.id } });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ data: { reviewed: true, draft: { status: "approved" } } });
+    expect(repo.decide).toHaveBeenCalledWith(expect.objectContaining({ reviewer: "human-reviewer", decision: "approve" }));
+  });
+
+  it("publishes exact approved content only after a second human form elicitation", async () => {
+    const approved = { ...pending, status: "approved" as const };
+    const { client, repo, publishing } = await connected({ draft: approved, elicitation: "publish" });
+
+    const result = await client.callTool({ name: "publish_tesla_x_draft", arguments: { draftId: approved.id } });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ data: { published: true, draft: { status: "posted" } } });
+    expect(publishing.post).toHaveBeenCalledWith(approved.rewrittenText);
+    expect(repo.activateForPublishing).toHaveBeenCalledWith(expect.objectContaining({ actor: "human-publisher" }));
+  });
+});

@@ -1,7 +1,19 @@
 import crypto from "node:crypto";
 import type { ScrapeIssueCode } from "../ingestion/types.js";
+import {
+  governScraperImprovementPlan,
+  ScraperImprovementPolicyError,
+  type ScraperImprovementGovernanceSnapshot,
+} from "./governance.js";
+import { buildScraperImprovementWorkflow } from "./workflow.js";
 
 export type ScraperImprovementStatus = "proposed" | "approved_for_sandbox" | "rejected";
+export type ScraperImprovementImplementationStatus =
+  | "not_requested"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed";
 export type ScraperImprovementChangeType =
   | "source_config_patch"
   | "selector_fixture"
@@ -16,7 +28,7 @@ export type ScraperImprovementTargetArea =
   | "robots_policy"
   | "connector_tests";
 
-export type ScraperImprovementPlan = {
+export type ScraperImprovementPlanDraft = {
   changeType: ScraperImprovementChangeType;
   title: string;
   rationale: string;
@@ -26,6 +38,27 @@ export type ScraperImprovementPlan = {
   provider: string;
   model: string;
   durationMs: number;
+};
+
+export type ScraperImprovementPlan = ScraperImprovementPlanDraft & {
+  governance: ScraperImprovementGovernanceSnapshot;
+};
+
+export type ScraperImprovementImplementation = {
+  status: ScraperImprovementImplementationStatus;
+  requestId: string | null;
+  requestedAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+};
+
+export type ScraperImprovementImplementationRequest = {
+  requestId: string;
+  requestedAt: string;
+  requestedBy: string;
+  proposalId: string;
+  correlationId: string;
 };
 
 export type ScraperImprovementEvidence = {
@@ -46,10 +79,11 @@ export type ScraperImprovementProposal = ScraperImprovementEvidence & ScraperImp
   decidedAt: string | null;
   decidedBy: string | null;
   decisionReason: string | null;
+  implementation: ScraperImprovementImplementation;
 };
 
 export interface ScraperImprovementPlannerPort {
-  plan(input: ScraperImprovementEvidence): Promise<ScraperImprovementPlan>;
+  plan(input: ScraperImprovementEvidence): Promise<ScraperImprovementPlanDraft>;
 }
 
 export interface ScraperImprovementRepositoryPort {
@@ -62,6 +96,7 @@ export interface ScraperImprovementRepositoryPort {
     decidedAt: string;
     decidedBy: string;
     decisionReason: string;
+    implementationRequest: ScraperImprovementImplementationRequest | null;
   }): Promise<ScraperImprovementProposal | null>;
 }
 
@@ -81,9 +116,11 @@ export function createScraperImprovementApplication(args: {
   evidenceReader?: ScraperImprovementEvidenceReaderPort;
   now?: () => Date;
   idFactory?: () => string;
+  implementationRequestIdFactory?: () => string;
 }) {
   const now = args.now ?? (() => new Date());
   const idFactory = args.idFactory ?? (() => crypto.randomUUID());
+  const implementationRequestIdFactory = args.implementationRequestIdFactory ?? (() => crypto.randomUUID());
 
   return {
     async propose(input: ScraperImprovementEvidence & { requestedBy: string }) {
@@ -96,7 +133,7 @@ export function createScraperImprovementApplication(args: {
         issueCodes: Array.isArray(input.issueCodes) ? input.issueCodes.slice(0, 12) : [],
         requestedReason: requiredText(input.requestedReason, "requestedReason", 500),
       };
-      const plan = await args.planner.plan(evidence);
+      const plan = governScraperImprovementPlan(await args.planner.plan(evidence));
       const proposal: ScraperImprovementProposal = {
         id: idFactory(),
         ...evidence,
@@ -107,6 +144,14 @@ export function createScraperImprovementApplication(args: {
         decidedAt: null,
         decidedBy: null,
         decisionReason: null,
+        implementation: {
+          status: "not_requested",
+          requestId: null,
+          requestedAt: null,
+          startedAt: null,
+          finishedAt: null,
+          lastError: null,
+        },
       };
       return args.repository.create(proposal);
     },
@@ -135,12 +180,27 @@ export function createScraperImprovementApplication(args: {
       const current = await args.repository.findById(requiredText(input.id, "proposal id", 120));
       if (!current) throw new Error("scraper improvement proposal not found");
       if (current.status !== "proposed") throw new Error(`proposal cannot transition from ${current.status}`);
+      if (input.decision === "approve" && !buildScraperImprovementWorkflow(current).canApproveForSandbox) {
+        throw new ScraperImprovementPolicyError(["approval.governance_required"]);
+      }
+      const decidedAt = now().toISOString();
+      const decidedBy = requiredText(input.actorId, "actorId", 180);
+      const implementationRequest = input.decision === "approve" && current.changeType !== "no_change"
+        ? {
+          requestId: implementationRequestIdFactory(),
+          requestedAt: decidedAt,
+          requestedBy: decidedBy,
+          proposalId: current.id,
+          correlationId: `scraper-improvement:${current.id}`,
+        }
+        : null;
       const updated = await args.repository.decide({
         id: current.id,
         status: input.decision === "approve" ? "approved_for_sandbox" : "rejected",
-        decidedAt: now().toISOString(),
-        decidedBy: requiredText(input.actorId, "actorId", 180),
+        decidedAt,
+        decidedBy,
         decisionReason: reason,
+        implementationRequest,
       });
       if (!updated) throw new Error("proposal changed concurrently");
       return updated;

@@ -17,6 +17,7 @@ vi.mock("../src/services/huggingface.js", () => ({
 
 describe("local LLM prompt provider/model switching", () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     vi.resetModules();
     localChatCompletionMock.mockReset();
     runHuggingFacePromptMock.mockReset();
@@ -61,6 +62,36 @@ describe("local LLM prompt provider/model switching", () => {
       }),
     );
     expect(runHuggingFacePromptMock).not.toHaveBeenCalled();
+  });
+
+  it("stores prompt runs by default so completed responses remain inspectable", async () => {
+    localChatCompletionMock.mockResolvedValue({
+      endpointUrl: "http://127.0.0.1:11434",
+      model: "qwen3.5:latest",
+      durationMs: 21,
+      request: { model: "qwen3.5:latest" },
+      response: { message: { content: "stored-local" } },
+      content: "stored-local",
+      reasoning: null,
+    });
+    const { LocalLlmPromptRunModel } = await import("../src/infrastructure/mongodb/models.js");
+    const createSpy = vi.spyOn(LocalLlmPromptRunModel, "create").mockResolvedValue({
+      get: (key: string) => key === "id" ? "run-stored-1" : new Date("2026-08-10T00:00:00.000Z"),
+    } as any);
+
+    const app = await createTestApp();
+    const res = await request(app).post("/local-llm/prompt").send({
+      userPrompt: "persist this response",
+      provider: "local",
+      model: "qwen3.5:latest",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body?.run?.id).toBe("run-stored-1");
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      status: "success",
+      responseText: "stored-local",
+    }));
   });
 
   it("accepts prompt alias for backward compatibility", async () => {
@@ -141,5 +172,29 @@ describe("local LLM prompt provider/model switching", () => {
     expect(String(res.body?.code || "")).toBe("local_llm_unreachable");
     expect(String(res.body?.detail || "").toLowerCase()).toContain("unreachable");
     expect(localChatCompletionMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates local chat sessions with the Ollama fallback when local settings are blank", async () => {
+    process.env.LOCAL_LLM_BASE_URL = "";
+    process.env.LOCAL_LLM_MODEL = "";
+    process.env.OLLAMA_BASE_URL = "http://host.docker.internal:11434";
+    process.env.OLLAMA_MODEL = "qwen3.5:latest";
+
+    const app = await createTestApp();
+    const { LocalLlmChatSessionModel } = await import("../src/infrastructure/mongodb/models.js");
+    const createSpy = vi.spyOn(LocalLlmChatSessionModel, "create").mockImplementation(async (attributes: any) => ({
+      toObject: () => attributes,
+    }) as any);
+
+    const res = await request(app).post("/local-llm/sessions").send({
+      provider: "local",
+      title: "Tesla localization",
+    });
+
+    expect(res.status).toBe(200);
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
+      endpointUrl: "http://host.docker.internal:11434/api/chat",
+      model: "qwen3.5:latest",
+    }));
   });
 });

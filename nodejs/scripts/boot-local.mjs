@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { buildLocalRuntimeEnv } from "./local-runtime-env.mjs";
+import { injectLocalRuntimeSecretMasterKey } from "./macos-keychain-runtime-secret.mjs";
 
 const nodeRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(nodeRoot, "..");
@@ -29,7 +31,7 @@ run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "mongo:indexes"]);
 const child = spawn(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "dev"], {
   cwd: nodeRoot,
   stdio: "inherit",
-  env: process.env,
+  env: injectLocalRuntimeSecretMasterKey(buildLocalRuntimeEnv(process.env)),
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.on("exit", (code) => { process.exitCode = code ?? 0; });
