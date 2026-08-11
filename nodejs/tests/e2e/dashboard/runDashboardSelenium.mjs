@@ -84,10 +84,13 @@ async function run() {
 
     const pipelineBefore = countRequests(fixture.requests, (item) => item.path === "/pipeline/run/async");
     await page.click("#runPipelineBtn");
+    await page.waitForText("#pipelinePreflightChecklist", "MongoDB authority");
     await waitForRequest(driver, fixture.requests, (item) => item.path === "/pipeline/run/async", pipelineBefore);
     await page.waitForText("#pipelineProgressLabel", "Pipeline completed");
+    assert.match(await (await page.element("#pipelineLogStream")).getAttribute("value"), /Cross-check complete/);
     covered.push("pipeline.run");
     await page.click("#pipelineModalClose");
+    await page.click("#pipelineHideBtn");
 
     await page.openScreen("sources");
     await page.click(`[data-source-action="edit"][data-source-id="${SOURCE_ONE}"]`);

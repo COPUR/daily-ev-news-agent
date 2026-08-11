@@ -15,6 +15,7 @@ import type { CanonicalEventEnvelope } from "./envelope.js";
 import {
   assertEventingGuardrails,
   closeAllEventBrokerPublishers,
+  getEventBrokerPublisher,
   getEventBrokerPublisherForTopic,
   type EventBrokerProvider,
   type EventBrokerPublisher,
@@ -449,7 +450,7 @@ export class EventOutboxDispatcher {
     this.started = true;
     if (!this.options.enabled) return;
     this.timer = setInterval(() => void this.pollOnce(), this.options.pollIntervalMs);
-    void this.pollOnce();
+    void this.initialize();
   }
 
   async stop() {
@@ -462,6 +463,19 @@ export class EventOutboxDispatcher {
   }
 
   private defaultProvider(): EventBrokerProvider | "mixed" { return env.EVENT_BROKER_ROUTING_MODE === "policy" ? "mixed" : env.EVENT_BROKER_PROVIDER === "rabbitmq" ? "rabbitmq" : "kafka"; }
+  private async initialize() {
+    const broker = this.brokerOverride || getEventBrokerPublisher();
+    try {
+      await broker.connect();
+      this.connectedProviders.add(broker.provider);
+    } catch (error) {
+      logger.warn(
+        { provider: broker.provider, error: formatError(error) },
+        "event_outbox_dispatcher_broker_warmup_failed",
+      );
+    }
+    await this.pollOnce();
+  }
   private resolveBroker(topic: string) {
     if (this.brokerOverride) return { provider: this.brokerOverride.provider, publisher: this.brokerOverride };
     const resolved = getEventBrokerPublisherForTopic(topic);

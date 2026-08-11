@@ -105,6 +105,7 @@ const schema = z.object({
   DEDUP_AI_MAX_TOKENS: z.coerce.number().default(260),
   DEDUP_AI_TEMPERATURE: z.coerce.number().default(0),
   DEDUP_AI_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.72),
+  DEDUP_AI_MAX_ADJUDICATIONS_PER_RUN: z.coerce.number().int().min(0).max(100).default(4),
 
   TWITTER_BEARER_TOKEN: z.string().optional(),
   TWITTER_USER_ACCESS_TOKEN: z.string().optional(),

@@ -337,6 +337,52 @@ describe("dedup engine domain", () => {
     expect(aiJudge).toHaveBeenCalledTimes(2);
   });
 
+  it("bounds AI adjudication and keeps budget-exhausted candidates distinct", async () => {
+    const candidates = buildCandidatesFromRawArticles([
+      {
+        id: oid(71),
+        normalizedUrl: "https://example.com/budget-a",
+        title: "Battery platform update",
+        content: "battery platform update alpha",
+        publishedAt: null,
+      },
+      {
+        id: oid(72),
+        normalizedUrl: "https://example.com/budget-b",
+        title: "Vehicle platform update",
+        content: "vehicle platform update beta",
+        publishedAt: null,
+      },
+      {
+        id: oid(73),
+        normalizedUrl: "https://example.com/budget-c",
+        title: "Battery vehicle platform update",
+        content: "battery vehicle platform update alpha beta",
+        publishedAt: null,
+      },
+    ]);
+    const aiJudge = vi.fn(async () => ({
+      verdict: "not_duplicate" as const,
+      confidence: 0.99,
+      reason: "different announcements",
+      provider: "ollama",
+      model: "qwen3.5:latest",
+    }));
+
+    const clusters = await clusterCandidatesWithDecisionSupport(candidates, {
+      policy: {
+        ...DEFAULT_DEDUP_DECISION_POLICY,
+        duplicateScoreThreshold: 2,
+        distinctScoreThreshold: -1,
+        aiMaxAdjudicationsPerRun: 1,
+      },
+      aiJudge,
+    });
+
+    expect(aiJudge).toHaveBeenCalledTimes(1);
+    expect(clusters).toHaveLength(3);
+  });
+
   it("handles missing primary candidate lookups defensively", () => {
     let unstableIdReads = 0;
     const unstableCandidate = {

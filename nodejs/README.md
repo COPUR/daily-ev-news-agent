@@ -372,11 +372,13 @@ Optional AI adjudication is only used when deterministic verdict is `ambiguous`.
 - `DEDUP_AI_MAX_TOKENS=260`
 - `DEDUP_AI_TEMPERATURE=0`
 - `DEDUP_AI_CONFIDENCE_THRESHOLD=0.72`
+- `DEDUP_AI_MAX_ADJUDICATIONS_PER_RUN=4` bounds serial model calls per dedup run.
 
 Guardrails:
 - Secrets are not persisted by dedup adjudication.
 - AI prompt payload is sanitized to redact token-like literals.
 - If AI fails or confidence is below threshold, dedup falls back to deterministic result.
+- When the adjudication budget is exhausted, unresolved candidates remain distinct rather than risking a false duplicate.
 
 ## Local Qwen 3.5
 

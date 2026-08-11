@@ -26,6 +26,7 @@ import { derivePipelineRunStatus, shouldRunContentStages } from "./pipelineStatu
 import { withPipelineRunTrace } from "../infrastructure/observability/pipelineRunTracing.js";
 import { observePipelineRun, observePipelineStage } from "../infrastructure/observability/metrics.js";
 import { pendingArticleEnrichmentFilter } from "../infrastructure/mongodb/articleEnrichmentQuery.js";
+import { formatError } from "../utils/errors.js";
 
 type IngestionLifecycleEventTopic = "news.raw.ingested" | "ingestion.completed";
 
@@ -348,8 +349,27 @@ export type RunPipelineOptions = {
   skipPublishing?: boolean;
 };
 
+type PipelineExecutionOptions = RunPipelineOptions & {
+  runId: string;
+  trigger: RunTrigger;
+  onAccepted?: () => void;
+};
+
+function pipelineFailure(error: unknown, stage: string, runId: string): JsonRecord {
+  const errorRecord = error && typeof error === "object" ? error as Record<string, unknown> : {};
+  return {
+    code: String(errorRecord.code || "pipeline_stage_failed"),
+    name: error instanceof Error ? error.name : "Error",
+    message: formatError(error),
+    stage,
+    runId,
+    correlationId: runId,
+    occurredAt: new Date().toISOString(),
+  };
+}
+
 async function runPipelineExecution(
-  options: RunPipelineOptions & { runId: string; trigger: RunTrigger },
+  options: PipelineExecutionOptions,
 ): Promise<PipelineOutcome> {
   const runId = options.runId;
   const trigger = options.trigger;
@@ -364,6 +384,7 @@ async function runPipelineExecution(
     correlationId: runId,
     traceId: traceContext?.traceId ?? null,
   });
+  options.onAccepted?.();
 
   let ingest = { itemsIngested: 0, errorsCount: 0, sources: [] as JsonRecord[], sourceIdsForDue: [] as string[] };
   let itemsNormalized = 0;
@@ -373,8 +394,11 @@ async function runPipelineExecution(
   let outputLanguage: "en" | "tr" = options?.outputLanguage === "tr" ? "tr" : env.DAILY_POST_LANGUAGE;
   let editorialResult: "generated" | "reused" | "none" | "skipped" = options?.skipPublishing ? "skipped" : "none";
   let runError: string | null = null;
+  let runFailure: JsonRecord | null = null;
+  let activeStage = "ingestion";
 
   try {
+    activeStage = "ingestion";
     const ingestStart = Date.now();
     if (env.VERBOSE_LOGS) {
       logger.debug({ runId, stage: "ingestion", trigger }, "pipeline_stage_started");
@@ -387,6 +411,7 @@ async function runPipelineExecution(
     await logStep({ runId, level: "info", step: "ingestion", message: "Ingestion completed", durationMs: ingestDurationMs, payload: ingest as unknown as JsonRecord });
 
     if (shouldRunContentStages(ingest.itemsIngested)) {
+      activeStage = "normalization";
       const normalizeStart = Date.now();
       if (env.VERBOSE_LOGS) {
         logger.debug({ runId, stage: "normalization", rawItems: ingest.itemsIngested }, "pipeline_stage_started");
@@ -404,6 +429,7 @@ async function runPipelineExecution(
         payload: normalizeStats as unknown as JsonRecord,
       });
 
+      activeStage = "enrichment";
       const enrichStart = Date.now();
       if (env.VERBOSE_LOGS) {
         logger.debug({ runId, stage: "enrichment" }, "pipeline_stage_started");
@@ -420,6 +446,7 @@ async function runPipelineExecution(
         payload: enrichStats as unknown as JsonRecord,
       });
 
+      activeStage = "dedup";
       const dedupStart = Date.now();
       if (env.VERBOSE_LOGS) {
         logger.debug({ runId, stage: "dedup", lookbackDays: env.INGEST_LOOKBACK_DAYS }, "pipeline_stage_started");
@@ -474,6 +501,7 @@ async function runPipelineExecution(
         payload: { reason: "ingestion_worker_cycle" },
       });
     } else {
+      activeStage = "post_generation";
       const rankingStart = Date.now();
       if (env.VERBOSE_LOGS) {
         logger.debug({ runId, stage: "post_generation", forcePost: Boolean(options?.forcePost) }, "pipeline_stage_started");
@@ -509,8 +537,16 @@ async function runPipelineExecution(
       });
     }
   } catch (error) {
-    runError = String(error);
-    await logStep({ runId, level: "error", step: "run", message: "Pipeline failed", payload: { error: runError } });
+    runFailure = pipelineFailure(error, activeStage, runId);
+    runError = String(runFailure.message);
+    logger.error({ runId, stage: activeStage, failure: runFailure }, "pipeline_execution_failed");
+    await logStep({
+      runId,
+      level: "error",
+      step: activeStage,
+      message: `Pipeline failed during ${activeStage}`,
+      payload: { failure: runFailure },
+    });
   }
 
   // For scheduled runs, keep polling cadence autonomous by marking sources fetched
@@ -546,6 +582,7 @@ async function runPipelineExecution(
         sources: ingest.sources,
         generatedPostId,
         error: runError,
+        failure: runFailure,
         outputLanguage,
       },
     } },
@@ -584,6 +621,82 @@ export async function runPipeline(options?: RunPipelineOptions): Promise<Pipelin
     { runId, trigger },
     () => runPipelineExecution({ ...options, runId, trigger }),
   );
+}
+
+async function markUnexpectedAsyncPipelineFailure(runId: string, trigger: RunTrigger, error: unknown) {
+  const failure = pipelineFailure(error, "finalization", runId);
+  logger.error({ runId, trigger, failure }, "pipeline_async_execution_unhandled_failure");
+  const finishedAt = new Date();
+  try {
+    const update = await PipelineRunModel.updateOne(
+      { _id: runId, status: RunStatus.running },
+      { $set: {
+          status: RunStatus.failed,
+          finishedAt,
+          errorsCount: 1,
+          summary: { error: failure.message, failure },
+        } },
+    );
+    if (update.modifiedCount > 0) {
+      await logStep({
+        runId,
+        level: "error",
+        step: "finalization",
+        message: "Pipeline stopped after an unexpected asynchronous failure",
+        payload: { failure },
+      });
+    }
+  } catch (persistenceError) {
+    logger.error(
+      { runId, trigger, failure, persistenceError: formatError(persistenceError) },
+      "pipeline_async_failure_persistence_failed",
+    );
+  }
+}
+
+export async function startPipelineRunAsync(options?: RunPipelineOptions): Promise<PipelineOutcome> {
+  const runId = options?.runId || crypto.randomUUID();
+  const trigger = options?.trigger || RunTrigger.manual;
+  let accepted = false;
+  let resolveAccepted!: () => void;
+  let rejectAccepted!: (error: unknown) => void;
+  const acceptance = new Promise<void>((resolve, reject) => {
+    resolveAccepted = resolve;
+    rejectAccepted = reject;
+  });
+
+  const execution = withPipelineRunTrace(
+    { runId, trigger },
+    () => runPipelineExecution({
+      ...options,
+      runId,
+      trigger,
+      onAccepted: () => {
+        accepted = true;
+        resolveAccepted();
+      },
+    }),
+  );
+
+  void execution.catch(async (error) => {
+    if (!accepted) {
+      rejectAccepted(error);
+      return;
+    }
+    await markUnexpectedAsyncPipelineFailure(runId, trigger, error);
+  });
+
+  // Do not acknowledge the command until the authoritative run record exists.
+  await acceptance;
+  return {
+    runId,
+    status: RunStatus.running,
+    itemsIngested: 0,
+    itemsNormalized: 0,
+    duplicatesCount: 0,
+    selectedCount: 0,
+    errorsCount: 0,
+  };
 }
 
 export async function markSourcesFetchedForRun(runId: string, reason: string) {

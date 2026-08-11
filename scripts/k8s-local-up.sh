@@ -73,6 +73,7 @@ if [[ "${OVERLAY}" == "local-reliability" || "${OVERLAY}" == "local-sentinel" ]]
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/redpanda --timeout=240s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/rabbitmq --timeout=240s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/redpanda-catalog-topic --timeout=240s
+  kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/redpanda-event-topics --timeout=240s
 fi
 if [[ "${OVERLAY}" == "local-sentinel" ]]; then
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait \

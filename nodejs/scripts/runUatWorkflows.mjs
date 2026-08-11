@@ -419,8 +419,12 @@ async function runUat() {
   });
 
   await runCase("UAT-003", "Pipeline Async Run", async () => {
+    const preflight = await request("GET", "/pipeline/preflight");
+    assert(Array.isArray(preflight.json?.checks), "GET /pipeline/preflight did not return a cross-check list");
+    assert(preflight.json?.ready === true, `Pipeline preflight blocked UAT: ${JSON.stringify(preflight.json?.blockers || [])}`);
     const kick = await request("POST", "/pipeline/run/async", {
       body: { forcePost: false, outputLanguage: "en" },
+      expectedStatus: 202,
     });
     const runId = String(kick.json?.runId || "").trim();
     assert(runId, "POST /pipeline/run/async did not return runId");

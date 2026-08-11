@@ -1574,6 +1574,12 @@ async function fetchJson(path, options = {}) {
         });
         if (!response.ok) {
           const payload = await response.text();
+          let apiPayload = null;
+          try {
+            apiPayload = JSON.parse(payload);
+          } catch {
+            apiPayload = null;
+          }
           if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
             clearInternalAuthSession();
           }
@@ -1585,11 +1591,9 @@ async function fetchJson(path, options = {}) {
               : "";
           const error = new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
           error.httpStatus = response.status;
-          try {
-            error.apiCode = String(JSON.parse(payload)?.code || "");
-          } catch {
-            error.apiCode = "";
-          }
+          error.apiCode = String(apiPayload?.code || "");
+          error.apiDetail = String(apiPayload?.detail || "");
+          error.apiPayload = apiPayload;
           const canFallback = !absolutePath && index < candidates.length - 1 && [404, 503].includes(response.status);
           if (canFallback) {
             lastError = error;
@@ -7954,10 +7958,38 @@ function resetPipelinePanel() {
   const meta = document.getElementById("pipelineProgressMeta");
   const progress = document.getElementById("pipelineProgress");
   const logStream = document.getElementById("pipelineLogStream");
+  const checklist = document.getElementById("pipelinePreflightChecklist");
   if (label) label.textContent = "Pipeline starting...";
   if (meta) meta.textContent = "";
   if (progress) progress.value = 1;
   if (logStream) logStream.value = "";
+  if (checklist) checklist.innerHTML = '<p class="muted">Cross-check pending...</p>';
+}
+
+function renderPipelinePreflight(preflight) {
+  const root = document.getElementById("pipelinePreflightChecklist");
+  if (!root) return;
+  const checks = Array.isArray(preflight?.checks) ? preflight.checks : [];
+  if (!checks.length) {
+    root.innerHTML = '<p class="muted">Cross-check result is unavailable.</p>';
+    return;
+  }
+  root.innerHTML = checks.map((item) => {
+    const status = ["ready", "warning", "blocked"].includes(String(item?.status))
+      ? String(item.status)
+      : "warning";
+    return `<div class="pipeline-check-row">
+      <span class="pipeline-check-mark ${status}">${escapeHtml(status)}</span>
+      <strong>${escapeHtml(String(item?.label || item?.id || "Check"))}</strong>
+      <span class="pipeline-check-detail">${escapeHtml(String(item?.detail || ""))}</span>
+    </div>`;
+  }).join("");
+}
+
+function pipelineClientErrorDetail(error) {
+  const detail = String(error?.apiDetail || error?.message || error || "Unknown pipeline error");
+  const code = String(error?.apiCode || "pipeline_client_error");
+  return `${code}: ${detail}`;
 }
 
 function appendPipelineLog(lines) {
@@ -7975,7 +8007,10 @@ function formatRunLogRow(row) {
   const level = String(row.level || "").toUpperCase().padEnd(7, " ");
   const step = String(row.step || "").padEnd(14, " ");
   const msg = String(row.message || "");
-  return `${ts}  ${level}  ${step}  ${msg}`;
+  const base = `${ts}  ${level}  ${step}  ${msg}`;
+  if (!["warning", "error"].includes(String(row.level || "").toLowerCase()) || !row.payload) return base;
+  const detail = JSON.stringify(row.payload);
+  return `${base}\n  details=${detail.length > 1600 ? `${detail.slice(0, 1600)}…` : detail}`;
 }
 
 function computeProgressFromLogs(logs) {
@@ -8114,8 +8149,16 @@ async function followPipelineRun(runId) {
         const post = output?.post || null;
         const selectedArticles = output?.selectedArticles || [];
         const newsletter = output?.newsletter || null;
+        const persistedSummary = summary?.summary && typeof summary.summary === "object"
+          ? summary.summary
+          : summary?.summaryJson && typeof summary.summaryJson === "object"
+            ? summary.summaryJson
+            : {};
+        const failure = persistedSummary?.failure && typeof persistedSummary.failure === "object"
+          ? persistedSummary.failure
+          : null;
         const outputLanguage = String(
-          post?.metadataJson?.output_language || summary?.summaryJson?.outputLanguage || "en",
+          post?.metadataJson?.output_language || persistedSummary?.outputLanguage || "en",
         ).toLowerCase() === "tr" ? "tr" : "en";
         const languageLabel = outputLanguage === "tr" ? "Turkish" : "English";
 
@@ -8135,6 +8178,19 @@ async function followPipelineRun(runId) {
             </div>
           </div>
         `;
+
+        const failureCard = failure
+          ? `<div class="nl-panel-soft x-preview-alert error">
+              <h5>Failure details</h5>
+              <div class="nl-kv">
+                <span>stage</span><code>${escapeHtml(String(failure.stage || "unknown"))}</code>
+                <span>code</span><code>${escapeHtml(String(failure.code || "pipeline_stage_failed"))}</code>
+                <span>message</span><span>${escapeHtml(String(failure.message || persistedSummary.error || "Pipeline failed"))}</span>
+                <span>correlation</span><code>${escapeHtml(String(failure.correlationId || runId))}</code>
+                <span>occurred</span><span>${escapeHtml(formatDateTime(failure.occurredAt))}</span>
+              </div>
+            </div>`
+          : "";
 
         const newsList = selectedArticles.length
           ? `<div class="pipeline-summary-list">
@@ -8161,6 +8217,7 @@ async function followPipelineRun(runId) {
         const html = `
           <div class="pipeline-summary-grid">
             ${summaryCard}
+            ${failureCard}
             <div class="nl-panel-soft">
               <h5>Selected News (${languageLabel})</h5>
               ${newsList}
@@ -8250,7 +8307,19 @@ async function followPipelineRun(runId) {
       }
 
       if (label) label.textContent = "Pipeline running (waiting for backend...)";
-      if (meta) meta.textContent = "backend unreachable";
+      if (meta) meta.textContent = `backend/tracking error · runId=${runId}`;
+
+      const missingAcceptedRun = Number(error?.httpStatus) === 404 && consecutiveFailures >= 3;
+      const trackingExhausted = consecutiveFailures >= 12;
+      if (missingAcceptedRun || trackingExhausted) {
+        const reason = missingAcceptedRun
+          ? "Accepted pipeline run cannot be found after three checks."
+          : "Pipeline tracking stopped after repeated backend failures.";
+        appendPipelineLog(`ERROR: ${reason} runId=${runId} detail=${pipelineClientErrorDetail(error)}`);
+        if (label) label.textContent = "Pipeline tracking failed";
+        if (progress) progress.value = 0;
+        return;
+      }
 
       pollIntervalMs = Math.min(10_000, Math.round(pollIntervalMs * 1.6));
     }
@@ -8270,16 +8339,50 @@ async function startPipelineRun(requestedLanguage = "") {
   resetPipelinePanel();
 
   try {
+    const label = document.getElementById("pipelineProgressLabel");
+    const meta = document.getElementById("pipelineProgressMeta");
+    const progress = document.getElementById("pipelineProgress");
+    if (label) label.textContent = "Cross-checking pipeline dependencies...";
+    const preflight = await fetchJson("/pipeline/preflight", {
+      cache: "no-store",
+      timeoutMs: 12_000,
+    });
+    renderPipelinePreflight(preflight);
+    for (const item of preflight.checks || []) {
+      appendPipelineLog(`[${String(item.status || "unknown").toUpperCase()}] ${item.label || item.id}: ${item.detail || ""}`);
+    }
+    if (!preflight.ready) {
+      const blocked = (preflight.blockers || []).map((item) => `${item.label || item.id}: ${item.detail}`).join(" | ");
+      const error = new Error(`Pipeline preflight blocked: ${blocked || "required check failed"}`);
+      error.apiCode = "pipeline_preflight_blocked";
+      error.apiDetail = blocked;
+      error.apiPayload = { preflight };
+      throw error;
+    }
+    appendPipelineLog(`Cross-check complete: ${preflight.checks.length} checks, ${preflight.warnings?.length || 0} warning(s).`);
+    if (label) label.textContent = "Pipeline dispatching...";
+    if (meta) meta.textContent = `checked ${preflight.checkedAt || "now"}`;
+    if (progress) progress.value = 2;
+
     const outputLanguage = requestedLanguage === "tr" ? "tr" : requestedLanguage === "en" ? "en" : undefined;
     const outcome = await fetchJson("/pipeline/run/async", {
       method: "POST",
       body: JSON.stringify({ forcePost: false, ...(outputLanguage ? { outputLanguage } : {}) }),
     });
     const runId = outcome.runId;
-    appendPipelineLog(`Started pipeline run: ${runId}`);
+    renderPipelinePreflight(outcome.preflight || preflight);
+    appendPipelineLog(`Accepted pipeline run: ${runId} status=${outcome.status}`);
     await followPipelineRun(runId);
   } catch (error) {
-    appendPipelineLog(`ERROR: ${String(error)}`);
+    const preflight = error?.apiPayload?.preflight;
+    if (preflight) renderPipelinePreflight(preflight);
+    const label = document.getElementById("pipelineProgressLabel");
+    const meta = document.getElementById("pipelineProgressMeta");
+    const progress = document.getElementById("pipelineProgress");
+    if (label) label.textContent = "Pipeline not started";
+    if (meta) meta.textContent = pipelineClientErrorDetail(error);
+    if (progress) progress.value = 0;
+    appendPipelineLog(`ERROR: ${pipelineClientErrorDetail(error)}`);
   } finally {
     runButtons.forEach((button) => {
       button.disabled = false;

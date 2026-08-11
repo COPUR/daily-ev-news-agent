@@ -1,12 +1,14 @@
 import crypto from "node:crypto";
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { RunStatus, RunTrigger, type SortOrder } from "../domain/persistence.js";
 import { AiHarnessRunModel, ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
-import { runPipeline } from "../services/pipeline.js";
+import { inspectPipelinePreflight } from "../infrastructure/pipeline/pipelinePreflightAdapter.js";
+import { runPipeline, startPipelineRunAsync, type RunPipelineOptions } from "../services/pipeline.js";
+import type { PipelinePreflightResult } from "../services/pipelinePreflight.js";
 import { buildPipelineTrace } from "../services/pipelineTrace.js";
 import { redactHttpResponseEvidence } from "../infrastructure/http/responseRedaction.js";
 import { newsletterService } from "../services/newsletter/index.js";
-import { sendError } from "./http.js";
+import { httpError, sendError } from "./http.js";
 
 function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
@@ -18,43 +20,81 @@ function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): st
   return raw && allowed.has(raw) ? raw : fallback;
 }
 
-export function createPipelineRouter() {
+export interface PipelineRouterDependencies {
+  inspectPreflight?: () => Promise<PipelinePreflightResult>;
+  runPipeline?: (options?: RunPipelineOptions) => ReturnType<typeof runPipeline>;
+  startPipelineRunAsync?: (options?: RunPipelineOptions) => ReturnType<typeof startPipelineRunAsync>;
+}
+
+export function createPipelineRouter(dependencies: PipelineRouterDependencies = {}) {
   const router = Router();
+  const inspectPreflight = dependencies.inspectPreflight ?? inspectPipelinePreflight;
+  const executePipeline = dependencies.runPipeline ?? runPipeline;
+  const executePipelineAsync = dependencies.startPipelineRunAsync ?? startPipelineRunAsync;
+
+  const requireReadyPreflight = async (reply: Response): Promise<PipelinePreflightResult | null> => {
+    const preflight = await inspectPreflight();
+    if (preflight.ready) return preflight;
+    reply.status(503).json({
+      detail: "Pipeline preflight blocked. Resolve required cross-check failures before starting a new run.",
+      code: "pipeline_preflight_blocked",
+      preflight,
+    });
+    return null;
+  };
+
+  router.get("/pipeline/preflight", async (_request, reply) => {
+    try {
+      reply.json(await inspectPreflight());
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
 
   router.post("/pipeline/run", async (request, reply) => {
-    const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
-    const outcome = await runPipeline({
-      trigger: RunTrigger.api,
-      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
-      respectPolling: false,
-      forcePost: Boolean(body.forcePost),
-      outputLanguage: body.outputLanguage,
-    });
-    reply.json(outcome);
+    let preflight: PipelinePreflightResult | null = null;
+    try {
+      preflight = await requireReadyPreflight(reply);
+      if (!preflight) return;
+      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
+      const outcome = await executePipeline({
+        trigger: RunTrigger.api,
+        // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+        respectPolling: false,
+        forcePost: Boolean(body.forcePost),
+        outputLanguage: body.outputLanguage,
+      });
+      reply.json({ ...outcome, preflight });
+    } catch (error) {
+      return reply.status(503).json({
+        detail: `Pipeline dispatch failed: ${httpError(error).message}`,
+        code: "pipeline_dispatch_failed",
+        ...(preflight ? { preflight } : {}),
+      });
+    }
   });
 
   router.post("/pipeline/run/async", async (request, reply) => {
-    const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
-    const runId = crypto.randomUUID();
-    runPipeline({
-      trigger: RunTrigger.api,
-      // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
-      respectPolling: false,
-      forcePost: Boolean(body.forcePost),
-      outputLanguage: body.outputLanguage,
-      runId,
-    }).catch(() => null);
-
-    reply.json({
-      runId,
-      status: "running",
-      itemsIngested: 0,
-      itemsNormalized: 0,
-      duplicatesCount: 0,
-      selectedCount: 0,
-      errorsCount: 0,
-      generatedPostId: null,
-    });
+    let preflight: PipelinePreflightResult | null = null;
+    try {
+      preflight = await requireReadyPreflight(reply);
+      if (!preflight) return;
+      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
+      const outcome = await executePipelineAsync({
+        trigger: RunTrigger.api,
+        // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
+        respectPolling: false,
+        forcePost: Boolean(body.forcePost),
+        outputLanguage: body.outputLanguage,
+      });
+      return reply.status(202).json({ ...outcome, generatedPostId: null, preflight });
+    } catch (error) {
+      return reply.status(503).json({
+        detail: `Pipeline dispatch failed: ${httpError(error).message}`,
+        code: "pipeline_dispatch_failed",
+        ...(preflight ? { preflight } : {}),
+      });
+    }
   });
 
   router.get("/pipeline/runs/page", async (request, reply) => {
@@ -173,10 +213,13 @@ export function createPipelineRouter() {
         });
       }
 
+      const preflight = await requireReadyPreflight(reply);
+      if (!preflight) return;
+
       const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
       const recoveredAt = new Date().toISOString();
       const recoveryReason = "manual_recover_endpoint";
-      const outcome = await runPipeline({
+      const outcome = await executePipeline({
         trigger: RunTrigger.api,
         // Recovery should re-run now, regardless of source polling intervals.
         respectPolling: false,

@@ -86,6 +86,8 @@ app.use((request, reply, next) => {
     || noStorePath.startsWith("/api/oauth/x")
     || noStorePath.startsWith("/catalog/")
     || noStorePath.startsWith("/api/catalog/")
+    || noStorePath === "/pipeline/preflight"
+    || noStorePath === "/api/pipeline/preflight"
   ) {
     reply.setHeader("Cache-Control", "no-store");
   }

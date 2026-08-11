@@ -50,7 +50,10 @@ vi.mock("../src/infrastructure/mongodb/models.js", () => ({
   DailyPostModel: {},
 }));
 
-vi.mock("../src/services/pipeline.js", () => ({ runPipeline: vi.fn() }));
+vi.mock("../src/services/pipeline.js", () => ({
+  runPipeline: vi.fn(),
+  startPipelineRunAsync: vi.fn(),
+}));
 vi.mock("../src/services/newsletter/index.js", () => ({ newsletterService: vi.fn() }));
 
 describe("pipeline trace route", () => {

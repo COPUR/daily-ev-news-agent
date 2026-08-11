@@ -159,6 +159,48 @@ body {
   border-radius: 999px;
 }
 
+.pipeline-cross-check {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+}
+
+.pipeline-check-row {
+  display: grid;
+  grid-template-columns: minmax(76px, max-content) minmax(150px, 0.45fr) 1fr;
+  gap: 0.55rem;
+  align-items: start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.62);
+  padding: 0.48rem 0.58rem;
+  font-size: 0.82rem;
+}
+
+.pipeline-check-mark {
+  font-family: "IBM Plex Mono", "SF Mono", Menlo, Monaco, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pipeline-check-mark.ready {
+  color: var(--accent);
+}
+
+.pipeline-check-mark.warning {
+  color: #9a6700;
+}
+
+.pipeline-check-mark.blocked {
+  color: var(--danger);
+}
+
+.pipeline-check-detail {
+  color: var(--ink-soft);
+}
+
 .pipeline-log-stream {
   margin-top: 0.65rem;
   width: 100%;

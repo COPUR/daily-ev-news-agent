@@ -186,7 +186,8 @@ material.
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
 | `POST` | `/pipeline/run` | Synchronous pipeline run | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
-| `POST` | `/pipeline/run/async` | Async pipeline trigger | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `GET` | `/pipeline/preflight` | Required/warning cross-checks for MongoDB, sources, active runs, scheduler, outbox, and active LLM | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/run/async` | Preflight-gated async trigger; returns `202` only after the authoritative run record exists | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/page` | Paginated pipeline run history | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId` | Pipeline run detail | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/trace` | Redacted stage, source, advisory, correlation, and safe AI execution evidence | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |

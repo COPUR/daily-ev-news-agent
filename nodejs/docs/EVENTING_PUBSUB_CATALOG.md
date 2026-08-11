@@ -32,7 +32,8 @@ Why:
 
 Notes:
 - Scheduler command/events (`scheduler.*`) are in-memory scheduler journal events, not Kafka topics.
-- Topic auto-creation is currently enabled by broker defaults in local Redpanda.
+- Local Kubernetes provisions the complete contract catalog explicitly through
+  `redpanda-event-topics`; runtime auto-creation is not relied upon.
 - Scraper implementation approval writes the proposal transition and this
   command atomically to MongoDB. Kafka availability is not on the HTTP critical
   path; the existing outbox dispatcher provides at-least-once delivery.

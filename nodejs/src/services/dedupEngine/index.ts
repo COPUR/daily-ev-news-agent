@@ -8,6 +8,7 @@ import { DedupEngineService } from "./service.js";
 const dedupDecisionPolicy = {
   ...DEFAULT_DEDUP_DECISION_POLICY,
   aiConfidenceThreshold: Math.max(0, Math.min(1, Number(env.DEDUP_AI_CONFIDENCE_THRESHOLD || DEFAULT_DEDUP_DECISION_POLICY.aiConfidenceThreshold))),
+  aiMaxAdjudicationsPerRun: Math.max(0, Math.floor(Number(env.DEDUP_AI_MAX_ADJUDICATIONS_PER_RUN))),
 };
 
 export const dedupEngineService = new DedupEngineService(

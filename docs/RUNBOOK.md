@@ -45,6 +45,8 @@ host Ollama `qwen3.5:latest`:
   `extractedFacts.ai_analysis`; deterministic facts, taxonomy, and ranking stay authoritative;
 - dedup: AI is called only for deterministic `ambiguous` pairs and must exceed
   the configured confidence threshold; failures keep the deterministic result;
+  `DEDUP_AI_MAX_ADJUDICATIONS_PER_RUN` bounds serial calls (default `4`) and
+  budget-exhausted candidates remain distinct;
 - scraper diagnostics: after repeated scrape failures, a tool-free advisor can
   add an allowlisted recommendation to pipeline evidence; it cannot fetch,
   change selectors, disable sources, or bypass SSRF/robots policy;
@@ -173,9 +175,19 @@ manager. See
 [Observability Architecture](architecture/OBSERVABILITY_ARCHITECTURE.md).
 
 ## Run pipeline manually
+- Cross-check:
+  - `curl http://localhost:8000/pipeline/preflight`
+  - `ready=false` is a hard stop. Resolve every item in `blockers`;
+    `warnings` describe degraded but recoverable capabilities such as LLM
+    fallback or delayed outbox dispatch.
 - API:
   - `curl -X POST http://localhost:8000/pipeline/run -H 'Content-Type: application/json' -d '{"forcePost":false}'`
   - `curl -X POST http://localhost:8000/pipeline/run/async -H 'Content-Type: application/json' -d '{"forcePost":false,"outputLanguage":"tr"}'`
+  - Async `202` means the authoritative `pipeline_runs` record exists; follow
+    the returned `runId`. It does not mean execution has completed.
+  - `503 pipeline_preflight_blocked` includes the complete safe checklist.
+  - `503 pipeline_dispatch_failed` means no run was accepted and includes a
+    redacted dispatch detail plus the preflight snapshot.
 - CLI:
   - `cd $REPO_ROOT/nodejs && npm run run:pipeline`
 

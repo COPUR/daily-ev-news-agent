@@ -202,6 +202,19 @@ export async function startDashboardFixtureServer() {
       }
     }
 
+    if (url.pathname === "/pipeline/preflight") {
+      return json(response, 200, {
+        ready: true,
+        checkedAt: nowIso(),
+        checks: [
+          { id: "database.mongodb", label: "MongoDB authority", status: "ready", required: true, detail: "replica-set writable endpoint is reachable." },
+          { id: "sources.enabled", label: "Enabled sources", status: "ready", required: true, detail: "2 enabled source(s) are available." },
+          { id: "pipeline.active_run", label: "Active pipeline lease", status: "ready", required: true, detail: "No conflicting pipeline run is active." },
+        ],
+        blockers: [],
+        warnings: [],
+      });
+    }
     if (url.pathname === "/pipeline/runs/page") return json(response, 200, page([state.run]));
     if (url.pathname === "/pipeline/run/async" && method === "POST") return json(response, 202, { runId: "run-e2e-pipeline" });
     if (/^\/pipeline\/runs\/[^/]+\/logs\/page$/.test(url.pathname)) {

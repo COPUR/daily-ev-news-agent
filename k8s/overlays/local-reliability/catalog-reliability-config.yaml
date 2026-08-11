@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: daily-ev-news-agent-config
 data:
+  EVENT_OUTBOX_ENABLED: "true"
+  EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
   EVENT_BROKER_PROVIDER: kafka
   EVENT_BROKER_ROUTING_MODE: policy
   EVENT_BROKER_GUARDRAIL_MODE: strict

@@ -41,6 +41,7 @@ export type DedupDecisionPolicy = {
   embeddingWeight: number;
   simhashWeight: number;
   aiConfidenceThreshold: number;
+  aiMaxAdjudicationsPerRun: number;
 };
 
 export const DEFAULT_DEDUP_DECISION_POLICY: DedupDecisionPolicy = {
@@ -52,6 +53,7 @@ export const DEFAULT_DEDUP_DECISION_POLICY: DedupDecisionPolicy = {
   embeddingWeight: 0.41,
   simhashWeight: 0.25,
   aiConfidenceThreshold: 0.72,
+  aiMaxAdjudicationsPerRun: 4,
 };
 
 export type DedupPairMetrics = {
@@ -296,6 +298,8 @@ export async function clusterCandidatesWithDecisionSupport(
   const aiJudge = args?.aiJudge || null;
   const byId = new Map<string, Candidate>(candidates.map((candidate) => [candidate.id, candidate]));
   const clusters: Cluster[] = [];
+  let aiAdjudications = 0;
+  const aiAdjudicationBudget = Math.max(0, Math.floor(policy.aiMaxAdjudicationsPerRun));
 
   for (const candidate of candidates) {
     const duplicateMatches: Array<{ cluster: Cluster; primaryId: string; decision: DedupPairDecision }> = [];
@@ -322,7 +326,7 @@ export async function clusterCandidatesWithDecisionSupport(
       continue;
     }
 
-    if (aiJudge && ambiguousMatches.length) {
+    if (aiJudge && ambiguousMatches.length && aiAdjudications < aiAdjudicationBudget) {
       ambiguousMatches.sort((left, right) =>
         clusterDecisionOrder(
           { primaryId: left.primary.id, decision: left.decision },
@@ -330,6 +334,7 @@ export async function clusterCandidatesWithDecisionSupport(
         ));
       const best = ambiguousMatches[0];
       try {
+        aiAdjudications += 1;
         const ai = await aiJudge({
           candidate,
           primary: best.primary,
