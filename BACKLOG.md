@@ -1,6 +1,6 @@
 # Backlog
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-08-11
 
 Completed implementation history is preserved by Git, ADRs, and the
 [MongoDB migration report](docs/architecture/MONGODB_MIGRATION_REPORT.md). This
@@ -52,6 +52,7 @@ Prisma/SQLite-era implementation instructions.
 | PLAT-004 | P2 | Distribution | Reassess MongoDB sharding only after an activation gate is met | `analyzeShardKey`, query sampling, uniqueness, transaction, balancer, and failback ADR approved |
 | PLAT-005 | P1 | Secrets | Integrate managed secret provider with workload identity | Short-lived access and audited rotation work without mounted static credentials |
 | PLAT-006 | P0 | Scraper improvement | Implement the restricted consumer for `scraper.improvement.implementation.requested.v1` | Inbox/idempotency, immutable patch artifact, isolated worktree, bounded tests, audit evidence, crash recovery, and no deployment authority are proven |
+| PLAT-007 | P1 | MCP operations | Implement the governed local [Pipeline Operations MCP](docs/PIPELINE_OPERATIONS_MCP_TODO.md) without weakening the read-only Business MCP | Preview, trigger, status, and failed-source retry workflows pass authorization, elicitation, idempotency, concurrency, transactional command/outbox, audit, failure-recovery, guardrail, and local protocol tests |
 
 ## Completed migration baseline
 

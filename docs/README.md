@@ -24,6 +24,7 @@ decommissioned.
 - [Observability architecture, SLOs, and security](architecture/OBSERVABILITY_ARCHITECTURE.md)
 - [Read-only Business Intelligence MCP ADR](architecture/ADR-0015-READ-ONLY-BUSINESS-INTELLIGENCE-MCP.md)
 - [Business Intelligence MCP usage](BUSINESS_INTELLIGENCE_MCP.md)
+- [Pipeline Operations MCP to-do project](PIPELINE_OPERATIONS_MCP_TODO.md)
 - [Editorial HITL MCP ADR](architecture/ADR-0016-EDITORIAL-HITL-MCP.md)
 - [Governed MCP X publication ADR](architecture/ADR-0017-GOVERNED-MCP-X-PUBLICATION.md)
 - [Editorial HITL MCP usage](EDITORIAL_HITL_MCP.md)
