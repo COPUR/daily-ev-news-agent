@@ -66,6 +66,19 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
     reply.json(doc);
   });
 
+  router.get("/newsletter/news/:articleId/x-publishing-context", async (request, reply) => {
+    try {
+      const language = String(request.query.language || "tr");
+      const context = await newsletterService().findPublishingContextForArticle(
+        String(request.params.articleId || ""),
+        language,
+      );
+      reply.json({ context });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
   router.get("/newsletter/documents/:documentId/versions", async (request, reply) => {
     try {
       const limit = Math.max(1, Math.min(Number(request.query.limit ?? 20), 200));

@@ -260,6 +260,7 @@ alternative channel. Stale governance policy versions are blocked.
 | `GET` | `/newsletter/documents/latest` | Latest newsletter document | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `GET` | `/newsletter/documents/page` | Paginated newsletter docs | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `GET` | `/newsletter/documents/:documentId` | Document detail | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
+| `GET` | `/newsletter/news/:articleId/x-publishing-context` | Latest Turkish newsletter approval and X publishing context for one source article | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `GET` | `/newsletter/documents/:documentId/versions` | Document version history | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/save-draft` | Save manual draft edits | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |
 | `POST` | `/newsletter/documents/:documentId/refine` | LLM refine for target language | `$REPO_ROOT/nodejs/src/routes/newsletter.ts` |

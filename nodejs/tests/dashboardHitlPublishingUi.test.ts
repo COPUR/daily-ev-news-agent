@@ -44,4 +44,16 @@ describe("dashboard HITL X publishing desk", () => {
     expect(app).not.toMatch(/loginWithPasskey\(\)[\s\S]{0,800}approve-and-post-to-x/);
     expect(css).toContain(".nl-hitl-actions");
   });
+
+  it("exposes the guarded X approval workflow in TR News and TR Newsletter", () => {
+    expect(app).toContain("data-open-tr-publish");
+    expect(app).toContain("/x-publishing-context?language=tr");
+    expect(app).toContain("data-compact-hitl-prepare");
+    expect(app).toContain("data-compact-hitl-confirm");
+    expect(app).toContain("data-compact-hitl-publish");
+    expect(app).toContain("Approve and publish on X");
+    expect(app).toContain("renderTurkishNewsletterPublishingDesk");
+    expect(app).toContain("one posted_news reservation per article");
+    expect(css).toContain(".tr-x-publishing-desk");
+  });
 });

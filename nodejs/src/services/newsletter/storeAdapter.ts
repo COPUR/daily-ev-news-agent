@@ -15,6 +15,10 @@ export class NewsletterStoreAdapter implements NewsletterRepositoryPort {
     return newsletterStore().getDocument(documentId);
   }
 
+  async findPublishingContextForArticle(articleId: string, language: "tr") {
+    return newsletterStore().findPublishingContextForArticle(articleId, language);
+  }
+
   async listVersions(args: {
     documentId: string;
     collectionId?: string;

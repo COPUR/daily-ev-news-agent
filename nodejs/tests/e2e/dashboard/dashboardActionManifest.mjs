@@ -40,6 +40,12 @@ export const SCRAPER_MANAGEMENT_ACTIONS = [
   "source.row-delete",
 ];
 
+export const TURKISH_PUBLISHING_ACTIONS = [
+  "tr-news.prepare-x-draft",
+  "tr-news.approve-and-publish-x",
+  "tr-newsletter.delivery-visibility",
+];
+
 export const NATIVE_BOUNDARIES = [
   "passkey.browser-ceremony",
   "x.oauth-provider-redirect",

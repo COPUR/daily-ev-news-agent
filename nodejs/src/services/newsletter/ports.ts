@@ -1,5 +1,10 @@
 import type { ArticleRecord } from "../../domain/persistence.js";
-import type { CitationReference, JsonRecord, NewsletterDocument } from "../../types/domain.js";
+import type {
+  CitationReference,
+  JsonRecord,
+  NewsletterDocument,
+  NewsletterNewsPublishingContext,
+} from "../../types/domain.js";
 
 export interface NewsletterRepositoryPort {
   latestDocument(): Promise<NewsletterDocument | null>;
@@ -11,6 +16,7 @@ export interface NewsletterRepositoryPort {
     sortDir?: "asc" | "desc",
   ): Promise<{ items: NewsletterDocument[]; total: number }>;
   getDocument(documentId: string): Promise<NewsletterDocument | null>;
+  findPublishingContextForArticle(articleId: string, language: "tr"): Promise<NewsletterNewsPublishingContext | null>;
   listVersions(args: {
     documentId: string;
     collectionId?: string;

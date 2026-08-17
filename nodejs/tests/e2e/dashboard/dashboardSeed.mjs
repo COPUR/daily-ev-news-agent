@@ -1,7 +1,53 @@
 const now = "2026-08-10T07:00:00.000Z";
 
 export function createDashboardSeed() {
+  const articleId = "64a000000000000000000001";
+  const variantId = "variant-tr-e2e";
+  const newsletter = {
+    id: "newsletter-e2e",
+    post_date: "2026-08-10",
+    daily_post_id: "daily-e2e",
+    pipeline_run_id: "run-e2e-latest",
+    status: "draft",
+    created_at: now,
+    updated_at: now,
+    newsletter: {
+      newsletter_id: "newsletter-e2e",
+      news_collections: [{
+        collection_id: "collection-2026-08-10",
+        news: [{
+          article_id: articleId,
+          citation_id: "A1",
+          title: "Fixture Turkish EV analysis",
+          url: "https://fixture.example/ev-analysis",
+          summary: "A grounded engineering analysis for the Turkish publishing workflow.",
+          topic: "SDV",
+          language: "en",
+          published_at: now,
+          approval_status: "pending",
+          x_post_status: "not_posted",
+          posted_news_id: null,
+        }],
+        language_variants: [{
+          language: "tr",
+          headline: "Fixture Turkish Newsletter",
+          content_markdown: "## Fixture Turkish Newsletter\n\n[A1] Grounded engineering analysis.",
+          content_text: "Fixture Turkish Newsletter A1 Grounded engineering analysis.",
+          tone: "engineering",
+          context_level: "practical",
+          post_status: "draft",
+        }],
+      }],
+    },
+    x_publish: { posted: false },
+    audit: [],
+  };
+
   return {
+    articleId,
+    variantId,
+    newsletter,
+    preparedXPost: null,
     sources: [{
       id: "64b000000000000000000001",
       sourceType: "scrape",

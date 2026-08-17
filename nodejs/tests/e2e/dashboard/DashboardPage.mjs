@@ -47,7 +47,14 @@ export class DashboardPage {
   }
 
   async waitForText(selector, expected) {
-    await this.driver.wait(async () => (await this.text(selector)).includes(expected), 8_000);
+    await this.driver.wait(async () => {
+      try {
+        return (await this.text(selector)).includes(expected);
+      } catch (caught) {
+        if (caught instanceof error.StaleElementReferenceError) return false;
+        throw caught;
+      }
+    }, 8_000);
   }
 
   async openScreen(name) {

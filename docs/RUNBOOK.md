@@ -191,6 +191,33 @@ manager. See
 - CLI:
   - `cd $REPO_ROOT/nodejs && npm run run:pipeline`
 
+## Source access disablement approval
+
+Source access policy changes are staged and validated separately from the
+production source catalog. A canary policy may prove that a disabled source
+receives zero connector traffic, but it must not be promoted to production
+without an explicit human approval record.
+
+For `GreenCarReports (Scrape)`, fixture-only validation uses policy
+`gcr-access-canary-2026-08-11`. It replays bounded HTML, RSS, robots, and HTTP
+403 fixtures from `nodejs/tests/fixtures/greenCarReports`; it must not fetch a
+live URL, use production data, load runtime secrets, or connect to a broker.
+
+Production activation requires all of the following:
+
+1. A human supplies `approvedBy`, an ISO-8601 `approvedAt`, and a non-secret
+   audit signature matching `human-approval:<unique-token>`.
+2. The approval is attached to a production source-access policy and the
+   focused canary tests are rerun.
+3. Source mutation is authorized separately from image build, hot replacement,
+   rollout, or deployment. Approval for one action does not authorize another.
+4. The deployment gate retains the test evidence and confirms the production
+   catalog was not changed before the source-mutation approval.
+
+The audit signature is an explicit approval identifier, not a credential or a
+cryptographic identity proof. Do not put a secret, API key, or bearer token in
+it.
+
 ## Recover a failed run
 - API:
   - `curl -X POST http://localhost:8000/pipeline/runs/<run_id>/recover`

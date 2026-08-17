@@ -3,7 +3,12 @@ import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 import { env } from "../config/env.js";
 import { canonicalDomain, normalizeUrl } from "../utils/url.js";
-import { resolvePublicHttpUrl, secureGetText } from "../infrastructure/http/publicHttpClient.js";
+import {
+  resolvePublicHttpUrl,
+  SCRAPER_HTTP_RETRY_POLICY,
+  secureGetText,
+} from "../infrastructure/http/publicHttpClient.js";
+import { RobotsService } from "../infrastructure/robots/robotsService.js";
 
 function delay(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,6 +62,18 @@ const WEAK_BLOCK_PATTERNS: Array<{ key: string; regex: RegExp }> = [
 // Per-host polite throttling (helps reduce rate limiting / WAF blocks).
 // This is intentionally simple and in-memory: local-first, single-process.
 const hostThrottle = new Map<string, { chain: Promise<void>; lastStartedAt: number }>();
+const robotsService = new RobotsService({
+  userAgent: env.USER_AGENT,
+  timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
+});
+
+async function authorizeByRobots(url: string) {
+  const decision = await robotsService.canFetch(url);
+  return {
+    allowed: decision.allowed,
+    reason: decision.allowed ? null : "robots_disallowed",
+  };
+}
 
 async function scheduleForHost<T>(url: string, work: () => Promise<T>): Promise<T> {
   let host = "";
@@ -314,6 +331,18 @@ export async function fetchWebsiteHtml(
     "Accept-Language": "en-US,en;q=0.9",
   };
 
+  const robotsDecision = await authorizeByRobots(normalized);
+  if (!robotsDecision.allowed) {
+    return {
+      requestedUrl: normalized,
+      finalUrl: normalized,
+      html: null,
+      statusCode: null,
+      blocked: true,
+      blockedReason: robotsDecision.reason,
+    };
+  }
+
   if (jsRender) {
     try {
       await resolvePublicHttpUrl(normalized);
@@ -368,6 +397,8 @@ export async function fetchWebsiteHtml(
         headers,
         maxRedirects: 5,
         maxBytes: 5_000_000,
+        authorizeUrl: authorizeByRobots,
+        retryPolicy: SCRAPER_HTTP_RETRY_POLICY,
       });
 
       const html = response.body;
@@ -482,28 +513,6 @@ export async function textRetrievalTool(args: {
 
   const primaryReadable = extractReadableTextFromHtml(primary.html, primary.finalUrl);
   const primaryText = primaryReadable.text;
-
-  // If the server blocks non-browser requests (common for WAFs), a Playwright retry
-  // might still succeed. This is not a bypass attempt: we still detect challenges
-  // and respect "blocked" responses.
-  const blockedByStatus = primary.blocked && String(primary.blockedReason || "").startsWith("status:");
-  if (allowFallback && !args.jsRender && blockedByStatus) {
-    const fallback = await fetchWebsiteHtml(args.query, { jsRender: true });
-    if (fallback.html && !fallback.blocked) {
-      const fallbackReadable = extractReadableTextFromHtml(fallback.html, fallback.finalUrl);
-      const fallbackText = fallbackReadable.text;
-      const threshold = Math.max(400, Math.floor(minChars * 0.6));
-      if (fallbackText && fallbackText.length >= threshold && fallbackText.length > (primaryText?.length ?? 0)) {
-        return {
-          response: fallbackText,
-          url: fallback.finalUrl,
-          language: fallbackReadable.language,
-          blocked: fallback.blocked,
-          blockedReason: fallback.blockedReason,
-        };
-      }
-    }
-  }
 
   // Some sites are JS-rendered; if extraction is too short, retry with Playwright.
   if (allowFallback && !args.jsRender && !primary.blocked && (!primaryText || primaryText.length < minChars)) {

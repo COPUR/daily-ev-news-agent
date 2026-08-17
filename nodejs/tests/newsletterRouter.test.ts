@@ -21,6 +21,7 @@ function createNewsletterServiceMock() {
     latestDocument: vi.fn(async () => null),
     listDocuments: vi.fn(async () => ({ items: [], total: 0 })),
     getDocument: vi.fn(async () => null),
+    findPublishingContextForArticle: vi.fn(async () => null),
     listVersions: vi.fn(async () => ({ items: [], total: 0 })),
     saveDraft: vi.fn(async () => ({})),
     refineWithChatbot: vi.fn(async () => ({})),
@@ -105,6 +106,32 @@ describe("newsletter router", () => {
       postedNewsId: "posted-42",
       confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
     });
+  });
+
+  it("returns the latest newsletter publishing context for a Turkish article", async () => {
+    const service = createNewsletterServiceMock();
+    service.findPublishingContextForArticle.mockResolvedValue({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId,
+      language: "tr",
+      approvalStatus: "pending",
+      xPostStatus: "not_posted",
+    });
+    newsletterServiceFactoryMock.mockReturnValue(service);
+    const app = express();
+    app.use(express.json());
+    app.use(createNewsletterRouter({
+      markSourcesFetchedForRun: async () => {},
+      authorizeHitlPublish: async () => {},
+    }));
+
+    const response = await request(app)
+      .get(`/newsletter/news/${articleId}/x-publishing-context?language=tr`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.context).toMatchObject({ documentId: "doc-1", articleId, language: "tr" });
+    expect(service.findPublishingContextForArticle).toHaveBeenCalledWith(articleId, "tr");
   });
 
   it("rejects prepared-draft publishing before application dispatch without an operator session", async () => {

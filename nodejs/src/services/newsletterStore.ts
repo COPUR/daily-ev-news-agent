@@ -7,6 +7,7 @@ import type {
   JsonRecord,
   NewsletterCollection,
   NewsletterDocument,
+  NewsletterNewsPublishingContext,
 } from "../types/domain.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { refineNewsletterVariant } from "./newsletterRefine.js";
@@ -378,6 +379,39 @@ export class NewsletterStore {
   async getDocument(documentId: string): Promise<NewsletterDocument | null> {
     const record = await NewsletterDocumentModel.findById(documentId).lean();
     return record ? this.normalizeDocumentFromRecord(record) : null;
+  }
+
+  async findPublishingContextForArticle(
+    articleId: string,
+    language: "tr",
+  ): Promise<NewsletterNewsPublishingContext | null> {
+    const record = await NewsletterDocumentModel.findOne({
+      status: { $ne: "deleted" },
+      "document.newsletter.news_collections.news.article_id": articleId,
+    }).sort({ updatedAt: -1, _id: 1 }).lean();
+    const doc = record ? this.normalizeDocumentFromRecord(record) : null;
+    if (!doc) return null;
+
+    for (const collection of doc.newsletter.news_collections || []) {
+      const news = (collection.news || []).find((item) => String(item.article_id || "") === articleId);
+      if (!news) continue;
+      return {
+        documentId: doc.id,
+        collectionId: collection.collection_id,
+        articleId,
+        language,
+        postDate: doc.post_date,
+        documentStatus: doc.status,
+        approvalStatus: String(news.approval_status || "pending") === "approved" ? "approved" : "pending",
+        xPostStatus: ["posting", "posted", "failed", "uncertain"].includes(String(news.x_post_status || ""))
+          ? news.x_post_status as NewsletterNewsPublishingContext["xPostStatus"]
+          : "not_posted",
+        postedNewsId: news.posted_news_id ? String(news.posted_news_id) : null,
+        title: String(news.title || ""),
+        summary: String(news.summary || ""),
+      };
+    }
+    return null;
   }
 
   async findDocumentByDailyPostId(dailyPostId: string): Promise<NewsletterDocument | null> {

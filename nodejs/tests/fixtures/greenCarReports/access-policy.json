@@ -1,0 +1,13 @@
+{
+  "policyId": "gcr-access-canary-2026-08-11",
+  "environment": "canary",
+  "approval": null,
+  "rules": [
+    {
+      "sourceName": "GreenCarReports (Scrape)",
+      "state": "disabled",
+      "reasonCode": "ACCESS_BLOCKED_403",
+      "detail": "Canary-only disablement after deterministic ACCESS_BLOCKED failures; production activation requires separate human approval."
+    }
+  ]
+}

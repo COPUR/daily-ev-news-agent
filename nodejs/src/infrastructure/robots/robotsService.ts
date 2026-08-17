@@ -1,4 +1,4 @@
-import { secureGetText } from "../http/publicHttpClient.js";
+import { SCRAPER_HTTP_RETRY_POLICY, secureGetText } from "../http/publicHttpClient.js";
 
 type RobotsRule = { allow: boolean; path: string };
 type RobotsGroup = { agents: string[]; rules: RobotsRule[]; crawlDelayMs: number | null };
@@ -60,7 +60,12 @@ export function evaluateRobots(groups: RobotsGroup[], targetUrl: string, userAge
 export class RobotsService {
   private readonly cache = new Map<string, { expiresAt: number; groups: RobotsGroup[] | null }>();
 
-  constructor(private readonly options: { userAgent: string; timeoutMs: number; ttlMs?: number }) {}
+  constructor(private readonly options: {
+    userAgent: string;
+    timeoutMs: number;
+    ttlMs?: number;
+    fetchText?: typeof secureGetText;
+  }) {}
 
   async canFetch(targetUrl: string): Promise<RobotsDecision> {
     const url = new URL(targetUrl);
@@ -69,11 +74,12 @@ export class RobotsService {
     let cached = this.cache.get(origin);
     if (!cached || cached.expiresAt <= now) {
       try {
-        const response = await secureGetText({
+        const response = await (this.options.fetchText ?? secureGetText)({
           url: `${origin}/robots.txt`,
           timeoutMs: this.options.timeoutMs,
           maxRedirects: 3,
           maxBytes: 512_000,
+          retryPolicy: SCRAPER_HTTP_RETRY_POLICY,
           headers: { "User-Agent": this.options.userAgent, Accept: "text/plain,*/*;q=0.5" },
         });
         cached = {

@@ -12,6 +12,29 @@ export class PublicHttpPolicyError extends Error {
 }
 
 export type DnsLookup = typeof dns.promises.lookup;
+export type PublicHttpTransport = (
+  url: string,
+  config: AxiosRequestConfig,
+) => Promise<{ status: number; data: unknown; headers: Record<string, unknown> }>;
+
+export type PublicHttpRetryPolicy = {
+  maxAttempts: number;
+  retryableStatusCodes: number[];
+  terminalStatusCodes: number[];
+  retryNetworkErrors?: boolean;
+};
+
+export type PublicHttpAuthorizationDecision = {
+  allowed: boolean;
+  reason?: string | null;
+};
+
+export const SCRAPER_HTTP_RETRY_POLICY: Readonly<PublicHttpRetryPolicy> = {
+  maxAttempts: 2,
+  retryableStatusCodes: [408, 500, 502, 504],
+  terminalStatusCodes: [401, 403, 429, 451, 503],
+  retryNetworkErrors: false,
+};
 
 type ResolvedAddress = { address: string; family: number };
 
@@ -57,6 +80,9 @@ export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = d
   }
   if (!["http:", "https:"].includes(url.protocol)) throw new PublicHttpPolicyError("URL protocol is not allowed");
   if (url.username || url.password) throw new PublicHttpPolicyError("URL credentials are not allowed");
+  if ([...url.searchParams.keys()].some((key) => /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)($|_)/i.test(key))) {
+    throw new PublicHttpPolicyError("URL query credential parameters are not allowed");
+  }
   const hostname = url.hostname.toLowerCase();
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
     throw new PublicHttpPolicyError("Local hostnames are not allowed");
@@ -79,13 +105,38 @@ export async function secureGetText(args: {
   maxRedirects?: number;
   maxBytes?: number;
   lookup?: DnsLookup;
+  authorizeUrl?: (url: string) => Promise<PublicHttpAuthorizationDecision>;
+  retryPolicy?: PublicHttpRetryPolicy;
+  transport?: PublicHttpTransport;
 }) {
   const maxRedirects = Math.max(0, Math.min(args.maxRedirects ?? 5, 8));
   const maxBytes = Math.max(1024, Math.min(args.maxBytes ?? 5_000_000, 10_000_000));
+  const retryPolicy = args.retryPolicy ?? { maxAttempts: 1, retryableStatusCodes: [], terminalStatusCodes: [403] };
+  const requestedAttempts = Number.isFinite(retryPolicy.maxAttempts)
+    ? Math.floor(retryPolicy.maxAttempts)
+    : 1;
+  const maxAttempts = Math.max(1, Math.min(requestedAttempts, 5));
+  const terminalStatusCodes = new Set([403, ...retryPolicy.terminalStatusCodes]);
+  const retryableStatusCodes = new Set(retryPolicy.retryableStatusCodes.filter((status) => !terminalStatusCodes.has(status)));
+  const transport: PublicHttpTransport = args.transport ?? (async (url, config) => {
+    const response = await axios.get<unknown>(url, config);
+    return {
+      status: response.status,
+      data: response.data,
+      headers: response.headers as unknown as Record<string, unknown>,
+    };
+  });
   let current = args.url;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const resolved = await resolvePublicHttpUrl(current, args.lookup);
+    if (args.authorizeUrl) {
+      const authorization = await args.authorizeUrl(resolved.url.toString());
+      if (!authorization.allowed) {
+        const suffix = authorization.reason ? `: ${authorization.reason}` : "";
+        throw new PublicHttpPolicyError(`URL access denied by robots policy${suffix}`);
+      }
+    }
     const pinned = resolved.addresses[0];
     const pinnedLookup = createPinnedLookup(pinned) as any;
     const config: AxiosRequestConfig = {
@@ -100,7 +151,18 @@ export async function secureGetText(args: {
       httpAgent: new http.Agent({ lookup: pinnedLookup }),
       httpsAgent: new https.Agent({ lookup: pinnedLookup }),
     };
-    const response = await axios.get<string>(resolved.url.toString(), config);
+    let response: Awaited<ReturnType<PublicHttpTransport>> | null = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        response = await transport(resolved.url.toString(), config);
+      } catch (error) {
+        if (attempt >= maxAttempts || !retryPolicy.retryNetworkErrors) throw error;
+        continue;
+      }
+      if (terminalStatusCodes.has(response.status)) break;
+      if (!retryableStatusCodes.has(response.status) || attempt >= maxAttempts) break;
+    }
+    if (!response) throw new PublicHttpPolicyError("HTTP request completed without a response");
     const location = response.headers.location;
     if (response.status >= 300 && response.status < 400 && location) {
       if (hop === maxRedirects) throw new PublicHttpPolicyError("Redirect limit exceeded");
@@ -108,6 +170,9 @@ export async function secureGetText(args: {
       continue;
     }
     const body = typeof response.data === "string" ? response.data : String(response.data ?? "");
+    if (Buffer.byteLength(body, "utf8") > maxBytes) {
+      throw new PublicHttpPolicyError("Response size limit exceeded");
+    }
     return {
       requestedUrl: args.url,
       finalUrl: resolved.url.toString(),

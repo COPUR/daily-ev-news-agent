@@ -40,6 +40,17 @@ export class NewsletterApplicationService {
     return this.repository.getDocument(documentId);
   }
 
+  async findPublishingContextForArticle(articleId: string, language: string) {
+    const normalizedArticleId = normalizeText(articleId);
+    if (!/^[a-f\d]{24}$/i.test(normalizedArticleId)) {
+      throw new Error("articleId must be a valid MongoDB ObjectId");
+    }
+    if (normalizeText(language).toLowerCase() !== "tr") {
+      throw new Error("X publishing context is available only for Turkish news");
+    }
+    return this.repository.findPublishingContextForArticle(normalizedArticleId, "tr");
+  }
+
   async listVersions(args: {
     documentId: string;
     collectionId?: string;

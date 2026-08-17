@@ -15,6 +15,7 @@ function createRepositoryMock(): NewsletterRepositoryPort {
     latestDocument: vi.fn(async () => null),
     listDocuments: vi.fn(async () => ({ items: [], total: 0 })),
     getDocument: vi.fn(async () => null),
+    findPublishingContextForArticle: vi.fn(async () => null),
     listVersions: vi.fn(async () => ({ items: [], total: 0 })),
     saveDraft: vi.fn(async () => ({} as any)),
     refineWithChatbot: vi.fn(async () => ({} as any)),
@@ -127,6 +128,38 @@ describe("NewsletterApplicationService", () => {
         contextLevel: "standard",
       }),
     ).rejects.toThrow("collectionId is required");
+  });
+
+  it("resolves a Turkish article to its latest newsletter publishing context", async () => {
+    const repository = createRepositoryMock() as NewsletterRepositoryPort & {
+      findPublishingContextForArticle: ReturnType<typeof vi.fn>;
+    };
+    repository.findPublishingContextForArticle = vi.fn(async () => ({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId: article101,
+      language: "tr",
+      postDate: "2026-08-11",
+      documentStatus: "draft",
+      approvalStatus: "pending",
+      xPostStatus: "not_posted",
+      postedNewsId: null,
+      title: "Turkish article",
+      summary: "Grounded summary",
+    }));
+    const service = new NewsletterApplicationService(repository, createVariantMock(), createRunLogMock());
+
+    await expect(service.findPublishingContextForArticle(article101, "tr")).resolves.toMatchObject({
+      documentId: "doc-1",
+      collectionId: "collection-1",
+      articleId: article101,
+      language: "tr",
+    });
+    expect(repository.findPublishingContextForArticle).toHaveBeenCalledWith(article101, "tr");
+    await expect(service.findPublishingContextForArticle("not-an-object-id", "tr"))
+      .rejects.toThrow(/valid MongoDB ObjectId/i);
+    await expect(service.findPublishingContextForArticle(article101, "en"))
+      .rejects.toThrow(/Turkish/i);
   });
 
   it("returns partial errors when one article conversion fails", async () => {

@@ -141,6 +141,7 @@ const state = {
     checkedAt: 0,
     lastResult: null,
     previewsByArticleId: {},
+    compactResultsByArticleId: {},
   },
   cpoSourceConfigs: [],
   cpoSourceEnabledDraft: {},
@@ -334,6 +335,7 @@ for (const tab of tabs) {
         await refreshNews();
       }
       if (tabName === "news-tr") {
+        await refreshHitlXPreflight();
         await refreshTurkishNews();
       }
       if (tabName === "local-llm") {
@@ -343,6 +345,7 @@ for (const tab of tabs) {
         await refreshLlmEditor();
       }
       if (tabName === "newsletter-tr") {
+        await refreshHitlXPreflight();
         await refreshNewsletterTr();
       }
     } catch (error) {
@@ -3379,6 +3382,7 @@ function renderTurkishNewsTable(items, page) {
             <th data-sort="articlePublishedAt" class="th-sort">published${sortArrow(tableKey, "articlePublishedAt")}</th>
             <th>provider</th>
             <th>title</th>
+            <th>X approval</th>
           </tr>
         </thead>
         <tbody>
@@ -3401,6 +3405,7 @@ function renderTurkishNewsTable(items, page) {
                     <div class="muted small">${escapeHtml(truncateText(row.summary || "", 140))}</div>
                   </div>
                 </td>
+                <td><button type="button" class="pill-link" data-open-tr-publish="${escapeHtml(String(row.id))}">Publish on X</button></td>
               </tr>
             `;
           }).join("")}
@@ -3424,6 +3429,17 @@ function renderTurkishNewsTable(items, page) {
       if (!variantId) return;
       state.selectedTrVariantId = variantId;
       await showTurkishVariantDetail(variantId);
+      renderTurkishNewsTable(rows, page);
+    });
+  });
+
+  root.querySelectorAll("button[data-open-tr-publish]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const variantId = button.getAttribute("data-open-tr-publish");
+      if (!variantId) return;
+      state.selectedTrVariantId = variantId;
+      await showTurkishVariantDetail(variantId);
+      document.getElementById("trNewsXPublishing")?.scrollIntoView({ behavior: "smooth", block: "start" });
       renderTurkishNewsTable(rows, page);
     });
   });
@@ -3454,6 +3470,16 @@ async function showTurkishVariantDetail(variantId) {
     const variant = payload.variant || {};
     const article = payload.article || {};
     const source = payload.source || {};
+    let publishingContext = null;
+    let publishingContextError = "";
+    try {
+      const contextPayload = await fetchJson(
+        `/newsletter/news/${encodeURIComponent(String(article.id || variant.articleId || ""))}/x-publishing-context?language=tr`,
+      );
+      publishingContext = contextPayload.context || null;
+    } catch (error) {
+      publishingContextError = String(error);
+    }
 
     root.innerHTML = `
       <div class="panel-header">
@@ -3461,6 +3487,7 @@ async function showTurkishVariantDetail(variantId) {
         <div class="panel-actions">
           <button class="pill-link" data-open-original="${escapeHtml(String(article.id || ""))}">Open Original</button>
           <button class="pill-link" data-open-local-llm="${escapeHtml(String(article.id || ""))}">Chat</button>
+          <button class="pill-link" data-open-tr-publishing>Publish on X</button>
           <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
         </div>
       </div>
@@ -3478,6 +3505,13 @@ async function showTurkishVariantDetail(variantId) {
         <h4>Summary (TR)</h4>
         <p>${escapeHtml(variant.summary || "")}</p>
       </div>
+
+      ${renderCompactHitlPublishing({
+        context: publishingContext,
+        articleId: String(article.id || variant.articleId || ""),
+        contextError: publishingContextError,
+        heading: "Publish this Turkish analysis on X",
+      })}
 
       <details class="panel-section">
         <summary>Original Article (English)</summary>
@@ -3517,6 +3551,16 @@ async function showTurkishVariantDetail(variantId) {
         await openLocalLlmForArticle(articleId);
       });
     });
+
+    root.querySelector("button[data-open-tr-publishing]")?.addEventListener("click", () => {
+      document.getElementById("trNewsXPublishing")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+
+    bindCompactHitlPublishing(
+      root.querySelector("#trNewsXPublishing"),
+      publishingContext,
+      async () => showTurkishVariantDetail(variantId),
+    );
   } catch (error) {
     root.innerHTML = `<p class="muted">${escapeHtml(String(error))}</p>`;
   }
@@ -4489,6 +4533,68 @@ async function refreshNewsletterTr() {
   await renderTurkishNewsletterPreview(doc);
 }
 
+function compactContextFromNewsletterNews(doc, collection, news) {
+  return {
+    documentId: String(doc.id || ""),
+    collectionId: String(collection.collection_id || ""),
+    articleId: normalizeOpaqueId(news?.article_id),
+    language: "tr",
+    postDate: String(doc.post_date || ""),
+    documentStatus: String(doc.status || "draft"),
+    approvalStatus: String(news?.approval_status || "pending"),
+    xPostStatus: String(news?.x_post_status || "not_posted"),
+    postedNewsId: news?.posted_news_id ? String(news.posted_news_id) : null,
+    title: String(news?.title || ""),
+    summary: String(news?.summary || ""),
+  };
+}
+
+function renderTurkishNewsletterPublishingDesk(doc, collection) {
+  const news = Array.isArray(collection?.news) ? collection.news : [];
+  const pending = news.filter((item) => String(item.approval_status || "pending") !== "approved").length;
+  const posted = news.filter((item) => String(item.x_post_status || "not_posted") === "posted").length;
+  const attention = news.filter((item) => ["failed", "uncertain"].includes(String(item.x_post_status || "not_posted"))).length;
+
+  return `
+    <section class="tr-newsletter-publishing-workspace">
+      <div class="panel-header">
+        <div>
+          <span class="nl-eyebrow">Latest practical workflow</span>
+          <h4>Article-by-article X publishing</h4>
+        </div>
+        <span class="nl-flag ${hitlXPublishingReady() ? "ok" : "warn"}">${hitlXPublishingReady() ? `@${HITL_X_ACCOUNT} ready` : "X preflight locked"}</span>
+      </div>
+      <p class="muted">Each Turkish analysis is independently prepared, reviewed, approved, reserved in posted_news, and delivered to X. Newsletter bulk publishing remains disabled.</p>
+      <div class="nl-hitl-stats">
+        <span><strong>${news.length}</strong> articles</span>
+        <span><strong>${pending}</strong> approval pending</span>
+        <span><strong>${posted}</strong> published</span>
+        <span class="${attention ? "attention" : ""}"><strong>${attention}</strong> needs review</span>
+      </div>
+      <div class="tr-newsletter-publishing-list">
+        ${news.length ? news.map((item, index) => {
+          const context = compactContextFromNewsletterNews(doc, collection, item);
+          if (!/^[a-f\d]{24}$/i.test(context.articleId)) return "";
+          return `
+            <article class="tr-newsletter-publishing-card" data-tr-newsletter-publish-card="${escapeHtml(context.articleId)}">
+              <div class="tr-newsletter-article-heading">
+                <span class="nl-badge">#${index + 1}</span>
+                <h5>${escapeHtml(context.title || "Untitled article")}</h5>
+              </div>
+              ${renderCompactHitlPublishing({
+                context,
+                articleId: context.articleId,
+                heading: "Review and publish this article",
+                domId: `trNewsletterX-${context.articleId}`,
+              })}
+            </article>
+          `;
+        }).join("") : `<p class="muted">No source articles are attached to this newsletter collection.</p>`}
+      </div>
+    </section>
+  `;
+}
+
 async function renderTurkishNewsletterPreview(doc) {
   const previewRoot = document.getElementById("newsletterTrPreview");
   if (!previewRoot) return;
@@ -4523,7 +4629,8 @@ async function renderTurkishNewsletterPreview(doc) {
         <div class="nl-panel-soft">
           <h5>Final Version Preview (TR)</h5>
           <div class="nl-rendered">${renderMarkdownLite(trMarkdown)}</div>
-        </div>`
+        </div>
+        ${renderTurkishNewsletterPublishingDesk(doc, collection)}`
       : `<p class="muted">No Turkish variant found in this document. Use Approve & Convert to TR.</p>`
     }
   `;
@@ -4541,6 +4648,25 @@ async function renderTurkishNewsletterPreview(doc) {
     activateTab("versions");
     await refreshVersionStudio();
   });
+
+  if (collection) {
+    const newsByArticleId = new Map((collection.news || []).map((item) => [normalizeOpaqueId(item?.article_id), item]));
+    previewRoot.querySelectorAll("[data-tr-newsletter-publish-card]").forEach((card) => {
+      const articleId = normalizeOpaqueId(card.getAttribute("data-tr-newsletter-publish-card"));
+      const news = newsByArticleId.get(articleId);
+      if (!news) return;
+      const context = compactContextFromNewsletterNews(doc, collection, news);
+      bindCompactHitlPublishing(
+        card.querySelector("[data-compact-hitl-root]"),
+        context,
+        async () => {
+          const freshDoc = await fetchJson(`/newsletter/documents/${encodeURIComponent(doc.id)}`);
+          state.selectedTrNewsletterDoc = freshDoc;
+          await renderTurkishNewsletterPreview(freshDoc);
+        },
+      );
+    });
+  }
 }
 
 function bindNewsActions() {
@@ -6814,6 +6940,203 @@ function renderLogsTable(page) {
 
 const HITL_X_ACCOUNT = "steerf0cus";
 
+function setCompactHitlResult(articleId, message, isError = false) {
+  state.xPublishing.compactResultsByArticleId[normalizeOpaqueId(articleId)] = {
+    message: String(message || ""),
+    isError: Boolean(isError),
+  };
+}
+
+function renderCompactHitlPublishing({
+  context,
+  articleId,
+  contextError = "",
+  heading = "X publishing approval",
+  domId = "trNewsXPublishing",
+}) {
+  const normalizedArticleId = normalizeOpaqueId(context?.articleId || articleId);
+  const prepared = state.xPublishing.previewsByArticleId?.[normalizedArticleId] || null;
+  const status = String(prepared?.status || context?.xPostStatus || "not_posted");
+  const ready = hitlXPublishingReady();
+  const result = state.xPublishing.compactResultsByArticleId?.[normalizedArticleId] || null;
+  const deliveryBlocked = ["posting", "posted", "uncertain"].includes(status);
+  const canApprove = prepared && ["pending_approval", "failed"].includes(status);
+  const fingerprint = prepared?.contentHash ? String(prepared.contentHash).slice(0, 12) : "";
+
+  if (!context) {
+    return `
+      <section id="${escapeHtml(domId)}" class="panel-section tr-x-publishing-desk">
+        <div class="panel-header">
+          <h4>${escapeHtml(heading)}</h4>
+          <span class="nl-flag warn">Newsletter context required</span>
+        </div>
+        <p class="muted">${escapeHtml(contextError || "This Turkish article is not linked to an active newsletter collection. Run or update the TR newsletter workflow first.")}</p>
+      </section>
+    `;
+  }
+
+  return `
+    <section id="${escapeHtml(domId)}" class="panel-section tr-x-publishing-desk" data-compact-hitl-root="${escapeHtml(normalizedArticleId)}">
+      <div class="panel-header">
+        <div>
+          <span class="nl-eyebrow">Human approval required</span>
+          <h4>${escapeHtml(heading)}</h4>
+        </div>
+        <span class="nl-flag ${status === "posted" ? "ok" : "warn"}">X: ${escapeHtml(status)}</span>
+      </div>
+      <p class="muted">Prepare one immutable Turkish draft, review it, then approve and publish. The workflow keeps one posted_news reservation per article and never retries uncertain delivery automatically.</p>
+      <div class="nl-kv tr-x-context-grid">
+        <span>newsletter</span><code>${escapeHtml(context.documentId)}</code>
+        <span>collection</span><code>${escapeHtml(context.collectionId)}</code>
+        <span>editorial approval</span><span>${escapeHtml(context.approvalStatus || "pending")}</span>
+        <span>X preflight</span><span>${ready ? `@${HITL_X_ACCOUNT} ready` : "locked or incomplete"}</span>
+      </div>
+      ${prepared ? `
+        <div class="nl-x-draft-preview">
+          <div class="nl-x-draft-heading">
+            <strong>Exact text awaiting approval</strong>
+            <code>sha256:${escapeHtml(fingerprint)}</code>
+          </div>
+          <p>${escapeHtml(prepared.rewrittenText || "")}</p>
+          <small>${escapeHtml(prepared.agentMode || "text")} · ${escapeHtml(prepared.agentProvider || "unknown")} · ${escapeHtml(prepared.agentModel || "unknown")}</small>
+          ${prepared.xPostUrl ? `<p><a href="${escapeHtml(prepared.xPostUrl)}" target="_blank" rel="noreferrer">Open published X post</a></p>` : ""}
+        </div>
+      ` : ""}
+      ${result ? `<div class="nl-trace-summary ${result.isError ? "is-error" : "is-success"}">${escapeHtml(result.message)}</div>` : ""}
+      <div class="tr-x-publishing-actions">
+        ${!hasActiveInternalAuthSession(state.internalAuth) ? `<button type="button" data-compact-hitl-unlock>Unlock with passkey</button>` : ""}
+        ${!prepared && !deliveryBlocked ? `<button type="button" data-compact-hitl-prepare="${escapeHtml(normalizedArticleId)}" ${ready ? "" : "disabled"}>Prepare X approval draft</button>` : ""}
+        ${canApprove ? `
+          <label class="tr-x-approval-check">
+            <input type="checkbox" data-compact-hitl-confirm="${escapeHtml(normalizedArticleId)}" />
+            I approve this exact text for @${HITL_X_ACCOUNT}
+          </label>
+          <button type="button" class="nl-hitl-publish" data-compact-hitl-publish="${escapeHtml(normalizedArticleId)}" data-x-post-status="${escapeHtml(status)}" disabled>Approve and publish on X</button>
+        ` : ""}
+      </div>
+    </section>
+  `;
+}
+
+function markCompactHitlAuthRequired(error, articleId) {
+  state.xPublishing.status = {
+    connected: false,
+    authRequired: true,
+    error: "Operator authentication is required before X publishing.",
+  };
+  state.xPublishing.checkedAt = Date.now();
+  setCompactHitlResult(
+    articleId,
+    `Unlock with passkey and approve the exact text again. Publishing was not retried. ${String(error)}`,
+    true,
+  );
+}
+
+function bindCompactHitlPublishing(root, context, refreshView) {
+  if (!root || !context) return;
+  const articleId = normalizeOpaqueId(context.articleId);
+
+  root.querySelector("button[data-compact-hitl-unlock]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await loginWithPasskey();
+      await refreshHitlXPreflight(true);
+      await refreshView();
+    } catch (error) {
+      setCompactHitlResult(articleId, `Passkey authentication failed: ${String(error)}`, true);
+      await refreshView();
+    }
+  });
+
+  root.querySelector("input[data-compact-hitl-confirm]")?.addEventListener("change", () => {
+    syncHitlPublishControls();
+  });
+
+  root.querySelector("button[data-compact-hitl-prepare]")?.addEventListener("click", async () => {
+    try {
+      state.xPublishing.busyArticleId = articleId;
+      state.xPublishing.busyAction = "prepare";
+      syncHitlPublishControls();
+      setCompactHitlResult(articleId, "Preparing an immutable Turkish X draft. Nothing is being published yet.");
+      const result = await fetchJson(
+        `/newsletter/documents/${encodeURIComponent(context.documentId)}/news/${encodeURIComponent(articleId)}/prepare-x-post`,
+        {
+          method: "POST",
+          timeoutMs: 120_000,
+          body: JSON.stringify({ collectionId: context.collectionId, language: "tr" }),
+        },
+      );
+      const prepared = result.preview?.item;
+      if (!prepared?.id || !prepared?.contentHash || !prepared?.rewrittenText) {
+        throw new Error("Prepared X draft is incomplete or cannot be verified.");
+      }
+      state.xPublishing.previewsByArticleId[articleId] = prepared;
+      setCompactHitlResult(articleId, "Draft prepared. Review the exact text and check the approval statement to publish.");
+    } catch (error) {
+      if (isInternalAuthFailure(error)) markCompactHitlAuthRequired(error, articleId);
+      else setCompactHitlResult(articleId, String(error), true);
+    } finally {
+      state.xPublishing.busyArticleId = null;
+      state.xPublishing.busyAction = null;
+      await refreshView();
+      syncHitlPublishControls();
+    }
+  });
+
+  root.querySelector("button[data-compact-hitl-publish]")?.addEventListener("click", async () => {
+    const prepared = state.xPublishing.previewsByArticleId?.[articleId];
+    const confirmationChecked = Boolean(root.querySelector("input[data-compact-hitl-confirm]")?.checked);
+    if (!confirmationChecked || !prepared?.id || !prepared?.contentHash || !prepared?.rewrittenText) {
+      setCompactHitlResult(articleId, "Review and explicitly approve the exact prepared text before publishing.", true);
+      await refreshView();
+      return;
+    }
+    try {
+      state.xPublishing.busyArticleId = articleId;
+      state.xPublishing.busyAction = "publish";
+      syncHitlPublishControls();
+      setCompactHitlResult(articleId, `Approved text is being sent to @${HITL_X_ACCOUNT}.`);
+      const result = await fetchJson(
+        `/newsletter/documents/${encodeURIComponent(context.documentId)}/news/${encodeURIComponent(articleId)}/approve-and-post-to-x`,
+        {
+          method: "POST",
+          timeoutMs: 120_000,
+          body: JSON.stringify({
+            collectionId: context.collectionId,
+            language: "tr",
+            postedNewsId: prepared.id,
+            confirmation: buildHitlPublishConfirmation({
+              documentId: context.documentId,
+              collectionId: context.collectionId,
+              articleId,
+              language: "tr",
+              postedNewsId: prepared.id,
+              contentHash: prepared.contentHash,
+            }),
+          }),
+        },
+      );
+      const publication = result.publication || {};
+      if (publication.item) state.xPublishing.previewsByArticleId[articleId] = publication.item;
+      setCompactHitlResult(
+        articleId,
+        publication.alreadyPosted
+          ? "This article was already published; no duplicate X post was created."
+          : "Human approval was recorded and the exact prepared text was published on X.",
+      );
+    } catch (error) {
+      if (isInternalAuthFailure(error)) markCompactHitlAuthRequired(error, articleId);
+      else setCompactHitlResult(articleId, String(error), true);
+    } finally {
+      state.xPublishing.busyArticleId = null;
+      state.xPublishing.busyAction = null;
+      await refreshView();
+      syncHitlPublishControls();
+    }
+  });
+}
+
 function buildHitlPublishConfirmation({
   documentId,
   collectionId,
@@ -6878,14 +7201,28 @@ function syncHitlPublishControls() {
     refreshTokenButton.disabled = state.xPublishing.loading || authRequired || !status?.connected;
   }
 
-  document.querySelectorAll("button[data-hitl-prepare-x], button[data-hitl-publish-x]").forEach((button) => {
+  document.querySelectorAll([
+    "button[data-hitl-prepare-x]",
+    "button[data-hitl-publish-x]",
+    "button[data-compact-hitl-prepare]",
+    "button[data-compact-hitl-publish]",
+  ].join(", ")).forEach((button) => {
     const articleId = normalizeOpaqueId(
-      button.getAttribute("data-hitl-prepare-x") || button.getAttribute("data-hitl-publish-x"),
+      button.getAttribute("data-hitl-prepare-x")
+        || button.getAttribute("data-hitl-publish-x")
+        || button.getAttribute("data-compact-hitl-prepare")
+        || button.getAttribute("data-compact-hitl-publish"),
     );
-    const action = button.hasAttribute("data-hitl-prepare-x") ? "prepare" : "publish";
+    const action = button.hasAttribute("data-hitl-prepare-x") || button.hasAttribute("data-compact-hitl-prepare")
+      ? "prepare"
+      : "publish";
+    const compact = button.hasAttribute("data-compact-hitl-prepare") || button.hasAttribute("data-compact-hitl-publish");
     const deliveryStatus = String(button.getAttribute("data-x-post-status") || "not_posted");
     const deliveryBlocked = ["posting", "posted", "uncertain"].includes(deliveryStatus);
-    button.disabled = !ready || deliveryBlocked || Boolean(state.xPublishing.busyArticleId);
+    const compactApprovalChecked = compact && action === "publish"
+      ? Boolean(button.closest("[data-compact-hitl-root]")?.querySelector("input[data-compact-hitl-confirm]")?.checked)
+      : true;
+    button.disabled = !ready || deliveryBlocked || !compactApprovalChecked || Boolean(state.xPublishing.busyArticleId);
     button.classList.toggle("is-busy", state.xPublishing.busyArticleId === articleId);
     button.textContent = deliveryStatus === "posted"
       ? "X'te Yayınlandı"
@@ -6895,7 +7232,9 @@ function syncHitlPublishControls() {
           ? "X'e Gönderiliyor..."
           : state.xPublishing.busyArticleId === articleId
             ? action === "prepare" ? "Türkçe X taslağı hazırlanıyor..." : "Onaylanan metin X'e gönderiliyor..."
-            : action === "prepare" ? "X taslağını hazırla" : "Bu metni onayla ve X'te yayınla";
+            : compact
+              ? action === "prepare" ? "Prepare X approval draft" : "Approve and publish on X"
+              : action === "prepare" ? "X taslağını hazırla" : "Bu metni onayla ve X'te yayınla";
   });
 }
 

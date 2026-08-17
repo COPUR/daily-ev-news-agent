@@ -94,6 +94,20 @@ export interface NewsletterNewsItem extends JsonRecord {
   posted_news_id?: string | null;
 }
 
+export interface NewsletterNewsPublishingContext {
+  documentId: string;
+  collectionId: string;
+  articleId: string;
+  language: "tr";
+  postDate: string;
+  documentStatus: NewsletterDocument["status"];
+  approvalStatus: NewsletterNewsApprovalStatus;
+  xPostStatus: NonNullable<NewsletterNewsItem["x_post_status"]>;
+  postedNewsId: string | null;
+  title: string;
+  summary: string;
+}
+
 export interface NewsletterDocument {
   id: string;
   post_date: string;

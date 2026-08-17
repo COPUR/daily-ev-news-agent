@@ -3,7 +3,9 @@ import path from "node:path";
 import { z } from "zod";
 import { resolveOllamaBaseUrl } from "./llmRuntime.js";
 
-loadEnv({ path: path.resolve(process.cwd(), ".env") });
+if (process.env.SKIP_DOTENV_LOAD !== "true") {
+  loadEnv({ path: path.resolve(process.cwd(), ".env") });
+}
 
 const schema = z.object({
   APP_NAME: z.string().default("Daily EV News Agent (Node)"),

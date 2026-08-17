@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /private
+
+User-agent: DailyEVNewsAgentNode
+Allow: /news/public
+Disallow: /news/private
+Crawl-delay: 5

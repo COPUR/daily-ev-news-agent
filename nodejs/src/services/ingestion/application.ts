@@ -8,6 +8,7 @@ import type {
   IngestionScrapeAdvisorPort,
 } from "./ports.js";
 import type { IngestionRawItemInput, IngestionRunResult, IngestionSignalSnapshot, IngestionSource } from "./types.js";
+import { evaluateSourceAccess, type SourceAccessPolicy } from "./sourceAccessPolicy.js";
 
 export interface RunIngestionApplicationArgs {
   runId: string;
@@ -24,6 +25,7 @@ export interface RunIngestionApplicationArgs {
   normalizeUrl: (url: string) => string;
   now?: Date;
   delay?: (ms: number) => Promise<void>;
+  sourceAccessPolicy?: SourceAccessPolicy | null;
 }
 
 function sourceIsDue(
@@ -116,6 +118,39 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     const started = Date.now();
     const config = asRecord(source.config);
     const signalConfig = parseSourceSignalConfig(config);
+    const access = evaluateSourceAccess(source, args.sourceAccessPolicy);
+
+    if (!access.allowed) {
+      await args.logger.logStep({
+        runId: args.runId,
+        level: "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `Source skipped (access disabled): ${source.name}`,
+        payload: {
+          skipReason: "source_access_disabled",
+          state: access.state,
+          policyId: access.policyId,
+          reasonCode: access.reasonCode,
+          detail: access.detail,
+        },
+        durationMs: Date.now() - started,
+      });
+      sourceSummary[sourceIndex] = {
+        sourceId: source.id,
+        sourceName: source.name,
+        sourceType: source.sourceType,
+        fetched: 0,
+        ingested: 0,
+        errors: [],
+        warnings: [],
+        skipped: true,
+        durationMs: Date.now() - started,
+        skipReason: "source_access_disabled",
+        accessDecision: access,
+      };
+      return;
+    }
 
     const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes, now, source.nextAttemptAt);
     if (args.respectPolling && !dueInfo.due) {

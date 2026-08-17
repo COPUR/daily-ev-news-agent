@@ -2,13 +2,18 @@ import Parser from "rss-parser";
 import * as cheerio from "cheerio";
 import { env } from "../../config/env.js";
 import type { ConnectorResult } from "../../types/domain.js";
-import { secureGetText } from "../../infrastructure/http/publicHttpClient.js";
+import { SCRAPER_HTTP_RETRY_POLICY, secureGetText } from "../../infrastructure/http/publicHttpClient.js";
+import { RobotsService } from "../../infrastructure/robots/robotsService.js";
 
 const parser = new Parser({
   timeout: env.REQUEST_TIMEOUT_SECONDS * 1000,
   headers: {
     "User-Agent": env.USER_AGENT,
   },
+});
+const robotsService = new RobotsService({
+  userAgent: env.USER_AGENT,
+  timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
 });
 
 function isInsideEvsMachineFeed(feedUrl: string): boolean {
@@ -128,12 +133,22 @@ function toRecords(feed: Awaited<ReturnType<typeof parser.parseString>>, sourceN
     .filter((item) => item.url.length > 0);
 }
 
+export async function parseRssPayload(payload: string, sourceName: string, itemLimit?: unknown) {
+  const feed = await parser.parseString(sanitizeXmlForParser(payload));
+  return toRecords(feed, sourceName, itemLimit);
+}
+
 async function fetchFeedPayload(url: string) {
   const response = await secureGetText({
     url,
     timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
     maxRedirects: 5,
     maxBytes: 5_000_000,
+    authorizeUrl: async (targetUrl) => {
+      const decision = await robotsService.canFetch(targetUrl);
+      return { allowed: decision.allowed, reason: decision.allowed ? null : "robots_disallowed" };
+    },
+    retryPolicy: SCRAPER_HTTP_RETRY_POLICY,
     headers: {
       "User-Agent": env.USER_AGENT,
       Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
@@ -160,9 +175,8 @@ export async function fetchRss(
       for (const candidateUrl of candidates) {
         try {
           const candidate = await fetchFeedPayload(candidateUrl);
-          const feed = await parser.parseString(sanitizeXmlForParser(candidate.payload));
           return {
-            records: toRecords(feed, sourceName, sourceConfig.itemLimit),
+            records: await parseRssPayload(candidate.payload, sourceName, sourceConfig.itemLimit),
             warnings: [`RSS fallback used discovered feed URL: ${candidateUrl}`],
             errors: [],
             sourceConfigUpdates: { ...(baseConfigUpdates ?? {}), url: candidateUrl },
@@ -173,8 +187,12 @@ export async function fetchRss(
       }
       throw new Error("HTML endpoint did not expose a readable RSS/Atom feed");
     }
-    const feed = await parser.parseString(sanitizeXmlForParser(payload));
-    return { records: toRecords(feed, sourceName, sourceConfig.itemLimit), warnings: [], errors: [], sourceConfigUpdates: baseConfigUpdates };
+    return {
+      records: await parseRssPayload(payload, sourceName, sourceConfig.itemLimit),
+      warnings: [],
+      errors: [],
+      sourceConfigUpdates: baseConfigUpdates,
+    };
   } catch (error) {
     const detail = isInsideEvsMachineFeed(url) && isRecoverableEntityParseError(error)
       ? "feed XML remained malformed after sanitization"

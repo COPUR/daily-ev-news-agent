@@ -5,7 +5,12 @@ import { Builder, By, logging, until } from "selenium-webdriver";
 import chrome from "selenium-webdriver/chrome.js";
 
 import { DashboardPage } from "./DashboardPage.mjs";
-import { DASHBOARD_SCREENS, NATIVE_BOUNDARIES, SCRAPER_MANAGEMENT_ACTIONS } from "./dashboardActionManifest.mjs";
+import {
+  DASHBOARD_SCREENS,
+  NATIVE_BOUNDARIES,
+  SCRAPER_MANAGEMENT_ACTIONS,
+  TURKISH_PUBLISHING_ACTIONS,
+} from "./dashboardActionManifest.mjs";
 import { startDashboardFixtureServer } from "./fixtureServer.mjs";
 
 const SOURCE_ONE = "64b000000000000000000001";
@@ -34,9 +39,19 @@ async function run() {
     .build();
   const page = new DashboardPage(driver);
   const covered = [];
+  const publishingCovered = [];
 
   try {
     await page.open(fixture.baseUrl);
+    await driver.executeScript(`
+      window.sessionStorage.setItem('dailyEvInternalAuthSession', JSON.stringify({
+        token: 'fixture-session-token',
+        username: 'fixture-operator',
+        expiresAt: '2099-01-01T00:00:00.000Z'
+      }));
+    `);
+    await driver.navigate().refresh();
+    await driver.wait(async () => (await page.text("#healthBadge")) === "backend: ok", 10_000);
     await driver.executeScript("window.confirm = () => true;");
 
     const reviewLanding = await page.element("#tab-review");
@@ -49,6 +64,27 @@ async function run() {
     for (const screen of DASHBOARD_SCREENS) {
       await page.openScreen(screen);
     }
+
+    await page.openScreen("news-tr");
+    await page.waitForText("#trNewsTable", "Publish on X");
+    await page.click('[data-open-tr-publish="variant-tr-e2e"]');
+    const prepareXBefore = countRequests(fixture.requests, (item) => item.path.endsWith("/prepare-x-post"));
+    await page.click('[data-compact-hitl-prepare="64a000000000000000000001"]');
+    await waitForRequest(driver, fixture.requests, (item) => item.path.endsWith("/prepare-x-post"), prepareXBefore);
+    await page.waitForText("#trNewsXPublishing", "Exact text awaiting approval");
+    publishingCovered.push("tr-news.prepare-x-draft");
+
+    await page.click('[data-compact-hitl-confirm="64a000000000000000000001"]');
+    const publishXBefore = countRequests(fixture.requests, (item) => item.path.endsWith("/approve-and-post-to-x"));
+    await page.click('[data-compact-hitl-publish="64a000000000000000000001"]');
+    await waitForRequest(driver, fixture.requests, (item) => item.path.endsWith("/approve-and-post-to-x"), publishXBefore);
+    await page.waitForText("#trNewsXPublishing", "Human approval was recorded");
+    publishingCovered.push("tr-news.approve-and-publish-x");
+
+    await page.openScreen("newsletter-tr");
+    await page.waitForText("#newsletterTrPreview", "Article-by-article X publishing");
+    await page.waitForText("#newsletterTrPreview", "X: posted");
+    publishingCovered.push("tr-newsletter.delivery-visibility");
 
     await page.openScreen("operations");
     await page.click("#scraperImprovementRefreshBtn");
@@ -148,6 +184,7 @@ async function run() {
     covered.push("source.row-delete");
 
     assert.deepEqual(new Set(covered), new Set(SCRAPER_MANAGEMENT_ACTIONS));
+    assert.deepEqual(new Set(publishingCovered), new Set(TURKISH_PUBLISHING_ACTIONS));
     const browserLogs = await driver.manage().logs().get(logging.Type.BROWSER);
     const severe = browserLogs.filter((entry) => entry.level.value >= logging.Level.SEVERE.value);
     assert.deepEqual(severe.map((entry) => entry.message), []);
@@ -156,6 +193,7 @@ async function run() {
       status: "passed",
       screens: DASHBOARD_SCREENS.length,
       scraperManagementActions: covered.length,
+      turkishPublishingActions: publishingCovered.length,
       nativeBoundariesExcluded: NATIVE_BOUNDARIES,
       capturedApiRequests: fixture.requests.length,
     }, null, 2));

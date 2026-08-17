@@ -114,6 +114,15 @@ export async function startDashboardFixtureServer() {
     if (url.pathname === "/auth/passkeys/status") {
       return json(response, 200, { configured: false, configuredCount: 0, bootstrapAvailable: false });
     }
+    if (url.pathname === "/oauth/x/status") {
+      return json(response, 200, {
+        connected: true,
+        username: "steerf0cus",
+        scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
+        accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
+        refreshTokenManaged: true,
+      });
+    }
     if (url.pathname === "/taxonomy/packs") {
       return json(response, 200, { groups: [{ id: "general", label: "General", packs: [{ id: "vla", label: "VLA" }] }] });
     }
@@ -256,10 +265,109 @@ export async function startDashboardFixtureServer() {
     if (url.pathname === "/system/logs/page") {
       return json(response, 200, page([{ id: "log-e2e", ts: nowIso(), level: "warning", step: "ingestion", message: "Fixture warning" }]));
     }
-    if (url.pathname === "/articles/page" || url.pathname === "/article-variants/page" || url.pathname === "/posted-news/page") {
+    if (url.pathname === "/article-variants/page") {
+      return json(response, 200, page([{
+        id: state.variantId,
+        articleId: state.articleId,
+        language: "tr",
+        sourceLanguage: "en",
+        provider: "fixture-qwen",
+        tone: "engineering",
+        contextLevel: "practical",
+        title: "Fixture Turkish EV analysis",
+        summary: "Mühendislik açısından doğrulanmış Türkçe analiz.",
+        updatedAt: nowIso(),
+        article: {
+          id: state.articleId,
+          title: "Fixture source EV article",
+          url: "https://fixture.example/ev-analysis",
+          topic: "SDV",
+          publishedAt: "2026-08-10T07:00:00.000Z",
+        },
+      }]));
+    }
+    if (url.pathname === `/article-variants/${state.variantId}`) {
+      return json(response, 200, {
+        variant: {
+          id: state.variantId,
+          articleId: state.articleId,
+          language: "tr",
+          sourceLanguage: "en",
+          provider: "fixture-qwen",
+          tone: "engineering",
+          contextLevel: "practical",
+          title: "Fixture Turkish EV analysis",
+          summary: "Mühendislik açısından doğrulanmış Türkçe analiz.",
+          updatedAt: nowIso(),
+        },
+        article: {
+          id: state.articleId,
+          title: "Fixture source EV article",
+          summary: "Fixture source summary",
+          url: "https://fixture.example/ev-analysis",
+          topic: "SDV",
+        },
+        source: { id: "source-e2e", name: "Fixture EV Source" },
+      });
+    }
+    if (url.pathname === `/newsletter/news/${state.articleId}/x-publishing-context`) {
+      const news = state.newsletter.newsletter.news_collections[0].news[0];
+      return json(response, 200, { context: {
+        documentId: state.newsletter.id,
+        collectionId: "collection-2026-08-10",
+        articleId: state.articleId,
+        language: "tr",
+        postDate: state.newsletter.post_date,
+        documentStatus: state.newsletter.status,
+        approvalStatus: news.approval_status,
+        xPostStatus: news.x_post_status,
+        postedNewsId: news.posted_news_id,
+        title: news.title,
+        summary: news.summary,
+      } });
+    }
+    const prepareXMatch = url.pathname.match(/^\/newsletter\/documents\/([^/]+)\/news\/([^/]+)\/prepare-x-post$/);
+    if (prepareXMatch && method === "POST") {
+      state.preparedXPost = state.preparedXPost || {
+        id: "posted-e2e-1",
+        articleId: state.articleId,
+        status: "pending_approval",
+        contentHash: "4fa48f58e0659f1ad473c303b723405e1e58e43beec09d5c4a2fa29f4446d6e4",
+        rewrittenText: "Fixture Türkçe mühendislik analizi: SDV mimarisinde doğrulanabilir ilerleme.",
+        agentMode: "text",
+        agentProvider: "fixture-qwen",
+        agentModel: "qwen3.5:latest",
+        xPostUrl: null,
+      };
+      return json(response, 200, { preview: { item: state.preparedXPost, alreadyPrepared: false, alreadyPosted: false } });
+    }
+    const publishXMatch = url.pathname.match(/^\/newsletter\/documents\/([^/]+)\/news\/([^/]+)\/approve-and-post-to-x$/);
+    if (publishXMatch && method === "POST") {
+      state.preparedXPost = {
+        ...state.preparedXPost,
+        status: "posted",
+        xPostId: "x-e2e-1",
+        xPostUrl: "https://x.com/steerf0cus/status/x-e2e-1",
+      };
+      const news = state.newsletter.newsletter.news_collections[0].news[0];
+      news.approval_status = "approved";
+      news.x_post_status = "posted";
+      news.posted_news_id = state.preparedXPost.id;
+      return json(response, 200, {
+        humanApproval: { actor: "fixture-operator", account: "steerf0cus" },
+        publication: { item: state.preparedXPost, alreadyPosted: false },
+      });
+    }
+    if (url.pathname === "/newsletter/documents/page") {
+      return json(response, 200, page([state.newsletter]));
+    }
+    if (url.pathname === `/newsletter/documents/${state.newsletter.id}`) {
+      return json(response, 200, state.newsletter);
+    }
+    if (url.pathname === "/articles/page" || url.pathname === "/posted-news/page") {
       return json(response, 200, page([]));
     }
-    if (url.pathname === "/newsletter/documents/page" || url.pathname === "/local-llm/runs/page" || url.pathname === "/local-llm/sessions/page") {
+    if (url.pathname === "/local-llm/runs/page" || url.pathname === "/local-llm/sessions/page") {
       return json(response, 200, page([]));
     }
     if (url.pathname === "/cpo-pricing-engine/source-configs") return json(response, 200, page([]));
