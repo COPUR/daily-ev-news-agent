@@ -12,7 +12,7 @@ required = false
 [mcp_servers.daily_ev_editorial_hitl]
 command = "./scripts/mcp-editorial-hitl.sh"
 cwd = "."
-env_vars = ["EDITORIAL_MCP_EXECUTION_MODE", "EDITORIAL_MCP_K8S_CONTEXT", "EDITORIAL_MCP_K8S_NAMESPACE", "EDITORIAL_MCP_K8S_POD", "EDITORIAL_MCP_MONGODB_URI", "EDITORIAL_MCP_MODEL", "MONGODB_REQUIRE_REPLICA_SET", "LOCAL_LLM_BASE_URL", "RUNTIME_SECRETS_MASTER_KEY", "DAILY_EV_NODE24_BIN"]
+env_vars = ["EDITORIAL_MCP_EXECUTION_MODE", "EDITORIAL_MCP_K8S_CONTEXT", "EDITORIAL_MCP_K8S_NAMESPACE", "EDITORIAL_MCP_K8S_POD", "EDITORIAL_MCP_MONGODB_URI", "MONGODB_REQUIRE_REPLICA_SET", "RUNTIME_SECRETS_MASTER_KEY", "DAILY_EV_NODE24_BIN"]
 enabled_tools = ["list_tesla_x_approval_queue", "prepare_tesla_x_drafts", "review_tesla_x_draft", "publish_tesla_x_draft"]
 default_tools_approval_mode = "writes"
 startup_timeout_sec = 20

@@ -9,7 +9,9 @@ separate from the read-only Business Intelligence MCP.
 
 ```text
 recent new Tesla article
-  -> local Qwen rewrite through llmGateway
+  -> MCP sampling/createMessage (localization + translation, maxTokens=900)
+  -> MCP sampling/createMessage (evidence/style homologation, maxTokens=900)
+  -> deterministic JSON, grounding, DLP, URL, and length validation
   -> posted_news(status=pending_approval)
   -> MCP review form elicitation
   -> posted_news(status=approved|rejected)
@@ -30,7 +32,7 @@ tool receives a credential or accepts a token as input.
 | Tool | Effect | Bound |
 | --- | --- | --- |
 | `list_tesla_x_approval_queue` | Reads minimized draft projections | 72 hours, 5 records |
-| `prepare_tesla_x_drafts` | Creates idempotent `pending_approval` drafts | New Tesla articles only, 5 records, sequential model calls |
+| `prepare_tesla_x_drafts` | Creates idempotent `pending_approval` drafts through client-controlled MCP Sampling | New Tesla articles only, 5 records, two sequential tool-free calls per record, 900 tokens per call |
 | `review_tesla_x_draft` | Approves or rejects one pending draft | No decision in tool arguments; review form elicitation is mandatory |
 | `publish_tesla_x_draft` | Publishes exact stored text for one approved draft | No confirmation in tool arguments; a second form elicitation is mandatory |
 
@@ -48,19 +50,29 @@ called after either human decision. `uncertain` delivery is not retried.
 
 ## Model and Data
 
-- Default model: `qwen3.5:latest`.
-- Provider path: `XPostRewriteAgent -> llmGateway -> local endpoint`.
+- Model and provider authority belongs to the MCP client. The server supplies an
+  advisory `qwen3.8:latest` hint, which the client may ignore.
+- Built-in client path: `sampling/createMessage -> editorial sampling callback
+  -> llmGateway -> selected provider adapter`.
+- Supported built-in callback providers: `ollama`, `local`, `anthropic`,
+  `openai`, `huggingface`, and `xai`. Other MCP hosts may implement the standard
+  Sampling callback with their own provider SDK.
 - The model receives bounded title, summary, full text, extracted facts,
   entities, topic, language, and source URL.
 - Raw HTML, secrets, source configuration, X credentials, and shell/browser
   capabilities are excluded.
-- The versioned `steerf0cus-communication-v1` policy performs a local Qwen
-  engineering draft followed by a fail-closed evidence-editor pass. Model-call
-  amplification is bounded and no model is called after human approval.
+- The versioned `steerf0cus-communication-v1` policy performs a sampled
+  localization/translation draft followed by a sampled fail-closed
+  evidence-editor homologation pass. Model-call amplification is capped at ten
+  calls per tool invocation and no model is called after human approval.
+- Every Sampling request uses `maxTokens=900`, `includeContext=none`, and no
+  tools. The client may choose fewer output tokens but must never raise the cap.
 - Premium output is bounded by `X_PREMIUM_POST_MAX_CHARACTERS` (default and hard maximum 1,200).
+  This Unicode-character validation is independent from the 900-token sampling
+  ceiling.
   A source URL is optional in public text; if present, only the approved source
   URL is accepted. The source is always retained in the immutable draft record.
-- Output passes JSON Schema, length, URL allowlist, numeric grounding, generic
+- Output passes deterministic JSON-object, length, URL allowlist, numeric grounding, generic
   PR-style, unsupported first-person, PII, secret-literal, and prompt-policy
   checks before entering HITL review.
 
@@ -87,9 +99,35 @@ EDITORIAL_MCP_INDUCE=true \
   ./scripts/ide/npm24.sh --prefix ./nodejs run smoke:mcp:editorial-hitl
 ```
 
+The smoke client registers both form elicitation and Sampling handlers. Choose
+the client-side provider without changing the MCP server:
+
+```bash
+EDITORIAL_SAMPLING_PROVIDER=ollama \
+EDITORIAL_SAMPLING_MODEL=qwen3.8:latest \
+EDITORIAL_MCP_INDUCE=true \
+  ./scripts/ide/npm24.sh --prefix ./nodejs run smoke:mcp:editorial-hitl
+```
+
+Available callback settings are:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EDITORIAL_SAMPLING_PROVIDER` | `ollama` | `ollama`, `local`, `anthropic`, `openai`, `huggingface`, or `xai` |
+| `EDITORIAL_SAMPLING_MODEL` | provider default | Optional client-selected model ID; Ollama defaults to `qwen3.8:latest` and Anthropic to `claude-sonnet-5` |
+| `EDITORIAL_SAMPLING_ENDPOINT_URL` | provider default | Optional client-side endpoint override |
+| `EDITORIAL_SAMPLING_TIMEOUT_SECONDS` | `300` | Per-call client timeout, clamped to 5-600 seconds |
+
+Provider credentials stay in the client process environment or its secret
+manager. The built-in callback calls every provider through `llmGateway`; it
+does not introduce provider SDKs into the MCP server. A Claude-hosted or Python
+MCP client can instead register its own `sampling/createMessage` callback and
+return a standard assistant text result; the server contract remains the same.
+
 No credential-bearing value belongs in `.codex/config.toml`. Override
-`EDITORIAL_MCP_MONGODB_URI`, `EDITORIAL_MCP_MODEL`, or `LOCAL_LLM_BASE_URL`
-through the launching process environment when necessary.
+`EDITORIAL_MCP_MONGODB_URI` through the server launch environment when
+necessary. Model IDs, provider endpoints, and provider credentials belong only
+to the Sampling client.
 
 The STDIO process also needs `RUNTIME_SECRETS_MASTER_KEY` in its launch
 environment so it can decrypt the existing DB-backed X OAuth client and token
@@ -142,6 +180,10 @@ document that vehicle capability.
 
 - Local STDIO is the default; Streamable HTTP is an explicit separate process.
 - Codex write-tool approval remains enabled.
+- Draft preparation fails before candidate processing if the client does not
+  advertise MCP Sampling.
+- The server has no provider SDK, provider endpoint, model selection, or model
+  credential authority.
 - Human review and public X publication each require MCP form elicitation.
 - Preparation is idempotent by article and language.
 - Approval and publication activation are conditional MongoDB updates with

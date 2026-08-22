@@ -83,10 +83,103 @@ function resolveModel(provider: LlmGatewayProvider, args: { model?: string }): s
   const requested = asNonEmptyString(args.model);
   if (requested) return requested;
   if (provider === "openai") return String(env.OPENAI_MODEL || "gpt-4o-mini");
+  if (provider === "anthropic") return String(env.ANTHROPIC_MODEL || "claude-sonnet-5");
   if (provider === "xai") return String(env.XAI_MODEL || "grok-2-latest");
   if (provider === "ollama") return String(env.OLLAMA_MODEL || "llama3.1:8b");
   if (provider === "huggingface") return String(env.HUGGINGFACE_MODEL_ID || "");
   return String(env.LOCAL_LLM_MODEL || "");
+}
+
+function createAnthropicStrategy(): LlmProviderStrategyPort {
+  return {
+    provider: "anthropic",
+    async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
+      return this.runChat({
+        provider: "anthropic",
+        messages: [{ role: "user", content: String(args.prompt || "") }],
+        endpointUrl: args.endpointUrl,
+        apiKey: args.apiKey,
+        model: args.model,
+        maxTokens: args.maxTokens,
+        timeoutMs: args.timeoutMs,
+        format: args.format,
+        jsonSchema: args.jsonSchema,
+      });
+    },
+    async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
+      const startedAt = Date.now();
+      const promptText = buildSingleTurnPrompt(args.messages);
+      const promptAudit = buildPromptPolicyAudit({ text: promptText });
+      assertPolicyAllowed(promptAudit);
+
+      const apiKey = asNonEmptyString(args.apiKey) || asNonEmptyString(env.ANTHROPIC_API_KEY);
+      if (!apiKey) throw new Error("ANTHROPIC_API_KEY is missing");
+      const model = resolveModel("anthropic", args);
+      const endpointUrl = asNonEmptyString(args.endpointUrl);
+      const textMessages = textOnlyMessages(args.messages);
+      const system = textMessages
+        .filter((message) => message.role === "system")
+        .map((message) => message.content)
+        .join("\n\n")
+        .trim();
+      const messages = textMessages
+        .filter((message) => message.role !== "system")
+        .map((message) => ({ role: message.role as "user" | "assistant", content: message.content }));
+      if (!messages.length) throw new Error("anthropic requires at least one user or assistant message");
+      const maxTokens = Math.max(1, Math.floor(asNumber(args.maxTokens) ?? 1_400));
+      const { default: Anthropic } = await import("@anthropic-ai/sdk");
+      const client = new Anthropic({
+        apiKey,
+        ...(endpointUrl ? { baseURL: endpointUrl } : {}),
+        timeout: resolveTimeoutMs(args),
+      });
+      const requestPayload = {
+        provider: "anthropic" as const,
+        endpointUrl: endpointUrl || null,
+        model,
+        system: system || null,
+        messages,
+        maxTokens,
+        format: args.format ?? "text",
+      };
+      const response = await client.messages.create({
+        model,
+        max_tokens: maxTokens,
+        messages,
+        ...(system ? { system } : {}),
+      });
+      const content = response.content
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join("\n")
+        .trim();
+      if (!content) throw new Error("anthropic returned empty content");
+      const responseAudit = buildResponsePolicyAudit({ text: content });
+      assertPolicyAllowed(responseAudit);
+      const policyAudit = createLlmPolicyAuditSnapshot({
+        useCase: "llm_gateway.anthropic.chat",
+        provider: "anthropic",
+        model,
+        endpointUrl: endpointUrl || null,
+        startedAtMs: startedAt,
+        prompt: promptAudit,
+        response: responseAudit,
+        requestPayload,
+        responsePayload: response,
+      });
+      return {
+        provider: "anthropic",
+        endpointUrl: endpointUrl || null,
+        model: String(response.model || model),
+        durationMs: Date.now() - startedAt,
+        request: requestPayload,
+        response,
+        content,
+        reasoning: null,
+        policyAudit,
+      };
+    },
+  };
 }
 
 function resolveTimeoutMs(args: { timeoutMs?: number }): number {
@@ -459,6 +552,7 @@ export function createDefaultLlmProviderStrategies(): LlmProviderStrategyPort[] 
     createLocalStrategy(),
     createHuggingFaceStrategy(),
     createOpenAiLikeStrategy("openai"),
+    createAnthropicStrategy(),
     createOpenAiLikeStrategy("xai"),
     createOllamaStrategy(),
   ];

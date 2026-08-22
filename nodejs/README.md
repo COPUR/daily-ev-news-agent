@@ -33,8 +33,8 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Passkey-first dashboard operator access with WebAuthn user verification and
   revocable short-lived administration sessions; no password form is rendered.
 - Read-only local MCP adapter for Codex business-news, daily-brief, and ingestion-report queries.
-- Separate Editorial HITL MCP adapter for local-Qwen Tesla X drafts, elicited
-  editorial review, and a second hash-bound confirmation before X publication.
+- Separate Editorial HITL MCP adapter for client-controlled, 900-token Sampling
+  passes, elicited editorial review, and a second hash-bound confirmation before X publication.
 
 ## Business Intelligence MCP
 
@@ -383,19 +383,19 @@ Guardrails:
 ## Local Qwen 3.5
 
 The direct local Node runtime defaults to `ollama` with
-`qwen3.5:latest` for both workflow generation and dashboard Local LLM calls.
+`qwen3.8:latest` for both workflow generation and dashboard Local LLM calls.
 The checked-in `.env.example` carries the same non-secret defaults, so
 `npm run dev` and `npm run start` do not require process-only overrides.
 Compose reliability profiles may explicitly replace these values with the
 deterministic `llm-mock` service.
 
 For the Docker Desktop Kubernetes `local-sentinel` profile, host Ollama
-`qwen3.5:latest` is the shared provider for advisory analysis, ambiguous-only
+`qwen3.8:latest` is the shared provider for advisory analysis, ambiguous-only
 dedup, Turkish localization, and daily-post drafting. The overlay enables:
 
 - `LLM_PROVIDER=ollama`
 - `OLLAMA_BASE_URL=http://host.docker.internal:11434`
-- `OLLAMA_MODEL=qwen3.5:latest`
+- `OLLAMA_MODEL=qwen3.8:latest`
 - `NEWS_ANALYSIS_AI_ENABLED=true`
 - `DEDUP_AI_PROVIDER=ollama`
 

@@ -153,8 +153,8 @@ Optional overrides:
 - Dashboard pages for sources, history, observability/charts, logs, and runtime config/secrets.
 - Read-only local Business Intelligence MCP for Codex queries over minimized
   scraped-news, daily-brief, and pipeline-report contracts.
-- Separate Editorial HITL MCP for guarded Tesla X draft preparation, two-stage
-  human approval, and immutable per-news X publication.
+- Separate Editorial HITL MCP with client-controlled Sampling for guarded news
+  localization/translation/homologation, human review, and immutable per-news X publication.
 
 ## Query Business News from Codex
 
@@ -208,6 +208,7 @@ approve/reject, and requires a second hash-bound form before X publication. See
 - [Read-only MCP architecture decision](docs/architecture/ADR-0015-READ-ONLY-BUSINESS-INTELLIGENCE-MCP.md)
 - [Editorial HITL MCP](docs/EDITORIAL_HITL_MCP.md)
 - [Editorial HITL MCP architecture decision](docs/architecture/ADR-0016-EDITORIAL-HITL-MCP.md)
+- [Client-controlled MCP Sampling decision](docs/architecture/ADR-0018-CLIENT-CONTROLLED-MCP-SAMPLING.md)
 - [Local Kubernetes deployment](k8s/README.md)
 
 ## Dashboard URL

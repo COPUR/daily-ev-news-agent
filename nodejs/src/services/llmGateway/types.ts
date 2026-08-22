@@ -1,6 +1,6 @@
 import type { LlmPolicyAuditSnapshot } from "./policy.js";
 
-export type LlmGatewayProvider = "local" | "huggingface" | "openai" | "xai" | "ollama";
+export type LlmGatewayProvider = "local" | "huggingface" | "openai" | "anthropic" | "xai" | "ollama";
 
 export type LlmGatewayContentPart =
   | { type: "text"; text: string }

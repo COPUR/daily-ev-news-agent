@@ -366,7 +366,7 @@ describe("dedup engine domain", () => {
       confidence: 0.99,
       reason: "different announcements",
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
     }));
 
     const clusters = await clusterCandidatesWithDecisionSupport(candidates, {

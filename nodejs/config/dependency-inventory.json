@@ -2,6 +2,14 @@
   "schemaVersion": 1,
   "runtimeDependencies": [
     {
+      "name": "@anthropic-ai/sdk",
+      "owner": "llm-gateway",
+      "usage": [
+        "src/services/llmGateway/strategies.ts"
+      ],
+      "rationale": "Claude Messages API adapter for client-side MCP Sampling model selection; never imported by the editorial MCP server runtime."
+    },
+    {
       "name": "@elastic/elasticsearch",
       "owner": "catalog-projections",
       "usage": [
@@ -13,9 +21,11 @@
       "name": "@modelcontextprotocol/sdk",
       "owner": "business-intelligence-mcp",
       "usage": [
-        "src/mcp/*.ts"
+        "src/mcp/*.ts",
+        "src/editorialMcp/*.ts",
+        "src/mcpClient/*.ts"
       ],
-      "rationale": "Standards-compliant local STDIO MCP transport for read-only, bounded business news and report queries from Codex."
+      "rationale": "Standards-compliant MCP transports, client-controlled Sampling, and bounded business/editorial tool contracts."
     },
     {
       "name": "@mozilla/readability",

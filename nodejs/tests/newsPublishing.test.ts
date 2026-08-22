@@ -7,7 +7,7 @@ import {
   NewsPublishingService,
   newsPublicationDedupeKey,
 } from "../src/services/newsPublishing/service.js";
-import { parseAndValidateXPost } from "../src/services/newsPublishing/agent.js";
+import { parseAndValidateXPost } from "../src/services/newsPublishing/validation.js";
 import { extractMediaCandidate, validatePublicImageUrl } from "../src/services/newsPublishing/mediaGuardrails.js";
 import { PostedNewsModel } from "../src/infrastructure/mongodb/models.js";
 import type {

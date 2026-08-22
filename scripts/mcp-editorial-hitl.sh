@@ -34,7 +34,6 @@ if [[ "$execution_mode" == "kubernetes" ]]; then
 fi
 
 export EDITORIAL_MCP_MONGODB_URI="${EDITORIAL_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
-export EDITORIAL_MCP_MODEL="${EDITORIAL_MCP_MODEL:-qwen3.5:latest}"
 
 cd "$nodejs_root"
 if [[ -f "$compiled_entry" ]]; then

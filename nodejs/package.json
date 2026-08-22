@@ -65,6 +65,7 @@
     "cpo:sources:sync": "tsx src/scripts/syncCpoSourcesToMongo.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.120.0",
     "@elastic/elasticsearch": "^9.5.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@mozilla/readability": "^0.6.0",

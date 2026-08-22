@@ -6,7 +6,7 @@ function responseFor(content: string): LlmGatewayResponse {
   return {
     provider: "ollama",
     endpointUrl: "http://host.docker.internal:11434",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     durationMs: 17,
     request: {},
     response: {},
@@ -35,7 +35,7 @@ describe("advisory news analysis", () => {
     }, {
       gateway,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       endpointUrl: "http://host.docker.internal:11434",
       timeoutMs: 90_000,
       maxInputChars: 500,
@@ -45,7 +45,7 @@ describe("advisory news analysis", () => {
     const request = runPrompt.mock.calls[0]?.[0];
     expect(request).toMatchObject({
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       endpointUrl: "http://host.docker.internal:11434",
       format: "json",
       thinking: false,
@@ -67,7 +67,7 @@ describe("advisory news analysis", () => {
       riskFlags: ["Unconfirmed production timing", "Regulatory approval pending"],
       confidence: 1,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 17,
     });
   });
@@ -86,7 +86,7 @@ describe("advisory news analysis", () => {
     }, {
       gateway,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       maxInputChars: 1_000,
       timeoutMs: 10_000,
     })).rejects.toThrow("invalid JSON");

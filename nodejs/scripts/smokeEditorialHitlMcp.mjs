@@ -2,7 +2,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CreateMessageRequestSchema, ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { createEditorialSamplingCallback } from "../dist/mcpClient/editorialSamplingCallback.js";
+import { llmGatewayService } from "../dist/services/llmGateway/index.js";
 
 const nodejsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(nodejsRoot, "..");
@@ -13,9 +15,11 @@ const transport = new StdioClientTransport({
   stderr: "pipe",
 });
 const client = new Client({ name: "daily-ev-editorial-hitl-smoke", version: "1.0.0" }, {
-  capabilities: { elicitation: { form: {} } },
+  capabilities: { elicitation: { form: {} }, sampling: {} },
 });
 client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "decline" }));
+const samplingCallback = createEditorialSamplingCallback(llmGatewayService);
+client.setRequestHandler(CreateMessageRequestSchema, async (request) => samplingCallback(request.params));
 let stderr = "";
 
 try {

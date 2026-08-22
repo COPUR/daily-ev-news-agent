@@ -12,7 +12,7 @@ describe("Ollama gateway", () => {
     const result = await service.runPrompt({
       provider: "ollama",
       endpointUrl: "http://127.0.0.1:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       prompt: "Return a JSON summary of an EV platform update.",
       format: "json",
       thinking: false,
@@ -24,7 +24,7 @@ describe("Ollama gateway", () => {
     expect(post).toHaveBeenCalledWith(
       "http://127.0.0.1:11434/api/generate",
       expect.objectContaining({
-        model: "qwen3.5:latest",
+        model: "qwen3.8:latest",
         format: "json",
         think: false,
         options: { temperature: 0, num_predict: 500 },
@@ -45,7 +45,7 @@ describe("Ollama gateway", () => {
     await service.runChat({
       provider: "ollama",
       endpointUrl: "http://127.0.0.1:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       messages: [{ role: "user", content: "Return a JSON dedup decision." }],
       format: "json",
       thinking: false,
@@ -81,7 +81,7 @@ describe("Ollama gateway", () => {
     await service.runChat({
       provider: "ollama",
       endpointUrl: "http://127.0.0.1:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       messages: [{ role: "user", content: "Return a structured EV summary." }],
       format: "json",
       jsonSchema: schema,

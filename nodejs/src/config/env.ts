@@ -78,8 +78,10 @@ const schema = z.object({
   X_PREMIUM_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(1200).default(1200),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().default("gpt-4o-mini"),
+  ANTHROPIC_API_KEY: z.string().optional(),
+  ANTHROPIC_MODEL: z.string().default("claude-sonnet-5"),
   OLLAMA_BASE_URL: z.string().default("http://localhost:11434"),
-  OLLAMA_MODEL: z.string().default("qwen3.5:latest"),
+  OLLAMA_MODEL: z.string().default("qwen3.8:latest"),
   HUGGINGFACE_API_KEY: z.string().optional(),
   HUGGINGFACE_MODEL_ID: z.string().default("ytu-ce-cosmos/turkish-gpt2-large-750m-instruct-v0.1"),
   // Optional: if set, run Hugging Face prompts against a user-provisioned endpoint (Inference Endpoints / TGI / vLLM).
@@ -94,7 +96,7 @@ const schema = z.object({
   // Used by the dashboard Local LLM tab and ad-hoc per-article localization runs.
   // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
   LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
-  LOCAL_LLM_MODEL: z.string().default("qwen3.5:latest"),
+  LOCAL_LLM_MODEL: z.string().default("qwen3.8:latest"),
   LOCAL_LLM_API_KEY: z.string().optional(),
   LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(300),
   XAI_API_KEY: z.string().optional(),

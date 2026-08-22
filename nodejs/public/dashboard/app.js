@@ -87,7 +87,7 @@ function loadInternalAuthSession() {
 
 const initialInternalAuth = loadInternalAuthSession();
 const LOCAL_LLM_PROVIDER_DEFAULT_MODEL = {
-  local: "qwen3.5:latest",
+  local: "qwen3.8:latest",
   huggingface: "ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1",
 };
 const LOCAL_LLM_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
@@ -5134,6 +5134,7 @@ async function refreshAdministration() {
 
 const SECRET_PRESENTATION = {
   OPENAI_API_KEY: { label: "OpenAI API key", description: "Model gateway authentication for OpenAI workloads." },
+  ANTHROPIC_API_KEY: { label: "Anthropic API key", description: "Client-side MCP Sampling authentication for Claude workloads." },
   HUGGINGFACE_API_KEY: { label: "Hugging Face API key", description: "Hosted model and inference access." },
   XAI_API_KEY: { label: "xAI API key", description: "Model gateway authentication for xAI workloads." },
   SERPER_API_KEY: { label: "Serper API key", description: "Search enrichment provider access." },

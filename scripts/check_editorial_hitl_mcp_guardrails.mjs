@@ -26,12 +26,17 @@ const guardedSource = [...domainMcpFiles, ...sourceFiles(serviceRoot), repositor
 const mcpSource = mcpFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 const repositorySource = fs.readFileSync(repositoryPath, "utf8");
 const httpSource = fs.readFileSync(path.join(mcpRoot, "editorialHitlHttpRuntime.ts"), "utf8");
+const runtimeSource = fs.readFileSync(path.join(mcpRoot, "editorialHitlRuntime.ts"), "utf8");
 const config = fs.readFileSync(configPath, "utf8");
 const errors = [];
 const forbidden = [
   "node:child_process",
   "node:fs",
   "axios",
+  "@anthropic-ai/sdk",
+  "services/llmGateway",
+  "newsPublishing/agent",
+  "openai",
   "playwright",
   "@xdevplatform/xdk",
   "xPublisher",
@@ -72,6 +77,20 @@ if (!mcpSource.includes("destructiveHint: true") || !mcpSource.includes("openWor
 if (!mcpSource.includes("xApprovalPublishConfirmationPhrase") || !mcpSource.includes("Content SHA-256")) {
   errors.push("X publication must bind human confirmation to immutable content hash evidence.");
 }
+for (const required of [
+  "server.server.createMessage",
+  "getClientCapabilities()?.sampling",
+  "EDITORIAL_MCP_SAMPLING_MAX_TOKENS = 900",
+  'includeContext: "none"',
+  'tool_use: "forbidden"',
+]) {
+  if (!mcpSource.includes(required)) errors.push(`Editorial MCP Sampling guard is missing: ${required}`);
+}
+for (const forbiddenRuntimeFragment of ["XPostRewriteAgent", "llmGateway", "EDITORIAL_MCP_MODEL", "LOCAL_LLM_BASE_URL"]) {
+  if (runtimeSource.includes(forbiddenRuntimeFragment)) {
+    errors.push(`Editorial MCP server runtime retains forbidden model-provider authority: ${forbiddenRuntimeFragment}`);
+  }
+}
 if (!guardedSource.includes("activateForPublishing") || !guardedSource.includes('status: "posting"')) {
   errors.push("X publication must use a conditional posting-state transition.");
 }
@@ -97,6 +116,11 @@ for (const tool of expectedTools) {
 if (/\[mcp_servers\.daily_ev_editorial_hitl\.env\]/.test(config)) {
   errors.push("Editorial MCP config must not persist credential-bearing environment values.");
 }
+for (const providerSetting of ["EDITORIAL_MCP_MODEL", "LOCAL_LLM_BASE_URL", "OPENAI_API_KEY", "XAI_API_KEY"]) {
+  if (config.includes(providerSetting)) {
+    errors.push(`Editorial MCP server config must not own client sampling provider setting: ${providerSetting}`);
+  }
+}
 
 if (errors.length) {
   console.error("Editorial HITL MCP guardrail check failed:");
@@ -108,6 +132,8 @@ console.log(JSON.stringify({
   toolAllowlist: registered,
   formElicitationRequired: true,
   humanElicitations: elicitationCount,
+  clientControlledSampling: true,
+  samplingMaxTokens: 900,
   publishingTools: publishingTools.length,
   destructiveMongoOperations: 0,
   persistedEnvironmentValues: 0,

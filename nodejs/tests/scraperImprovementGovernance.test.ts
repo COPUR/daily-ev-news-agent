@@ -14,7 +14,7 @@ function connectorRefactorPlan() {
     validationSteps: ["Replay the approved selector fixture and run focused connector tests."],
     riskLevel: "low" as const,
     provider: "ollama",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     durationMs: 42,
   };
 }

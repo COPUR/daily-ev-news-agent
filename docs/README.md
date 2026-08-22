@@ -27,6 +27,7 @@ decommissioned.
 - [Pipeline Operations MCP to-do project](PIPELINE_OPERATIONS_MCP_TODO.md)
 - [Editorial HITL MCP ADR](architecture/ADR-0016-EDITORIAL-HITL-MCP.md)
 - [Governed MCP X publication ADR](architecture/ADR-0017-GOVERNED-MCP-X-PUBLICATION.md)
+- [Client-controlled MCP Sampling ADR](architecture/ADR-0018-CLIENT-CONTROLLED-MCP-SAMPLING.md)
 - [Editorial HITL MCP usage](EDITORIAL_HITL_MCP.md)
 - [Managed X OAuth2 publishing](architecture/X_OAUTH2_PUBLISHING.md)
 - [MongoDB migration and decommission report](architecture/MONGODB_MIGRATION_REPORT.md)

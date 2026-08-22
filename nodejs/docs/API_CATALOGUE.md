@@ -371,7 +371,7 @@ trusted Codex workspaces in `$REPO_ROOT/.codex/config.toml`.
 | `get_pipeline_business_report` | Tool | Pipeline and per-source ingestion counters | None |
 | `business://daily/latest` | Resource | Latest English daily brief | None |
 | `list_tesla_x_approval_queue` | Tool | Bounded Tesla X draft queue | None |
-| `prepare_tesla_x_drafts` | Tool | Local-Qwen draft preparation | Create idempotent `pending_approval` records only |
+| `prepare_tesla_x_drafts` | Tool | Two-pass client-controlled MCP Sampling for localization, translation, and homologation (900 tokens per pass) | Create idempotent `pending_approval` records only |
 | `review_tesla_x_draft` | Tool | Elicited human approve/reject decision | Conditional approval-state update only; no publishing |
 | `publish_tesla_x_draft` | Tool | Elicited immutable X publication | Conditional `approved|failed -> posting -> posted|failed|uncertain` transition |
 

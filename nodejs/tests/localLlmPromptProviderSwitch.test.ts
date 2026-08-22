@@ -67,9 +67,9 @@ describe("local LLM prompt provider/model switching", () => {
   it("stores prompt runs by default so completed responses remain inspectable", async () => {
     localChatCompletionMock.mockResolvedValue({
       endpointUrl: "http://127.0.0.1:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 21,
-      request: { model: "qwen3.5:latest" },
+      request: { model: "qwen3.8:latest" },
       response: { message: { content: "stored-local" } },
       content: "stored-local",
       reasoning: null,
@@ -83,7 +83,7 @@ describe("local LLM prompt provider/model switching", () => {
     const res = await request(app).post("/local-llm/prompt").send({
       userPrompt: "persist this response",
       provider: "local",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
     });
 
     expect(res.status).toBe(200);
@@ -178,7 +178,7 @@ describe("local LLM prompt provider/model switching", () => {
     process.env.LOCAL_LLM_BASE_URL = "";
     process.env.LOCAL_LLM_MODEL = "";
     process.env.OLLAMA_BASE_URL = "http://host.docker.internal:11434";
-    process.env.OLLAMA_MODEL = "qwen3.5:latest";
+    process.env.OLLAMA_MODEL = "qwen3.8:latest";
 
     const app = await createTestApp();
     const { LocalLlmChatSessionModel } = await import("../src/infrastructure/mongodb/models.js");
@@ -194,7 +194,7 @@ describe("local LLM prompt provider/model switching", () => {
     expect(res.status).toBe(200);
     expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({
       endpointUrl: "http://host.docker.internal:11434/api/chat",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
     }));
   });
 });

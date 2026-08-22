@@ -5,17 +5,10 @@ import { MongoXApprovalRepository } from "../infrastructure/mongodb/xApprovalRep
 import { MongooseXOAuthRepository } from "../infrastructure/mongodb/xOAuthRepository.js";
 import { EditorialXPublishingAdapter } from "../infrastructure/x/editorialXPublishingAdapter.js";
 import { XdkOAuthProvider } from "../infrastructure/x/xdkOAuthProvider.js";
-import { XPostRewriteAgent } from "../services/newsPublishing/agent.js";
 import { hydrateRuntimeSecretsFromDb } from "../services/runtimeAdmin.js";
 import { XApprovalService } from "../services/xApproval/service.js";
 import { XOAuthService } from "../services/xOAuth/service.js";
 import { createEditorialHitlMcpServer } from "./editorialHitlMcp.js";
-
-function editorialModel(): string {
-  const value = String(process.env.EDITORIAL_MCP_MODEL || "qwen3.5:latest").trim();
-  if (!/^[a-zA-Z0-9._:/-]{1,120}$/.test(value)) throw new Error("Editorial MCP model identifier is invalid.");
-  return value;
-}
 
 export async function createEditorialHitlRuntime(): Promise<{
   service: XApprovalService;
@@ -43,7 +36,6 @@ export async function createEditorialHitlRuntime(): Promise<{
   await hydrateRuntimeSecretsFromDb(false, { log: false });
 
   const repository = new MongoXApprovalRepository(db);
-  const agent = new XPostRewriteAgent({ localOnly: true, localModel: editorialModel() });
   const oauth = new XOAuthService(
     new MongooseXOAuthRepository(),
     new XdkOAuthProvider(),
@@ -57,7 +49,7 @@ export async function createEditorialHitlRuntime(): Promise<{
   );
   const publishing = new EditorialXPublishingAdapter(oauth);
   return {
-    service: new XApprovalService(repository, agent, undefined, publishing),
+    service: new XApprovalService(repository, undefined, undefined, publishing),
     close: async () => mongoose.disconnect(),
   };
 }

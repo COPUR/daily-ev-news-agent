@@ -25,7 +25,7 @@ function proposal(status: ScraperImprovementProposal["status"]): ScraperImprovem
     validationSteps: ["Replay approved fixture", "Run focused connector tests"],
     riskLevel: "low",
     provider: "ollama",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     durationMs: 12,
     governance: {
       policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,

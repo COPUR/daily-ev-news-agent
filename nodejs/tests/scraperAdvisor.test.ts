@@ -13,7 +13,7 @@ function taskResponse(content: string): LlmGatewayTaskResponse {
   return {
     provider: "ollama",
     endpointUrl: "http://host.docker.internal:11434",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     durationMs: 21,
     request: {},
     response: {},
@@ -72,7 +72,7 @@ describe("scraper advisor", () => {
       gateway,
       provider: "ollama",
       endpointUrl: "http://host.docker.internal:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       timeoutMs: 60_000,
     });
 
@@ -80,7 +80,7 @@ describe("scraper advisor", () => {
     const request = executeTask.mock.calls[0]?.[0];
     expect(request).toMatchObject({
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       format: "json",
       thinking: false,
       temperature: 0,
@@ -105,7 +105,7 @@ describe("scraper advisor", () => {
         allowedChannels: ["official_rss", "official_api", "official_newsletter", "approved_syndication"],
       },
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 21,
     });
   });
@@ -127,7 +127,7 @@ describe("scraper advisor", () => {
     }, {
       gateway,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       timeoutMs: 60_000,
     })).rejects.toThrow("invalid JSON");
   });
@@ -155,7 +155,7 @@ describe("scraper advisor", () => {
     }, {
       gateway: { executeTask } as Pick<LlmGatewayPort, "executeTask">,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       timeoutMs: 60_000,
     });
 

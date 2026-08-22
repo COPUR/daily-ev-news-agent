@@ -27,7 +27,7 @@ function proposal(): ScraperImprovementProposal {
     validationSteps: ["Replay fixture"],
     riskLevel: "low",
     provider: "ollama",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     durationMs: 10,
     governance: {
       policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
@@ -80,7 +80,7 @@ describe("scraper improvement implementation event", () => {
     });
     expect(JSON.stringify(event)).not.toContain("Sensitive diagnostic");
     expect(JSON.stringify(event)).not.toContain("Operator notes");
-    expect(JSON.stringify(event)).not.toContain("qwen3.5");
+    expect(JSON.stringify(event)).not.toContain("qwen3.8");
   });
 
   it("rejects a request bound to another proposal", () => {

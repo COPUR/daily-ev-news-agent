@@ -77,7 +77,7 @@ function assertSafePost(draft: XApprovalDraft): void {
 export class XApprovalService {
   constructor(
     private readonly repository: XApprovalRepositoryPort,
-    private readonly rewriteAgent: XPostRewriteAgentPort,
+    private readonly rewriteAgent?: XPostRewriteAgentPort,
     private readonly now: () => Date = () => new Date(),
     private readonly publishing?: XApprovalPublishingPort,
   ) {}
@@ -129,7 +129,11 @@ export class XApprovalService {
     maxItems?: number;
     language?: "en" | "tr";
     requestedBy?: string;
-  } = {}): Promise<PrepareXApprovalResult> {
+  } = {}, rewriteAgentOverride?: XPostRewriteAgentPort): Promise<PrepareXApprovalResult> {
+    const rewriteAgent = rewriteAgentOverride ?? this.rewriteAgent;
+    if (!rewriteAgent) {
+      throw new XApprovalValidationError("A bounded editorial rewrite capability is required for draft preparation.");
+    }
     const requestedAt = this.now();
     const hours = boundedHours(input.hours);
     const limit = boundedLimit(input.maxItems);
@@ -155,7 +159,7 @@ export class XApprovalService {
         continue;
       }
       try {
-        const rewrite = await this.rewriteAgent.rewrite({
+        const rewrite = await rewriteAgent.rewrite({
           documentId: workflowId,
           collectionId: "tesla-x-approval",
           articleId: candidate.articleId,

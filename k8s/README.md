@@ -105,11 +105,11 @@ spread across independent nodes/zones with authentication, TLS, and backups.
 
 The Sentinel overlay also connects advisory news analysis, ambiguous-only dedup
 adjudication, repeated-failure scraper diagnostics, Turkish article variants,
-and daily-post drafting to the host Ollama model `qwen3.5:latest`. Start Ollama
+and daily-post drafting to the host Ollama model `qwen3.8:latest`. Start Ollama
 and install the model before applying the overlay:
 
 ```bash
-ollama pull qwen3.5:latest
+ollama pull qwen3.8:latest
 curl -fsS http://127.0.0.1:11434/api/tags
 K8S_OVERLAY=local-sentinel ./scripts/k8s-local-up.sh
 ```

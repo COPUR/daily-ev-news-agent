@@ -34,12 +34,12 @@ Primary runtime is `$REPO_ROOT/nodejs`.
 ## Local Qwen 3.5 workflow
 
 Direct local Node runs persist the non-secret defaults
-`LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen3.5:latest`, and
-`LOCAL_LLM_MODEL=qwen3.5:latest` in `.env.example`; an existing ignored `.env`
+`LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen3.8:latest`, and
+`LOCAL_LLM_MODEL=qwen3.8:latest` in `.env.example`; an existing ignored `.env`
 must carry the same values. Tokens and encryption keys remain runtime-only.
 
 The `local-sentinel` Kubernetes overlay routes these bounded workflows through
-host Ollama `qwen3.5:latest`:
+host Ollama `qwen3.8:latest`:
 
 - enrichment: advisory summary, impacts, risk flags, and confidence under
   `extractedFacts.ai_analysis`; deterministic facts, taxonomy, and ranking stay authoritative;
@@ -61,7 +61,7 @@ ollama list
 curl -fsS http://127.0.0.1:11434/api/tags
 curl -fsS -X POST http://127.0.0.1:11434/api/generate \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3.5:latest","prompt":"Return OK only","stream":false,"think":false}'
+  -d '{"model":"qwen3.8:latest","prompt":"Return OK only","stream":false,"think":false}'
 K8S_OVERLAY=local-sentinel ./scripts/k8s-local-up.sh
 curl -fsS http://127.0.0.1:8000/health/verbose
 ```

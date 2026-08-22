@@ -14,10 +14,10 @@ const healthyState = {
     outboxBrokerConnected: true,
     outboxDeliveryFailureCount: 0,
     llmProvider: "ollama",
-    llmModel: "qwen3.5:latest",
+    llmModel: "qwen3.8:latest",
     llmConfigured: true,
     llmReachable: true,
-    llmDetail: "qwen3.5:latest available",
+    llmDetail: "qwen3.8:latest available",
   },
 };
 

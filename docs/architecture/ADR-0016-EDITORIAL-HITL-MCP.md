@@ -3,6 +3,7 @@
 ## Status
 
 Superseded by ADR-0017 for publication and remote transport, 2026-08-09.
+Its server-owned model selection was superseded by ADR-0018, 2026-08-22.
 
 ## Context
 
@@ -18,8 +19,8 @@ boundary.
 2. Add a separate local STDIO server, `daily_ev_editorial_hitl`.
 3. Select only `new` Tesla articles from a bounded 1-72 hour window, capped at
    five records and deterministically ordered by publication time and score.
-4. Rewrite sequentially through `XPostRewriteAgent` and the central
-   `llmGateway`, using local `qwen3.5:latest` by default.
+4. Historically, rewrite sequentially through `XPostRewriteAgent` and the
+   central `llmGateway`; ADR-0018 moves this provider authority to the MCP client.
 5. Persist each result idempotently in authoritative MongoDB `posted_news` with
    `workflowKind=editorial_hitl` and `status=pending_approval`.
 6. A review tool accepts only `draftId`. The decision, reviewer, note, and exact

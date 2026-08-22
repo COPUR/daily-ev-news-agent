@@ -336,7 +336,7 @@ export async function startDashboardFixtureServer() {
         rewrittenText: "Fixture Türkçe mühendislik analizi: SDV mimarisinde doğrulanabilir ilerleme.",
         agentMode: "text",
         agentProvider: "fixture-qwen",
-        agentModel: "qwen3.5:latest",
+        agentModel: "qwen3.8:latest",
         xPostUrl: null,
       };
       return json(response, 200, { preview: { item: state.preparedXPost, alreadyPrepared: false, alreadyPosted: false } });

@@ -51,7 +51,7 @@ describe("ingestion scraper advisor integration", () => {
       confidence: 0.92,
       issueCodes: ["ACCESS_BLOCKED" as const],
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 10,
     }));
     const scrapeAdvisor: IngestionScrapeAdvisorPort = { advise };
@@ -89,7 +89,7 @@ describe("ingestion scraper advisor integration", () => {
       scrapeAdvisory: {
         status: "completed",
         action: "review_access",
-        model: "qwen3.5:latest",
+        model: "qwen3.8:latest",
       },
     });
     expect(state.updatedConfigs).toEqual([{
@@ -150,7 +150,7 @@ describe("ingestion scraper advisor integration", () => {
       confidence: 0.5,
       issueCodes: ["EMPTY_RESULT" as const],
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 5,
     }));
 

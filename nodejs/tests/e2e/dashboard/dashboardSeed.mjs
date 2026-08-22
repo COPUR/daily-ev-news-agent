@@ -95,7 +95,7 @@ function proposal(id, title) {
     title,
     rationale: "Fixture evidence shows a deterministic connector failure requiring reviewed remediation.",
     riskLevel: "low",
-    model: "qwen3.5:latest",
+    model: "qwen3.8:latest",
     status: "proposed",
     validationSteps: ["Replay the approved HTML fixture", "Assert bounded record output"],
     governance: {

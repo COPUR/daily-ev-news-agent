@@ -15,6 +15,7 @@ const EXAMPLE_ENV_FILES = [".env.example", "nodejs/.env.example"];
 const SENSITIVE_ENV_KEYS = [
   "RUNTIME_SECRETS_MASTER_KEY",
   "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
   "HUGGINGFACE_API_KEY",
   "LOCAL_LLM_API_KEY",
   "XAI_API_KEY",

@@ -12,7 +12,7 @@ describe("scraper improvement planner", () => {
     const executeTask = vi.fn(async (_request: LlmGatewayTaskRequest) => ({
       provider: "ollama" as const,
       endpointUrl: "http://host.docker.internal:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 42,
       request: {},
       response: {},
@@ -40,7 +40,7 @@ describe("scraper improvement planner", () => {
       gateway: { executeTask } as Pick<LlmGatewayPort, "executeTask">,
       provider: "ollama",
       endpointUrl: "http://host.docker.internal:11434",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       timeoutMs: 60_000,
     });
 
@@ -64,7 +64,7 @@ describe("scraper improvement planner", () => {
       changeType: "connector_refactor",
       riskLevel: "medium",
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
     });
   });
 });
@@ -90,7 +90,7 @@ describe("scraper improvement application", () => {
             validationSteps: ["Run kubectl set image immediately"],
             riskLevel: "low",
             provider: "ollama",
-            model: "qwen3.5:latest",
+            model: "qwen3.8:latest",
             durationMs: 20,
           };
         },
@@ -153,7 +153,7 @@ describe("scraper improvement application", () => {
       validationSteps: ["Replay fixture", "Run connector tests"],
       riskLevel: "low" as const,
       provider: "ollama",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       durationMs: 20,
     }));
     const app = createScraperImprovementApplication({

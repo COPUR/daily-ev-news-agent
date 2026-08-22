@@ -30,11 +30,36 @@ vi.mock("openai", () => {
   };
 });
 
+vi.mock("@anthropic-ai/sdk", () => {
+  const createMock = vi.fn(async () => ({
+    id: "msg_test",
+    model: "claude-sonnet-5",
+    role: "assistant",
+    type: "message",
+    content: [{ type: "text", text: '{"text":"Localized EV analysis"}', citations: null }],
+    stop_reason: "end_turn",
+  }));
+
+  class Anthropic {
+    messages = { create: createMock };
+
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    constructor(_args: any) {}
+  }
+
+  return {
+    default: Anthropic,
+    __mock: { createMock },
+  };
+});
+
 describe("llm gateway policy integration", () => {
   beforeEach(async () => {
     process.env.OPENAI_API_KEY = "test-openai-key";
     const mod = await import("openai");
     (mod as any).__mock.createMock.mockClear();
+    const anthropic = await import("@anthropic-ai/sdk");
+    (anthropic as any).__mock.createMock.mockClear();
   });
 
   it("attaches policy audit snapshot on openai prompt calls", async () => {
@@ -68,5 +93,37 @@ describe("llm gateway policy integration", () => {
     ).rejects.toThrow("policy rejected");
 
     expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it("routes Claude sampling through the Anthropic SDK with the requested token cap", async () => {
+    const service = new LlmGatewayService(createDefaultLlmProviderStrategies());
+    const anthropic = await import("@anthropic-ai/sdk");
+    const createMock = (anthropic as any).__mock.createMock;
+
+    const result = await service.runChat({
+      provider: "anthropic",
+      apiKey: "test-anthropic-key",
+      model: "claude-sonnet-5",
+      messages: [
+        { role: "system", content: "Return strict JSON." },
+        { role: "user", content: "Localize this EV article." },
+      ],
+      maxTokens: 900,
+      format: "json",
+      timeoutMs: 1_500,
+    });
+
+    expect(result).toMatchObject({
+      provider: "anthropic",
+      model: "claude-sonnet-5",
+      content: '{"text":"Localized EV analysis"}',
+    });
+    expect(result.policyAudit?.decision).toBe("allow");
+    expect(createMock).toHaveBeenCalledWith({
+      model: "claude-sonnet-5",
+      max_tokens: 900,
+      system: "Return strict JSON.",
+      messages: [{ role: "user", content: "Localize this EV article." }],
+    });
   });
 });

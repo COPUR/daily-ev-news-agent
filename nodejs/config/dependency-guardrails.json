@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "inventoryFile": "nodejs/config/dependency-inventory.json",
   "allowedDependencies": [
+    "@anthropic-ai/sdk",
     "@elastic/elasticsearch",
     "@modelcontextprotocol/sdk",
     "@mozilla/readability",

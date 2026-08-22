@@ -14,11 +14,11 @@ describe("local Sentinel Qwen overlay", () => {
     const envSource = read("nodejs/src/config/env.ts");
 
     expect(envExample).toContain("LLM_PROVIDER=ollama");
-    expect(envExample).toContain("OLLAMA_MODEL=qwen3.5:latest");
-    expect(envExample).toContain("LOCAL_LLM_MODEL=qwen3.5:latest");
+    expect(envExample).toContain("OLLAMA_MODEL=qwen3.8:latest");
+    expect(envExample).toContain("LOCAL_LLM_MODEL=qwen3.8:latest");
     expect(envSource).toContain('LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("ollama")');
-    expect(envSource).toContain('OLLAMA_MODEL: z.string().default("qwen3.5:latest")');
-    expect(envSource).toContain('LOCAL_LLM_MODEL: z.string().default("qwen3.5:latest")');
+    expect(envSource).toContain('OLLAMA_MODEL: z.string().default("qwen3.8:latest")');
+    expect(envSource).toContain('LOCAL_LLM_MODEL: z.string().default("qwen3.8:latest")');
   });
 
   it("routes analysis, dedup, and localization through the same local model", () => {
@@ -26,11 +26,11 @@ describe("local Sentinel Qwen overlay", () => {
 
     expect(config).toContain("LLM_PROVIDER: ollama");
     expect(config).toContain("OLLAMA_BASE_URL: http://host.docker.internal:11434");
-    expect(config).toContain("OLLAMA_MODEL: qwen3.5:latest");
+    expect(config).toContain("OLLAMA_MODEL: qwen3.8:latest");
     expect(config).toContain('LOCAL_LLM_TIMEOUT_SECONDS: "90"');
     expect(config).toContain("NEWS_ANALYSIS_AI_ENABLED: \"true\"");
     expect(config).toContain("DEDUP_AI_PROVIDER: ollama");
-    expect(config).toContain("DEDUP_AI_MODEL: qwen3.5:latest");
+    expect(config).toContain("DEDUP_AI_MODEL: qwen3.8:latest");
     expect(config).toContain("DEDUP_AI_ENDPOINT_URL: http://host.docker.internal:11434");
     expect(config).toContain('SCRAPER_ADVISOR_ENABLED: "true"');
     expect(config).toContain('SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: "true"');

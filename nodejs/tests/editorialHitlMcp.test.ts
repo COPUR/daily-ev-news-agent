@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CreateMessageRequestSchema, ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEditorialHitlMcpServer } from "../src/editorialMcp/editorialHitlMcp.js";
+import { EDITORIAL_MCP_SAMPLING_MAX_TOKENS } from "../src/editorialMcp/editorialSamplingRewriteAgent.js";
 import type { XApprovalRepositoryPort } from "../src/services/xApproval/ports.js";
 import { XApprovalService } from "../src/services/xApproval/service.js";
-import type { XApprovalDraft } from "../src/services/xApproval/types.js";
+import type { XApprovalCandidate, XApprovalDraft } from "../src/services/xApproval/types.js";
 
 const rewrittenText = "Tesla parçaları yeni tünel aracına güç veriyor. https://example.com/tesla";
 const pending: XApprovalDraft = {
@@ -19,7 +20,7 @@ const pending: XApprovalDraft = {
   rewrittenText,
   mediaUrl: null,
   agentProvider: "local",
-  agentModel: "qwen3.5:latest",
+  agentModel: "qwen3.8:latest",
   agentMode: "text",
   contentHash: createHash("sha256").update(rewrittenText).digest("hex"),
   status: "pending_approval",
@@ -30,7 +31,19 @@ const pending: XApprovalDraft = {
   updatedAt: "2026-08-08T14:48:00.000Z",
 };
 
-function repository(): XApprovalRepositoryPort {
+const candidate: XApprovalCandidate = {
+  articleId: pending.articleId,
+  title: pending.sourceTitle,
+  summary: "The vehicle combines Tesla batteries and drive units.",
+  fullText: "The source confirms the battery and drive-unit integration.",
+  extractedFacts: { components: ["battery", "drive unit"] },
+  entities: { companies: ["Tesla"] },
+  url: pending.sourceUrl,
+  topic: "EV engineering",
+  publishedAt: new Date(String(pending.sourcePublishedAt)),
+};
+
+function repository(overrides: Partial<XApprovalRepositoryPort> = {}): XApprovalRepositoryPort {
   return {
     findTeslaCandidates: vi.fn(async () => []),
     findByArticle: vi.fn(async () => null),
@@ -47,6 +60,7 @@ function repository(): XApprovalRepositoryPort {
       postedAt: result.postedAt,
     })),
     markFailed: vi.fn(async (_id, status) => ({ ...pending, status })),
+    ...overrides,
   };
 }
 
@@ -129,6 +143,85 @@ describe("Editorial HITL MCP", () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ data: { reviewed: true, draft: { status: "approved" } } });
     expect(repo.decide).toHaveBeenCalledWith(expect.objectContaining({ reviewer: "human-reviewer", decision: "approve" }));
+  });
+
+  it("prepares drafts through client-controlled sampling with two 900-token tool-free passes", async () => {
+    const repo = repository({
+      findTeslaCandidates: vi.fn(async () => [candidate]),
+      createPendingDraft: vi.fn(async (input) => ({
+        created: true,
+        draft: {
+          ...pending,
+          rewrittenText: input.rewrite.text,
+          agentProvider: input.rewrite.provider,
+          agentModel: input.rewrite.model,
+          agentMode: input.rewrite.mode,
+          contentHash: createHash("sha256").update(input.rewrite.text).digest("hex"),
+        },
+      })),
+    });
+    const service = new XApprovalService(repo, undefined, () => new Date("2026-08-08T14:48:00.000Z"));
+    const server = createEditorialHitlMcpServer(service);
+    const client = new Client({ name: "editorial-sampling-test", version: "1.0.0" }, {
+      capabilities: { sampling: {} },
+    });
+    const phases: string[] = [];
+    client.setRequestHandler(CreateMessageRequestSchema, async (request) => {
+      phases.push(String((request.params.metadata as Record<string, unknown>)?.phase || ""));
+      expect(request.params.maxTokens).toBe(EDITORIAL_MCP_SAMPLING_MAX_TOKENS);
+      expect(request.params.includeContext).toBe("none");
+      expect(request.params.tools).toBeUndefined();
+      return {
+        role: "assistant" as const,
+        model: "qwen3.8:latest",
+        content: { type: "text" as const, text: JSON.stringify({ text: rewrittenText }) },
+        stopReason: "endTurn",
+      };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    closes.push(async () => { await client.close(); await server.close(); });
+
+    const result = await client.callTool({
+      name: "prepare_tesla_x_drafts",
+      arguments: { hours: 21, maxItems: 1, language: "tr" },
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: {
+        createdCount: 1,
+        failedCount: 0,
+        drafts: [{ agentProvider: "mcp_sampling", agentModel: "qwen3.8:latest" }],
+      },
+    });
+    expect(phases).toEqual(["localization", "homologation"]);
+    expect(repo.createPendingDraft).toHaveBeenCalledWith(expect.objectContaining({
+      rewrite: expect.objectContaining({
+        provider: "mcp_sampling",
+        audit: expect.objectContaining({ sampling_max_tokens_per_pass: 900 }),
+      }),
+    }));
+  });
+
+  it("fails before candidate processing when the MCP client does not support sampling", async () => {
+    const repo = repository({ findTeslaCandidates: vi.fn(async () => [candidate]) });
+    const server = createEditorialHitlMcpServer(new XApprovalService(repo));
+    const client = new Client({ name: "editorial-no-sampling-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    closes.push(async () => { await client.close(); await server.close(); });
+
+    const result = await client.callTool({
+      name: "prepare_tesla_x_drafts",
+      arguments: { hours: 21, maxItems: 1, language: "tr" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/Sampling capability/i) })]);
+    expect(repo.findTeslaCandidates).not.toHaveBeenCalled();
   });
 
   it("publishes exact approved content only after a second human form elicitation", async () => {

@@ -35,7 +35,7 @@ function draft(overrides: Partial<XApprovalDraft> = {}): XApprovalDraft {
     rewrittenText,
     mediaUrl: null,
     agentProvider: "local",
-    agentModel: "qwen3.5:latest",
+    agentModel: "qwen3.8:latest",
     agentMode: "text",
     contentHash: createHash("sha256").update(rewrittenText).digest("hex"),
     status: "pending_approval",
@@ -74,7 +74,7 @@ describe("XApprovalService", () => {
     const agent = { rewrite: vi.fn(async () => ({
       text: draft().rewrittenText,
       provider: "local",
-      model: "qwen3.5:latest",
+      model: "qwen3.8:latest",
       mode: "text" as const,
       mediaUrl: null,
       audit: { decision: "allow" },
