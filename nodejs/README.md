@@ -416,6 +416,15 @@ The checked-in `.env.example` carries the same non-secret defaults, so
 Compose reliability profiles may explicitly replace these values with the
 deterministic `llm-mock` service.
 
+LM Studio is supported through its OpenAI-compatible API. Configure the ignored
+`nodejs/.env` file with `LLM_PROVIDER=local`, a base such as
+`LOCAL_LLM_BASE_URL=http://<lm-studio-host>:1234/v1`, and the model identifier
+reported by `GET /v1/models`. The gateway appends `/chat/completions` when the
+configured base ends in `/v1`. It uses inference endpoints only; LM Studio model
+load/download administration is intentionally outside the application runtime.
+Model output remains untrusted and passes the same prompt, response, schema, and
+human-approval boundaries regardless of the selected model.
+
 For the Docker Desktop Kubernetes `local-sentinel` profile, host Ollama
 `qwen3.8:latest` is the shared provider for advisory analysis, ambiguous-only
 dedup, Turkish localization, and daily-post drafting. The overlay enables:
