@@ -22,6 +22,7 @@ const schema = z.object({
   MONGODB_SOCKET_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600000).default(120000),
   MONGODB_MAX_IDLE_TIME_MS: z.coerce.number().int().min(1000).max(600000).default(60000),
   MONGODB_TRANSACTION_MAX_COMMIT_TIME_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
+  MONGODB_OBSERVABILITY_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).max(300000).default(30000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.string().default("verbose"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
@@ -62,7 +63,7 @@ const schema = z.object({
   DAILY_ITEMS_MAX: z.coerce.number().default(7),
   DAILY_ITEMS_DEFAULT: z.coerce.number().default(5),
 
-  LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("ollama"),
+  LLM_PROVIDER: z.enum(["none", "local", "openai", "ollama", "huggingface", "xai"]).default("ollama"),
   // Shadow mode is disabled by default. When enabled, the editorial task records
   // observations but cannot influence selection, drafting, approval, or publishing.
   AI_HARNESS_SHADOW_MODE: z.enum(["disabled", "observe"]).default("disabled"),
@@ -157,7 +158,11 @@ const schema = z.object({
   OAUTH2_DPOP_MAX_IAT_AGE_SECONDS: z.coerce.number().default(120),
   OAUTH2_DPOP_REPLAY_TTL_SECONDS: z.coerce.number().default(300),
 
-  CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_2026-02-25.csv"),
+  CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_current.csv"),
+  EPDK_STATION_API_BASE_URL: z.string().url().default("https://sarjtr.epdk.gov.tr/sarjet/api"),
+  EPDK_STATION_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+  EPDK_STATION_METADATA_CACHE_TTL_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
+  EPDK_STATION_TEST_CA_CERT_BASE64: z.string().max(100_000).optional(),
   CPO_SCRAPER_ENABLEMENT_PATH: z.string().default("./config/cpo-scraper-enablement.json"),
   CPO_ENGINE_INSTANCE_ID: z.string().optional(),
   CPO_ENGINE_SHARD_COUNT: z.coerce.number().default(1),
@@ -174,6 +179,13 @@ const schema = z.object({
   EVENT_OUTBOX_RETRY_MAX_MS: z.coerce.number().default(60000),
   EVENT_OUTBOX_CLAIM_TTL_MS: z.coerce.number().default(60000),
   EVENT_OUTBOX_DISPATCHER_ENABLED: z.string().default("true"),
+  PIPELINE_OPERATIONS_DISPATCHER_ENABLED: z.string().default("true"),
+  PIPELINE_OPERATIONS_CONSUMER_ID: z.string().min(3).max(180).regex(/^[a-zA-Z0-9:._\-/]+$/).optional(),
+  PIPELINE_OPERATIONS_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(2000),
+  PIPELINE_OPERATIONS_CLAIM_TTL_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
+  PIPELINE_OPERATIONS_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(3),
+  PIPELINE_OPERATIONS_RETRY_BASE_MS: z.coerce.number().int().min(100).max(60000).default(2000),
+  PIPELINE_OPERATIONS_RETRY_MAX_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
   EVENT_BROKER_PROVIDER: z.enum(["kafka", "rabbitmq"]).default("kafka"),
   EVENT_BROKER_ROUTING_MODE: z.enum(["fixed", "policy"]).default("policy"),
   EVENT_BROKER_GUARDRAIL_MODE: z.enum(["warn", "strict"]).default("warn"),
@@ -237,6 +249,7 @@ const cpoPipelineLockEnabled = parseBooleanFlag(parsed.CPO_PIPELINE_LOCK_ENABLED
 const eventOutboxEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_ENABLED, true);
 const eventOutboxStrict = parseBooleanFlag(parsed.EVENT_OUTBOX_STRICT, false);
 const eventOutboxDispatcherEnabled = parseBooleanFlag(parsed.EVENT_OUTBOX_DISPATCHER_ENABLED, true);
+const pipelineOperationsDispatcherEnabled = parseBooleanFlag(parsed.PIPELINE_OPERATIONS_DISPATCHER_ENABLED, true);
 const eventGuardrailMongoDbOnly = parseBooleanFlag(parsed.EVENT_GUARDRAIL_MONGODB_ONLY, true);
 const catalogProjectionDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_PROJECTION_DISPATCHER_ENABLED, false);
 const catalogBrokerDispatcherEnabled = parseBooleanFlag(parsed.CATALOG_BROKER_DISPATCHER_ENABLED, false);
@@ -283,6 +296,7 @@ export const env = {
   EVENT_OUTBOX_ENABLED: eventOutboxEnabled,
   EVENT_OUTBOX_STRICT: eventOutboxStrict,
   EVENT_OUTBOX_DISPATCHER_ENABLED: eventOutboxDispatcherEnabled,
+  PIPELINE_OPERATIONS_DISPATCHER_ENABLED: pipelineOperationsDispatcherEnabled,
   EVENT_GUARDRAIL_MONGODB_ONLY: eventGuardrailMongoDbOnly,
   CATALOG_PROJECTION_DISPATCHER_ENABLED: catalogProjectionDispatcherEnabled,
   CATALOG_BROKER_DISPATCHER_ENABLED: catalogBrokerDispatcherEnabled,

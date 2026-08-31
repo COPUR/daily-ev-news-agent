@@ -85,6 +85,21 @@ if grep -RniE '(supersecret|changeme|rootPassword:[[:space:]]+[^[:space:]]|admin
 fi
 
 grep -q 'release: kube-prometheus-stack' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+for reliability_alert in \
+  DailyEvNewsMongoQueryLatencyHigh \
+  DailyEvNewsMongoPoolSaturation \
+  DailyEvNewsMongoWorkingSetPressure \
+  DailyEvNewsMongoDiskCritical \
+  DailyEvNewsMongoReplicationLag \
+  DailyEvNewsMongoTransactionAbortRate \
+  DailyEvNewsOutboxDeliveryStalled \
+  DailyEvNewsDeadLetterOpen
+do
+  grep -q "alert: ${reliability_alert}" "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+done
+grep -q 'owner: data-reliability' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'owner: platform-reliability' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 grep -q 'pod-security.kubernetes.io/enforce: privileged' "${ROOT_DIR}/k8s/observability/namespace.yaml"
 grep -q 'readOnly: true' "${RENDER_DIR}/otel-collector.yaml"
 grep -q 'attributes/redact_spans' "${RENDER_DIR}/otel-collector.yaml"
@@ -93,5 +108,8 @@ kubectl kustomize "${ROOT_DIR}/k8s/observability/dashboards" >"${RENDER_DIR}/gra
 grep -q 'Daily EV News Agent - Business Outcomes' "${RENDER_DIR}/grafana-reports.yaml"
 grep -q 'Daily EV News Agent - Technical Operations' "${RENDER_DIR}/grafana-reports.yaml"
 grep -q 'daily_ev_news_source_duration_seconds_bucket' "${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'daily_ev_news_mongodb_wiredtiger_cache_usage_ratio' "${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'daily_ev_news_outbox_oldest_undelivered_age_seconds' "${RENDER_DIR}/grafana-reports.yaml"
+grep -q 'daily_ev_news_dead_letters' "${RENDER_DIR}/grafana-reports.yaml"
 
 echo "Observability manifest validation passed; rendered output: ${RENDER_DIR}"

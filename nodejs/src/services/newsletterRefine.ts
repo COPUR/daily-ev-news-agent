@@ -387,7 +387,9 @@ function getProviderPromptSnapshot(
         ? env.OPENAI_MODEL
         : provider === "ollama"
           ? env.OLLAMA_MODEL
-          : provider === "huggingface"
+          : provider === "local"
+            ? env.LOCAL_LLM_MODEL
+            : provider === "huggingface"
             ? env.HUGGINGFACE_MODEL_ID
             : provider === "xai"
               ? env.XAI_MODEL
@@ -629,9 +631,9 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
 
   const prompt = buildRefinePrompt(args);
 
-  type Provider = "openai" | "xai" | "ollama" | "huggingface";
+  type Provider = "local" | "openai" | "xai" | "ollama" | "huggingface";
   const normalizedProvider = String(provider || "").trim().toLowerCase();
-  if (!["openai", "xai", "ollama", "huggingface"].includes(normalizedProvider)) {
+  if (!["local", "openai", "xai", "ollama", "huggingface"].includes(normalizedProvider)) {
     throw new NewsletterRefineError(`Unsupported LLM provider: ${normalizedProvider || "<empty>"}`);
   }
   const primary = normalizedProvider as Provider;

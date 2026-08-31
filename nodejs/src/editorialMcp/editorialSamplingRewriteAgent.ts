@@ -1,8 +1,9 @@
 import type {
-  CreateMessageRequestParams,
+  CreateMessageRequestParamsBase,
   CreateMessageResult,
   SamplingMessageContentBlock,
 } from "@modelcontextprotocol/sdk/types.js";
+import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { env } from "../config/env.js";
 import {
   buildSteerf0cusXPostPrompt,
@@ -19,10 +20,22 @@ import { parseAndValidateXPost, XPostAgentError } from "../services/newsPublishi
 
 export const EDITORIAL_MCP_SAMPLING_MAX_TOKENS = 900;
 export const EDITORIAL_MCP_SAMPLING_MODEL_HINT = "qwen3.8:latest";
+export const EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS = 300_000;
 
 export type EditorialSamplingCreateMessage = (
-  params: CreateMessageRequestParams,
+  params: CreateMessageRequestParamsBase,
+  options?: RequestOptions,
 ) => Promise<CreateMessageResult>;
+
+export type EditorialSamplingPhaseEvent = {
+  phase: "localization" | "homologation";
+  status: "started" | "completed";
+};
+
+export type EditorialSamplingRewriteAgentOptions = {
+  signal?: AbortSignal;
+  onPhase?: (event: EditorialSamplingPhaseEvent) => void | Promise<void>;
+};
 
 const SENSITIVE_QUERY_KEY_RE = /(token|secret|signature|credential|password|api[_-]?key|access[_-]?key)/i;
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
@@ -67,7 +80,7 @@ function samplingRequest(args: {
   prompt: string;
   phase: "localization" | "homologation";
   temperature: number;
-}): CreateMessageRequestParams {
+}): CreateMessageRequestParamsBase {
   return {
     messages: [{ role: "user", content: { type: "text", text: args.prompt } }],
     systemPrompt: [
@@ -98,7 +111,10 @@ function samplingRequest(args: {
 }
 
 export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
-  constructor(private readonly createMessage: EditorialSamplingCreateMessage) {}
+  constructor(
+    private readonly createMessage: EditorialSamplingCreateMessage,
+    private readonly options: EditorialSamplingRewriteAgentOptions = {},
+  ) {}
 
   async rewrite(context: ApprovedNewsContext): Promise<XPostRewriteResult> {
     const sourceUrl = approvedSourceUrl(context.url);
@@ -115,6 +131,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
       throw new XPostAgentError("Approved news input failed DLP validation");
     }
 
+    await this.options.onPhase?.({ phase: "localization", status: "started" });
     const draft = await this.createMessage(samplingRequest({
       phase: "localization",
       temperature: 0.2,
@@ -124,9 +141,15 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
         editorialPersona: env.EDITORIAL_PERSONA,
         maxCharacters: env.X_PREMIUM_POST_MAX_CHARACTERS,
       }),
-    }));
+    }), {
+      signal: this.options.signal,
+      timeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
+      maxTotalTimeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
+    });
+    await this.options.onPhase?.({ phase: "localization", status: "completed" });
     const draftText = textFromSamplingResult(draft);
 
+    await this.options.onPhase?.({ phase: "homologation", status: "started" });
     const homologated = await this.createMessage(samplingRequest({
       phase: "homologation",
       temperature: 0.1,
@@ -136,7 +159,12 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
         language: context.language,
         maxCharacters: env.X_PREMIUM_POST_MAX_CHARACTERS,
       }),
-    }));
+    }), {
+      signal: this.options.signal,
+      timeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
+      maxTotalTimeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
+    });
+    await this.options.onPhase?.({ phase: "homologation", status: "completed" });
     const finalText = textFromSamplingResult(homologated);
     const grounding = JSON.stringify({
       title: evidence.title,

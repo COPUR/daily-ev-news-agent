@@ -3,14 +3,8 @@ import {
   Counter,
   Gauge,
   Histogram,
-  Registry,
-  collectDefaultMetrics,
 } from "prom-client";
-
-const registry = new Registry();
-
-registry.setDefaultLabels({ service: "daily-ev-news-agent" });
-collectDefaultMetrics({ register: registry, prefix: "daily_ev_news_node_" });
+import { metricsRegistry as registry } from "./metricsRegistry.js";
 
 const applicationUp = new Gauge({
   name: "daily_ev_news_application_up",
@@ -90,6 +84,20 @@ const pipelineStageDuration = new Histogram({
   registers: [registry],
 });
 
+const pipelineOperationsDispatchCycles = new Counter({
+  name: "daily_ev_news_pipeline_operations_dispatch_cycles_total",
+  help: "Governed pipeline command dispatcher cycles by bounded result.",
+  labelNames: ["result"] as const,
+  registers: [registry],
+});
+
+const pipelineOperationsDispatchActions = new Counter({
+  name: "daily_ev_news_pipeline_operations_dispatch_actions_total",
+  help: "Governed pipeline command dispatcher actions by bounded kind.",
+  labelNames: ["kind"] as const,
+  registers: [registry],
+});
+
 const sourceAttempts = new Counter({
   name: "daily_ev_news_source_attempts_total",
   help: "Source connector attempts by bounded source type and outcome.",
@@ -148,6 +156,28 @@ function nonNegative(value: unknown): number {
 }
 
 export type PipelineStageMetric = "ingestion" | "normalization" | "enrichment" | "dedup" | "post_generation";
+
+export function observePipelineOperationsDispatch(args: {
+  reason: unknown;
+  recovered: unknown;
+  reconciled: unknown;
+  claimed: unknown;
+  started: unknown;
+  failed: unknown;
+}): void {
+  const result = boundedLabel(args.reason, ["ok", "disabled", "idle"]);
+  pipelineOperationsDispatchCycles.inc({ result });
+  for (const [kind, raw] of Object.entries({
+    recovered: args.recovered,
+    reconciled: args.reconciled,
+    claimed: args.claimed,
+    started: args.started,
+    failed: args.failed,
+  })) {
+    const value = nonNegative(raw);
+    if (value > 0) pipelineOperationsDispatchActions.inc({ kind }, value);
+  }
+}
 
 export function observePipelineStage(args: {
   stage: unknown;

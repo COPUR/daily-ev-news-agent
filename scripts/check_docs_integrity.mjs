@@ -91,6 +91,7 @@ const routeRoot = path.join(repositoryRoot, "nodejs", "src", "routes");
 const prefixByFile = new Map([
   ["cpoPricingEngine.ts", "/cpo-pricing-engine"],
   ["dedupEngine.ts", "/dedup-engine"],
+  ["epdkStations.ts", "/epdk"],
 ]);
 for (const file of filesAt(routeRoot, (candidate) => candidate.endsWith(".ts"))) {
   const contents = fs.readFileSync(file, "utf8");

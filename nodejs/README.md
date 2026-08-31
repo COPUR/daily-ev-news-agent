@@ -32,9 +32,30 @@ Local-first EV/SDV/Battery news agent implemented in Node.js.
 - Dashboard tabs: overview, sources, news, local LLM, LLM Editor (reactive long-text chunking), observability, newsletter, config/secrets, logs.
 - Passkey-first dashboard operator access with WebAuthn user verification and
   revocable short-lived administration sessions; no password form is rendered.
-- Read-only local MCP adapter for Codex business-news, daily-brief, and ingestion-report queries.
+- Read-only local MCP adapter for Codex business-news, daily-brief, and ingestion-report queries, with guarded logging and monotonic progress notifications.
 - Separate Editorial HITL MCP adapter for client-controlled, 900-token Sampling
-  passes, elicited editorial review, and a second hash-bound confirmation before X publication.
+  passes, guarded stage/progress notifications, elicited editorial review, and a second hash-bound confirmation before X publication.
+
+## EPDK station read facade
+
+The Node application exposes normalized, read-only station routes at
+`http://localhost:8000/epdk` and `http://localhost:8000/api/epdk`. These routes
+use the guarded outbound adapter for the official Şarj@TR API; they are not a
+transparent `/sarjet/api` reverse proxy. The repository does not create an HTTPS
+listener at `https://localhost:9443`.
+
+Production calls carry no EPDK API token and no TLS client certificate. The
+supplied APK contains no reusable TLS client credential; package-signing metadata
+cannot be used for mTLS. If EPDK returns `403 Forbidden`, the request reached its
+HTTP edge after TLS negotiation and was denied by upstream access policy. The
+Postman collection calls production directly rather than routing through the Node
+facade. See the [EPDK security analysis](../docs/EPDK_STATION_API_SECURITY_ANALYSIS.md)
+and [Postman guide](../postman/README.md).
+
+For a non-deterministic live Istanbul pricing diagnostic, run
+`npm run epdk:istanbul:pricing`. It is intentionally excluded from CI and may
+return `403` outside an EPDK-authorized source network; it never enables a TLS or
+certificate bypass.
 
 ## Business Intelligence MCP
 
@@ -250,7 +271,13 @@ Recommended `.env` for Kafka-only policy mode (no RabbitMQ dependency):
 - `EVENT_BROKER_PROVIDER=kafka`
 - `EVENT_BROKER_ROUTING_MODE=policy`
 - `EVENT_BROKER_GUARDRAIL_MODE=strict`
-- `EVENT_BROKER_KAFKA_TOPICS_CSV=*.requested,*.notification.*`
+- `EVENT_BROKER_KAFKA_TOPICS_CSV=*`
+
+The root Docker Compose profile includes a single-node Redpanda service for
+local derived delivery. A one-shot `redpanda-init` container creates every
+declared topic before the application starts. MongoDB and its transactional
+outbox remain authoritative; the broker volume can be discarded and rebuilt
+from accepted outbox records.
 
 Replay dead letters during initialization:
 
@@ -380,7 +407,7 @@ Guardrails:
 - If AI fails or confidence is below threshold, dedup falls back to deterministic result.
 - When the adjudication budget is exhausted, unresolved candidates remain distinct rather than risking a false duplicate.
 
-## Local Qwen 3.5
+## Local Qwen 3.8
 
 The direct local Node runtime defaults to `ollama` with
 `qwen3.8:latest` for both workflow generation and dashboard Local LLM calls.

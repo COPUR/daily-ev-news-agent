@@ -36,11 +36,11 @@ export const scraperImprovementApplication = createScraperImprovementApplication
       const provider = env.LLM_PROVIDER as LlmGatewayProvider;
       const operation = () => planScraperImprovementWithLlm(input, {
         provider,
-        endpointUrl: provider === "ollama" ? env.OLLAMA_BASE_URL : undefined,
+        endpointUrl: provider === "local" ? env.LOCAL_LLM_BASE_URL : provider === "ollama" ? env.OLLAMA_BASE_URL : undefined,
         model: configuredModel(provider),
         timeoutMs: env.SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS * 1_000,
       });
-      return provider === "ollama" ? serializeLocalPlanner(operation) : operation();
+      return provider === "local" || provider === "ollama" ? serializeLocalPlanner(operation) : operation();
     },
   },
 });

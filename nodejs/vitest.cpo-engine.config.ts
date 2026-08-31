@@ -2,7 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["tests/cpoTenantOrchestrator.test.ts"],
+    include: ["tests/cpo*.test.ts"],
     coverage: {
       enabled: true,
       provider: "v8",

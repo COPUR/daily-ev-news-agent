@@ -76,6 +76,64 @@ called after either human decision. `uncertain` delivery is not retried.
   PR-style, unsupported first-person, PII, secret-literal, and prompt-policy
   checks before entering HITL review.
 
+## Logging and Progress
+
+All four editorial tools advertise MCP logging and emit request-scoped progress
+when the client supplies a progress callback. Draft preparation reports bounded
+candidate-query, localization, homologation, deterministic-validation, and
+completion stages. Review and publication report that they are waiting for a
+human form response, but notifications never include the form, decision,
+confirmation phrase, draft, or publication content.
+
+Notification guardrails are enforced in one adapter-layer context:
+
+- fixed allowlisted stage codes and messages only;
+- bounded integer counters only—no arbitrary strings from inputs, model output,
+  provider errors, storage records, or humans;
+- strictly increasing 0-100 progress bound to the request's opaque progress
+  token;
+- at most 32 logging and 32 progress notifications per tool call;
+- best-effort notification delivery, so UI transport failure cannot alter draft,
+  review, or delivery state;
+- cancellation checks before candidate/model work and before confirmed review
+  or publication begins; once an irreversible publication call starts, delivery
+  reconciliation remains authoritative;
+- Sampling requests inherit the tool cancellation signal and have a bounded
+  five-minute per-request timeout.
+
+The TypeScript server uses `sendLoggingMessage()` as the equivalent of FastMCP
+`context.info()`, and request-scoped `notifications/progress` as the equivalent
+of `context.report_progress()`. The bundled CLI smoke client registers both
+callbacks, prints live status to stderr, resets its inactivity timeout on
+progress, bounds and redacts displayed logging payloads again, and retains a
+one-hour absolute ceiling for the bounded multi-call Sampling workflow.
+
+## Roots Boundary
+
+The current MCP Root contract accepts local `file://` files/directories. The
+editorial queue and source news used by these tools are authoritative MongoDB
+records, so no existing editorial tool reads a client filesystem or treats a
+database document as a synthetic file.
+
+For a future explicitly approved file-backed news/newsletter adapter,
+`isGeneratedNewsAllowed()` checks the intersection of a server-owned allowlist
+and the client's current `roots/list` response. Missing capability, empty or
+oversized lists, timeout, remote/ambiguous URIs, traversal, and path-prefix
+confusion all deny access. The check is made per operation rather than cached,
+so a client's `notifications/roots/list_changed` takes effect on the next
+authorization decision. A real file adapter must additionally prevent symlink
+and time-of-check/time-of-use attacks at the open boundary.
+
+The bundled smoke advertises Roots and can expose only explicitly supplied
+locations:
+
+```bash
+DAILY_EV_MCP_ROOTS_CSV=/absolute/path/to/approved-news,/absolute/path/to/approved-newsletters \
+  ./scripts/ide/npm24.sh --prefix ./nodejs run smoke:mcp:editorial-hitl
+```
+
+An unset value returns no Roots and grants no future filesystem access.
+
 ## Local Operation
 
 Keep the Kubernetes MongoDB loopback forward available:
@@ -99,8 +157,8 @@ EDITORIAL_MCP_INDUCE=true \
   ./scripts/ide/npm24.sh --prefix ./nodejs run smoke:mcp:editorial-hitl
 ```
 
-The smoke client registers both form elicitation and Sampling handlers. Choose
-the client-side provider without changing the MCP server:
+The smoke client registers form elicitation, Sampling, logging, and progress
+handlers. Choose the client-side provider without changing the MCP server:
 
 ```bash
 EDITORIAL_SAMPLING_PROVIDER=ollama \
@@ -172,6 +230,19 @@ shown by Grok with the authorization server, then add the public `/mcp` URL at
 `grok.com/connectors`. Do not expose the local port through an unauthenticated
 quick tunnel.
 
+The HTTP adapter requires full stateful Streamable HTTP. The client first sends
+`initialize`, receives `mcp-session-id`, sends the initialized notification,
+and includes that session ID on every later POST, GET/SSE, and DELETE request.
+The server binds a session to the validated OAuth client ID and subject, caps
+active sessions at 100, and closes tracked sessions during shutdown. Unknown,
+missing, malformed, or cross-identity session IDs fail closed.
+
+`enableJsonResponse` is explicitly false. Do not switch this workflow to
+stateless or JSON-only transport: client-controlled Sampling, form elicitation,
+Roots requests, live logging, and progress need session-coordinated
+server-to-client communication. Deployment behind multiple replicas therefore
+requires session affinity or a separately designed shared session/event store.
+
 Tesla's in-vehicle Grok beta does not currently document custom MCP connector
 execution. Use the Grok web/mobile client for this connector until Tesla/xAI
 document that vehicle capability.
@@ -179,9 +250,16 @@ document that vehicle capability.
 ## Security Boundary
 
 - Local STDIO is the default; Streamable HTTP is an explicit separate process.
+- Streamable HTTP is stateful, SSE-enabled, OAuth-identity-bound, and bounded to
+  100 in-process sessions; stateless and JSON-only modes are forbidden.
+- Roots are deny-by-default and do not create filesystem access for the
+  MongoDB-backed editorial tools.
 - Codex write-tool approval remains enabled.
 - Draft preparation fails before candidate processing if the client does not
   advertise MCP Sampling.
+- Logging and progress notifications contain only fixed stage text and bounded
+  numeric counters; generated/source text, IDs, errors, credentials, and human
+  confirmation values are excluded.
 - The server has no provider SDK, provider endpoint, model selection, or model
   credential authority.
 - Human review and public X publication each require MCP form elicitation.

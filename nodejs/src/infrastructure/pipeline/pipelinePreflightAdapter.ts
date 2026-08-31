@@ -10,6 +10,7 @@ import { EventOutboxModel, PipelineRunModel, SourceModel } from "../mongodb/mode
 
 function providerConfiguration() {
   const provider = env.LLM_PROVIDER;
+  if (provider === "local") return { configured: Boolean(env.LOCAL_LLM_BASE_URL), model: env.LOCAL_LLM_MODEL };
   if (provider === "ollama") return { configured: Boolean(env.OLLAMA_BASE_URL), model: env.OLLAMA_MODEL };
   if (provider === "openai") return { configured: Boolean(env.OPENAI_API_KEY), model: env.OPENAI_MODEL };
   if (provider === "huggingface") return { configured: Boolean(env.HUGGINGFACE_API_KEY), model: env.HUGGINGFACE_MODEL_ID };
@@ -22,22 +23,25 @@ async function probeActiveLlm(): Promise<{ reachable: boolean | null; detail: st
   const configuration = providerConfiguration();
   if (provider === "none") return { reachable: null, detail: "Deterministic fallback only." };
   if (!configuration.configured) return { reachable: false, detail: `${provider} configuration is incomplete.` };
-  if (provider !== "ollama") {
+  if (provider !== "ollama" && provider !== "local") {
     return { reachable: null, detail: `${provider}/${configuration.model} is configured; external billable probe skipped.` };
   }
 
   try {
-    const baseUrl = env.OLLAMA_BASE_URL.replace(/\/$/, "").replace(/\/v1$/, "");
-    const response = await axios.get(`${baseUrl}/api/tags`, { timeout: 3_000 });
-    const models = Array.isArray(response.data?.models)
-      ? response.data.models.map((item: Record<string, unknown>) => String(item.name || item.model || ""))
+    const local = provider === "local";
+    const configuredModel = local ? env.LOCAL_LLM_MODEL : env.OLLAMA_MODEL;
+    const baseUrl = (local ? env.LOCAL_LLM_BASE_URL : env.OLLAMA_BASE_URL).replace(/\/$/, "").replace(/\/v1$/, "");
+    const response = await axios.get(local ? `${baseUrl}/v1/models` : `${baseUrl}/api/tags`, { timeout: 3_000 });
+    const records = local ? response.data?.data : response.data?.models;
+    const models = Array.isArray(records)
+      ? records.map((item: Record<string, unknown>) => String(item.id || item.name || item.model || ""))
       : [];
-    const modelAvailable = models.some((name: string) => name === env.OLLAMA_MODEL || name.startsWith(`${env.OLLAMA_MODEL}:`));
+    const modelAvailable = models.some((name: string) => name === configuredModel || name.startsWith(`${configuredModel}:`));
     return {
       reachable: modelAvailable,
       detail: modelAvailable
-        ? `${env.OLLAMA_MODEL} is reachable on the local model server.`
-        : `Local model server is reachable but ${env.OLLAMA_MODEL} is not listed.`,
+        ? `${configuredModel} is reachable on the local model server.`
+        : `Local model server is reachable but ${configuredModel} is not listed.`,
     };
   } catch (error) {
     return { reachable: false, detail: `Local model probe failed: ${formatError(error)}` };

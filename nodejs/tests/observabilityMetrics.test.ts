@@ -8,6 +8,17 @@ import {
   observeHttpRequest,
   renderMetrics,
 } from "../src/infrastructure/observability/metrics.js";
+import {
+  observeMongoCommand,
+  observeMongoPoolCheckoutFailure,
+  observeMongoTransaction,
+  setDeadLetterTelemetry,
+  setMongoPoolTelemetry,
+  setMongoReplication,
+  setMongoWorkingSetUsage,
+  setOutboxTelemetry,
+  setReliabilityCollectorStatus,
+} from "../src/infrastructure/observability/reliabilityMetrics.js";
 
 describe("Prometheus HTTP observability", () => {
   it("records bounded route templates without article identifiers", async () => {
@@ -152,5 +163,32 @@ describe("Prometheus HTTP observability", () => {
     expect(metrics).toContain('daily_ev_news_pipeline_last_run_items{kind="selected",service="daily-ev-news-agent"} 5');
     expect(metrics).toContain('daily_ev_news_source_last_run_items{kind="signal_accepted",service="daily-ev-news-agent"} 9');
     expect(metrics).toContain('daily_ev_news_source_last_run_attempts{outcome="success",service="daily-ev-news-agent"} 1');
+  });
+
+  it("exports bounded MongoDB and delivery reliability signals without payload labels", async () => {
+    observeMongoCommand({ commandName: "find", outcome: "success", durationMs: 125 });
+    observeMongoCommand({ commandName: "secretTenantCollection", outcome: "failed", durationMs: 250 });
+    setMongoPoolTelemetry({ checkedOut: 8, maxConnections: 40, waitQueue: 1 });
+    observeMongoPoolCheckoutFailure();
+    observeMongoTransaction("committed");
+    observeMongoTransaction("aborted");
+    setMongoWorkingSetUsage(0.72);
+    setMongoReplication({ lagSeconds: 4.5, secondaries: 2 });
+    setOutboxTelemetry("event", { pending: 3, processing: 1, failed: 2, dispatched: 10, dead: 1 }, 340);
+    setOutboxTelemetry("catalog_projection", { pending: 2 }, 75);
+    setOutboxTelemetry("catalog_broker", { failed: 1 }, 120);
+    setDeadLetterTelemetry({ dead: 1, requeued: 2, resolved: 3 });
+    setReliabilityCollectorStatus("delivery", true);
+
+    const metrics = await renderMetrics();
+    expect(metrics).toMatch(/daily_ev_news_mongodb_command_duration_seconds_count\{[^}]*command="find"[^}]*outcome="success"[^}]*\}/);
+    expect(metrics).toMatch(/daily_ev_news_mongodb_command_duration_seconds_count\{[^}]*command="other"[^}]*outcome="failed"[^}]*\}/);
+    expect(metrics).toContain('daily_ev_news_mongodb_pool_connections{state="checked_out",service="daily-ev-news-agent"} 8');
+    expect(metrics).toContain('daily_ev_news_mongodb_wiredtiger_cache_usage_ratio{service="daily-ev-news-agent"} 0.72');
+    expect(metrics).toContain('daily_ev_news_mongodb_replication_lag_seconds{service="daily-ev-news-agent"} 4.5');
+    expect(metrics).toContain('daily_ev_news_outbox_oldest_undelivered_age_seconds{channel="event",service="daily-ev-news-agent"} 340');
+    expect(metrics).toContain('daily_ev_news_dead_letters{status="dead",service="daily-ev-news-agent"} 1');
+    expect(metrics).toContain('daily_ev_news_reliability_collector_up{collector="delivery",service="daily-ev-news-agent"} 1');
+    expect(metrics).not.toContain("secretTenantCollection");
   });
 });

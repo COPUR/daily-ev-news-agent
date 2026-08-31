@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import {
   authenticate,
+  authorizeBearerToken,
   authorizeRequest,
   logout,
   tokenSessionPolicy,
@@ -19,6 +20,7 @@ import type {
 export interface InternalAuthBoundaryPort {
   authenticate(username: string, password: string, request?: Request): Promise<InternalAuthAuthenticateResult>;
   authorizeRequest(request: Request): Promise<InternalAuthContext>;
+  authorizeBearerToken(token: string): Promise<InternalAuthContext>;
   logout(request: Request): Promise<InternalAuthContext>;
   tokenSessionPolicy(): InternalAuthTokenSessionPolicy;
 }
@@ -30,6 +32,10 @@ export class InternalAuthBoundaryAdapter implements InternalAuthBoundaryPort {
 
   authorizeRequest(request: Request): Promise<InternalAuthContext> {
     return authorizeRequest(request);
+  }
+
+  authorizeBearerToken(token: string): Promise<InternalAuthContext> {
+    return authorizeBearerToken(token);
   }
 
   logout(request: Request): Promise<InternalAuthContext> {

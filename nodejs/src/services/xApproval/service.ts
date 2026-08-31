@@ -15,6 +15,16 @@ const ACTOR_PATTERN = /^[a-zA-Z0-9._:@ -]+$/;
 const EXPECTED_X_ACCOUNT = "steerf0cus";
 const REQUIRED_X_SCOPES = ["tweet.read", "users.read", "tweet.write", "offline.access"];
 
+export type XApprovalPrepareOptions = {
+  signal?: AbortSignal;
+};
+
+function assertPreparationActive(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new XApprovalValidationError("Editorial draft preparation was cancelled before completion.");
+  }
+}
+
 function boundedHours(value: unknown): number {
   const hours = Number(value ?? 21);
   if (!Number.isInteger(hours) || hours < 1 || hours > MAX_HOURS) {
@@ -129,7 +139,8 @@ export class XApprovalService {
     maxItems?: number;
     language?: "en" | "tr";
     requestedBy?: string;
-  } = {}, rewriteAgentOverride?: XPostRewriteAgentPort): Promise<PrepareXApprovalResult> {
+  } = {}, rewriteAgentOverride?: XPostRewriteAgentPort, options: XApprovalPrepareOptions = {}): Promise<PrepareXApprovalResult> {
+    assertPreparationActive(options.signal);
     const rewriteAgent = rewriteAgentOverride ?? this.rewriteAgent;
     if (!rewriteAgent) {
       throw new XApprovalValidationError("A bounded editorial rewrite capability is required for draft preparation.");
@@ -145,6 +156,7 @@ export class XApprovalService {
       until: requestedAt,
       limit,
     });
+    assertPreparationActive(options.signal);
     const drafts: XApprovalDraft[] = [];
     let createdCount = 0;
     let existingCount = 0;
@@ -152,7 +164,9 @@ export class XApprovalService {
 
     // Local inference is intentionally sequential to bound GPU and model pressure.
     for (const candidate of candidates) {
+      assertPreparationActive(options.signal);
       const existing = await this.repository.findByArticle({ articleId: candidate.articleId, language });
+      assertPreparationActive(options.signal);
       if (existing) {
         drafts.push(existing);
         existingCount += 1;
@@ -174,6 +188,7 @@ export class XApprovalService {
           publishedAt: candidate.publishedAt,
           rawPayload: null,
         });
+        assertPreparationActive(options.signal);
         const result = await this.repository.createPendingDraft({
           workflowId,
           candidate,
@@ -186,6 +201,7 @@ export class XApprovalService {
         if (result.created) createdCount += 1;
         else existingCount += 1;
       } catch {
+        assertPreparationActive(options.signal);
         failedCount += 1;
       }
     }

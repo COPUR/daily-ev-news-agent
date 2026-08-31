@@ -60,6 +60,7 @@ export const mongoDistributionPolicy = {
         "sources",
         "daily_posts",
         "pipeline_runs",
+        "pipeline_operation_commands",
         "internal_auth_tokens",
         "internal_auth_passkeys",
         "internal_auth_passkey_challenges",
@@ -85,6 +86,7 @@ export const mongoDistributionPolicy = {
       collections: [
         "dedup_runs",
         "pipeline_logs",
+        "pipeline_operation_audit",
         "scraper_improvement_proposals",
         "ai_harness_runs",
         "local_llm_prompt_runs",

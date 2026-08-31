@@ -42,7 +42,7 @@ This service is exposed under both:
 
 ## 4) Source of truth for CPO list
 
-- Catalog CSV (EPDK licenses): `nodejs/data/cpo/epdk_licenses_2026-02-25.csv`
+- Current sanitized catalog CSV (EPDK licenses): `nodejs/data/cpo/epdk_licenses_current.csv`
 - Enablement controls: `nodejs/config/cpo-scraper-enablement.json`
 
 Data-privacy guardrail:
@@ -51,14 +51,32 @@ Data-privacy guardrail:
 - Re-run sanitization with:
   - `cd nodejs && npm run sanitize:cpo-catalog`
 
+Refresh the catalog from EPDK's official license API with:
+
+```bash
+cd nodejs
+npm run cpo:catalog:refresh
+npm run cpo:catalog:refresh -- --apply
+```
+
+The default command is a dry run. `--apply` validates the response and
+atomically replaces the sanitized snapshot. Only `ONAYLANDI` licenses are
+accepted. Declared row count and license-number uniqueness must match, and tax
+number, address, phone, and contact fields never enter the repository.
+
 How seeding works:
 
-1. CSV rows are parsed into CPO seeds.
+1. Active CSV rows with a non-empty, unique license number are parsed into CPO seeds.
+   Brand-key collisions between different licenses are deterministically
+   disambiguated instead of collapsing two authorities.
 2. Enablement file applies default + overrides + aliases.
 3. Supported reviewers are merged (canonical + generic fallback).
 4. `cpoSourceConfigs` is synced on each service call that reads source config.
 
 Result: every catalog CPO has a source config record, and only enabled ones enter run plans.
+EPDK license number is the regulatory authority identity. EPDK-managed records
+that disappear from a later active snapshot are retained for audit but disabled
+with `license_not_active_in_current_epdk_catalog`; manual sources are unaffected.
 
 ## 5) Data model (MongoDB, reference-first)
 
@@ -258,6 +276,9 @@ Tab: `tab-cpo-results`
 1. Implement parser/reviewer in `nodejs/src/services/cpoPricing/<cpo>.ts`.
 2. Register it in the `nodejs/src/services/cpoPricingEngine/` reviewer/parser composition map.
 3. Add tests under `nodejs/tests/` for parser behavior and policy extraction.
+   Every enabled official source must have exactly one versioned AC/DC/fee
+   contract in `tests/fixtures/cpo/officialProfileContracts.v1.json`, unless it
+   has a dedicated fixture suite such as ZES or SolarŞarj.
 4. Add/adjust enablement entry in `nodejs/config/cpo-scraper-enablement.json`.
 5. Re-run pipeline plan and source run from UI/API.
 

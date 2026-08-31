@@ -1,6 +1,7 @@
 import { buildCpoSourceConfigSeeds } from "../services/cpoPricingEngine/sourceCatalog.js";
 import { CpoPricingMongoRepository } from "../services/cpoPricingEngine/repository.js";
 import { listSupportedCpoReviewers } from "../services/cpoPricing/index.js";
+import { connectToDatabase, disconnectFromDatabase } from "../infrastructure/mongodb/connection.js";
 
 type Options = {
   dryRun: boolean;
@@ -53,6 +54,10 @@ export async function syncCpoSourcesToMongo(options: Options): Promise<{
       || prior.sourceType !== seed.sourceType
       || prior.targetUrlHint !== seed.targetUrlHint
       || prior.tenantId !== seed.tenantId
+      || prior.licenseNumber !== seed.licenseNumber
+      || prior.licenseStatus !== seed.licenseStatus
+      || prior.catalogAuthority !== seed.catalogAuthority
+      || JSON.stringify(prior.registeredBrands || []) !== JSON.stringify(seed.registeredBrands || [])
     ) {
       updatedCount += 1;
     }
@@ -76,8 +81,13 @@ export async function syncCpoSourcesToMongo(options: Options): Promise<{
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const result = await syncCpoSourcesToMongo(options);
-  process.stdout.write(`${stringify(result)}\n`);
+  await connectToDatabase();
+  try {
+    const result = await syncCpoSourcesToMongo(options);
+    process.stdout.write(`${stringify(result)}\n`);
+  } finally {
+    await disconnectFromDatabase();
+  }
 }
 
 const entrypointArg = process.argv[1] || "";

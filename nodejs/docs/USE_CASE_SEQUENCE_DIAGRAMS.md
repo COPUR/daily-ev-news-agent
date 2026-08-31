@@ -1,6 +1,6 @@
 # Use-case Sequence Diagrams
 
-The diagrams below cover WF-01 through WF-23 and UC1 through UC8. Related
+The diagrams below cover WF-01 through WF-24 and UC1 through UC9. Related
 workflows share a source when they use the same participants and transaction
 boundary.
 
@@ -19,6 +19,7 @@ boundary.
 | WF-18 runtime administration | `diagrams/sequence-wf18-runtime-administration.puml` | [Runtime administration](diagrams/rendered/SequenceRuntimeAdministration.svg) |
 | WF-19 local LLM | `diagrams/sequence-wf19-local-llm.puml` | [Local LLM](diagrams/rendered/SequenceLocalLlm.svg) |
 | WF-20..23 delivery operations | `diagrams/sequence-wf20-23-delivery-operations.puml` | [Delivery operations](diagrams/rendered/SequenceDeliveryOperations.svg) |
+| WF-24 / UC9 governed pipeline MCP | `diagrams/sequence-wf24-pipeline-operations-mcp.puml` | [Pipeline operations MCP](diagrams/rendered/SequencePipelineOperationsMcp.svg) |
 
 ## Shared write contract
 

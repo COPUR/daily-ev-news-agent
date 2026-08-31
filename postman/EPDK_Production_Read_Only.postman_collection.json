@@ -1,0 +1,401 @@
+{
+  "info": {
+    "_postman_id": "7c1226d9-dde2-4bea-bcec-8e8fe0655c07",
+    "name": "EPDK Production API - Read Only",
+    "description": "Read-only requests to the official Şarj@TR EPDK production API. The collection deliberately contains no credentials, certificate overrides, mutation methods, or TLS bypasses.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "protocolProfileBehavior": {
+    "strictSSL": true,
+    "followRedirects": false,
+    "maxRedirects": 0,
+    "disableCookies": true,
+    "insecureHTTPParser": false
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const expectedBaseUrl = 'https://sarjtr.epdk.gov.tr/sarjet/api';",
+          "const configuredBaseUrl = pm.collectionVariables.get('baseUrl');",
+          "if (configuredBaseUrl !== expectedBaseUrl) {",
+          "  throw new Error('Security guard: baseUrl must remain the official EPDK production API.');",
+          "}",
+          "if (pm.request.method !== 'GET') {",
+          "  throw new Error('Security guard: this collection permits GET requests only.');",
+          "}",
+          "const renderedUrl = pm.variables.replaceIn(pm.request.url.toString());",
+          "if (!(renderedUrl === expectedBaseUrl || renderedUrl.startsWith(expectedBaseUrl + '/'))) {",
+          "  throw new Error('Security guard: request URL is outside the approved EPDK production base URL.');",
+          "}",
+          "pm.request.headers.upsert({ key: 'Accept', value: 'application/json' });",
+          "pm.request.headers.upsert({ key: 'Cache-Control', value: 'no-store' });"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('HTTP status is successful', function () {",
+          "  pm.expect(pm.response.code).to.be.within(200, 299);",
+          "});",
+          "pm.test('Response is JSON', function () {",
+          "  const contentType = (pm.response.headers.get('Content-Type') || '').toLowerCase();",
+          "  pm.expect(contentType).to.include('application/json');",
+          "});",
+          "pm.test('Response body is at most 10 MiB', function () {",
+          "  const reportedSize = Number(pm.response.responseSize);",
+          "  const fallbackSize = pm.response.text().length;",
+          "  const bodySize = Number.isFinite(reportedSize) ? reportedSize : fallbackSize;",
+          "  pm.expect(bodySize).to.be.below(10 * 1024 * 1024 + 1);",
+          "});",
+          "pm.test('Response contains valid JSON', function () {",
+          "  pm.expect(function () { pm.response.json(); }).not.to.throw();",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://sarjtr.epdk.gov.tr/sarjet/api",
+      "type": "string"
+    },
+    {
+      "key": "stationId",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "cityId",
+      "value": "SET_FROM_CITIES_RESPONSE",
+      "type": "string"
+    },
+    {
+      "key": "searchFilter",
+      "value": "{\"text\":\"\",\"socketTypes\":[],\"available\":false,\"compatibleStations\":false,\"networkOperators\":[],\"networkOperatorBrands\":[],\"cities\":[],\"districts\":[],\"green\":false}",
+      "type": "string"
+    },
+    {
+      "key": "mobileSearchFilter",
+      "value": "{\"cities\":[]}",
+      "type": "string"
+    },
+    {
+      "key": "minMaxPriceSuffixJson",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Stations",
+      "item": [
+        {
+          "name": "List station map DTOs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stations",
+            "description": "Fetch the lightweight station batch used for discovery and map rendering."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Station list has the expected DTO shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) {",
+                  "    pm.expect(body[0]).to.include.all.keys('id', 'lat', 'lng', 'available');",
+                  "    pm.collectionVariables.set('stationId', String(body[0].id));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get station detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stations/id/{{stationId}}/{{stationTimestampPath}}",
+            "description": "Fetch a station's detailed metadata. The request script creates the required Europe/Istanbul-style yyyy-MM-dd HH:mm:ss path value from the current local clock and percent-encodes it."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const stationId = String(pm.collectionVariables.get('stationId') || '');",
+                  "if (!/^\\d+$/.test(stationId)) {",
+                  "  throw new Error('stationId must contain decimal digits only.');",
+                  "}",
+                  "const now = new Date(Date.now() + (3 * 60 * 60 * 1000));",
+                  "const pad = (value) => String(value).padStart(2, '0');",
+                  "const timestamp = `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())}:${pad(now.getUTCSeconds())}`;",
+                  "pm.variables.set('stationTimestampPath', encodeURIComponent(timestamp));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Station detail has the expected shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "  pm.expect(body).to.include.all.keys('id', 'title', 'address', 'lat', 'lng', 'sockets');",
+                  "  pm.expect(body.sockets).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Search stations",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stations/search/{{searchFilterPath}}",
+            "description": "Search using a percent-encoded SearchFilter JSON object from the searchFilter collection variable."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const allowedKeys = ['text', 'socketTypes', 'available', 'compatibleStations', 'networkOperators', 'networkOperatorBrands', 'cities', 'districts', 'green', 'coordinatesAndDistance', 'priceRange'];",
+                  "let filter;",
+                  "try { filter = JSON.parse(pm.collectionVariables.get('searchFilter')); } catch (error) { throw new Error('searchFilter must be valid JSON: ' + error.message); }",
+                  "if (!filter || Array.isArray(filter) || typeof filter !== 'object') { throw new Error('searchFilter must be a JSON object.'); }",
+                  "const unknownKeys = Object.keys(filter).filter((key) => !allowedKeys.includes(key));",
+                  "if (unknownKeys.length > 0) { throw new Error('Unsupported searchFilter keys: ' + unknownKeys.join(', ')); }",
+                  "const encoded = encodeURIComponent(JSON.stringify(filter));",
+                  "if (encoded.length > 12000) { throw new Error('Encoded searchFilter exceeds the 12,000-character safety limit.'); }",
+                  "pm.variables.set('searchFilterPath', encoded);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Search result has the expected DTO shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) {",
+                  "    pm.expect(body[0]).to.include.all.keys('id', 'title', 'address', 'brand');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search stations - mobile DTOs",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stationsmobile/search/{{mobileSearchFilterPath}}",
+            "description": "Fetch bandwidth-optimized station results using a percent-encoded MobileSearchFilter JSON object."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let filter;",
+                  "try { filter = JSON.parse(pm.collectionVariables.get('mobileSearchFilter')); } catch (error) { throw new Error('mobileSearchFilter must be valid JSON: ' + error.message); }",
+                  "if (!filter || Array.isArray(filter) || typeof filter !== 'object') { throw new Error('mobileSearchFilter must be a JSON object.'); }",
+                  "const unknownKeys = Object.keys(filter).filter((key) => key !== 'cities');",
+                  "if (unknownKeys.length > 0) { throw new Error('Unsupported mobileSearchFilter keys: ' + unknownKeys.join(', ')); }",
+                  "const encoded = encodeURIComponent(JSON.stringify(filter));",
+                  "if (encoded.length > 12000) { throw new Error('Encoded mobileSearchFilter exceeds the 12,000-character safety limit.'); }",
+                  "pm.variables.set('mobileSearchFilterPath', encoded);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Mobile search result has the expected DTO shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) {",
+                  "    pm.expect(body[0]).to.include.all.keys('id', 'title', 'brand', 'phone', 'cities');",
+                  "    pm.expect(body[0].cities).to.be.an('array');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get minimum and maximum price",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/stations/getMinMaxPrice/{{minMaxPriceSuffixPath}}",
+            "description": "Get the network price boundary. Leave minMaxPriceSuffixJson empty for the trailing-slash endpoint, or provide a JSON object if the upstream deployment requires a filter suffix."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const rawSuffix = String(pm.collectionVariables.get('minMaxPriceSuffixJson') || '').trim();",
+                  "if (!rawSuffix) {",
+                  "  pm.variables.set('minMaxPriceSuffixPath', '');",
+                  "} else {",
+                  "  let suffix;",
+                  "  try { suffix = JSON.parse(rawSuffix); } catch (error) { throw new Error('minMaxPriceSuffixJson must be valid JSON: ' + error.message); }",
+                  "  if (!suffix || Array.isArray(suffix) || typeof suffix !== 'object') { throw new Error('minMaxPriceSuffixJson must be a JSON object.'); }",
+                  "  const encoded = encodeURIComponent(JSON.stringify(suffix));",
+                  "  if (encoded.length > 12000) { throw new Error('Encoded min/max price suffix exceeds the 12,000-character safety limit.'); }",
+                  "  pm.variables.set('minMaxPriceSuffixPath', encoded);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Price boundary has the expected shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('object');",
+                  "  pm.expect(body).to.include.all.keys('minPrice', 'maxPrice');",
+                  "  pm.expect(body.minPrice).to.be.a('number');",
+                  "  pm.expect(body.maxPrice).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reference data",
+      "item": [
+        {
+          "name": "List operator brands",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/brands",
+            "description": "Fetch network operator brands."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Brand list has the expected shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) { pm.expect(body[0]).to.include.all.keys('brandId', 'brandName'); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List cities",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/cities/list",
+            "description": "Fetch cities. Copy an id from this response into the cityId collection variable before calling List districts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('City list has the expected shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) {",
+                  "    pm.expect(body[0]).to.include.all.keys('id', 'name', 'cityCode');",
+                  "    pm.collectionVariables.set('cityId', String(body[0].id));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List districts by city",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/districts/list/id/{{cityId}}",
+            "description": "Fetch districts for the city identified by cityId."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const cityId = String(pm.collectionVariables.get('cityId') || '');",
+                  "if (!/^[A-Za-z0-9._~-]{1,100}$/.test(cityId) || cityId === 'SET_FROM_CITIES_RESPONSE') {",
+                  "  throw new Error('Set cityId to a valid id returned by List cities.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('District list has the expected shape', function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.be.an('array');",
+                  "  if (body.length > 0) { pm.expect(body[0]).to.include.all.keys('id', 'name'); }",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,8 @@ skinparam shadowing false
 actor User
 participant "SPA" as SPA
 participant "Bundled Dashboard" as Dashboard
+participant "Pipeline Operations MCP\nlocal STDIO" as PipelineMCP
+participant "MCP Client" as MCPClient
 participant "Platform Authenticator\nTouch ID / FIDO2" as Authenticator
 participant "Keycloak" as IdP
 participant "Node API" as API
@@ -42,5 +44,22 @@ group Internal administration
   API -> Tokens : authorize active session/jti
   API -> Secrets : read metadata or write encrypted envelope
   API --> Dashboard : masked metadata only
+end
+
+group Governed local pipeline command
+  User -> MCPClient : request trigger or failed-source retry
+  MCPClient -> PipelineMCP : tool call; token stays in process environment
+  PipelineMCP -> Tokens : verify JWT + active jti + token hash
+  PipelineMCP -> MCPClient : fresh digest-bound form elicitation
+  MCPClient -> User : show ingestion-only source count and confirmation
+  User --> MCPClient : explicit action-time accept
+  MCPClient --> PipelineMCP : exact confirmation phrase
+  PipelineMCP -> Tokens : revalidate session before command acceptance
+  note right of PipelineMCP
+    Writes only through the governed
+    command/audit/outbox adapter.
+    No secret, source-edit, model,
+    publishing, broker, or worker port.
+  end note
 end
 @enduml

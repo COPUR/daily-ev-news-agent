@@ -271,7 +271,8 @@ spec:
                 pricing.scrape.failed \
                 pricing.aggregation.completed \
                 pricing.notification.created \
-                scraper.improvement.implementation.requested.v1
+                scraper.improvement.implementation.requested.v1 \
+                pipeline.operation.requested.v1
               do
                 rpk topic create "$topic" --brokers=redpanda:9092 --partitions=1 --replicas=1 || \
                   rpk topic describe "$topic" --brokers=redpanda:9092 >/dev/null

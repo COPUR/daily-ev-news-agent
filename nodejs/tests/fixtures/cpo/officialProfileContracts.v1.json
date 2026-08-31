@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "scope": "Deterministic parser contracts; values are fixtures, not live tariff claims.",
+  "profiles": [
+    { "cpoKey": "aksasarj", "acPrice": 8.11, "dcPrice": 12.11, "guestDeposit": 811, "idleGraceMinutes": 15, "idleFeePerMinute": 5 },
+    { "cpoKey": "beefull", "acPrice": 8.12, "dcPrice": 12.12, "guestDeposit": 812, "idleGraceMinutes": 15, "idleFeePerMinute": 5 },
+    { "cpoKey": "epower", "acPrice": 8.13, "dcPrice": 12.13, "guestDeposit": 813, "idleGraceMinutes": 15, "idleFeePerMinute": 6 },
+    { "cpoKey": "esarj", "acPrice": 8.14, "dcPrice": 12.14, "guestDeposit": 814, "idleGraceMinutes": 20, "idleFeePerMinute": 6 },
+    { "cpoKey": "evbee", "acPrice": 8.15, "dcPrice": 12.15, "guestDeposit": 815, "idleGraceMinutes": 20, "idleFeePerMinute": 7 },
+    { "cpoKey": "mycharge", "acPrice": 8.16, "dcPrice": 12.16, "guestDeposit": 816, "idleGraceMinutes": 20, "idleFeePerMinute": 7 },
+    { "cpoKey": "sarjet", "acPrice": 8.17, "dcPrice": 12.17, "guestDeposit": 817, "idleGraceMinutes": 25, "idleFeePerMinute": 8 },
+    { "cpoKey": "sharznet", "acPrice": 8.18, "dcPrice": 12.18, "guestDeposit": 818, "idleGraceMinutes": 25, "idleFeePerMinute": 8 },
+    { "cpoKey": "shell", "acPrice": 8.19, "dcPrice": 12.19, "guestDeposit": 819, "idleGraceMinutes": 25, "idleFeePerMinute": 9 },
+    { "cpoKey": "tamsarj", "acPrice": 8.21, "dcPrice": 12.21, "guestDeposit": 821, "idleGraceMinutes": 30, "idleFeePerMinute": 9 },
+    { "cpoKey": "tesla", "acPrice": 8.22, "dcPrice": 12.22, "guestDeposit": 822, "idleGraceMinutes": 30, "idleFeePerMinute": 10 },
+    { "cpoKey": "trugo", "acPrice": 8.23, "dcPrice": 12.23, "guestDeposit": 823, "idleGraceMinutes": 30, "idleFeePerMinute": 10 },
+    { "cpoKey": "tuncmatik", "acPrice": 8.24, "dcPrice": 12.24, "guestDeposit": 824, "idleGraceMinutes": 35, "idleFeePerMinute": 11 },
+    { "cpoKey": "voltrun", "acPrice": 8.25, "dcPrice": 12.25, "guestDeposit": 825, "idleGraceMinutes": 35, "idleFeePerMinute": 11 }
+  ]
+}

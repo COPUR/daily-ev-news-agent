@@ -22,6 +22,12 @@ boundary and is never stored beside ciphertext.
   Authenticator private keys and biometric data never enter application storage.
 - AI/model code has no shell, browser, filesystem, Kubernetes, secret, catalog,
   publishing, or administrative mutation capability.
+- Local pipeline MCP mutation is a separate trust boundary: every tool call
+  validates a short-lived active internal JWT record, and trigger/retry also
+  require fresh digest-bound MCP form elicitation. The MCP owns no pipeline,
+  broker, scheduler, source-mutation, infrastructure, secret, model, or
+  publishing capability; it can only commit a governed command/audit/outbox
+  transaction through the application port.
 - External publication requires server-side policy, deterministic dedupe, an
   attributable human approval, and durable outcome recording.
 - Dashboard one-click X publication is a single operator gesture but not a

@@ -54,6 +54,29 @@ afterEach(() => {
 });
 
 describe("daily post generation fallback observability", () => {
+  it("routes the configured local provider through the governed gateway", async () => {
+    env.LLM_PROVIDER = "local";
+    runPrompt.mockResolvedValueOnce({
+      provider: "local",
+      endpointUrl: "http://127.0.0.1:1234/v1",
+      model: "qwen3.8-27b-uncensored",
+      durationMs: 12,
+      request: {},
+      response: {},
+      content: JSON.stringify({
+        headline: "Battery factory expands",
+        content_markdown: "Battery capacity is expanding. [C1]",
+        content_text: "Battery capacity is expanding. [C1]",
+      }),
+      reasoning: null,
+    });
+
+    const result = await generateDailyPost([article()], "en");
+
+    expect(runPrompt).toHaveBeenCalledWith(expect.objectContaining({ provider: "local" }));
+    expect(result.provider).toBe("local");
+  });
+
   it("records a stable reason when no model provider is configured", async () => {
     env.LLM_PROVIDER = "none";
 

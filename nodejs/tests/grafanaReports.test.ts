@@ -35,6 +35,11 @@ describe("Grafana report contracts", () => {
     expect(queries).toContain("daily_ev_news_http_requests_total");
     expect(queries).toContain("daily_ev_news_pipeline_stage_duration_seconds_bucket");
     expect(queries).toContain("daily_ev_news_source_duration_seconds_bucket");
+    expect(queries).toContain("daily_ev_news_mongodb_pool_connections");
+    expect(queries).toContain("daily_ev_news_mongodb_wiredtiger_cache_usage_ratio");
+    expect(queries).toContain("daily_ev_news_mongodb_replication_lag_seconds");
+    expect(queries).toContain("daily_ev_news_outbox_oldest_undelivered_age_seconds");
+    expect(queries).toContain("daily_ev_news_dead_letters");
     expect(queries).toContain("k8s_namespace_name=\"daily-ev-news\"");
   });
 });

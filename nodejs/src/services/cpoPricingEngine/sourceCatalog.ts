@@ -154,6 +154,11 @@ function splitBrands(raw: string): string[] {
   return [...new Set(values)];
 }
 
+function isActiveLicenseStatus(raw: string): boolean {
+  const status = normalizeTurkish(normalizeText(raw)).toLowerCase();
+  return status === "yururlukte" || status === "onaylandi";
+}
+
 function safeStatMtimeMs(filePath: string): string {
   try {
     return String(fs.statSync(filePath).mtimeMs);
@@ -285,20 +290,35 @@ function buildSeedsFromCsv(
   }
 
   const licenseStatusIndex = headerMap.get("lisansdurumu");
+  const licenseNumberIndex = headerMap.get("lisansno");
   const legalNameIndex = headerMap.get("unvan");
   const brandsIndex = headerMap.get("tescillimarkalar");
 
   const supportedSet = new Set(supportedReviewerKeys.map((item) => resolveAlias(item, enablement.keyAliases)));
   const seedMap = new Map<string, CpoSourceConfigSeedItem>();
+  const licenseAuthorityByKey = new Map<string, string>();
+  const seenLicenseNumbers = new Set<string>();
   let priorityCounter = 1;
 
   for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex];
+    const licenseStatus = normalizeText(String(row[licenseStatusIndex ?? -1] || ""));
+    const licenseNumber = normalizeText(String(row[licenseNumberIndex ?? -1] || ""));
+    if (!isActiveLicenseStatus(licenseStatus) || !licenseNumber || seenLicenseNumbers.has(licenseNumber)) {
+      continue;
+    }
+    seenLicenseNumbers.add(licenseNumber);
     const legalName = normalizeText(String(row[legalNameIndex ?? -1] || ""));
     const brands = splitBrands(String(row[brandsIndex ?? -1] || ""));
     const primaryBrand = brands[0] || legalName;
     const baseKey = resolveAlias(toCompactKey(primaryBrand), enablement.keyAliases);
     if (!baseKey) continue;
+
+    const existingLicenseAuthority = licenseAuthorityByKey.get(baseKey);
+    const cpoKey = existingLicenseAuthority && existingLicenseAuthority !== licenseNumber
+      ? `${baseKey}-${toCompactKey(licenseNumber)}`
+      : baseKey;
+    licenseAuthorityByKey.set(cpoKey, licenseNumber);
 
     const override = enablement.overrides.get(baseKey) || {};
     const resolvedName = normalizeText(override.cpoName || primaryBrand || legalName || baseKey.toUpperCase());
@@ -306,7 +326,6 @@ function buildSeedsFromCsv(
     const sourceType = normalizeSourceType(override.sourceType, "official");
     const targetUrlHint = normalizeText(String(override.targetUrlHint || "")) || null;
     const scraperKey = resolveAlias(toCompactKey(override.scraperKey || baseKey), enablement.keyAliases) || baseKey;
-    const licenseStatus = normalizeText(String(row[licenseStatusIndex ?? -1] || ""));
 
     let enabled = enablement.defaultEnabled;
     if (enablement.enabledSet.has(baseKey)) enabled = true;
@@ -320,25 +339,22 @@ function buildSeedsFromCsv(
     priorityCounter += 1;
 
     const seed: CpoSourceConfigSeedItem = {
-      cpoKey: baseKey,
+      cpoKey,
       cpoName: resolvedName,
       legalNameShort,
-      tenantId: baseKey,
+      tenantId: cpoKey,
       enabled,
       priority: computedPriority,
       scraperKey,
       sourceType,
       targetUrlHint,
+      licenseNumber,
+      licenseStatus: "active",
+      registeredBrands: brands,
+      catalogAuthority: "epdk",
     };
 
-    if (!seedMap.has(baseKey)) {
-      seedMap.set(baseKey, seed);
-      continue;
-    }
-
-    if (licenseStatus.toLowerCase() !== "yürürlükte" && licenseStatus.toLowerCase() !== "yururlukte") {
-      // Keep first active record; duplicates with different statuses are ignored in this seed projection.
-    }
+    seedMap.set(cpoKey, seed);
   }
 
   return [...seedMap.values()];
@@ -373,6 +389,10 @@ function mergeSupportedFallbacks(
       scraperKey: resolveAlias(toCompactKey(override.scraperKey || cpoKey), enablement.keyAliases) || cpoKey,
       sourceType: normalizeSourceType(override.sourceType, "official"),
       targetUrlHint: normalizeText(String(override.targetUrlHint || "")) || null,
+      licenseNumber: null,
+      licenseStatus: null,
+      registeredBrands: [],
+      catalogAuthority: null,
     });
   }
 

@@ -91,7 +91,18 @@ docker compose up --build
 Compose starts:
 - API on `http://localhost:8000`
 - MongoDB 8 as a single-node replica set on `mongodb://127.0.0.1:27017`
+- Redpanda as a single-node Kafka-compatible local delivery broker on
+  `127.0.0.1:9092`, with declared topics bootstrapped before the API starts
 - bundled local LLM mock on `http://localhost:8081` (OpenAI-compatible + Ollama-compatible endpoints for health/smoke runs)
+
+The API includes a normalized, read-only EPDK station facade at
+`http://localhost:8000/epdk` and `http://localhost:8000/api/epdk`. It is not a
+transparent `/sarjet/api` proxy, and this repository does not start an HTTPS
+listener on port 9443. Its guarded outbound requests call EPDK production without
+an API token or TLS client credential. A production `403 Forbidden` means the
+request reached EPDK's HTTP edge but was denied by upstream policy; APK signing
+material is not a reusable TLS client credential. See the
+[security analysis](docs/EPDK_STATION_API_SECURITY_ANALYSIS.md).
 
 ## Local Kubernetes
 
@@ -152,9 +163,15 @@ Optional overrides:
   with per-language variant flow `draft -> preauth -> authorized -> posted`.
 - Dashboard pages for sources, history, observability/charts, logs, and runtime config/secrets.
 - Read-only local Business Intelligence MCP for Codex queries over minimized
-  scraped-news, daily-brief, and pipeline-report contracts.
+  scraped-news, daily-brief, and pipeline-report contracts, with guarded logging
+  and request-scoped monotonic progress.
 - Separate Editorial HITL MCP with client-controlled Sampling for guarded news
-  localization/translation/homologation, human review, and immutable per-news X publication.
+  localization/translation/homologation, bounded live stage notifications,
+  human review, and immutable per-news X publication.
+- Separate local Pipeline Operations MCP with verified operator identity,
+  digest-bound form confirmation, transactional receipt/audit/outbox command
+  acceptance, event-gated dispatch, immutable failed-source retry, and
+  ingestion-only execution.
 
 ## Query Business News from Codex
 
@@ -177,6 +194,12 @@ Tesla X drafts use the separate `daily_ev_editorial_hitl` server. It prepares
 only `pending_approval` records through local Qwen, requires one MCP form for
 approve/reject, and requires a second hash-bound form before X publication. See
 [`docs/EDITORIAL_HITL_MCP.md`](docs/EDITORIAL_HITL_MCP.md).
+
+Governed manual ingestion uses the disabled-by-default
+`daily_ev_pipeline_ops` registration. Supply a short-lived internal operator
+token at process launch, then use the four-tool preview/trigger/status/retry
+workflow; no token value belongs in project configuration. See
+[`docs/PIPELINE_OPERATIONS_MCP.md`](docs/PIPELINE_OPERATIONS_MCP.md).
 
 ## CI/CD
 
@@ -209,6 +232,11 @@ approve/reject, and requires a second hash-bound form before X publication. See
 - [Editorial HITL MCP](docs/EDITORIAL_HITL_MCP.md)
 - [Editorial HITL MCP architecture decision](docs/architecture/ADR-0016-EDITORIAL-HITL-MCP.md)
 - [Client-controlled MCP Sampling decision](docs/architecture/ADR-0018-CLIENT-CONTROLLED-MCP-SAMPLING.md)
+- [MCP Roots and stateful HTTP decision](docs/architecture/ADR-0020-MCP-ROOTS-AND-STATEFUL-STREAMABLE-HTTP.md)
+- [Governed Pipeline Operations MCP decision](docs/architecture/ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md)
+- [Governed Pipeline Operations MCP usage](docs/PIPELINE_OPERATIONS_MCP.md)
+- [EPDK station API security analysis](docs/EPDK_STATION_API_SECURITY_ANALYSIS.md)
+- [Direct-production EPDK Postman guide](postman/README.md)
 - [Local Kubernetes deployment](k8s/README.md)
 
 ## Dashboard URL

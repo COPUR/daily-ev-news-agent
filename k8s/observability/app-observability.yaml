@@ -51,6 +51,8 @@ spec:
           expr: sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*", status_code=~"5.."}[6h])) / clamp_min(sum(rate(daily_ev_news_http_requests_total{route!~"/(api/)?health.*"}[6h])), 0.000001)
         - record: daily_ev_news:sli_http_latency_p95_seconds:rate5m
           expr: histogram_quantile(0.95, sum by (le) (rate(daily_ev_news_http_request_duration_seconds_bucket{route!~"/(api/)?health.*"}[5m])))
+        - record: daily_ev_news:sli_mongodb_query_latency_p95_seconds:rate5m
+          expr: histogram_quantile(0.95, sum by (le) (rate(daily_ev_news_mongodb_command_duration_seconds_bucket{command=~"find|aggregate|count|distinct|getmore"}[5m])))
     - name: daily-ev-news-agent.alerts
       rules:
         - alert: DailyEvNewsAgentDown
@@ -117,16 +119,116 @@ spec:
             summary: OpenTelemetry Collector export failures detected
             description: One or more trace or log records could not be exported during the last ten minutes.
             runbook_url: docs/RUNBOOK.md#codex-assisted-local-observation
+        - alert: DailyEvNewsMongoQueryLatencyHigh
+          expr: sum(rate(daily_ev_news_mongodb_command_duration_seconds_count{command=~"find|aggregate|count|distinct|getmore"}[5m])) > 0.01 and daily_ev_news:sli_mongodb_query_latency_p95_seconds:rate5m > 0.25
+          for: 10m
+          labels:
+            severity: warning
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB query p95 exceeds 250 milliseconds
+            description: Bounded find, aggregate, count, distinct, and getMore command latency has remained above the initial measured budget for ten minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsMongoPoolSaturation
+          expr: (sum(daily_ev_news_mongodb_pool_connections{state="checked_out"}) / clamp_min(sum(daily_ev_news_mongodb_pool_connections{state="max"}), 1) > 0.80) or sum(daily_ev_news_mongodb_pool_wait_queue) > 0
+          for: 10m
+          labels:
+            severity: warning
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB connection pool is saturated
+            description: More than 80 percent of configured connections are checked out or operations have continuously waited for a connection for ten minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsMongoWorkingSetPressure
+          expr: max(daily_ev_news_mongodb_wiredtiger_cache_usage_ratio) > 0.85
+          for: 15m
+          labels:
+            severity: warning
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB WiredTiger cache pressure exceeds 85 percent
+            description: WiredTiger cache utilization has remained above 85 percent for fifteen minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsMongoReplicationLag
+          expr: max(daily_ev_news_mongodb_replication_lag_seconds) > 30
+          for: 5m
+          labels:
+            severity: critical
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB replication lag exceeds 30 seconds
+            description: At least one observed data-bearing secondary has remained more than 30 seconds behind the primary for five minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsMongoTransactionAbortRate
+          expr: sum(increase(daily_ev_news_mongodb_transactions_total{outcome="aborted"}[15m])) >= 3 and (sum(increase(daily_ev_news_mongodb_transactions_total{outcome="aborted"}[15m])) / clamp_min(sum(increase(daily_ev_news_mongodb_transactions_total[15m])), 1)) > 0.10
+          for: 5m
+          labels:
+            severity: warning
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB authoritative transaction aborts are elevated
+            description: At least three final transaction aborts occurred in fifteen minutes and exceeded ten percent of observed authoritative transactions.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsOutboxDeliveryStalled
+          expr: max by (channel) (daily_ev_news_outbox_oldest_undelivered_age_seconds) > 300
+          for: 10m
+          labels:
+            severity: critical
+            service: eventing
+            owner: platform-reliability
+          annotations:
+            summary: An authoritative outbox delivery is older than five minutes
+            description: The oldest pending, processing, or failed row in an event, catalog projection, or catalog broker outbox has remained older than five minutes for ten minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsDeadLetterOpen
+          expr: sum(daily_ev_news_dead_letters{status="dead"}) > 0
+          for: 5m
+          labels:
+            severity: warning
+            service: eventing
+            owner: platform-reliability
+          annotations:
+            summary: Unresolved event dead letters require review
+            description: At least one authoritative event dead letter has remained open for five minutes; replay requires an audited operator decision.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsReliabilityCollectorUnavailable
+          expr: daily_ev_news_reliability_collector_up == 0
+          for: 10m
+          labels:
+            severity: warning
+            service: telemetry
+            owner: platform-reliability
+          annotations:
+            summary: A database or delivery reliability collector is unavailable
+            description: The named bounded collector has failed for ten minutes; reliability values may be stale and must not be treated as current evidence.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
         - alert: DailyEvNewsPersistentVolumeFilling
           expr: 100 * kubelet_volume_stats_used_bytes{namespace=~"daily-ev-news|observability"} / clamp_min(kubelet_volume_stats_capacity_bytes{namespace=~"daily-ev-news|observability"}, 1) > 85
           for: 15m
           labels:
             severity: warning
             service: storage
+            owner: platform-reliability
           annotations:
             summary: Persistent volume usage exceeds 85 percent
             description: A Daily EV News or observability persistent volume is approaching capacity.
-            runbook_url: docs/RUNBOOK.md#operational-checks
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
+        - alert: DailyEvNewsMongoDiskCritical
+          expr: 100 * kubelet_volume_stats_used_bytes{namespace="daily-ev-news", persistentvolumeclaim=~"mongodb-data-mongodb-.*"} / clamp_min(kubelet_volume_stats_capacity_bytes{namespace="daily-ev-news", persistentvolumeclaim=~"mongodb-data-mongodb-.*"}, 1) > 92
+          for: 5m
+          labels:
+            severity: critical
+            service: mongodb
+            owner: data-reliability
+          annotations:
+            summary: MongoDB persistent volume usage exceeds 92 percent
+            description: The MongoDB data volume has remained above the critical disk-capacity threshold for five minutes.
+            runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

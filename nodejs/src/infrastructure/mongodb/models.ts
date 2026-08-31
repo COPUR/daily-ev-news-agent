@@ -263,6 +263,65 @@ const PipelineRunSchema = new Schema(
 PipelineRunSchema.index({ status: 1, startedAt: -1 });
 PipelineRunSchema.index({ startedAt: -1, _id: 1 });
 
+const PipelineOperationCommandSchema = new Schema(
+  {
+    commandId: { type: String, required: true, unique: true, immutable: true },
+    operation: { type: String, enum: ["trigger", "retry_failed_sources"], required: true, immutable: true },
+    actorId: { type: String, required: true, immutable: true },
+    clientId: { type: String, required: true, immutable: true },
+    idempotencyKey: { type: String, required: true, immutable: true },
+    requestHash: { type: String, required: true, immutable: true },
+    confirmationHash: { type: String, required: true, immutable: true },
+    reason: { type: String, required: true, immutable: true },
+    sourceIds: { type: [String], required: true, immutable: true },
+    originalRunId: { type: String, default: null, immutable: true },
+    runId: { type: String, required: true, unique: true, immutable: true },
+    eventId: { type: String, required: true, unique: true, immutable: true },
+    correlationId: { type: String, required: true, immutable: true },
+    status: {
+      type: String,
+      enum: ["accepted", "dispatching", "running", "completed", "partial", "failed"],
+      required: true,
+    },
+    active: { type: Boolean, required: true, default: true },
+    activeSlot: { type: String, required: true, default: "manual", immutable: true },
+    acceptedAt: { type: Date, required: true, immutable: true },
+    dispatchAttempts: { type: Number, default: 0, min: 0 },
+    failureCode: { type: String, default: null },
+    claimedBy: { type: String, default: null },
+    claimedAt: { type: Date, default: null },
+    nextDispatchAt: { type: Date, default: Date.now },
+  },
+  { ...baseOptions, collection: "pipeline_operation_commands", timestamps: true },
+);
+PipelineOperationCommandSchema.index({ actorId: 1, operation: 1, idempotencyKey: 1 }, { unique: true });
+PipelineOperationCommandSchema.index(
+  { activeSlot: 1 },
+  { unique: true, partialFilterExpression: { active: true } },
+);
+PipelineOperationCommandSchema.index({ status: 1, nextDispatchAt: 1, acceptedAt: 1, commandId: 1 });
+PipelineOperationCommandSchema.index({ actorId: 1, acceptedAt: -1, commandId: 1 });
+
+const PipelineOperationAuditSchema = new Schema(
+  {
+    auditId: { type: String, required: true, unique: true, immutable: true },
+    commandId: { type: String, default: null, immutable: true },
+    runId: { type: String, default: null, immutable: true },
+    correlationId: { type: String, default: null, immutable: true },
+    traceId: { type: String, default: null, immutable: true },
+    actorId: { type: String, required: true, immutable: true },
+    clientId: { type: String, required: true, immutable: true },
+    operation: { type: String, required: true, immutable: true },
+    decision: { type: String, enum: ["accepted", "rejected", "dispatch_started", "run_started", "completed", "failed"], required: true, immutable: true },
+    reasonCode: { type: String, required: true, immutable: true },
+    requestHash: { type: String, default: null, immutable: true },
+    occurredAt: { type: Date, required: true, immutable: true },
+  },
+  { ...baseOptions, collection: "pipeline_operation_audit", timestamps: false },
+);
+PipelineOperationAuditSchema.index({ commandId: 1, occurredAt: 1, auditId: 1 });
+PipelineOperationAuditSchema.index({ actorId: 1, occurredAt: -1, auditId: 1 });
+
 const PipelineLogSchema = new Schema(
   {
     runId: { type: String, required: true },
@@ -755,6 +814,8 @@ const CatalogOutboxEventSchema = new Schema(
 CatalogOutboxEventSchema.index({ aggregateId: 1, aggregateVersion: 1, eventType: 1 }, { unique: true });
 CatalogOutboxEventSchema.index({ "projection.status": 1, "projection.nextAttemptAt": 1, createdAt: 1 });
 CatalogOutboxEventSchema.index({ "broker.status": 1, "broker.nextAttemptAt": 1, createdAt: 1 });
+CatalogOutboxEventSchema.index({ "projection.status": 1, createdAt: 1 });
+CatalogOutboxEventSchema.index({ "broker.status": 1, createdAt: 1 });
 CatalogOutboxEventSchema.index({ "broker.id": 1 }, { unique: true });
 
 const RuntimeLeaseSchema = new Schema(
@@ -797,6 +858,7 @@ const EventOutboxSchema = new Schema(
 );
 EventOutboxSchema.index({ topic: 1, idempotencyKey: 1 }, { unique: true });
 EventOutboxSchema.index({ status: 1, nextAttemptAt: 1, createdAt: 1, eventId: 1 });
+EventOutboxSchema.index({ status: 1, createdAt: 1 });
 EventOutboxSchema.index({ claimedAt: 1 }, { partialFilterExpression: { status: "processing" } });
 EventOutboxSchema.index({ aggregateId: 1, version: 1 });
 
@@ -876,6 +938,10 @@ const CpoSourceConfigSchema = new Schema(
     scraperKey: { type: String, required: true },
     sourceType: { type: String, enum: ["official", "aggregator"], required: true },
     targetUrlHint: { type: String, default: null },
+    licenseNumber: { type: String, default: null },
+    licenseStatus: { type: String, enum: ["active", null], default: null },
+    registeredBrands: { type: [String], default: [] },
+    catalogAuthority: { type: String, enum: ["epdk", null], default: null },
     lastRunAt: { type: String, default: null },
     lastRunStatus: { type: String, enum: ["success", "partial", "failed", null], default: null },
     lastRunMessage: { type: String, default: null },
@@ -886,6 +952,8 @@ const CpoSourceConfigSchema = new Schema(
 );
 CpoSourceConfigSchema.index({ tenantId: 1, enabled: 1, priority: 1, cpoKey: 1 });
 CpoSourceConfigSchema.index({ enabled: 1, priority: 1, cpoKey: 1 });
+CpoSourceConfigSchema.index({ licenseNumber: 1 }, { unique: true, sparse: true });
+CpoSourceConfigSchema.index({ catalogAuthority: 1, licenseStatus: 1, enabled: 1 });
 
 const CpoRegistrySchema = new Schema(
   {
@@ -1100,6 +1168,10 @@ export const DedupClusterModel = mongoose.models.DedupCluster || mongoose.model(
 export const DedupRunModel = mongoose.models.DedupRun || mongoose.model("DedupRun", DedupRunSchema);
 export const DailyPostModel = mongoose.models.DailyPost || mongoose.model("DailyPost", DailyPostSchema);
 export const PipelineRunModel = mongoose.models.PipelineRun || mongoose.model("PipelineRun", PipelineRunSchema);
+export const PipelineOperationCommandModel = mongoose.models.PipelineOperationCommand
+  || mongoose.model("PipelineOperationCommand", PipelineOperationCommandSchema);
+export const PipelineOperationAuditModel = mongoose.models.PipelineOperationAudit
+  || mongoose.model("PipelineOperationAudit", PipelineOperationAuditSchema);
 export const PipelineLogModel = mongoose.models.PipelineLog || mongoose.model("PipelineLog", PipelineLogSchema);
 export const ScraperImprovementProposalModel = mongoose.models.ScraperImprovementProposal
   || mongoose.model("ScraperImprovementProposal", ScraperImprovementProposalSchema);
@@ -1150,6 +1222,8 @@ export const authoritativeMongoModels = [
   DedupRunModel,
   DailyPostModel,
   PipelineRunModel,
+  PipelineOperationCommandModel,
+  PipelineOperationAuditModel,
   PipelineLogModel,
   ScraperImprovementProposalModel,
   PostedNewsModel,

@@ -1,6 +1,6 @@
 # Backlog
 
-Last reviewed: 2026-08-11
+Last reviewed: 2026-08-27
 
 Completed implementation history is preserved by Git, ADRs, and the
 [MongoDB migration report](docs/architecture/MONGODB_MIGRATION_REPORT.md). This
@@ -20,7 +20,6 @@ Prisma/SQLite-era implementation instructions.
 | REL-001 | P0 | MongoDB HA | Replace local single-member `rs0` with three voting members or managed MongoDB | Primary failover, majority-write, lag, network-partition, restore, RPO/RTO, and multi-worker lease drills pass |
 | REL-002 | P0 | Security | Enable MongoDB TLS/authentication and least-privilege application/backup identities | Rotation and denied-access tests pass; no shared admin credential in application workload |
 | REL-003 | P0 | Recovery | Establish snapshot/PITR retention and isolated restore rehearsal | Scheduled backup has checksum, retention, restore duration, reconciliation hash, and signed evidence |
-| REL-004 | P1 | Observability | Alert on query latency, pool saturation, working set, disk, replication lag, transaction aborts, outbox age, and DLQ | Alerts have tested thresholds, owner, and runbook link |
 | REL-005 | P1 | Retention | Bound operational/audit collection growth before any sharding decision | Retention/archival policies and recovery expectations are approved and load-tested |
 
 ## Ingestion and editorial quality
@@ -37,10 +36,8 @@ Prisma/SQLite-era implementation instructions.
 
 | ID | Priority | Area | Task | Definition of done |
 | --- | --- | --- | --- | --- |
-| CPO-004 | P0 | Parsers | Expand official CPO tariff parser fixture coverage | Each enabled official profile has deterministic AC/DC/fee fixtures |
 | CPO-005 | P1 | Fallback | Add controlled aggregator fallback where official data is unavailable | Origin/confidence is explicit; official authority wins deterministically |
 | CPO-012 | P2 | Quality | Tune anomaly alerts and low-confidence review | Thresholds are configurable and evaluated against historical snapshots |
-| CPO-013 | P2 | Coverage | Discover and onboard remaining licensed operators | Registry/source policy and fixtures are updated without duplicate authorities |
 
 ## Platform and architecture
 
@@ -52,12 +49,29 @@ Prisma/SQLite-era implementation instructions.
 | PLAT-004 | P2 | Distribution | Reassess MongoDB sharding only after an activation gate is met | `analyzeShardKey`, query sampling, uniqueness, transaction, balancer, and failback ADR approved |
 | PLAT-005 | P1 | Secrets | Integrate managed secret provider with workload identity | Short-lived access and audited rotation work without mounted static credentials |
 | PLAT-006 | P0 | Scraper improvement | Implement the restricted consumer for `scraper.improvement.implementation.requested.v1` | Inbox/idempotency, immutable patch artifact, isolated worktree, bounded tests, audit evidence, crash recovery, and no deployment authority are proven |
-| PLAT-007 | P1 | MCP operations | Implement the governed local [Pipeline Operations MCP](docs/PIPELINE_OPERATIONS_MCP_TODO.md) without weakening the read-only Business MCP | Preview, trigger, status, and failed-source retry workflows pass authorization, elicitation, idempotency, concurrency, transactional command/outbox, audit, failure-recovery, guardrail, and local protocol tests |
 
 ## Completed migration baseline
 
 - MongoDB 8/Mongoose 9 are the only active application persistence stack.
-- All 40 authoritative collections are classified by the distribution policy.
+- All 47 authoritative collections are classified by the distribution policy.
+- REL-004 delivered payload-blind MongoDB command latency, pool, WiredTiger,
+  replica-lag, transaction, disk, three-channel outbox, DLQ, and collector-health
+  signals; tested Prometheus thresholds carry explicit owners and a single
+  incident runbook. See
+  [REL-004 observability gates](docs/architecture/REL-004-OBSERVABILITY-GATES.md).
+- PLAT-007 delivered the governed local Pipeline Operations MCP with preview,
+  trigger, status, immutable failed-source retry, transactional command/audit/
+  outbox acceptance, crash recovery, and a separate four-tool authorization
+  boundary. See [ADR-0021](docs/architecture/ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md)
+  and the [delivery record](docs/PIPELINE_OPERATIONS_MCP_TODO.md).
+- CPO-004 covers all 16 enabled official profiles with deterministic AC/DC and
+  fee-policy contracts: 14 versioned generic-profile fixtures plus dedicated
+  ZES and SolarŞarj suites. The CPO TDD gate executes every `cpo*.test.ts` suite.
+- CPO-013 refreshes the sanitized catalog from EPDK's separate official license
+  endpoint (`apigateway.epdk.gov.tr/sarjAgiIsletmeciLisansiSorgula`), validates
+  unique active license authorities, and reconciles 180 active licenses as of
+  2026-08-27. Removed licenses are retained but disabled; FASTİN, INTEREN, and
+  ASTOR ŞARJ are newly onboarded.
 - Reconciliation covers 12 reference edges; critical query-plan guards cover ten
   indexed paths.
 - Prisma dependencies/schema/generation, SQLite files/startup, local JSON

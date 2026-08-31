@@ -205,14 +205,16 @@ function serializeLocalAdvisor<T>(operation: () => Promise<T>): Promise<T> {
 export function createConfiguredScrapeAdvisor(): IngestionScrapeAdvisorPort | null {
   if (!env.SCRAPER_ADVISOR_ENABLED || env.LLM_PROVIDER === "none") return null;
   const provider = env.LLM_PROVIDER as LlmGatewayProvider;
-  const model = provider === "ollama"
+  const model = provider === "local"
+    ? env.LOCAL_LLM_MODEL
+    : provider === "ollama"
     ? env.OLLAMA_MODEL
     : provider === "openai"
       ? env.OPENAI_MODEL
       : provider === "huggingface"
         ? env.HUGGINGFACE_MODEL_ID
         : env.XAI_MODEL;
-  const endpointUrl = provider === "ollama" ? env.OLLAMA_BASE_URL : undefined;
+  const endpointUrl = provider === "local" ? env.LOCAL_LLM_BASE_URL : provider === "ollama" ? env.OLLAMA_BASE_URL : undefined;
 
   return {
     advise(input) {
@@ -222,7 +224,7 @@ export function createConfiguredScrapeAdvisor(): IngestionScrapeAdvisorPort | nu
         endpointUrl,
         timeoutMs: env.SCRAPER_ADVISOR_TIMEOUT_SECONDS * 1_000,
       });
-      return provider === "ollama" ? serializeLocalAdvisor(operation) : operation();
+      return provider === "local" || provider === "ollama" ? serializeLocalAdvisor(operation) : operation();
     },
   };
 }

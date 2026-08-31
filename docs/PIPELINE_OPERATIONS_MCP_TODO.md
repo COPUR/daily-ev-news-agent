@@ -1,10 +1,12 @@
-# Pipeline Operations MCP To-Do Project
+# Pipeline Operations MCP Delivery Record
 
-Status: `TO DO`
+Status: `COMPLETED`
 
 Backlog: `PLAT-007`
 
 Created: 2026-08-11
+
+Completed: 2026-08-22
 
 ## Objective
 
@@ -88,31 +90,44 @@ Local MCP client
 
 ## Delivery Checklist
 
-- [ ] Write and approve the Pipeline Operations MCP ADR and threat model.
-- [ ] Define preview, command, receipt, status, and retry domain/application DTOs.
-- [ ] Add pipeline operations command and query ports.
-- [ ] Implement policy, authorization, idempotency, cooldown, and concurrency
+- [x] Write and approve the Pipeline Operations MCP ADR and threat model.
+- [x] Define preview, command, receipt, status, and retry domain/application DTOs.
+- [x] Add pipeline operations command and query ports.
+- [x] Implement policy, authorization, idempotency, cooldown, and concurrency
   rules with deterministic tests.
-- [ ] Persist command receipt, audit record, and outbox event in one MongoDB
+- [x] Persist command receipt, audit record, and outbox event in one MongoDB
   transaction.
-- [ ] Connect the existing worker-cluster dispatcher through the outbox event;
+- [x] Connect the existing worker-cluster dispatcher through the outbox event;
   do not call workers directly.
-- [ ] Implement the separate `daily_ev_pipeline_ops` MCP adapter with the exact
+- [x] Implement the separate `daily_ev_pipeline_ops` MCP adapter with the exact
   four-tool allowlist and correct read/write annotations.
-- [ ] Add fresh form elicitation to both mutating tools.
-- [ ] Add minimized, redacted status projections and safe error codes.
-- [ ] Add project-scoped local MCP registration without persisted environment
+- [x] Add fresh form elicitation to both mutating tools.
+- [x] Add minimized, redacted status projections and safe error codes.
+- [x] Add project-scoped local MCP registration without persisted environment
   values or credentials.
-- [ ] Add application-service TDD for duplicate requests, conflicting keys,
+- [x] Add application-service TDD for duplicate requests, conflicting keys,
   active runs, broker outage, stale lease, partial run, and failed-source retry.
-- [ ] Add MCP protocol tests for discovery, schemas, annotations, elicitation,
+- [x] Add MCP protocol tests for discovery, schemas, annotations, elicitation,
   authorization denial, bounded outputs, and prompt-injection payloads.
-- [ ] Add an isolated local UAT fixture and smoke test that cannot publish,
+- [x] Add an isolated local UAT fixture and smoke test that cannot publish,
   change sources, access secrets, or address Kubernetes resources.
-- [ ] Add architecture fitness checks for forbidden MCP dependencies and exact
+- [x] Add architecture fitness checks for forbidden MCP dependencies and exact
   tool allowlists.
-- [ ] Update API catalogue, security architecture, C4/sequence diagrams,
+- [x] Update API catalogue, security architecture, C4/sequence diagrams,
   runbook, README, and observability dashboards.
+
+## Verification Evidence
+
+- Focused MCP TDD: 45 tests passed.
+- Isolated Pipeline Operations MCP UAT: passed.
+- `verify:fast`: build, architecture, DDD, storage, documentation, distribution,
+  security guardrails, and harness gates passed.
+- Complete local suite: 132 test files and 547 tests passed; one optional suite
+  was skipped. The native MongoDB integration suite requires the documented
+  replica-set service and could not connect because the local Docker daemon was
+  not running. CI remains the complete release gate.
+- Live mutation smoke remains opt-in and requires a valid, locally supplied
+  `PIPELINE_MCP_OPERATOR_TOKEN`; no credential is stored in this repository.
 
 ## Definition Of Done
 

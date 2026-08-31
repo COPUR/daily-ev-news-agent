@@ -25,7 +25,16 @@ import {
   stopCatalogProjectionDispatcher,
 } from "./services/catalog/index.js";
 import { observeHttpRequest } from "./infrastructure/observability/metrics.js";
+import {
+  startReliabilityMetrics,
+  stopReliabilityMetrics,
+} from "./infrastructure/observability/reliabilityCollector.js";
 import { createDashboardCanonicalOriginMiddleware } from "./infrastructure/http/dashboardCanonicalOrigin.js";
+import { redactEpdkRequestQuery } from "./infrastructure/http/epdkRequestPrivacy.js";
+import {
+  startPipelineOperationsDispatcher,
+  stopPipelineOperationsDispatcher,
+} from "./services/pipelineOperations/runtime.js";
 
 function installRuntimeWarningFilters() {
   const originalEmitWarning = process.emitWarning.bind(process);
@@ -88,6 +97,10 @@ app.use((request, reply, next) => {
     || noStorePath.startsWith("/api/catalog/")
     || noStorePath === "/pipeline/preflight"
     || noStorePath === "/api/pipeline/preflight"
+    || noStorePath === "/epdk"
+    || noStorePath.startsWith("/epdk/")
+    || noStorePath === "/api/epdk"
+    || noStorePath.startsWith("/api/epdk/")
   ) {
     reply.setHeader("Cache-Control", "no-store");
   }
@@ -123,7 +136,7 @@ app.use((request, reply, next) => {
         requestId,
         method: request.method,
         path: pathOnly,
-        query: isOAuthCallback ? "[REDACTED]" : redactSensitive(request.query),
+        query: isOAuthCallback ? "[REDACTED]" : redactSensitive(redactEpdkRequestQuery(pathOnly, request.query)),
         body: truncateLogValue(redactSensitive(request.body), 2000),
       },
       "api_request_started",
@@ -141,7 +154,7 @@ app.use((request, reply, next) => {
       durationMs,
       contentLength: Number(reply.getHeader("content-length") || 0),
       query: env.VERBOSE_LOGS
-        ? isOAuthCallback ? "[REDACTED]" : redactSensitive(request.query)
+        ? isOAuthCallback ? "[REDACTED]" : redactSensitive(redactEpdkRequestQuery(pathOnly, request.query))
         : undefined,
     };
 
@@ -232,10 +245,15 @@ async function bootstrap() {
     }
     const outboxDispatcherStatus = startEventOutboxDispatcher();
     logger.info(outboxDispatcherStatus, "event_outbox_dispatcher_bootstrap");
+    const pipelineOperationsStatus = startPipelineOperationsDispatcher({
+      onError: () => logger.warn("pipeline_operations_dispatch_cycle_failed"),
+    });
+    logger.info(pipelineOperationsStatus, "pipeline_operations_dispatcher_bootstrap");
     const catalogProjectionStatus = startCatalogProjectionDispatcher();
     logger.info(catalogProjectionStatus, "catalog_projection_dispatcher_bootstrap");
     const catalogBrokerStatus = startCatalogBrokerDispatcher();
     logger.info(catalogBrokerStatus, "catalog_broker_dispatcher_bootstrap");
+    await startReliabilityMetrics();
 
     await listenAsync();
     logger.info({ host: env.APP_HOST, port: env.APP_PORT }, "server_started");
@@ -247,9 +265,11 @@ async function bootstrap() {
 }
 
 async function shutdown() {
+  await stopPipelineOperationsDispatcher();
   await stopCatalogProjectionDispatcher();
   await stopCatalogBrokerDispatcher();
   await stopEventOutboxDispatcher();
+  stopReliabilityMetrics();
   stopScheduler();
   if (server) {
     await new Promise<void>((resolve, reject) => {

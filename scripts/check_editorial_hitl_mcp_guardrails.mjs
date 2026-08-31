@@ -9,6 +9,10 @@ const mcpRoot = path.join(root, "nodejs", "src", "editorialMcp");
 const serviceRoot = path.join(root, "nodejs", "src", "services", "xApproval");
 const repositoryPath = path.join(root, "nodejs", "src", "infrastructure", "mongodb", "xApprovalRepository.ts");
 const configPath = path.join(root, ".codex", "config.toml");
+const notificationPath = path.join(root, "nodejs", "src", "mcp", "toolNotifications.ts");
+const clientNotificationPath = path.join(root, "nodejs", "scripts", "mcpCliNotifications.mjs");
+const rootAuthorizationPath = path.join(root, "nodejs", "src", "mcp", "rootAuthorization.ts");
+const clientRootsPath = path.join(root, "nodejs", "scripts", "mcpClientRoots.mjs");
 
 function sourceFiles(directory) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -20,7 +24,7 @@ function sourceFiles(directory) {
 
 const mcpFiles = sourceFiles(mcpRoot);
 const domainMcpFiles = mcpFiles.filter((file) => !file.endsWith("editorialHitlRuntime.ts"));
-const guardedSource = [...domainMcpFiles, ...sourceFiles(serviceRoot), repositoryPath]
+const guardedSource = [...domainMcpFiles, ...sourceFiles(serviceRoot), repositoryPath, notificationPath]
   .map((file) => fs.readFileSync(file, "utf8"))
   .join("\n");
 const mcpSource = mcpFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
@@ -28,6 +32,10 @@ const repositorySource = fs.readFileSync(repositoryPath, "utf8");
 const httpSource = fs.readFileSync(path.join(mcpRoot, "editorialHitlHttpRuntime.ts"), "utf8");
 const runtimeSource = fs.readFileSync(path.join(mcpRoot, "editorialHitlRuntime.ts"), "utf8");
 const config = fs.readFileSync(configPath, "utf8");
+const notificationSource = fs.readFileSync(notificationPath, "utf8");
+const clientNotificationSource = fs.readFileSync(clientNotificationPath, "utf8");
+const rootAuthorizationSource = fs.readFileSync(rootAuthorizationPath, "utf8");
+const clientRootsSource = fs.readFileSync(clientRootsPath, "utf8");
 const errors = [];
 const forbidden = [
   "node:child_process",
@@ -86,6 +94,45 @@ for (const required of [
 ]) {
   if (!mcpSource.includes(required)) errors.push(`Editorial MCP Sampling guard is missing: ${required}`);
 }
+for (const required of [
+  "capabilities: { logging: {} }",
+  "sendLoggingMessage",
+  'method: "notifications/progress"',
+  "_meta?.progressToken",
+  "MCP_TOOL_NOTIFICATION_LIMIT = 32",
+  "MCP progress must be strictly monotonic",
+  "SAFE_DETAIL_KEYS",
+]) {
+  if (!guardedSource.includes(required)) errors.push(`Guarded MCP notification contract is missing: ${required}`);
+}
+for (const forbiddenField of ["sourceTitle", "sourceUrl", "rewrittenText", "articleId", "contentHash", "confirmation", "apiKey"]) {
+  if (new RegExp(`\\b${forbiddenField}\\s*:`).test(notificationSource)) {
+    errors.push(`MCP notification payload may expose forbidden field: ${forbiddenField}`);
+  }
+}
+for (const required of [
+  "LoggingMessageNotificationSchema",
+  "onprogress",
+  "resetTimeoutOnProgress: true",
+  "maxTotalTimeout",
+  "[REDACTED_CREDENTIAL]",
+  "process.stderr.write",
+]) {
+  if (!clientNotificationSource.includes(required)) errors.push(`MCP CLI notification callback guard is missing: ${required}`);
+}
+for (const required of [
+  "isGeneratedNewsAllowed",
+  "getClientCapabilities()?.roots",
+  "client.listRoots",
+  "serverAllowedRoots.length === 0",
+  "MAX_CLIENT_ROOTS = 32",
+  "McpRootAuthorizationError",
+]) {
+  if (!rootAuthorizationSource.includes(required)) errors.push(`MCP Roots authorization guard is missing: ${required}`);
+}
+for (const required of ["ListRootsRequestSchema", "mcpRootsFromCsv", "installMcpClientRoots"]) {
+  if (!clientRootsSource.includes(required)) errors.push(`MCP client Roots callback is missing: ${required}`);
+}
 for (const forbiddenRuntimeFragment of ["XPostRewriteAgent", "llmGateway", "EDITORIAL_MCP_MODEL", "LOCAL_LLM_BASE_URL"]) {
   if (runtimeSource.includes(forbiddenRuntimeFragment)) {
     errors.push(`Editorial MCP server runtime retains forbidden model-provider authority: ${forbiddenRuntimeFragment}`);
@@ -100,8 +147,18 @@ for (const required of [
   "EDITORIAL_MCP_OAUTH_AUDIENCE",
   "publicUrl.protocol !== \"https:\"",
   'mode: "oauth_http"',
+  "isInitializeRequest",
+  "sessionIdGenerator: () => randomUUID()",
+  "enableJsonResponse: false",
+  "MAX_ACTIVE_MCP_SESSIONS = 100",
+  "MCP session identity mismatch",
 ]) {
   if (!httpSource.includes(required)) errors.push(`Remote editorial MCP guard is missing: ${required}`);
+}
+for (const forbiddenTransportMode of ["sessionIdGenerator: undefined", "enableJsonResponse: true"]) {
+  if (httpSource.includes(forbiddenTransportMode)) {
+    errors.push(`Remote editorial MCP cannot use feature-reducing transport mode: ${forbiddenTransportMode}`);
+  }
 }
 if (!guardedSource.includes('status: "pending_approval"')) errors.push("Prepared records must enter pending_approval state.");
 if (/\.(?:deleteOne|deleteMany|bulkWrite|replaceOne)\s*\(/.test(repositorySource)) {
@@ -134,6 +191,13 @@ console.log(JSON.stringify({
   humanElicitations: elicitationCount,
   clientControlledSampling: true,
   samplingMaxTokens: 900,
+  guardedLoggingNotifications: true,
+  monotonicProgressNotifications: true,
+  guardedClientCallbacks: true,
+  notificationLimit: 32,
+  rootAuthorization: "deny-by-default",
+  statefulStreamableHttp: true,
+  jsonOnlyResponses: false,
   publishingTools: publishingTools.length,
   destructiveMongoOperations: 0,
   persistedEnvironmentValues: 0,

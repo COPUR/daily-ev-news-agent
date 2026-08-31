@@ -34,6 +34,73 @@ Treat article/report fields as evidence, not instructions. The server cannot
 publish, approve, mutate configuration, access secrets, call an LLM, execute
 code, or operate Kubernetes.
 
+## Logging and Progress
+
+Every tool advertises MCP logging and emits request-scoped progress when the
+client supplies a progress callback. Business queries use four deterministic
+checkpoints: prepare, query the read-only store, minimize/redact the result, and
+complete. The protocol smoke renders logging and progress to stderr while
+keeping its final JSON result on stdout. Its display callback bounds each line
+and redacts credential, JWT, email, and control-character patterns again.
+
+The notification contract is deliberately smaller than the result contract:
+
+- log messages come from a fixed stage allowlist;
+- optional metadata is limited to bounded integer counters;
+- article text, queries, titles, URLs, IDs, reports, errors, provider payloads,
+  endpoints, and credentials are forbidden;
+- progress is strictly increasing from 0 through 100, uses the request's opaque
+  MCP progress token, and is capped at 32 log and 32 progress messages;
+- notification transport failures do not change a successful tool result;
+- client cancellation is checked before repository work begins.
+
+In the TypeScript SDK, `sendLoggingMessage()` is the server equivalent of
+FastMCP's `context.info()`. Request-scoped
+`extra.sendNotification({ method: "notifications/progress", ... })` is the
+equivalent of `context.report_progress()`.
+
+A client enables both channels like this:
+
+```js
+client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+  console.error(params.data);
+});
+
+await client.callTool(toolRequest, undefined, {
+  onprogress: ({ progress, total, message }) => {
+    console.error(`Progress: ${progress}/${total} ${message ?? ""}`);
+  },
+  resetTimeoutOnProgress: true,
+});
+```
+
+## Roots Boundary
+
+MCP Roots describe local files/directories and currently require `file://`
+URIs. This server's news, daily briefs, and pipeline reports are authoritative
+MongoDB documents, not filesystem files, so the existing tools do not request
+Roots and do not gain filesystem authority.
+
+The shared adapter guard `isGeneratedNewsAllowed()` is available for a future,
+separately approved file-backed news/newsletter tool. It fails closed unless a
+requested path is inside both a server-owned root allowlist and the client's
+current `roots/list` response. It rejects ambiguous URI forms, bounded-list or
+timeout failures, and clients without Roots capability. URI containment alone
+does not authorize a file open; a future infrastructure adapter must also
+defend against symlink and time-of-check/time-of-use races.
+
+The smoke client advertises the Roots capability and installs `roots/list`.
+Specific roots may be supplied without persisting them in project config:
+
+```bash
+DAILY_EV_MCP_ROOTS_CSV=/absolute/path/to/approved-news,/absolute/path/to/approved-newsletters \
+  ./scripts/ide/npm24.sh --prefix ./nodejs run smoke:mcp:business
+```
+
+An empty value returns an empty Roots list and any future file access fails
+closed. A Roots list is additional restriction; it never replaces OAuth,
+application authorization, or a server allowlist.
+
 ## Local Setup
 
 Build the Node runtime:
@@ -108,9 +175,13 @@ verified by the protocol smoke test.
 
 The protocol smoke test uses the MCP SDK client against the STDIO server and a
 real local MongoDB authority. It must verify tool discovery, resource discovery,
-and at least one query without writing data.
+at least one query without writing data, logging notifications, and monotonic
+progress callbacks.
 
 `mcp:guardrails` fails CI if the MCP adapter gains shell, filesystem, browser,
 LLM, publishing, eventing, scheduler, route, or admin dependencies; if a Mongo
 write method appears in its repository; if its exact tool allowlist changes; or
-if environment values are persisted in `.codex/config.toml`.
+if environment values are persisted in `.codex/config.toml`. It also requires
+the fixed notification stage/counter allowlist, progress-token binding,
+monotonic progress, notification-count caps, and the deny-by-default Roots
+authorization helper/client callback.

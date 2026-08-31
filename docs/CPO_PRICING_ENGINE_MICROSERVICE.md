@@ -48,7 +48,8 @@ Single-source-of-truth guarantee:
 
 ## 2.2) Catalog + Enablement Alignment
 Source configs are now seeded from an EPDK catalog CSV and an explicit enablement file:
-- Catalog CSV: `nodejs/data/cpo/epdk_licenses_2026-02-25.csv` (183 licenses)
+- Catalog CSV: `nodejs/data/cpo/epdk_licenses_current.csv` (180 active licenses,
+  verified against the official EPDK API on 2026-08-27)
 - Enablement file: `nodejs/config/cpo-scraper-enablement.json`
 
 Guardrail note:
@@ -57,6 +58,8 @@ Guardrail note:
 
 Runtime behavior:
 - All catalog CPOs are projected into `cpo_source_configs`.
+- EPDK license number is retained as the regulatory identity. A later active
+  snapshot disables missing EPDK-managed records without deleting audit history.
 - `tenantId` is enforced as `tenantId = cpoKey` (each scraper is a tenant).
 - Only CPO keys in enablement list and with implemented scraper adapters are enabled by default.
 - UI toggles can still override enabled/disabled state after initial seed.

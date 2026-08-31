@@ -153,24 +153,44 @@ export class CpoPricingMongoRepository {
 
   async syncSourceConfigs(seedItemsRaw: CpoSourceConfigSeedItem[]): Promise<CpoSourceConfigCollectionItem[]> {
     const now = nowIso();
+    const requestedLicenseNumbers = [...new Set(seedItemsRaw.map((item) => normalizeText(item.licenseNumber)).filter(Boolean))];
+    const existingLicenseRows = requestedLicenseNumbers.length
+      ? await CpoSourceConfigModel.find({ licenseNumber: { $in: requestedLicenseNumbers } }, { cpoKey: 1, licenseNumber: 1 }).lean()
+      : [];
+    const existingKeyByLicense = new Map(
+      existingLicenseRows.map((row) => [normalizeText(row.licenseNumber), normalizeCpoKey(row.cpoKey)]),
+    );
     const seeds = seedItemsRaw.map((item, index) => ({
-      cpoKey: normalizeCpoKey(item.cpoKey), cpoName: normalizeText(item.cpoName) || normalizeCpoKey(item.cpoKey).toUpperCase(),
+      cpoKey: existingKeyByLicense.get(normalizeText(item.licenseNumber)) || normalizeCpoKey(item.cpoKey), cpoName: normalizeText(item.cpoName) || normalizeCpoKey(item.cpoKey).toUpperCase(),
       legalNameShort: normalizeText(item.legalNameShort) || null, tenantId: toTenantId(item.cpoKey), enabled: Boolean(item.enabled),
       priority: normalizePriority(item.priority, (index + 1) * 10), scraperKey: normalizeCpoKey(item.scraperKey || item.cpoKey),
       sourceType: normalizeSourceType(item.sourceType), targetUrlHint: normalizeText(item.targetUrlHint) || null,
+      licenseNumber: normalizeText(item.licenseNumber) || null,
+      licenseStatus: item.licenseStatus === "active" ? "active" as const : null,
+      registeredBrands: [...new Set((item.registeredBrands || []).map(normalizeText).filter(Boolean))],
+      catalogAuthority: item.catalogAuthority === "epdk" ? "epdk" as const : null,
     })).filter((item) => item.cpoKey);
     if (seeds.length) {
       await CpoSourceConfigModel.bulkWrite(seeds.map((seed) => ({ updateOne: {
         filter: { cpoKey: seed.cpoKey },
-        update: { $set: { cpoName: seed.cpoName, legalNameShort: seed.legalNameShort, tenantId: seed.tenantId, priority: seed.priority, scraperKey: seed.scraperKey, sourceType: seed.sourceType, targetUrlHint: seed.targetUrlHint, updatedAt: now }, $setOnInsert: { id: sourceConfigId(seed.cpoKey), enabled: seed.enabled, lastRunAt: null, lastRunStatus: null, lastRunMessage: null, createdAt: now } },
+        update: { $set: { cpoName: seed.cpoName, legalNameShort: seed.legalNameShort, tenantId: seed.cpoKey, priority: seed.priority, scraperKey: seed.scraperKey, sourceType: seed.sourceType, targetUrlHint: seed.targetUrlHint, licenseNumber: seed.licenseNumber, licenseStatus: seed.licenseStatus, registeredBrands: seed.registeredBrands, catalogAuthority: seed.catalogAuthority, updatedAt: now }, $setOnInsert: { id: sourceConfigId(seed.cpoKey), enabled: seed.enabled, lastRunAt: null, lastRunStatus: null, lastRunMessage: null, createdAt: now } },
         upsert: true,
       } })), { ordered: false });
+    }
+    const activeEpdkLicenseNumbers = seeds
+      .filter((seed) => seed.catalogAuthority === "epdk" && seed.licenseNumber)
+      .map((seed) => seed.licenseNumber);
+    if (activeEpdkLicenseNumbers.length) {
+      await CpoSourceConfigModel.updateMany(
+        { catalogAuthority: "epdk", licenseNumber: { $nin: activeEpdkLicenseNumbers } },
+        { $set: { enabled: false, licenseStatus: null, lastRunStatus: "partial", lastRunMessage: "license_not_active_in_current_epdk_catalog", updatedAt: now } },
+      );
     }
     return this.listSourceConfigs({ cpoKeys: seeds.map((seed) => seed.cpoKey), includeDisabled: true });
   }
 
   async ensureSourceConfigs(supportedCpoKeys: string[]) {
-    return this.syncSourceConfigs([...new Set(supportedCpoKeys.map(normalizeCpoKey).filter(Boolean))].map((cpoKey, index) => ({ cpoKey, cpoName: cpoKey.toUpperCase(), legalNameShort: null, tenantId: cpoKey, enabled: true, priority: (index + 1) * 10, scraperKey: cpoKey, sourceType: "official", targetUrlHint: null })));
+    return this.syncSourceConfigs([...new Set(supportedCpoKeys.map(normalizeCpoKey).filter(Boolean))].map((cpoKey, index) => ({ cpoKey, cpoName: cpoKey.toUpperCase(), legalNameShort: null, tenantId: cpoKey, enabled: true, priority: (index + 1) * 10, scraperKey: cpoKey, sourceType: "official", targetUrlHint: null, licenseNumber: null, licenseStatus: null, registeredBrands: [], catalogAuthority: null })));
   }
 
   async listSourceConfigs(filters: CpoSourceConfigListFilters = {}): Promise<CpoSourceConfigCollectionItem[]> {
@@ -199,7 +219,7 @@ export class CpoPricingMongoRepository {
     if (input.targetUrlHint !== undefined) set.targetUrlHint = normalizeText(input.targetUrlHint) || null;
     const row = await CpoSourceConfigModel.findOneAndUpdate(
       { cpoKey },
-      { $set: set, $setOnInsert: { id: sourceConfigId(cpoKey), cpoKey, cpoName: registry?.cpoName || cpoKey.toUpperCase(), legalNameShort: null, enabled: true, priority: 100, scraperKey: cpoKey, sourceType: normalizeSourceType(registry?.sourceType), targetUrlHint: registry?.pricingUrl || null, lastRunAt: null, lastRunStatus: null, lastRunMessage: null, createdAt: now } },
+      { $set: set, $setOnInsert: { id: sourceConfigId(cpoKey), cpoKey, cpoName: registry?.cpoName || cpoKey.toUpperCase(), legalNameShort: null, enabled: true, priority: 100, scraperKey: cpoKey, sourceType: normalizeSourceType(registry?.sourceType), targetUrlHint: registry?.pricingUrl || null, licenseNumber: null, licenseStatus: null, registeredBrands: [], catalogAuthority: null, lastRunAt: null, lastRunStatus: null, lastRunMessage: null, createdAt: now } },
       { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
     ).lean();
     return clean(row!) as unknown as CpoSourceConfigCollectionItem;

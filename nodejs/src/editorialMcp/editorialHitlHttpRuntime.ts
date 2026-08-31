@@ -1,8 +1,11 @@
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import express from "express";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { env } from "../config/env.js";
 import { McpOidcTokenVerifier } from "../infrastructure/security/mcpOidcTokenVerifier.js";
 import { createEditorialHitlMcpServer } from "./editorialHitlMcp.js";
@@ -13,6 +16,35 @@ const DEFAULT_SCOPES = {
   review: "daily-ev:editorial:review",
   publish: "daily-ev:x:publish",
 } as const;
+
+const MAX_ACTIVE_MCP_SESSIONS = 100;
+
+type AuthenticatedRequest = express.Request & { auth?: AuthInfo };
+type EditorialMcpSession = {
+  principal: string;
+  server: ReturnType<typeof createEditorialHitlMcpServer>;
+  transport: StreamableHTTPServerTransport;
+};
+
+function sessionPrincipal(auth: AuthInfo | undefined): string {
+  const subject = String(auth?.extra?.subject || "").trim();
+  const clientId = String(auth?.clientId || "").trim();
+  if (!subject || !clientId) throw new Error("Authenticated MCP session identity is missing.");
+  return `${clientId}\u0000${subject}`;
+}
+
+function sessionId(request: express.Request): string | null {
+  const header = request.headers["mcp-session-id"];
+  return typeof header === "string" && /^[a-zA-Z0-9_-]{16,128}$/.test(header) ? header : null;
+}
+
+function jsonRpcError(response: express.Response, status: number, message: string): void {
+  response.status(status).json({
+    jsonrpc: "2.0",
+    error: { code: -32000, message },
+    id: null,
+  });
+}
 
 function httpConfig() {
   const host = String(process.env.EDITORIAL_MCP_HTTP_HOST || "127.0.0.1").trim();
@@ -69,24 +101,83 @@ async function main() {
   };
   app.get("/.well-known/oauth-protected-resource", (_request, response) => response.json(metadata));
   app.get("/.well-known/oauth-protected-resource/mcp", (_request, response) => response.json(metadata));
-  app.get("/health", (_request, response) => response.json({ status: "ok", transport: "streamable-http" }));
+  app.get("/health", (_request, response) => response.json({
+    status: "ok",
+    transport: "streamable-http",
+    sessions: "stateful",
+    responses: "sse",
+  }));
 
   const bearer = requireBearerAuth({
     verifier,
     requiredScopes: [DEFAULT_SCOPES.read],
     resourceMetadataUrl: new URL("/.well-known/oauth-protected-resource/mcp", config.publicUrl).toString(),
   });
-  app.all("/mcp", bearer, async (request, response) => {
-    const server = createEditorialHitlMcpServer(runtime.service, {
-      mode: "oauth_http",
-      scopes: DEFAULT_SCOPES,
-    });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  const sessions = new Map<string, EditorialMcpSession>();
+  app.all("/mcp", bearer, async (request: AuthenticatedRequest, response) => {
+    const requestedSessionId = sessionId(request);
+    const rawSessionHeader = request.headers["mcp-session-id"];
+    let createdSession: EditorialMcpSession | undefined;
     try {
-      await server.connect(transport);
-      await transport.handleRequest(request, response, request.body);
-    } finally {
-      await server.close().catch(() => undefined);
+      const principal = sessionPrincipal(request.auth);
+      if (rawSessionHeader != null && !requestedSessionId) {
+        jsonRpcError(response, 400, "Bad Request: Invalid MCP session ID");
+        return;
+      }
+
+      let session = requestedSessionId ? sessions.get(requestedSessionId) : undefined;
+      if (requestedSessionId && !session) {
+        jsonRpcError(response, 404, "Not Found: Unknown MCP session");
+        return;
+      }
+      if (session && session.principal !== principal) {
+        jsonRpcError(response, 403, "Forbidden: MCP session identity mismatch");
+        return;
+      }
+
+      if (!session) {
+        if (!isInitializeRequest(request.body)) {
+          jsonRpcError(response, 400, "Bad Request: Initialize first and include the MCP session ID");
+          return;
+        }
+        if (sessions.size >= MAX_ACTIVE_MCP_SESSIONS) {
+          jsonRpcError(response, 503, "Service Unavailable: MCP session capacity reached");
+          return;
+        }
+
+        const server = createEditorialHitlMcpServer(runtime.service, {
+          mode: "oauth_http",
+          scopes: DEFAULT_SCOPES,
+        });
+        let initializedSession!: EditorialMcpSession;
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          enableJsonResponse: false,
+          onsessioninitialized: (initializedId) => {
+            sessions.set(initializedId, initializedSession);
+          },
+          onsessionclosed: (closedId) => {
+            sessions.delete(closedId);
+          },
+        });
+        initializedSession = { principal, server, transport };
+        createdSession = initializedSession;
+        transport.onclose = () => {
+          const closedId = transport.sessionId;
+          if (closedId && sessions.get(closedId) === initializedSession) sessions.delete(closedId);
+        };
+        await server.connect(transport);
+        session = initializedSession;
+      }
+
+      await session.transport.handleRequest(request, response, request.body);
+    } catch {
+      if (createdSession) {
+        const initializedId = createdSession.transport.sessionId;
+        if (initializedId && sessions.get(initializedId) === createdSession) sessions.delete(initializedId);
+        await createdSession.server.close().catch(() => undefined);
+      }
+      if (!response.headersSent) jsonRpcError(response, 500, "Internal MCP transport error");
     }
   });
 
@@ -102,6 +193,10 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await Promise.all([...new Set(sessions.values())].map(async (session) => {
+      await session.server.close().catch(() => undefined);
+    }));
+    sessions.clear();
     await runtime.close();
   };
   process.once("SIGINT", () => void shutdown().finally(() => process.exit(0)));

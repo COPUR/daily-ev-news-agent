@@ -1,6 +1,6 @@
 # API Catalogue
 
-Last reviewed: 2026-08-10
+Last reviewed: 2026-08-27
 
 This catalogue is the route-level inventory for the Node runtime API.
 
@@ -334,6 +334,33 @@ All routes are mounted under `/cpo-pricing-engine`.
 | `POST` | `/cpo-pricing-engine/pipeline/sources/run` | Source-config pipeline run | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 | `GET` | `/cpo-pricing-engine/results/latest` | Latest results aggregation | `$REPO_ROOT/nodejs/src/routes/cpoPricingEngine.ts` |
 
+### 3.11A EPDK Station Read API
+
+The normalized read facade is mounted under both `/epdk` and `/api/epdk`, uses
+GET only, and calls the allowlisted official Şarj@TR API through a guarded
+outbound adapter. With the default application listener, the local bases are
+`http://localhost:8000/epdk` and `http://localhost:8000/api/epdk`. This is not a
+transparent `/sarjet/api` reverse proxy, and the repository does not bind
+`https://localhost:9443`.
+
+These routes pass through the global OAuth 2.0/DPoP middleware when it is enabled;
+they have no separate EPDK-specific local authentication when that middleware is
+disabled. Upstream requests use no API token or TLS client credential. Coordinates
+and encoded filters are not retained in verbose request logs. See
+`$REPO_ROOT/docs/EPDK_STATION_API_SECURITY_ANALYSIS.md` and the production
+collection in `$REPO_ROOT/postman`.
+
+| Method | Path | Purpose | Route module |
+| --- | --- | --- | --- |
+| `GET` | `/epdk/stations` | Lightweight map station DTOs with optional distance ordering | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/stations/id/:stationId` | Typed station, socket, availability, and tariff detail | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/stations/search` | Strict full station search filter | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/stationsmobile/search` | Bandwidth-optimized mobile station search | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/stations/getMinMaxPrice` | Cached minimum and maximum tariff bounds | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/brands` | Cached network operator brands | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/cities/list` | Cached city reference data | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+| `GET` | `/epdk/districts/list/id/:cityId` | Cached districts for one validated city ID | `$REPO_ROOT/nodejs/src/routes/epdkStations.ts` |
+
 ### 3.12 Catalog Reliability API
 
 Catalog mutation routes require the configured internal authorization boundary.
@@ -374,13 +401,32 @@ trusted Codex workspaces in `$REPO_ROOT/.codex/config.toml`.
 | `prepare_tesla_x_drafts` | Tool | Two-pass client-controlled MCP Sampling for localization, translation, and homologation (900 tokens per pass) | Create idempotent `pending_approval` records only |
 | `review_tesla_x_draft` | Tool | Elicited human approve/reject decision | Conditional approval-state update only; no publishing |
 | `publish_tesla_x_draft` | Tool | Elicited immutable X publication | Conditional `approved|failed -> posting -> posted|failed|uncertain` transition |
+| `preview_pipeline_run` | Tool | Bounded enabled-source and execution-policy preview | None |
+| `trigger_ingestion_pipeline` | Tool | Elicited ingestion-only command acceptance | Transactional receipt + audit + outbox; no direct execution or publishing |
+| `get_pipeline_run_status` | Tool | Caller-owned minimized command, delivery, run, stage, trace, counter, and source-outcome projection | None |
+| `retry_failed_sources` | Tool | Elicited new command derived only from persisted failed-source outcomes | Transactional receipt + audit + outbox; no caller-selected retry sources |
 
 MCP contracts exclude raw HTML/full text, embeddings, prompt/model payloads,
 source authentication/configuration, raw errors/logs, audit history, and secret
 collections. See `$REPO_ROOT/docs/BUSINESS_INTELLIGENCE_MCP.md`.
+
+Both MCP servers advertise logging and emit request-scoped progress for tool
+calls. Notifications use fixed stage text and bounded numeric counters only;
+source/generated content, identifiers, errors, credentials, endpoints, and
+human confirmation values remain exclusively in their governed result or
+elicitation boundaries. Progress is strictly monotonic, bound to the caller's
+opaque progress token, and capped at 32 notifications per channel and tool call.
 
 The editorial tools run in the separate `daily_ev_editorial_hitl` STDIO server.
 Review decisions and publication confirmations are not accepted as tool
 arguments; each requires a separate MCP form elicitation. X credentials remain
 inside the encrypted infrastructure adapter and are never returned. See
 `$REPO_ROOT/docs/EDITORIAL_HITL_MCP.md`.
+
+The operational tools run in the separate, local-only
+`daily_ev_pipeline_ops` STDIO server. Every call validates an inherited
+short-lived internal operator token and the server-owned `pipeline:execute`
+scope. Mutations require fresh form elicitation and return before pipeline
+execution; the application dispatcher starts only outbox-dispatched receipts
+under the shared ingestion lease with publishing disabled. See
+`$REPO_ROOT/docs/PIPELINE_OPERATIONS_MCP.md`.

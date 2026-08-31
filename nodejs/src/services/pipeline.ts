@@ -112,7 +112,7 @@ async function logStep(args: {
   });
 }
 
-async function ingestSources(runId: string, options?: { respectPolling?: boolean }) {
+async function ingestSources(runId: string, options?: { respectPolling?: boolean; sourceIds?: string[] }) {
   const connectors = createDefaultIngestionConnectorRegistry();
   const scrapeAdvisor = createConfiguredScrapeAdvisor();
   const sourceMetaById = new Map<string, { sourceName: string; sourceType: string }>();
@@ -133,7 +133,13 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
     connectors,
     persistence: {
       async listEnabledSources() {
-        const sources = await SourceModel.find({ enabled: true }).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
+        const query = options?.sourceIds?.length
+          ? { enabled: true, _id: { $in: [...new Set(options.sourceIds)] } }
+          : { enabled: true };
+        const sources = await SourceModel.find(query).sort({ priority: 1, _id: 1 }).lean() as Array<Record<string, any>>;
+        if (options?.sourceIds?.length && sources.length !== new Set(options.sourceIds).size) {
+          throw new Error("pipeline_sources_unavailable_at_execution");
+        }
         return sources.map((source) => {
           const sourceType = String(source.sourceType || "");
           const sourceId = String(source._id);
@@ -347,6 +353,7 @@ export type RunPipelineOptions = {
   runId?: string;
   respectPolling?: boolean;
   skipPublishing?: boolean;
+  sourceIds?: string[];
 };
 
 type PipelineExecutionOptions = RunPipelineOptions & {
@@ -405,6 +412,7 @@ async function runPipelineExecution(
     }
     ingest = await ingestSources(runId, {
       respectPolling: options?.respectPolling ?? (trigger === RunTrigger.scheduled),
+      sourceIds: options.sourceIds,
     });
     const ingestDurationMs = Date.now() - ingestStart;
     observePipelineStage({ stage: "ingestion", outcome: "success", durationMs: ingestDurationMs });
@@ -620,6 +628,18 @@ export async function runPipeline(options?: RunPipelineOptions): Promise<Pipelin
   return withPipelineRunTrace(
     { runId, trigger },
     () => runPipelineExecution({ ...options, runId, trigger }),
+  );
+}
+
+export async function runPipelineWithAcceptance(
+  options: RunPipelineOptions,
+  onAccepted: () => void,
+): Promise<PipelineOutcome> {
+  const runId = options.runId || crypto.randomUUID();
+  const trigger = options.trigger || RunTrigger.manual;
+  return withPipelineRunTrace(
+    { runId, trigger },
+    () => runPipelineExecution({ ...options, runId, trigger, onAccepted }),
   );
 }
 

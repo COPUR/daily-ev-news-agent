@@ -2,6 +2,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import {
+  enableMcpInfoLogging,
+  installMcpCliNotificationHandlers,
+} from "./mcpCliNotifications.mjs";
+import { installMcpClientRoots, mcpRootsFromCsv } from "./mcpClientRoots.mjs";
 
 const nodejsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = path.resolve(nodejsRoot, "..");
@@ -14,7 +19,11 @@ const transport = new StdioClientTransport({
   },
   stderr: "pipe",
 });
-const client = new Client({ name: "daily-ev-business-smoke", version: "1.0.0" });
+const client = new Client({ name: "daily-ev-business-smoke", version: "1.0.0" }, {
+  capabilities: { roots: { listChanged: true } },
+});
+installMcpClientRoots(client, mcpRootsFromCsv(process.env.DAILY_EV_MCP_ROOTS_CSV));
+const observedRequest = installMcpCliNotificationHandlers(client);
 let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = `${stderr}${String(chunk)}`.slice(-2_000);
@@ -22,6 +31,7 @@ transport.stderr?.on("data", (chunk) => {
 
 try {
   await client.connect(transport);
+  await enableMcpInfoLogging(client);
   const tools = await client.listTools();
   const prompts = await client.listPrompts();
   const resources = await client.listResources();
@@ -32,15 +42,15 @@ try {
   const news = await client.callTool({
     name: "search_business_news",
     arguments: { days: 3, limit: 5 },
-  });
+  }, undefined, observedRequest);
   const brief = await client.callTool({
     name: "get_daily_business_brief",
     arguments: { language: "tr" },
-  });
+  }, undefined, observedRequest);
   const report = await client.callTool({
     name: "get_pipeline_business_report",
     arguments: {},
-  });
+  }, undefined, observedRequest);
   const latest = await client.readResource({ uri: "business://daily/latest" });
 
   if (news.isError || brief.isError || report.isError) {

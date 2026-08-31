@@ -99,6 +99,23 @@ describe("XApprovalService", () => {
     expect(agent.rewrite).not.toHaveBeenCalled();
   });
 
+  it("honors request cancellation before model work or draft persistence", async () => {
+    const controller = new AbortController();
+    const repo = repository();
+    const agent = { rewrite: vi.fn() };
+    const service = new XApprovalService(repo, agent as any, () => now);
+    controller.abort();
+
+    await expect(service.prepare(
+      { hours: 21, maxItems: 1, language: "tr" },
+      undefined,
+      { signal: controller.signal },
+    )).rejects.toThrow(/cancelled/i);
+    expect(repo.findTeslaCandidates).not.toHaveBeenCalled();
+    expect(agent.rewrite).not.toHaveBeenCalled();
+    expect(repo.createPendingDraft).not.toHaveBeenCalled();
+  });
+
   it("requires the exact human confirmation phrase before changing approval state", async () => {
     const repo = repository();
     const service = new XApprovalService(repo, { rewrite: vi.fn() } as any, () => now);

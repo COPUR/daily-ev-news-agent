@@ -1,5 +1,6 @@
 import {
   ArticleModel,
+  CatalogOutboxEventModel,
   CatalogProductModel,
   CpoComparisonLineModel,
   CpoPriceComparisonModel,
@@ -111,6 +112,21 @@ async function main() {
       .hint("vendorCode_1_priceCents_1_id_1")
       .limit(100)
       .explain("executionStats"),
+    EventOutboxModel.collection.find({ status: { $in: ["pending", "processing", "failed"] } })
+      .sort({ createdAt: 1 })
+      .hint("status_1_createdAt_1")
+      .limit(1)
+      .explain("executionStats"),
+    CatalogOutboxEventModel.collection.find({ "projection.status": { $in: ["pending", "processing", "failed"] } })
+      .sort({ createdAt: 1 })
+      .hint("projection.status_1_createdAt_1")
+      .limit(1)
+      .explain("executionStats"),
+    CatalogOutboxEventModel.collection.find({ "broker.status": { $in: ["pending", "processing", "failed"] } })
+      .sort({ createdAt: 1 })
+      .hint("broker.status_1_createdAt_1")
+      .limit(1)
+      .explain("executionStats"),
   ]);
 
   const checks = [
@@ -124,6 +140,9 @@ async function main() {
     summarize("posted_news_history", "posted_news", "status_1_createdAt_-1", explanations[7]),
     summarize("cpo_pricing_lines", "cpo_pricing_lines", "pricingSnapshotId_1_productId_1_id_1", explanations[8]),
     summarize("catalog_vendor_browse", "catalog_products", "vendorCode_1_priceCents_1_id_1", explanations[9]),
+    summarize("event_outbox_oldest_undelivered", "event_outbox", "status_1_createdAt_1", explanations[10]),
+    summarize("catalog_projection_oldest_undelivered", "catalog_outbox_events", "projection.status_1_createdAt_1", explanations[11]),
+    summarize("catalog_broker_oldest_undelivered", "catalog_outbox_events", "broker.status_1_createdAt_1", explanations[12]),
   ];
 
   const failures = checks.filter((check) => !check.usesIndexScan || check.hasCollectionScan || !check.boundedScan);

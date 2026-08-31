@@ -136,7 +136,7 @@ export async function generateDailyPost(articles: ArticleRecord[], language: "en
   const prompt = buildPrompt(articles, catalog, language);
 
   try {
-    const provider = (["openai", "xai", "ollama", "huggingface"].includes(configured)
+    const provider = (["local", "openai", "xai", "ollama", "huggingface"].includes(configured)
       ? configured
       : null) as LlmGatewayProvider | null;
 

@@ -56,7 +56,7 @@ Grafana provisions three read-only views from version-controlled dashboards:
 | Report | Audience | Purpose |
 | --- | --- | --- |
 | `Daily EV News Agent - Business Outcomes` | Editorial and product operators | Latest content funnel, 2026 signal acceptance, source reliability, completed runs, and editorial-output mix |
-| `Daily EV News Agent - Technical Operations` | Engineers and SRE | HTTP RED signals, pipeline and connector latency, Node.js pressure, Kubernetes restarts, and redacted warning/error logs |
+| `Daily EV News Agent - Technical Operations` | Engineers and SRE | HTTP RED signals, pipeline and connector latency, governed command dispatch/reconciliation, Node.js pressure, Kubernetes restarts, and redacted warning/error logs |
 | `Daily EV News Agent - Service Overview` | Incident responders | SLO-focused service summary and first-response navigation |
 
 Business counters are process telemetry, not financial or editorial records.
@@ -82,6 +82,12 @@ The technical report combines those pipeline histograms with HTTP RED metrics,
 default Node.js process metrics, kube-state-metrics, and Collector-redacted Loki
 records. It intentionally avoids source-level drill-down because source names
 and URLs are prohibited metric labels.
+
+Governed manual command delivery adds two bounded families:
+`daily_ev_news_pipeline_operations_dispatch_cycles_total{result}` and
+`daily_ev_news_pipeline_operations_dispatch_actions_total{kind}`. They show
+accepted-work dispatch, start failures, stale-claim recovery, and run
+reconciliation without actor, command, run, source, error, or token labels.
 
 ## Privacy And Security
 
@@ -140,6 +146,13 @@ enhancement; MongoDB remains the authoritative operational evidence source.
 - Alertmanager unavailable: alert evaluation remains visible in Prometheus but
   notifications pause.
 - Grafana unavailable: source backends continue collecting data.
+
+Database and delivery reliability adds payload-blind MongoDB command latency,
+driver pool pressure, WiredTiger cache usage, replica lag, authoritative
+transaction outcomes, event/catalog outbox age, DLQ lifecycle counts, and
+collector health. Thresholds, ownership, workload assumptions, privilege
+boundaries, and failure tests are defined in
+[REL-004 Database and Delivery Observability Gates](REL-004-OBSERVABILITY-GATES.md).
 
 ## Local Operations
 

@@ -158,7 +158,9 @@ export async function runConfiguredNewsAnalysis(input: NewsAnalysisInput): Promi
   if (!env.NEWS_ANALYSIS_AI_ENABLED || env.LLM_PROVIDER === "none") return null;
 
   const provider = env.LLM_PROVIDER as LlmGatewayProvider;
-  const model = provider === "ollama"
+  const model = provider === "local"
+    ? env.LOCAL_LLM_MODEL
+    : provider === "ollama"
     ? env.OLLAMA_MODEL
     : provider === "openai"
       ? env.OPENAI_MODEL
@@ -168,10 +170,10 @@ export async function runConfiguredNewsAnalysis(input: NewsAnalysisInput): Promi
   const operation = () => analyzeNewsWithLlm(input, {
     provider,
     model,
-    endpointUrl: provider === "ollama" ? env.OLLAMA_BASE_URL : undefined,
+    endpointUrl: provider === "local" ? env.LOCAL_LLM_BASE_URL : provider === "ollama" ? env.OLLAMA_BASE_URL : undefined,
     timeoutMs: env.NEWS_ANALYSIS_AI_TIMEOUT_SECONDS * 1_000,
     maxInputChars: env.NEWS_ANALYSIS_AI_MAX_INPUT_CHARS,
   });
 
-  return provider === "ollama" ? serializeLocalAnalysis(operation) : operation();
+  return provider === "local" || provider === "ollama" ? serializeLocalAnalysis(operation) : operation();
 }

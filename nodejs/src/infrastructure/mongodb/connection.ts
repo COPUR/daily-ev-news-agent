@@ -1,10 +1,19 @@
 import mongoose, { type ClientSession, type Connection } from "mongoose";
 import { env } from "../../config/env.js";
+import {
+  observeMongoCommand,
+  observeMongoPoolCheckoutFailure,
+  observeMongoTransaction,
+  setMongoPoolTelemetry,
+} from "../observability/reliabilityMetrics.js";
 import { logger } from "../../utils/logger.js";
 import { authoritativeMongoModels } from "./models.js";
 
 let connectPromise: Promise<typeof mongoose> | null = null;
 let listenersInstalled = false;
+const instrumentedClients = new WeakSet<object>();
+type PoolState = { checkedOut: number; maxConnections: number; waitQueue: number };
+const poolStates = new Map<string, PoolState>();
 
 mongoose.set("bufferCommands", false);
 mongoose.set("strictQuery", true);
@@ -22,6 +31,75 @@ function installConnectionListeners() {
   mongoose.connection.on("error", (error) => logger.error({ error }, "mongodb_connection_error"));
 }
 
+function poolState(addressRaw: unknown): PoolState {
+  const address = String(addressRaw || "unknown");
+  const current = poolStates.get(address);
+  if (current) return current;
+  const created = { checkedOut: 0, maxConnections: env.MONGODB_MAX_POOL_SIZE, waitQueue: 0 };
+  poolStates.set(address, created);
+  return created;
+}
+
+function publishPoolTelemetry(): void {
+  const totals = [...poolStates.values()].reduce(
+    (sum, state) => ({
+      checkedOut: sum.checkedOut + state.checkedOut,
+      maxConnections: sum.maxConnections + state.maxConnections,
+      waitQueue: sum.waitQueue + state.waitQueue,
+    }),
+    { checkedOut: 0, maxConnections: 0, waitQueue: 0 },
+  );
+  setMongoPoolTelemetry({
+    checkedOut: totals.checkedOut,
+    maxConnections: totals.maxConnections || env.MONGODB_MAX_POOL_SIZE,
+    waitQueue: totals.waitQueue,
+  });
+}
+
+function installMongoClientTelemetry(): void {
+  const client = mongoose.connection.getClient();
+  if (instrumentedClients.has(client)) return;
+  instrumentedClients.add(client);
+  publishPoolTelemetry();
+
+  client.on("commandSucceeded", (event) => {
+    observeMongoCommand({ commandName: event.commandName, outcome: "success", durationMs: event.duration });
+  });
+  client.on("commandFailed", (event) => {
+    observeMongoCommand({ commandName: event.commandName, outcome: "failed", durationMs: event.duration });
+  });
+  client.on("connectionPoolCreated", (event) => {
+    const state = poolState(event.address);
+    state.maxConnections = Math.max(1, Number(event.options.maxPoolSize || env.MONGODB_MAX_POOL_SIZE));
+    publishPoolTelemetry();
+  });
+  client.on("connectionCheckOutStarted", (event) => {
+    poolState(event.address).waitQueue += 1;
+    publishPoolTelemetry();
+  });
+  client.on("connectionCheckedOut", (event) => {
+    const state = poolState(event.address);
+    state.waitQueue = Math.max(0, state.waitQueue - 1);
+    state.checkedOut += 1;
+    publishPoolTelemetry();
+  });
+  client.on("connectionCheckOutFailed", (event) => {
+    const state = poolState(event.address);
+    state.waitQueue = Math.max(0, state.waitQueue - 1);
+    observeMongoPoolCheckoutFailure();
+    publishPoolTelemetry();
+  });
+  client.on("connectionCheckedIn", (event) => {
+    const state = poolState(event.address);
+    state.checkedOut = Math.max(0, state.checkedOut - 1);
+    publishPoolTelemetry();
+  });
+  client.on("connectionPoolClosed", (event) => {
+    poolStates.delete(String(event.address || "unknown"));
+    publishPoolTelemetry();
+  });
+}
+
 export async function connectToDatabase(): Promise<Connection> {
   installConnectionListeners();
   if (mongoose.connection.readyState === 1) return mongoose.connection;
@@ -33,6 +111,7 @@ export async function connectToDatabase(): Promise<Connection> {
       socketTimeoutMS: env.MONGODB_SOCKET_TIMEOUT_MS,
       maxIdleTimeMS: env.MONGODB_MAX_IDLE_TIME_MS,
       autoIndex: env.MONGODB_AUTO_INDEX,
+      monitorCommands: true,
       retryWrites: true,
       family: 4,
     }).catch((error) => {
@@ -41,6 +120,7 @@ export async function connectToDatabase(): Promise<Connection> {
     });
   }
   await connectPromise;
+  installMongoClientTelemetry();
   const hello = await mongoose.connection.db?.admin().command({ hello: 1 });
   const isMongos = hello?.msg === "isdbgrid";
   if (env.MONGODB_REQUIRE_REPLICA_SET && !hello?.setName && !isMongos) {
@@ -54,6 +134,8 @@ export async function connectToDatabase(): Promise<Connection> {
 export async function disconnectFromDatabase(): Promise<void> {
   connectPromise = null;
   if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
+  poolStates.clear();
+  publishPoolTelemetry();
 }
 
 export async function pingDatabase(): Promise<{
@@ -80,12 +162,19 @@ export async function withMongoTransaction<T>(
   work: (session: ClientSession) => Promise<T>,
 ): Promise<T> {
   await connectToDatabase();
-  return mongoose.connection.transaction(work, {
-    readConcern: { level: "snapshot" },
-    writeConcern: { w: "majority", j: true },
-    readPreference: "primary",
-    maxCommitTimeMS: env.MONGODB_TRANSACTION_MAX_COMMIT_TIME_MS,
-  });
+  try {
+    const result = await mongoose.connection.transaction(work, {
+      readConcern: { level: "snapshot" },
+      writeConcern: { w: "majority", j: true },
+      readPreference: "primary",
+      maxCommitTimeMS: env.MONGODB_TRANSACTION_MAX_COMMIT_TIME_MS,
+    });
+    observeMongoTransaction("committed");
+    return result;
+  } catch (error) {
+    observeMongoTransaction("aborted");
+    throw error;
+  }
 }
 
 export async function ensureMongoIndexes(): Promise<void> {

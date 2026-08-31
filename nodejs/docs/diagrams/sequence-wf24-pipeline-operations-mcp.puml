@@ -1,0 +1,57 @@
+@startuml SequencePipelineOperationsMcp
+title WF-24 / UC9 - Governed Local Pipeline Operations MCP
+hide footbox
+autonumber "<b>[00]"
+skinparam shadowing false
+
+actor "Verified local operator" as Operator
+participant "MCP client" as Client
+participant "daily_ev_pipeline_ops" as MCP
+participant "Pipeline operations application" as App
+database "MongoDB rs0\ncommands + audit + outbox" as Mongo
+participant "Outbox dispatcher" as Outbox
+queue "Kafka / RabbitMQ" as Broker
+participant "Pipeline operations dispatcher" as Dispatcher
+participant "Existing pipeline orchestration" as Pipeline
+
+Operator -> Client : request preview
+Client -> MCP : preview_pipeline_run(source IDs)
+MCP -> Mongo : validate active internal token record
+MCP -> App : preview typed operation
+App -> Mongo : enabled sources + active/cooldown/rate state
+App --> Client : minimized preview
+
+Operator -> Client : request trigger or failed-source retry
+Client -> MCP : mutation(idempotency key, reason)
+MCP -> Mongo : revalidate token and active record
+MCP -> App : prepare normalized digest
+App -> Mongo : authoritative source/policy evidence
+MCP -> Client : fresh form elicitation + exact digest phrase
+Client -> Operator : show ingestion-only action
+Operator --> Client : explicit accept
+Client --> MCP : exact form response
+MCP -> App : accept confirmed command
+App -> Mongo : transaction: receipt + audit + outbox
+Mongo --> Client : stable command ID + run ID
+
+Outbox -> Mongo : claim committed event
+Outbox -> Broker : publish canonical envelope
+Outbox -> Mongo : mark dispatched
+Dispatcher -> Mongo : claim only dispatched receipt
+Dispatcher -> Pipeline : stable run ID + enabled source set\nshared lease, skipPublishing=true
+Pipeline -> Mongo : pipeline_runs + redacted stage evidence
+Dispatcher -> Mongo : reconcile running/final receipt + audit
+
+Client -> MCP : get_pipeline_run_status(command ID)
+MCP -> Mongo : caller-owned minimized projection
+MCP --> Client : delivery, stage, trace, counters, source outcomes
+
+alt broker unavailable
+  Outbox -> Mongo : retain retryable accepted work
+else crash after run insert
+  Dispatcher -> Mongo : stable run ID exists; reconcile, do not rerun
+else partial completion
+  Operator -> Client : retry_failed_sources(original run ID)
+  App -> Mongo : derive immutable failed-source set
+end
+@enduml

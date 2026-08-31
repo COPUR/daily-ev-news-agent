@@ -20,6 +20,17 @@ Primary runtime is `$REPO_ROOT/nodejs`.
 1. `cp nodejs/.env.example nodejs/.env`
 2. `docker compose up --build`
 
+The Compose profile starts Redpanda in Kafka-only routing mode and waits for a
+one-shot topic bootstrap before starting the API. `event_outbox` remains the
+authority: broker downtime delays delivery but does not roll back an accepted
+MongoDB transaction. Inspect recovery with:
+
+```bash
+docker compose ps
+docker compose logs --tail=100 redpanda redpanda-init app
+docker compose exec redpanda rpk topic list --brokers=redpanda:9092
+```
+
 ## Cluster start (Docker, separate app + Gemma LLM)
 1. Ensure GGUF exists:
    `nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf`
@@ -31,7 +42,7 @@ Primary runtime is `$REPO_ROOT/nodejs`.
 - API verbose health: `curl http://localhost:8000/health/verbose`
 - Dashboard: `http://localhost:8000/dashboard/`
 
-## Local Qwen 3.5 workflow
+## Local Qwen 3.8 workflow
 
 Direct local Node runs persist the non-secret defaults
 `LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen3.8:latest`, and
@@ -174,6 +185,52 @@ Production requires a tested receiver configured from the approved secret
 manager. See
 [Observability Architecture](architecture/OBSERVABILITY_ARCHITECTURE.md).
 
+## Database and delivery alerts
+
+All REL-004 alerts are read-only signals. First confirm the sample is current:
+
+```bash
+curl -fsS http://127.0.0.1:8000/metrics | rg 'daily_ev_news_(reliability_collector_up|mongodb_|outbox_|dead_letters)'
+curl -fsS http://127.0.0.1:9090/api/v1/alerts
+```
+
+If any `daily_ev_news_reliability_collector_up` series is `0`, treat the related
+working-set, lag, outbox, or DLQ value as stale. Inspect redacted application
+logs for `reliability_collector_failed`; the log intentionally exposes only the
+collector, error class, and bounded driver code.
+
+- Query latency or pool saturation: correlate the alert window with HTTP and
+  pipeline rate, checkout failures, and the pool wait queue. Pause nonessential
+  bulk work before considering a pool-size change. A larger pool is not a fix
+  for slow queries or storage pressure; run `npm run mongo:query-plans` against
+  representative volume and retain the plan evidence.
+- Working set: confirm sustained WiredTiger cache usage and query latency. Look
+  for scan or workload changes before adding memory. Do not add speculative
+  indexes without the guarded query and representative plan.
+- Disk: inspect the exact MongoDB PVC with
+  `kubectl -n daily-ev-news get pvc mongodb-data-mongodb-0`. At 92%, stop
+  nonessential ingestion and follow the approved retention/backup process; do
+  not delete authoritative collections or outbox rows ad hoc.
+- Replication lag: compare member optimes with a read-only `rs.status()` from an
+  approved monitoring identity. Stop nonessential bulk work, inspect network,
+  disk, elections, and secondary health, and follow the REL-001 failover gate.
+- Transaction aborts: correlate aborts with duplicate-key/write-conflict codes,
+  primary elections, timeouts, and the initiating use case. Preserve retry and
+  idempotency semantics; do not bypass the transaction wrapper.
+- Outbox age: check `/health/verbose`, broker readiness, dispatcher status, and
+  the `channel` label. Accepted events remain recoverable in MongoDB. Restore
+  the broker/dispatcher and allow normal claims to resume; do not insert a
+  second event or publish outside the outbox path.
+- DLQ: identify the open record and its redacted last error in MongoDB. Replay
+  only through the existing audited replay workflow after the failure cause is
+  fixed. Acknowledging the alert does not authorize a replay.
+
+An incident is resolved only after the collector is healthy, the triggering
+series remains below threshold for its full evaluation window, and any delayed
+outbox row is dispatched or any dead letter has an explicit audited lifecycle
+outcome. Threshold rationale and limitations are in
+[REL-004 Database and Delivery Observability Gates](architecture/REL-004-OBSERVABILITY-GATES.md).
+
 ## Run pipeline manually
 - Cross-check:
   - `curl http://localhost:8000/pipeline/preflight`
@@ -221,6 +278,27 @@ it.
 ## Recover a failed run
 - API:
   - `curl -X POST http://localhost:8000/pipeline/runs/<run_id>/recover`
+
+## Governed local pipeline MCP
+
+Use `daily_ev_pipeline_ops` when a local MCP operator needs durable command
+acceptance instead of the legacy direct HTTP trigger. Export a short-lived
+internal operator token only into the MCP launcher environment, enable the
+disabled-by-default project registration, and start the API with MongoDB,
+outbox delivery, broker, and pipeline operations dispatcher available.
+
+- Read-only validation: `cd nodejs && npm run smoke:mcp:pipeline-operations`
+- Guardrails: `cd nodejs && npm run mcp:pipeline-operations:guardrails`
+- Deterministic UAT: `cd nodejs && npm run test:uat:pipeline-operations`
+- Never set `PIPELINE_MCP_INDUCE=true` together with
+  `PIPELINE_MCP_CONFIRM_MUTATIONS=true` unless a human explicitly intends to
+  accept a real ingestion-only command.
+- For broker delay, reuse the same idempotency key and inspect status; do not
+  create parallel commands. For `partial`, use the retry tool so the server—not
+  the client—derives the failed source set.
+
+Detailed setup and failure codes are in
+[Pipeline Operations MCP](PIPELINE_OPERATIONS_MCP.md).
 
 ## Operational checks
 - MongoDB reconciliation: `cd nodejs && npm run mongo:reconcile`

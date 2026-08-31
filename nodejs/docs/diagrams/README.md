@@ -17,7 +17,7 @@ sources in this directory.
 | Pipeline/publication interaction | `c4-dynamic-pipeline.puml` | `rendered/C4DynamicPipeline.svg` |
 | Per-news X publication | `news-x-publishing.puml` | `rendered/NewsXPublishing.svg` |
 | Authentication and secrets | `security-auth-flow.puml` | `rendered/SecurityAuthFlow.svg` |
-| WF-01..23 sequences | `sequence-*.puml` | `rendered/Sequence*.svg` |
+| WF-01..24 sequences | `sequence-*.puml` | `rendered/Sequence*.svg` |
 | Observability incident correlation | `sequence-observability-incident.puml` | `rendered/ObservabilityIncidentSequence.svg` |
 
 The `.puml` files describe the current MongoDB-native runtime. Historical

@@ -16,7 +16,7 @@ describe("local Sentinel Qwen overlay", () => {
     expect(envExample).toContain("LLM_PROVIDER=ollama");
     expect(envExample).toContain("OLLAMA_MODEL=qwen3.8:latest");
     expect(envExample).toContain("LOCAL_LLM_MODEL=qwen3.8:latest");
-    expect(envSource).toContain('LLM_PROVIDER: z.enum(["none", "openai", "ollama", "huggingface", "xai"]).default("ollama")');
+    expect(envSource).toContain('LLM_PROVIDER: z.enum(["none", "local", "openai", "ollama", "huggingface", "xai"]).default("ollama")');
     expect(envSource).toContain('OLLAMA_MODEL: z.string().default("qwen3.8:latest")');
     expect(envSource).toContain('LOCAL_LLM_MODEL: z.string().default("qwen3.8:latest")');
   });

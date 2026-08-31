@@ -27,6 +27,68 @@ services:
         mongosh --host mongodb:27017 --quiet --eval
         'try { rs.status() } catch (error) { rs.initiate({_id:"rs0",members:[{_id:0,host:"mongodb:27017"}]}) }'
 
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7
+    container_name: daily-ev-news-redpanda
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://127.0.0.1:9092
+    ports:
+      - "9092:19092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --api-urls=localhost:9644 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in \
+          catalog.product.changed \
+          news.raw.ingested \
+          ingestion.completed \
+          dedup.run.requested \
+          dedup.candidates.loaded \
+          dedup.clustering.completed \
+          dedup.persistence.completed \
+          dedup.run.completed \
+          dedup.run.failed \
+          pricing.scrape.requested \
+          pricing.scrape.completed \
+          pricing.scrape.failed \
+          pricing.aggregation.completed \
+          pricing.notification.created \
+          scraper.improvement.implementation.requested.v1 \
+          pipeline.operation.requested.v1
+        do
+          rpk topic create "$$topic" --brokers=redpanda:9092 --partitions=1 --replicas=1 || \
+            rpk topic describe "$$topic" --brokers=redpanda:9092 >/dev/null
+        done
+
   llm-mock:
     image: node:24.18.0-bookworm-slim
     container_name: daily-ev-news-llm-mock
@@ -53,6 +115,12 @@ services:
     environment:
       MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
       MONGODB_REQUIRE_REPLICA_SET: "true"
+      EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
+      EVENT_BROKER_PROVIDER: kafka
+      EVENT_BROKER_ROUTING_MODE: policy
+      EVENT_BROKER_GUARDRAIL_MODE: strict
+      EVENT_BROKER_KAFKA_TOPICS_CSV: "*"
+      KAFKA_BROKERS_CSV: redpanda:9092
       LOCAL_LLM_BASE_URL: http://llm-mock:8081
       LOCAL_LLM_MODEL: local-model
       OLLAMA_BASE_URL: http://llm-mock:8081
@@ -62,6 +130,8 @@ services:
         condition: service_started
       mongodb-init:
         condition: service_completed_successfully
+      redpanda-init:
+        condition: service_completed_successfully
     ports:
       - "8000:8000"
     volumes:
@@ -70,3 +140,4 @@ services:
 
 volumes:
   mongodb-data:
+  redpanda-data:

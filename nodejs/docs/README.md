@@ -18,6 +18,10 @@ guidance.
 ## Interfaces and security
 
 - [API catalogue](API_CATALOGUE.md)
+- [Şarj@TR EPDK interoperability contract](../../analysis_results.md)
+- [EPDK station API security analysis](../../docs/EPDK_STATION_API_SECURITY_ANALYSIS.md)
+- [Direct-production EPDK Postman guide](../../postman/README.md)
+- [Governed Pipeline Operations MCP](../../docs/PIPELINE_OPERATIONS_MCP.md)
 - [Eventing pub/sub catalogue](EVENTING_PUBSUB_CATALOG.md)
 - [Security architecture](SECURITY_ARCHITECTURE_UML.md)
 - [RBAC and token management](SECURITY_RBAC_TOKEN_MANAGEMENT.md)

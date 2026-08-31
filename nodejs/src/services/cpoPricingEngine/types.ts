@@ -160,6 +160,10 @@ export interface CpoSourceConfigCollectionItem {
   scraperKey: string;
   sourceType: CpoPriceSourceType;
   targetUrlHint: string | null;
+  licenseNumber?: string | null;
+  licenseStatus?: "active" | null;
+  registeredBrands?: string[];
+  catalogAuthority?: "epdk" | null;
   lastRunAt: string | null;
   lastRunStatus: CpoIngestStatus | null;
   lastRunMessage: string | null;
@@ -195,6 +199,10 @@ export interface CpoSourceConfigSeedItem {
   scraperKey: string;
   sourceType: CpoPriceSourceType;
   targetUrlHint: string | null;
+  licenseNumber?: string | null;
+  licenseStatus?: "active" | null;
+  registeredBrands?: string[];
+  catalogAuthority?: "epdk" | null;
 }
 
 export interface CpoPricingEngineCollections {

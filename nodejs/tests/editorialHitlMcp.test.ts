@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CreateMessageRequestSchema, ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CreateMessageRequestSchema,
+  ElicitRequestSchema,
+  LoggingMessageNotificationSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEditorialHitlMcpServer } from "../src/editorialMcp/editorialHitlMcp.js";
 import { EDITORIAL_MCP_SAMPLING_MAX_TOKENS } from "../src/editorialMcp/editorialSamplingRewriteAgent.js";
@@ -95,6 +99,10 @@ describe("Editorial HITL MCP", () => {
     const client = new Client({ name: "editorial-hitl-test", version: "1.0.0" }, {
       capabilities: { elicitation: { form: {} } },
     });
+    const logs: unknown[] = [];
+    client.setNotificationHandler(LoggingMessageNotificationSchema, (notification) => {
+      logs.push(notification.params.data);
+    });
     client.setRequestHandler(ElicitRequestSchema, async (request) => {
       expect(request.params.mode).toBe("form");
       const isPublish = options.elicitation === "publish";
@@ -116,7 +124,7 @@ describe("Editorial HITL MCP", () => {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     closes.push(async () => { await client.close(); await server.close(); });
-    return { client, repo, publishing };
+    return { client, repo, publishing, logs };
   }
 
   it("exposes bounded preparation, review, and action-time publication tools", async () => {
@@ -133,16 +141,27 @@ describe("Editorial HITL MCP", () => {
     expect(tools.tools.find((tool) => tool.name === "prepare_tesla_x_drafts")?.annotations?.readOnlyHint).toBe(false);
     expect(tools.tools.find((tool) => tool.name === "publish_tesla_x_draft")?.annotations?.destructiveHint).toBe(true);
     expect(client.getInstructions()).toMatch(/form elicitation/i);
+    expect(client.getServerCapabilities()?.logging).toEqual({});
   });
 
   it("changes approval only after the client supplies a human elicitation response", async () => {
-    const { client, repo } = await connected();
+    const { client, repo, logs } = await connected();
+    const progress: number[] = [];
 
-    const result = await client.callTool({ name: "review_tesla_x_draft", arguments: { draftId: pending.id } });
+    const result = await client.callTool(
+      { name: "review_tesla_x_draft", arguments: { draftId: pending.id } },
+      undefined,
+      { onprogress: (update) => progress.push(update.progress) },
+    );
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ data: { reviewed: true, draft: { status: "approved" } } });
     expect(repo.decide).toHaveBeenCalledWith(expect.objectContaining({ reviewer: "human-reviewer", decision: "approve" }));
+    expect(progress).toEqual([10, 35, 70, 100]);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "editorial.review.awaiting_human" }),
+      expect.objectContaining({ event: "editorial.review.completed" }),
+    ]));
   });
 
   it("prepares drafts through client-controlled sampling with two 900-token tool-free passes", async () => {
@@ -166,6 +185,10 @@ describe("Editorial HITL MCP", () => {
       capabilities: { sampling: {} },
     });
     const phases: string[] = [];
+    const logs: unknown[] = [];
+    client.setNotificationHandler(LoggingMessageNotificationSchema, (notification) => {
+      logs.push(notification.params.data);
+    });
     client.setRequestHandler(CreateMessageRequestSchema, async (request) => {
       phases.push(String((request.params.metadata as Record<string, unknown>)?.phase || ""));
       expect(request.params.maxTokens).toBe(EDITORIAL_MCP_SAMPLING_MAX_TOKENS);
@@ -183,10 +206,15 @@ describe("Editorial HITL MCP", () => {
     await client.connect(clientTransport);
     closes.push(async () => { await client.close(); await server.close(); });
 
-    const result = await client.callTool({
-      name: "prepare_tesla_x_drafts",
-      arguments: { hours: 21, maxItems: 1, language: "tr" },
-    });
+    const progress: Array<{ progress: number; total?: number; message?: string }> = [];
+    const result = await client.callTool(
+      {
+        name: "prepare_tesla_x_drafts",
+        arguments: { hours: 21, maxItems: 1, language: "tr" },
+      },
+      undefined,
+      { onprogress: (update) => progress.push(update) },
+    );
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
@@ -197,6 +225,18 @@ describe("Editorial HITL MCP", () => {
       },
     });
     expect(phases).toEqual(["localization", "homologation"]);
+    expect(progress.map((update) => update.progress)).toEqual([5, 10, 15, 33, 52, 71, 90, 95, 100]);
+    expect(progress.every((update) => update.total === 100)).toBe(true);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "editorial.prepare.localization_started" }),
+      expect.objectContaining({ event: "editorial.prepare.homologation_started" }),
+      expect.objectContaining({ event: "editorial.prepare.completed" }),
+    ]));
+    const serializedLogs = JSON.stringify(logs);
+    expect(serializedLogs).not.toContain(candidate.articleId);
+    expect(serializedLogs).not.toContain(candidate.title);
+    expect(serializedLogs).not.toContain(candidate.url);
+    expect(serializedLogs).not.toContain(rewrittenText);
     expect(repo.createPendingDraft).toHaveBeenCalledWith(expect.objectContaining({
       rewrite: expect.objectContaining({
         provider: "mcp_sampling",
@@ -226,13 +266,23 @@ describe("Editorial HITL MCP", () => {
 
   it("publishes exact approved content only after a second human form elicitation", async () => {
     const approved = { ...pending, status: "approved" as const };
-    const { client, repo, publishing } = await connected({ draft: approved, elicitation: "publish" });
+    const { client, repo, publishing, logs } = await connected({ draft: approved, elicitation: "publish" });
+    const progress: number[] = [];
 
-    const result = await client.callTool({ name: "publish_tesla_x_draft", arguments: { draftId: approved.id } });
+    const result = await client.callTool(
+      { name: "publish_tesla_x_draft", arguments: { draftId: approved.id } },
+      undefined,
+      { onprogress: (update) => progress.push(update.progress) },
+    );
 
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ data: { published: true, draft: { status: "posted" } } });
     expect(publishing.post).toHaveBeenCalledWith(approved.rewrittenText);
     expect(repo.activateForPublishing).toHaveBeenCalledWith(expect.objectContaining({ actor: "human-publisher" }));
+    expect(progress).toEqual([10, 35, 60, 100]);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "editorial.publish.awaiting_human" }),
+      expect.objectContaining({ event: "editorial.publish.completed" }),
+    ]));
   });
 });

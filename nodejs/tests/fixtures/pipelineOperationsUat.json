@@ -1,0 +1,26 @@
+{
+  "operator": {
+    "actorId": "uat:local-operator",
+    "clientId": "daily_ev_pipeline_ops:uat",
+    "scopes": ["pipeline:execute"],
+    "tokenId": "uat-token-jti",
+    "expiresAt": "2026-08-22T13:00:00.000Z"
+  },
+  "enabledSources": [
+    {"id": "507f1f77bcf86cd799439011", "name": "UAT Official Feed A", "sourceType": "rss"},
+    {"id": "507f1f77bcf86cd799439012", "name": "UAT Official Feed B", "sourceType": "rss"}
+  ],
+  "failedRun": {
+    "runId": "uat-failed-run",
+    "status": "partial",
+    "startedAt": "2026-08-22T10:00:00.000Z",
+    "finishedAt": "2026-08-22T10:01:00.000Z",
+    "stage": "ingestion",
+    "traceId": "uat-trace-failed-run",
+    "counts": {"itemsIngested": 1, "itemsNormalized": 1, "duplicates": 0, "errors": 1},
+    "sourceOutcomes": [
+      {"sourceId": "507f1f77bcf86cd799439011", "errorsCount": 0, "skipped": false, "outcome": "success"},
+      {"sourceId": "507f1f77bcf86cd799439012", "errorsCount": 1, "skipped": false, "outcome": "failed"}
+    ]
+  }
+}

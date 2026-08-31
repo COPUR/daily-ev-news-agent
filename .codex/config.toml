@@ -19,3 +19,14 @@ startup_timeout_sec = 20
 tool_timeout_sec = 180
 enabled = true
 required = false
+
+[mcp_servers.daily_ev_pipeline_ops]
+command = "./scripts/mcp-pipeline-operations.sh"
+cwd = "."
+env_vars = ["PIPELINE_MCP_OPERATOR_TOKEN", "PIPELINE_MCP_MONGODB_URI", "MONGODB_REQUIRE_REPLICA_SET", "DAILY_EV_NODE24_BIN"]
+enabled_tools = ["preview_pipeline_run", "trigger_ingestion_pipeline", "get_pipeline_run_status", "retry_failed_sources"]
+default_tools_approval_mode = "writes"
+startup_timeout_sec = 20
+tool_timeout_sec = 660
+enabled = false
+required = false

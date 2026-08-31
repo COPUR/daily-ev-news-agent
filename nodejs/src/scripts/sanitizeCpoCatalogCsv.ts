@@ -9,8 +9,8 @@ type CliOptions = {
 
 function parseArgs(argv: string[]): CliOptions {
   const defaults: CliOptions = {
-    inputPath: "data/cpo/epdk_licenses_2026-02-25.csv",
-    outputPath: "data/cpo/epdk_licenses_2026-02-25.csv",
+    inputPath: "data/cpo/epdk_licenses_current.csv",
+    outputPath: "data/cpo/epdk_licenses_current.csv",
   };
 
   for (const token of argv) {

@@ -20,6 +20,12 @@ describe("internalAuthBoundary adapter", () => {
       issuedAt: "2026-02-26T00:00:00.000Z",
       expiresAt: "2026-02-26T01:00:00.000Z",
     }));
+    const authorizeBearerMock = vi.fn(async () => ({
+      username: "internal-admin",
+      jti: "jti-1",
+      issuedAt: "2026-02-26T00:00:00.000Z",
+      expiresAt: "2026-02-26T01:00:00.000Z",
+    }));
     const logoutMock = vi.fn(async () => ({
       username: "internal-admin",
       jti: "jti-1",
@@ -46,6 +52,7 @@ describe("internalAuthBoundary adapter", () => {
 
     vi.doMock("../src/services/internalAuth.js", () => ({
       authenticate: authenticateMock,
+      authorizeBearerToken: authorizeBearerMock,
       authorizeRequest: authorizeMock,
       logout: logoutMock,
       tokenSessionPolicy: policyMock,
@@ -57,15 +64,18 @@ describe("internalAuthBoundary adapter", () => {
 
     const auth = await adapter.authenticate("internal-admin", "Passw0rd!123", request);
     const authorized = await adapter.authorizeRequest(request);
+    const authorizedBearer = await adapter.authorizeBearerToken("jwt-token");
     const loggedOut = await adapter.logout(request);
     const policy = adapter.tokenSessionPolicy();
 
     expect(auth.token).toBe("jwt-token");
     expect(authorized.username).toBe("internal-admin");
+    expect(authorizedBearer.username).toBe("internal-admin");
     expect(loggedOut.jti).toBe("jti-1");
     expect(policy.jwtAlgorithm).toBe("HS256");
     expect(authenticateMock).toHaveBeenCalledWith("internal-admin", "Passw0rd!123", request);
     expect(authorizeMock).toHaveBeenCalledWith(request);
+    expect(authorizeBearerMock).toHaveBeenCalledWith("jwt-token");
     expect(logoutMock).toHaveBeenCalledWith(request);
     expect(policyMock).toHaveBeenCalledTimes(1);
   });
@@ -73,6 +83,7 @@ describe("internalAuthBoundary adapter", () => {
   it("reuses a singleton boundary adapter instance", async () => {
     vi.doMock("../src/services/internalAuth.js", () => ({
       authenticate: vi.fn(),
+      authorizeBearerToken: vi.fn(),
       authorizeRequest: vi.fn(),
       logout: vi.fn(),
       tokenSessionPolicy: vi.fn(),
@@ -84,4 +95,3 @@ describe("internalAuthBoundary adapter", () => {
     expect(first).toBe(second);
   });
 });
-

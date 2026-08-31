@@ -196,7 +196,7 @@ type AuthRateState = {
   blockUntilMs: number;
 };
 
-type RequestMetadata = {
+export type RequestMetadata = {
   clientIp: string;
   requestId: string;
   userAgent: string;
@@ -711,11 +711,9 @@ export async function authenticate(
   }
 }
 
-export async function authorizeRequest(request: Request, metadata?: RequestMetadata): Promise<InternalAuthContext> {
+async function authorizeToken(token: string, requestMetadata: RequestMetadata): Promise<InternalAuthContext> {
   const config = loadConfig();
-  const requestMetadata = metadata || extractRequestMetadata(request);
   enforceNetworkPolicy(config, requestMetadata);
-  const token = parseBearerToken(request);
   const payload = verifyJwt(token, config);
   const now = new Date();
   const record = await InternalAuthTokenModel.findOne({ jti: payload.jti }).lean() as Record<string, any> | null;
@@ -759,6 +757,23 @@ export async function authorizeRequest(request: Request, metadata?: RequestMetad
     issuedAt: record.issuedAt.toISOString(),
     expiresAt: record.expiresAt.toISOString(),
   };
+}
+
+export async function authorizeBearerToken(
+  tokenRaw: string,
+  metadata: RequestMetadata = {
+    clientIp: "127.0.0.1",
+    requestId: randomUUID(),
+    userAgent: "daily-ev-pipeline-operations-mcp",
+  },
+): Promise<InternalAuthContext> {
+  const token = safeString(tokenRaw);
+  if (!token) throw new InternalAuthError(401, "auth_required", "Bearer token is empty");
+  return authorizeToken(token, metadata);
+}
+
+export async function authorizeRequest(request: Request, metadata?: RequestMetadata): Promise<InternalAuthContext> {
+  return authorizeToken(parseBearerToken(request), metadata || extractRequestMetadata(request));
 }
 
 export async function logout(request: Request): Promise<InternalAuthContext> {

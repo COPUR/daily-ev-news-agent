@@ -68,6 +68,9 @@ jobs:
       - name: Verify DDD/Hex guardrails
         run: node ../scripts/check_ddd_hex_guardrails.mjs
 
+      - name: Verify EPDK integration security guardrails
+        run: npm run epdk:security:guardrails
+
       - name: Verify Prisma and SQLite remain decommissioned
         run: npm run storage:guardrails
 

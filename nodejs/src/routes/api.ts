@@ -12,6 +12,7 @@ import { ingestionWindowBoundsUtc } from "../services/newsDatePolicy.js";
 import { ContentInvariantError } from "../services/content/invariants.js";
 import { transitionArticleStatus } from "../services/content/application.js";
 import { createCpoPricingEngineRouter } from "./cpoPricingEngine.js";
+import { createEpdkStationsRouter } from "./epdkStations.js";
 import { createCatalogRouter } from "./catalog.js";
 import { createDedupEngineRouter } from "./dedupEngine.js";
 import { createHealthRouter } from "./health.js";
@@ -86,6 +87,7 @@ export function createApiRouter() {
   router.use(createOAuthDpopAuthMiddleware());
   router.use(createXOAuthAdminRouter());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
+  router.use("/epdk", createEpdkStationsRouter());
   router.use(createCatalogRouter());
   router.use("/dedup-engine", createDedupEngineRouter());
   router.use(createPlatformAdminRouter());

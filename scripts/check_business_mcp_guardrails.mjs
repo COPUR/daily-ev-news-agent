@@ -8,6 +8,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mcpRoot = path.join(root, "nodejs", "src", "mcp");
 const repositoryPath = path.join(root, "nodejs", "src", "infrastructure", "mongodb", "businessIntelligenceReadRepository.ts");
 const codexConfigPath = path.join(root, ".codex", "config.toml");
+const notificationPath = path.join(mcpRoot, "toolNotifications.ts");
+const clientNotificationPath = path.join(root, "nodejs", "scripts", "mcpCliNotifications.mjs");
+const rootAuthorizationPath = path.join(mcpRoot, "rootAuthorization.ts");
+const clientRootsPath = path.join(root, "nodejs", "scripts", "mcpClientRoots.mjs");
 
 const forbiddenMcpFragments = [
   "node:child_process",
@@ -51,6 +55,10 @@ function collectTypeScriptFiles(directory) {
 const errors = [];
 const mcpFiles = collectTypeScriptFiles(mcpRoot);
 const mcpSource = mcpFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+const notificationSource = fs.readFileSync(notificationPath, "utf8");
+const clientNotificationSource = fs.readFileSync(clientNotificationPath, "utf8");
+const rootAuthorizationSource = fs.readFileSync(rootAuthorizationPath, "utf8");
+const clientRootsSource = fs.readFileSync(clientRootsPath, "utf8");
 for (const fragment of forbiddenMcpFragments) {
   if (mcpSource.includes(fragment)) errors.push(`Forbidden MCP capability/import fragment: ${fragment}`);
 }
@@ -68,6 +76,45 @@ if (JSON.stringify(registeredPrompts) !== JSON.stringify(expectedPrompts)) {
 }
 if (!mcpSource.includes("readOnlyHint: true") || !mcpSource.includes("destructiveHint: false")) {
   errors.push("MCP tools must retain read-only and non-destructive annotations.");
+}
+for (const required of [
+  "capabilities: { logging: {} }",
+  "sendLoggingMessage",
+  'method: "notifications/progress"',
+  "_meta?.progressToken",
+  "MCP_TOOL_NOTIFICATION_LIMIT = 32",
+  "MCP progress must be strictly monotonic",
+  "SAFE_DETAIL_KEYS",
+]) {
+  if (!mcpSource.includes(required)) errors.push(`Guarded MCP notification contract is missing: ${required}`);
+}
+for (const forbiddenField of ["sourceTitle", "sourceUrl", "rewrittenText", "articleId", "contentHash", "confirmation", "apiKey"]) {
+  if (new RegExp(`\\b${forbiddenField}\\s*:`).test(notificationSource)) {
+    errors.push(`MCP notification payload may expose forbidden field: ${forbiddenField}`);
+  }
+}
+for (const required of [
+  "LoggingMessageNotificationSchema",
+  "onprogress",
+  "resetTimeoutOnProgress: true",
+  "maxTotalTimeout",
+  "[REDACTED_CREDENTIAL]",
+  "process.stderr.write",
+]) {
+  if (!clientNotificationSource.includes(required)) errors.push(`MCP CLI notification callback guard is missing: ${required}`);
+}
+for (const required of [
+  "isGeneratedNewsAllowed",
+  "getClientCapabilities()?.roots",
+  "client.listRoots",
+  "serverAllowedRoots.length === 0",
+  "MAX_CLIENT_ROOTS = 32",
+  "McpRootAuthorizationError",
+]) {
+  if (!rootAuthorizationSource.includes(required)) errors.push(`MCP Roots authorization guard is missing: ${required}`);
+}
+for (const required of ["ListRootsRequestSchema", "mcpRootsFromCsv", "installMcpClientRoots"]) {
+  if (!clientRootsSource.includes(required)) errors.push(`MCP client Roots callback is missing: ${required}`);
 }
 
 const repositorySource = fs.readFileSync(repositoryPath, "utf8");
@@ -96,6 +143,12 @@ console.log(JSON.stringify({
   mcpSourceFiles: mcpFiles.length,
   toolAllowlist: registeredTools,
   promptAllowlist: registeredPrompts,
+  guardedLoggingNotifications: true,
+  monotonicProgressNotifications: true,
+  guardedClientCallbacks: true,
+  notificationLimit: 32,
+  rootAuthorization: "deny-by-default",
+  clientRootLimit: 32,
   mongoWriteMethodsDetected: 0,
   applicationModelRegistryImports: 0,
   persistedMcpEnvironmentValues: 0,
