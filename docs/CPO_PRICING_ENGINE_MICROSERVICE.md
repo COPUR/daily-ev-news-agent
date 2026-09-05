@@ -1,12 +1,13 @@
-# CPO Pricing Engine Microservice
+# CPO Pricing Engine Bounded-Context Module
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-08-31
 
 Detailed implementation walk-through:
 [CPO Pricing Engine - How It Works](CPO_PRICING_ENGINE_HOW_IT_WORKS.md).
 
 ## 1) Goal
-Build a general-purpose CPO pricing microservice that:
+Maintain a general-purpose CPO pricing module inside the Node modular monolith
+that can be extracted only after the shared service-extraction gates pass. It:
 - runs per-CPO pricing scrapers/parsers,
 - persists policy and pricing as separate MongoDB collections per CPO,
 - keeps shared authority in reference-oriented MongoDB collections,
@@ -192,13 +193,14 @@ distribution gates pass.
 |---|---|---|---|---|
 | CPE-001 | P0 | Domain | Normalize pricing/policy into reference-oriented MongoDB collections | ✅ Done |
 | CPE-002 | P0 | Service | Add engine service with single + batch review orchestration | ✅ Done |
-| CPE-003 | P0 | API | Publish microservice endpoints for review/latest/history/schema | ✅ Done |
+| CPE-003 | P0 | API | Publish bounded-context routes for review/latest/history/schema | ✅ Done |
 | CPE-004 | P0 | Quality | Add invariant validation and persist violations per event | ✅ Done |
 | CPE-005 | P0 | Comparison | Add line-level amount/% delta engine and persist comparisons | ✅ Done |
 | CPE-006 | P0 | Notification | Add post-pipeline change notifications and acknowledgement flow | ✅ Done |
 | CPE-007 | P0 | Orchestration | Add Kafka-like tenant/scraper/aggregator event orchestration with parallel workers | ✅ Done |
 | CPE-008 | P1 | Coverage | Add parser onboarding contract for new CPO adapters | 🔄 Next |
-| CPE-009 | P1 | Scheduler | Add periodic batch job and retry strategy | 🔄 Next |
+| CPE-009 | P1 | Scheduler | Run the enabled-source batch hourly through the guarded scheduler | ✅ Done |
+| CPE-012 | P1 | Retry | Add measured source-specific retry/backoff policy without bypassing deterministic failures | 🔄 Next |
 | CPE-010 | P1 | Alerting | Add anomaly detection on sudden pricing/policy changes | 🔄 Next |
 | CPE-011 | P2 | Scale | Make MongoDB the authoritative reference-oriented store | ✅ Done |
 

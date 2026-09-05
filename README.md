@@ -53,6 +53,9 @@ UI is now available as a separate SPA microservice in `$REPO_ROOT/ui`.
 1. Start Keycloak + UI:
 ```bash
 cd $REPO_ROOT
+export KEYCLOAK_ADMIN_USERNAME="local-bootstrap-admin"
+export KEYCLOAK_ADMIN_PASSWORD="$(openssl rand -base64 32)"
+export KEYCLOAK_DB_PASSWORD="$(openssl rand -base64 32)"
 docker compose -f docker-compose.auth-ui.yml up --build
 ```
 2. Start API with DPoP protection enabled:
@@ -60,6 +63,7 @@ docker compose -f docker-compose.auth-ui.yml up --build
 cd $REPO_ROOT/nodejs
 cp .env.example .env
 export OAUTH2_DPOP_ENABLED=true
+export OAUTH2_PUBLIC_ORIGIN=http://127.0.0.1:8000
 export OAUTH2_ISSUER_URL=http://127.0.0.1:8080/realms/daily-ev
 export OAUTH2_AUDIENCE=daily-ev-api
 export SERVE_DASHBOARD_STATIC=false
@@ -67,7 +71,26 @@ npm run dev
 ```
 3. Open SPA: [http://localhost:5173](http://localhost:5173)
 
-Implemented lifecycle manager: SPA `ApiTokenManager` handles callback token capture, storage, expiry checks, refresh-token renewal, DPoP proof injection, nonce retries, and 401 retry with refresh.
+The imported `daily-ev-spa` client is public and permits only authorization
+code + PKCE S256. It requires DPoP-bound tokens, has `news:read` as its only
+application scope plus Keycloak's non-consent `basic` subject-claim scope, and
+does not enable direct grants, implicit flow, service accounts, or full
+realm-role inheritance. The Compose stack is development-only.
+
+To exercise the complete contract with a real pinned Keycloak 26.7 container,
+run the isolated integration gate. It generates bootstrap and database
+credentials in process, creates a direct-grant client and user only for the
+test, validates the returned DPoP token and `cnf.jkt`, sends it through the
+project OAuth middleware on `/articles/page`, verifies replay rejection, and
+then removes the ephemeral Compose volume:
+
+```bash
+cd $REPO_ROOT/nodejs
+npm ci
+npm run test:integration:keycloak-dpop
+```
+
+Implemented lifecycle manager: SPA `ApiTokenManager` handles callback token capture, memory-only retention, expiry checks, refresh-token renewal, DPoP proof injection, nonce retries, and 401 retry with refresh. Access/refresh/ID tokens and the non-exportable DPoP private key are never serialized to browser storage; a page reload therefore requires a new login.
 
 For long local-news prompts (3+ pages), run local ytu model with larger context:
 
@@ -207,8 +230,19 @@ workflow; no token value belongs in project configuration. See
   indexes, runs documentation/storage/architecture/distribution guardrails,
   `npm test`, service coverage checks, a clean build, UAT, image build, and
   Compose smoke.
-  - `Release Images`: builds and publishes the Node image to GHCR for `linux/amd64` and `linux/arm64`.
-  - `Secret Scan`: gitleaks scanning.
+  - `Release Images`: packages and publishes the Node image to GHCR for
+    `linux/amd64` and `linux/arm64` only after the complete CI, CodeQL, and
+    gitleaks reusable gates pass for a commit that exactly equals the current
+    `master`/`main` tip and whose active GitHub rules require review/checks and
+    prevent force-push/deletion; an older tagged ancestor is rejected. Platform
+    builds are pushed without tags by digest, assembled once, scanned for both
+    architectures, ARM64-smoked, signed and provenance-attested, then the same
+    verified digest is promoted to non-overwritable release/SHA locators. It
+    never publishes `latest` and does not deploy an environment. The registry
+    digest is the immutable deployment identity; every tag remains only a
+    locator.
+  - `CodeQL` and `Secret Scan`: independently triggered security scans that are
+    also exact-revision release-admission gates.
 - Local workflow UAT: `cd nodejs && npm run test:uat` (writes report to `.runtime/uat-workflows-report.json`).
 - Gitpod + ChatGPT Atlas UAT shortcut: `cd nodejs && GITPOD_WORKSPACE_URL=https://<workspace>.gitpod.io ATLAS_API_KEY=... npm run test:uat:gitpod:atlas`.
 - MongoDB migration, data reconciliation, query-plan, and decommission evidence is in [`docs/architecture/MONGODB_MIGRATION_REPORT.md`](docs/architecture/MONGODB_MIGRATION_REPORT.md).
@@ -216,14 +250,20 @@ workflow; no token value belongs in project configuration. See
 - Repository anonymity/security literal hygiene is enforced in CI (`scripts/check_repo_hygiene.mjs`) to block absolute user paths, external emails, and secret-like literals.
 - Dependency guardrail check: `node scripts/check_dependency_guardrails.mjs` (enforces allowlist + forbidden dependency policy + inventory/policy coverage from `nodejs/config/dependency-inventory.json`).
 - Architecture boundary check: `node scripts/check_architecture_boundaries.mjs` (enforces low-coupling domain boundaries).
-- Boundary checklist check: `node scripts/check_boundary_checklist.mjs` (blocks route->repository and cross-domain repository coupling).
+- Boundary checklist check: `node scripts/check_boundary_checklist.mjs` (blocks
+  configured route→repository and cross-domain patterns, but does not yet catch
+  every direct model import; `DDD-EDA-029` tracks that gap).
 - DDD/Hex anti-pattern guardrail check: `node scripts/check_ddd_hex_guardrails.mjs` (blocks new generic `utils/helpers` anti-patterns inside bounded contexts).
 
 ## Documentation
 
 - [Documentation index](docs/README.md)
+- [DDD and hexagonal architecture consolidation](docs/DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md)
+- [Proposed Go native AWS serverless repository plan](docs/GO_AWS_SERVERLESS_REPOSITORY_PLAN.md)
+- [Complete proposed AWS serverless architecture package](docs/aws-serverless/README.md)
 - [Node runtime documentation](nodejs/docs/README.md)
-- [PlantUML sources and rendered diagrams](nodejs/docs/diagrams/README.md)
+- [Current Node PlantUML sources and rendered diagrams](nodejs/docs/diagrams/README.md)
+- [Proposed AWS serverless PlantUML sources and rendered diagrams](docs/aws-serverless/diagrams/README.md)
 - [MongoDB migration and decommission report](docs/architecture/MONGODB_MIGRATION_REPORT.md)
 - [MongoDB-native persistence decision](docs/architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
 - [Observability architecture and SLOs](docs/architecture/OBSERVABILITY_ARCHITECTURE.md)

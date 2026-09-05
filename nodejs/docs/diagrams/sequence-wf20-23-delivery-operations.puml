@@ -21,15 +21,17 @@ Quality -> Quality : initialize rs0 + synchronize indexes
 Quality -> Quality : reconcile + query plans + distribution policy
 Quality -> Quality : unit/integration/TDD + build + UAT
 alt Quality fails
-  Quality --> GitHub : failed check; block release
+  Quality --> GitHub : failed check; block merge and release admission
 else Quality passes
   Quality -> Containers : build image + Compose smoke
   Containers --> GitHub : verified health/dashboard
 end
 
 opt Tagged release
-  GitHub -> Release : multi-architecture build
-  Release -> GHCR : immutable tag + SHA + provenance/SBOM
+  GitHub -> Quality : rerun complete CI for tagged commit
+  Quality --> Release : admit only protected master/main history
+  Release -> Release : rebuild multi-architecture image
+  Release -> GHCR : release tag + SHA + mutable latest + provenance/SBOM
 end
 
 group Local deployment

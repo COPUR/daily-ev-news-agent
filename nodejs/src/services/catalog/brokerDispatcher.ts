@@ -17,6 +17,9 @@ function retryDelayMs(attempt: number): number {
 export class CatalogBrokerDispatcher {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private stopping = false;
+  private activeDispatch: Promise<number> | null = null;
+  private stopPromise: Promise<void> | null = null;
   private readonly workerId = `${process.env.HOSTNAME || os.hostname()}-${process.pid}-catalog-broker`;
 
   constructor(
@@ -39,7 +42,9 @@ export class CatalogBrokerDispatcher {
       catalogLogger.error(this.getStatus(), "catalog_broker_dispatcher_unconfigured");
       return this.getStatus();
     }
+    if (this.stopPromise) return this.getStatus();
     if (this.timer) return this.getStatus();
+    this.stopping = false;
     const tick = async () => {
       try {
         await this.dispatchOnce();
@@ -54,7 +59,17 @@ export class CatalogBrokerDispatcher {
   }
 
   async dispatchOnce(): Promise<number> {
-    if (!env.CATALOG_BROKER_DISPATCHER_ENABLED || !this.publisher || this.running) return 0;
+    if (!env.CATALOG_BROKER_DISPATCHER_ENABLED || !this.publisher || this.stopping || this.activeDispatch) return 0;
+    const dispatch = this.runDispatch(this.publisher);
+    this.activeDispatch = dispatch;
+    try {
+      return await dispatch;
+    } finally {
+      if (this.activeDispatch === dispatch) this.activeDispatch = null;
+    }
+  }
+
+  private async runDispatch(publisher: CatalogEventPublisherPort): Promise<number> {
     this.running = true;
     try {
       const events = await this.outbox.claimBrokerEvents({
@@ -67,7 +82,7 @@ export class CatalogBrokerDispatcher {
           if (event.eventType !== "catalog.product.changed") {
             throw new Error(`Unsupported catalog broker event type: ${event.eventType}`);
           }
-          await this.publisher.publish(event);
+          await publisher.publish(event);
           await this.outbox.markBrokerDispatched(event.deliveryId);
         } catch (error) {
           await this.outbox.markBrokerFailed(event.deliveryId, catalogErrorMessage(error), retryDelayMs(event.attempts));
@@ -80,9 +95,29 @@ export class CatalogBrokerDispatcher {
   }
 
   async stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
+    const stopping = this.stopDispatcher();
+    this.stopPromise = stopping;
+    try {
+      await stopping;
+    } finally {
+      if (this.stopPromise === stopping) this.stopPromise = null;
+    }
+  }
+
+  private async stopDispatcher(): Promise<void> {
+    this.stopping = true;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    const activeDispatch = this.activeDispatch;
+    if (activeDispatch) {
+      try {
+        await activeDispatch;
+      } catch {
+        // The tick reports dispatch errors; shutdown must still close its adapter.
+      }
     }
     await this.publisher?.close();
     catalogLogger.info(this.getStatus(), "catalog_broker_dispatcher_stopped");

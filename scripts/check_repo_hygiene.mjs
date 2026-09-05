@@ -45,10 +45,21 @@ const ALLOWED_EMAIL_DOMAINS = new Set([
   "example.com",
   "example.org",
   "example.net",
+  "example.test",
   "localhost",
   "local",
+  "mongodb.example.internal",
   "noreply.github.com",
 ]);
+
+const ALLOWED_EMAIL_DOMAIN_SUFFIXES = [
+  "example.com",
+  "example.org",
+  "example.net",
+  "example.test",
+  "localhost",
+  "local",
+];
 
 const ABSOLUTE_PATH_PATTERNS = [
   {
@@ -166,7 +177,10 @@ function scanFile(relPath, findings) {
   while ((emailMatch = EMAIL_PATTERN.exec(content)) !== null) {
     const full = String(emailMatch[0] || "");
     const domain = String(emailMatch[1] || "").toLowerCase();
-    if (ALLOWED_EMAIL_DOMAINS.has(domain)) continue;
+    if (
+      ALLOWED_EMAIL_DOMAINS.has(domain)
+      || ALLOWED_EMAIL_DOMAIN_SUFFIXES.some((suffix) => domain.endsWith(`.${suffix}`))
+    ) continue;
     pushFinding(findings, {
       file: relPath,
       line: lineOf(content, emailMatch.index),

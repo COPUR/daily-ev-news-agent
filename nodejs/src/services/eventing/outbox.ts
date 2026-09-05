@@ -15,8 +15,8 @@ import type { CanonicalEventEnvelope } from "./envelope.js";
 import {
   assertEventingGuardrails,
   closeAllEventBrokerPublishers,
-  getEventBrokerPublisher,
   getEventBrokerPublisherForTopic,
+  getRequiredEventBrokerPublishers,
   type EventBrokerProvider,
   type EventBrokerPublisher,
 } from "./broker.js";
@@ -113,7 +113,19 @@ export type EventOutboxStats = {
   dispatchRuns: number;
 };
 export type EventOutboxDispatchResult = { claimed: number; dispatched: number; failed: number; dead: number; skipped: boolean; reason: "ok" | "disabled" | "broker_unavailable"; provider: EventBrokerProvider | "mixed" };
-export type EventOutboxDispatcherOptions = { enabled?: boolean; consumerId?: string; batchSize?: number; pollIntervalMs?: number; retryBaseMs?: number; retryMaxMs?: number; claimTtlMs?: number };
+export type EventOutboxDispatcherOptions = {
+  enabled?: boolean;
+  consumerId?: string;
+  batchSize?: number;
+  pollIntervalMs?: number;
+  retryBaseMs?: number;
+  retryMaxMs?: number;
+  claimTtlMs?: number;
+  /** Test/runtime composition seam for the complete configured publisher set. */
+  readinessBrokers?: readonly EventBrokerPublisher[];
+};
+
+type NormalizedEventOutboxDispatcherOptions = Required<Omit<EventOutboxDispatcherOptions, "readinessBrokers">>;
 
 function nowIso() { return new Date().toISOString(); }
 function text(raw: unknown) { return String(raw ?? "").replace(/\s+/g, " ").trim(); }
@@ -381,10 +393,14 @@ export class EventOutboxRepository {
 export class EventOutboxDispatcher {
   private readonly repository: EventOutboxRepository;
   private readonly brokerOverride: EventBrokerPublisher | null;
-  private readonly options: Required<EventOutboxDispatcherOptions>;
+  private readonly readinessBrokerOverrides: readonly EventBrokerPublisher[] | null;
+  private readonly options: NormalizedEventOutboxDispatcherOptions;
   private timer: NodeJS.Timeout | null = null;
   private started = false;
-  private polling = false;
+  private startupPromise: Promise<void> | null = null;
+  private pollPromise: Promise<void> | null = null;
+  private stopPromise: Promise<void> | null = null;
+  private lifecycleGeneration = 0;
   private readonly connectedProviders = new Set<EventBrokerProvider>();
   private lastRunAt: string | null = null;
 
@@ -392,6 +408,9 @@ export class EventOutboxDispatcher {
     assertEventingGuardrails();
     this.repository = repository || eventOutboxRepository;
     this.brokerOverride = broker || null;
+    this.readinessBrokerOverrides = options?.readinessBrokers
+      ? Object.freeze([...options.readinessBrokers])
+      : null;
     this.options = {
       enabled: options?.enabled ?? (env.EVENT_OUTBOX_ENABLED && env.EVENT_OUTBOX_DISPATCHER_ENABLED),
       consumerId: normalizeConsumerId(options?.consumerId),
@@ -405,7 +424,19 @@ export class EventOutboxDispatcher {
 
   getStatus() {
     const provider = this.brokerOverride?.provider || (env.EVENT_BROKER_ROUTING_MODE === "policy" ? "mixed" : env.EVENT_BROKER_PROVIDER);
-    return { started: this.started, enabled: this.options.enabled, brokerProvider: provider, consumerId: this.options.consumerId, batchSize: this.options.batchSize, pollIntervalMs: this.options.pollIntervalMs, lastRunAt: this.lastRunAt, connected: this.connectedProviders.size > 0 };
+    const requiredProviders = this.requiredBrokers().map((broker) => broker.provider);
+    const connected = this.started
+      && this.options.enabled
+      && requiredProviders.length > 0
+      && requiredProviders.every((requiredProvider) => this.connectedProviders.has(requiredProvider));
+    return { started: this.started, enabled: this.options.enabled, brokerProvider: provider, consumerId: this.options.consumerId, batchSize: this.options.batchSize, pollIntervalMs: this.options.pollIntervalMs, lastRunAt: this.lastRunAt, connected };
+  }
+
+  /** Observe the publisher lifecycle and reconnect when it reports unhealthy. */
+  async checkReadiness(): Promise<boolean> {
+    if (!this.options.enabled) return true;
+    if (!this.started) return false;
+    return this.connectRequiredBrokers(this.lifecycleGeneration, false);
   }
 
   async dispatchOnce(): Promise<EventOutboxDispatchResult> {
@@ -434,6 +465,7 @@ export class EventOutboxDispatcher {
         await this.repository.upsertConsumerOffset({ consumerId: this.options.consumerId, topic: event.topic, eventId: event.eventId, dispatchedAt: updated?.dispatchedAt || nowIso() });
         dispatched += 1;
       } catch (error) {
+        this.connectedProviders.delete(broker.provider);
         if (sanitizeError(error).toLowerCase().includes("required for")) unavailable = true;
         const updated = await this.repository.markFailed(event.eventId, formatError(error), { retryDelayMs: retryBackoffMs(event.attempts, this.options.retryBaseMs, this.options.retryMaxMs) });
         if (updated?.status === "dead") dead += 1; else failed += 1;
@@ -445,48 +477,112 @@ export class EventOutboxDispatcher {
     return { claimed: batch.length, dispatched, failed, dead, skipped: false, reason: unavailable && !dispatched ? "broker_unavailable" : "ok", provider };
   }
 
-  start() {
-    if (this.started) return;
+  async start() {
+    if (this.stopPromise) await this.stopPromise;
+    if (this.started) return this.getStatus();
     this.started = true;
-    if (!this.options.enabled) return;
-    this.timer = setInterval(() => void this.pollOnce(), this.options.pollIntervalMs);
-    void this.initialize();
+    const generation = ++this.lifecycleGeneration;
+    if (!this.options.enabled) return this.getStatus();
+
+    const startup = this.initialize(generation);
+    this.startupPromise = startup;
+    void startup.then(() => {
+      if (this.startupPromise === startup) this.startupPromise = null;
+    }, () => {
+      if (this.startupPromise === startup) this.startupPromise = null;
+    });
+    this.timer = setInterval(() => void this.pollOnce(generation), this.options.pollIntervalMs);
+    return this.getStatus();
   }
 
   async stop() {
+    if (this.stopPromise) return this.stopPromise;
+    const stopping = this.stopCurrentGeneration();
+    this.stopPromise = stopping;
+    try {
+      await stopping;
+    } finally {
+      if (this.stopPromise === stopping) this.stopPromise = null;
+    }
+  }
+
+  private async stopCurrentGeneration(): Promise<void> {
     this.started = false;
+    this.lifecycleGeneration += 1;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    if (this.brokerOverride && this.connectedProviders.has(this.brokerOverride.provider)) await this.brokerOverride.close();
-    else if (!this.brokerOverride) await closeAllEventBrokerPublishers();
+    const startup = this.startupPromise;
+    if (startup) await startup;
+    const activePoll = this.pollPromise;
+    if (activePoll) await activePoll;
+    if (this.brokerOverride) await this.brokerOverride.close();
+    else if (this.readinessBrokerOverrides) {
+      await Promise.all(this.requiredBrokers().map((broker) => broker.close()));
+    } else {
+      await closeAllEventBrokerPublishers();
+    }
     this.connectedProviders.clear();
   }
 
   private defaultProvider(): EventBrokerProvider | "mixed" { return env.EVENT_BROKER_ROUTING_MODE === "policy" ? "mixed" : env.EVENT_BROKER_PROVIDER === "rabbitmq" ? "rabbitmq" : "kafka"; }
-  private async initialize() {
-    const broker = this.brokerOverride || getEventBrokerPublisher();
-    try {
-      await broker.connect();
-      this.connectedProviders.add(broker.provider);
-    } catch (error) {
-      logger.warn(
-        { provider: broker.provider, error: formatError(error) },
-        "event_outbox_dispatcher_broker_warmup_failed",
-      );
+  private requiredBrokers(): EventBrokerPublisher[] {
+    const configured = this.brokerOverride
+      ? [this.brokerOverride]
+      : this.readinessBrokerOverrides || getRequiredEventBrokerPublishers();
+    return [...new Map(configured.map((broker) => [broker.provider, broker])).values()];
+  }
+  private isGenerationActive(generation: number): boolean {
+    return this.started && this.lifecycleGeneration === generation;
+  }
+  private async connectRequiredBrokers(generation: number, logFailures: boolean): Promise<boolean> {
+    const brokers = this.requiredBrokers();
+    const outcomes = await Promise.all(brokers.map(async (broker) => {
+      try {
+        await broker.checkReadiness();
+        return { broker, connected: true as const };
+      } catch (error) {
+        if (logFailures) {
+          logger.warn(
+            { provider: broker.provider, error: formatError(error) },
+            "event_outbox_dispatcher_broker_warmup_failed",
+          );
+        }
+        return { broker, connected: false as const };
+      }
+    }));
+    const active = this.isGenerationActive(generation);
+    for (const outcome of outcomes) {
+      if (active && outcome.connected) this.connectedProviders.add(outcome.broker.provider);
+      else this.connectedProviders.delete(outcome.broker.provider);
     }
-    await this.pollOnce();
+    return active && outcomes.length > 0 && outcomes.every((outcome) => outcome.connected);
+  }
+  private async initialize(generation: number) {
+    await this.connectRequiredBrokers(generation, true);
+    if (!this.isGenerationActive(generation)) return;
+    await this.pollOnce(generation);
   }
   private resolveBroker(topic: string) {
     if (this.brokerOverride) return { provider: this.brokerOverride.provider, publisher: this.brokerOverride };
     const resolved = getEventBrokerPublisherForTopic(topic);
     return { provider: resolved.decision.selectedProvider, publisher: resolved.publisher };
   }
-  private async pollOnce() {
-    if (this.polling) return;
-    this.polling = true;
-    try { await this.dispatchOnce(); this.lastRunAt = nowIso(); }
-    catch (error) { logger.error({ error: formatError(error) }, "event_outbox_dispatcher_tick_failed"); }
-    finally { this.polling = false; }
+  private async pollOnce(generation = this.lifecycleGeneration) {
+    if (!this.isGenerationActive(generation)) return;
+    if (this.pollPromise) return this.pollPromise;
+    const poll = (async () => {
+      try {
+        await this.dispatchOnce();
+        if (this.isGenerationActive(generation)) this.lastRunAt = nowIso();
+      }
+      catch (error) { logger.error({ error: formatError(error) }, "event_outbox_dispatcher_tick_failed"); }
+    })();
+    this.pollPromise = poll;
+    try {
+      await poll;
+    } finally {
+      if (this.pollPromise === poll) this.pollPromise = null;
+    }
   }
 }
 
@@ -496,5 +592,5 @@ export function getEventOutboxDispatcher() {
   if (!singletonDispatcher) singletonDispatcher = new EventOutboxDispatcher(eventOutboxRepository, undefined, { enabled: env.EVENT_OUTBOX_ENABLED && env.EVENT_OUTBOX_DISPATCHER_ENABLED, consumerId: normalizeConsumerId(env.CPO_ENGINE_INSTANCE_ID) });
   return singletonDispatcher;
 }
-export function startEventOutboxDispatcher() { const dispatcher = getEventOutboxDispatcher(); dispatcher.start(); return dispatcher.getStatus(); }
+export async function startEventOutboxDispatcher() { return getEventOutboxDispatcher().start(); }
 export async function stopEventOutboxDispatcher() { if (singletonDispatcher) await singletonDispatcher.stop(); }

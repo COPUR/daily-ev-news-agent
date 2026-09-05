@@ -102,6 +102,15 @@
       "rationale": "HTTP client for connectors and provider adapters."
     },
     {
+      "name": "chart.js",
+      "owner": "dashboard-ui",
+      "usage": [
+        "src/infrastructure/http/dashboardVendorAssets.ts",
+        "public/dashboard/index.html"
+      ],
+      "rationale": "Exactly pinned dashboard chart runtime, exposed only through the versioned same-origin vendor asset route."
+    },
+    {
       "name": "cheerio",
       "owner": "ingestion",
       "usage": [
@@ -342,6 +351,14 @@
         "coverage guards"
       ],
       "rationale": "Unit/integration test framework."
+    },
+    {
+      "name": "yaml",
+      "owner": "platform-security",
+      "usage": [
+        "../scripts/check_supply_chain_guardrails.mjs"
+      ],
+      "rationale": "YAML 1.2 parser for semantic GitHub Actions release-policy validation."
     }
   ]
 }

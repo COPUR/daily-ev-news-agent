@@ -1,9 +1,9 @@
 services:
   mongodb:
-    image: mongo:8.0
+    image: mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongodb-data:/data/db
     healthcheck:
@@ -13,7 +13,7 @@ services:
       retries: 30
 
   mongodb-init:
-    image: mongo:8.0
+    image: mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a
     depends_on:
       mongodb:
         condition: service_healthy
@@ -21,7 +21,7 @@ services:
     command: ["sh", "-c", "mongosh --host mongodb:27017 --quiet --eval 'try { rs.status() } catch (error) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongodb:27017\"}]}) }'"]
 
   kafka:
-    image: docker.redpanda.com/redpandadata/redpanda:v26.1.14
+    image: docker.redpanda.com/redpandadata/redpanda:v26.1.14@sha256:e61a2b5ad26a7c37b50d04c4df42db84e5ddebaa2a453143942fb621b1b09498
     container_name: daily-ev-news-kafka
     command:
       - redpanda
@@ -41,12 +41,12 @@ services:
       - --advertise-kafka-addr
       - PLAINTEXT://kafka:9092
     ports:
-      - "9092:9092"
-      - "9644:9644"
+      - "127.0.0.1:9092:9092"
+      - "127.0.0.1:9644:9644"
     restart: unless-stopped
 
   llm-mock:
-    image: node:24.18.0-bookworm-slim
+    image: node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
     container_name: daily-ev-news-llm-mock
     working_dir: /srv
     command: ["node", "/srv/mock-local-llm.mjs"]
@@ -58,7 +58,7 @@ services:
     volumes:
       - ./scripts/mock-local-llm.mjs:/srv/mock-local-llm.mjs:ro
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     restart: unless-stopped
 
   app:
@@ -67,7 +67,7 @@ services:
       dockerfile: Dockerfile
     container_name: daily-ev-news-agent-node
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     environment:

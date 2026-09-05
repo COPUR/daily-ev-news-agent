@@ -1,15 +1,20 @@
 # API Catalogue
 
-Last reviewed: 2026-08-27
+Last reviewed: 2026-09-05
 
 This catalogue is the route-level inventory for the Node runtime API.
 
 ## 1) Base URL and Routing
 
-API router is mounted twice in `$REPO_ROOT/nodejs/src/server.ts`:
+The API router is mounted through
+`$REPO_ROOT/nodejs/src/routes/apiMount.ts` in this order:
 
-1. root mount: `app.use(apiRouter)`
-2. prefixed mount: `app.use("/api", apiRouter)`
+1. prefixed mount: `app.use("/api", apiRouter)`
+2. root compatibility mount, guarded so it never processes `/api` paths
+
+The order and guard are security-significant: a one-use DPoP proof for an
+`/api` request must not traverse the root router before its prefixed route and
+be rejected as a replay on a second authentication pass.
 
 Every endpoint below is reachable via both forms:
 
@@ -26,12 +31,21 @@ Example:
 | Mode | Main switches | Route protection behavior |
 | --- | --- | --- |
 | Legacy dashboard/internal auth | `OAUTH2_DPOP_ENABLED=false` | Routes are not DPoP-gated. Internal platform auth is still required for internal-protected endpoints (for example `/system/config` and `/system/secrets`). |
-| OAuth2.1 + PKCE + DPoP | `OAUTH2_DPOP_ENABLED=true` plus issuer/audience/JWKS config | All non-bypassed routes pass through DPoP middleware in `$REPO_ROOT/nodejs/src/security/oauthDpop.ts`. |
+| OAuth2.1 + PKCE + DPoP | `OAUTH2_DPOP_ENABLED=true` plus public-origin/issuer/audience/JWKS config | All non-bypassed routes pass through DPoP middleware in `$REPO_ROOT/nodejs/src/security/oauthDpop.ts`. `htu` is derived from the configured public origin, never forwarded headers. |
 
 Default DPoP bypass paths:
 
 1. `/health`
-2. `/health/verbose`
+
+Only status-only `/health` liveness and dependency-backed `/ready` readiness are
+mounted before DPoP as operational endpoints. `/ready` actively checks MongoDB
+and outbox broker connectivity within a bounded deadline and returns no details.
+`/health/verbose` and the public-listener `/metrics` route are mounted after both
+DPoP authentication and route-scope authorization and require
+`system:operations`. Production startup rejects either diagnostic endpoint in
+the OAuth bypass list. Passkey ceremonies and the X OAuth callback are separate
+pre-authentication protocol endpoints with the route-specific controls described
+below.
 
 Internal auth-protected endpoints are enforced by platform admin service authorization:
 
@@ -65,8 +79,16 @@ Reference:
 
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Liveness health | `$REPO_ROOT/nodejs/src/routes/health.ts` |
-| `GET` | `/health/verbose` | Extended runtime/integration probes | `$REPO_ROOT/nodejs/src/routes/health.ts` |
+| `GET` | `/health` | Public status-only liveness (`{"status":"ok"}`) | `$REPO_ROOT/nodejs/src/routes/health.ts` |
+| `GET` | `/ready` | Public status-only live MongoDB/outbox readiness | `$REPO_ROOT/nodejs/src/routes/health.ts` |
+| `GET` | `/health/verbose` | DPoP + `system:operations` diagnostics; external calls only with `probe=true` | `$REPO_ROOT/nodejs/src/routes/health.ts` |
+
+`GET /metrics` is protected by the same DPoP and `system:operations` boundary.
+Cluster Prometheus instead scrapes the separate minimal listener on port 9090,
+which is not part of the public API catalogue and is restricted by NetworkPolicy.
+External verbose-health probes are disabled by default, use DNS-pinned,
+no-proxy/no-redirect bounded clients, share one in-flight execution, and cache
+the sanitized result briefly to prevent caller-driven credentialed fan-out.
 
 ### 3.2 Platform Admin and Runtime Control
 
@@ -99,13 +121,16 @@ configuration. OAuth2/DPoP enforcement still applies when that mode is enabled.
 | --- | --- | --- | --- | --- |
 | `GET` | `/auth/passkeys/status` | Exact allowed browser origin | Return credential count and local bootstrap availability without credential material | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/registration/options` | Local bootstrap for the first credential; active internal session thereafter | Create a one-use registration challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
-| `POST` | `/auth/passkeys/registration/verify` | Challenge, exact origin/RP ID, and user verification | Verify attestation and persist only the public credential, counter, transports, and opaque user handle | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/registration/verify` | Challenge, exact origin/RP ID, user verification, and the same still-active subject/JTI for non-bootstrap enrollment | Verify attestation and persist only the public credential, counter, transports, and opaque user handle | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/authentication/options` | Exact allowed browser origin | Create a one-use discoverable-credential assertion challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/authentication/verify` | Challenge, exact origin/RP ID, user verification, and signature counter | Verify assertion, update usage/counter, and issue a revocable internal JWT session | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 
 `internal_auth_passkeys` stores public-key credential metadata only;
 `internal_auth_passkey_challenges` has a TTL index and challenges are consumed
 atomically. Biometric data and authenticator private keys never reach the API.
+Password-attempt and rate state is atomically shared between replicas in the
+TTL-bound `internal_auth_attempt_states` collection using keyed account/source
+digests rather than raw usernames or addresses.
 When the global `Referrer-Policy` suppresses `Referer`, the read-only status
 request may send `X-Passkey-Origin`; ceremony POSTs still require the browser's
 `Origin` header, and every supplied origin is matched against the server-side
@@ -185,15 +210,27 @@ material.
 
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
-| `POST` | `/pipeline/run` | Synchronous pipeline run | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/preflight` | Required/warning cross-checks for MongoDB, sources, active runs, scheduler, outbox, and active LLM | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
-| `POST` | `/pipeline/run/async` | Preflight-gated async trigger; returns `202` only after the authoritative run record exists | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/operations/preview` | Authenticated, read-only policy preview over a bounded enabled-source set | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/operations/prepare` | Preflight and policy recheck; returns the digest-bound action-time confirmation phrase | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/operations/accept` | Exact-confirmation acceptance through the atomic command/audit/outbox transaction; ingestion only | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `GET` | `/pipeline/operations/:commandId/status` | Caller-bound command, delivery, and minimized run-status projection | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/run` | Compatibility alias for governed trigger acceptance; never executes or publishes directly | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/run/async` | Compatibility alias for governed trigger acceptance; returns the durable command/run receipt | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/page` | Paginated pipeline run history | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId` | Pipeline run detail | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/trace` | Redacted stage, source, advisory, correlation, and safe AI execution evidence | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/output` | Pipeline output payload | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
-| `POST` | `/pipeline/runs/:runId/recover` | Recover from previous failed run | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+| `POST` | `/pipeline/runs/:runId/recover` | Governed retry whose source IDs are derived only from the persisted failed run | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
 | `GET` | `/pipeline/runs/:runId/logs/page` | Paginated run log stream | `$REPO_ROOT/nodejs/src/routes/pipeline.ts` |
+
+Pipeline mutation routes require either the verified OAuth pipeline scope or a
+valid short-lived internal operator token. Clients first call `prepare`, show
+its exact confirmation phrase to the human, and then submit that phrase with
+the same `operation`, `sourceIds`, `idempotencyKey`, and `reason` to `accept`
+(or the corresponding compatibility alias). `forcePost`, `outputLanguage`,
+provider, URL, prompt, and other override fields are rejected. Accepted work is
+always dispatched from the transactional outbox with publishing disabled.
 
 ### 3.5A Scraper Improvement Proposals
 
@@ -240,6 +277,7 @@ alternative channel. Stale governance policy versions are blocked.
 
 | Method | Path | Purpose | Route module |
 | --- | --- | --- | --- |
+| `GET` | `/metrics` | Prometheus process, HTTP, pipeline, connector, and reliability metrics; DPoP + `system:operations` on the public listener | `$REPO_ROOT/nodejs/src/infrastructure/observability/metrics.ts` |
 | `GET` | `/system/logs/page` | Paginated logs | `$REPO_ROOT/nodejs/src/routes/system.ts` |
 | `GET` | `/system/logs/recent` | Recent logs | `$REPO_ROOT/nodejs/src/routes/system.ts` |
 | `GET` | `/system/metrics` | Metrics aggregation (articles/runs/recovery) | `$REPO_ROOT/nodejs/src/routes/system.ts` |
@@ -297,6 +335,17 @@ actor, and sends the exact stored text without another model call. `posting` and
 | `GET` | `/local-llm/sessions/page` | Session list | `$REPO_ROOT/nodejs/src/routes/localLlm.ts` |
 | `GET` | `/local-llm/sessions/:sessionId` | Session detail | `$REPO_ROOT/nodejs/src/routes/localLlm.ts` |
 | `POST` | `/local-llm/sessions/:sessionId/messages` | Session chat message round-trip | `$REPO_ROOT/nodejs/src/routes/localLlm.ts` |
+
+Every gateway path rejects output budgets above 900 tokens, total input above
+60,000 characters, individual messages above 20,000 characters, more than 48
+messages, invalid sampling parameters, and non-public image URLs before provider
+dispatch. HTTP prompt/chat routes are stricter: server-configured models only,
+no inline credentials, 20,000-character user messages, 24 retained history
+entries with a 30,000-character transmission budget, one concurrent inference
+per OAuth principal/client (or trusted client IP in local mode), four globally,
+and twelve admissions per principal per minute. Capacity exhaustion fails
+closed and returns `Retry-After`; no model request is queued silently. These
+process-local admission counters rely on the enforced singleton deployment.
 
 ### 3.10 Dedup Engine API
 

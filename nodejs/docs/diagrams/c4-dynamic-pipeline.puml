@@ -17,7 +17,7 @@ System_Boundary(system, "Daily EV News Agent") {
 
 RelIndex(1, api, sources, "Fetches enabled due sources", "HTTPS/RSS/HTML/JSON")
 RelIndex(2, api, mongo, "Persists raw items and articles through native adapters", "Indexed writes")
-RelIndex(3, api, mongo, "Commits dedup, ranking, daily post, newsletter draft, and outbox atomically where required", "MongoDB transaction")
+RelIndex(3, api, mongo, "Each owning use case commits its aggregate change and required outbox together", "Context-local MongoDB transaction")
 RelIndex(4, api, broker, "Claims and dispatches committed outbox events", "Kafka/RabbitMQ")
 RelIndex(5, editor, api, "Approves one item or newsletter variant", "HTTPS/JSON + DPoP")
 RelIndex(6, api, models, "Requests policy-guarded rewrite", "HTTPS/JSON")

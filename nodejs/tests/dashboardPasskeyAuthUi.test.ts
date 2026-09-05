@@ -23,6 +23,37 @@ describe("dashboard passkey operator access", () => {
     expect(app).toContain('/auth/passkeys/registration/options');
     expect(app).toContain("setInternalAuthSession");
     expect(app).not.toMatch(/localStorage\.setItem\([^\n]*(?:passkey|credential|token|password)/i);
+    expect(app).not.toContain("sessionStorage.setItem");
+    expect(app).not.toContain("sessionStorage.getItem");
+    expect(app).toContain("sessionStorage.removeItem(LEGACY_INTERNAL_AUTH_SESSION_KEY)");
+  });
+
+  it("uses the dedicated internal-session header for every legacy operator boundary", () => {
+    expect(app).toContain('headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`');
+    expect(app).toContain('cleanPath === "/logout"');
+    expect(app).toContain('cleanPath.startsWith("/pipeline/operations/")');
+    expect(app).toContain('cleanPath.startsWith("/catalog/")');
+    expect(app).toContain('cleanPath === "/auth/passkeys/registration/verify"');
+  });
+
+  it("does not accept or persist browser-controlled API base overrides", () => {
+    expect(html).toContain('meta name="daily-ev-api-base"');
+    expect(app).toContain("resolveTrustedApiBase(window.location, configuredApiBase)");
+    expect(app).toContain("trustedApiRequestUrl(trustedApiBase, normalizedPath)");
+    expect(app).not.toContain("dashboardApiBaseOverride");
+    expect(app).not.toContain('params.get("apiBase")');
+    expect(app).not.toContain("API_CANDIDATES");
+  });
+
+  it("renders backend configuration values only through text nodes", () => {
+    const renderTable = app.slice(
+      app.indexOf("function renderTable"),
+      app.indexOf("function formatDateTime"),
+    );
+    expect(renderTable).toContain("root.replaceChildren()");
+    expect(renderTable).toContain("cell.textContent");
+    expect(renderTable).toContain("preformatted.textContent");
+    expect(renderTable).not.toContain("innerHTML");
   });
 
   it("moves loopback-IP users to the valid localhost relying-party domain", () => {

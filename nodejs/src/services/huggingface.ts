@@ -7,6 +7,12 @@ import {
   createLlmPolicyAuditSnapshot,
   type LlmPolicyAuditSnapshot,
 } from "./llmGateway/policy.js";
+import {
+  authorizeLlmEndpoint,
+  llmAxiosRequestConfig,
+  type LlmEndpointAccess,
+} from "./llmGateway/endpointPolicy.js";
+import { LLM_GATEWAY_MAX_OUTPUT_TOKENS } from "./llmGateway/limits.js";
 
 type InferenceProviderMap = Record<string, { status?: string }>;
 
@@ -96,7 +102,14 @@ function extractChatCompletionContent(data: unknown): string | null {
 
 async function resolveProviderForModel(modelId: string, timeoutMs: number): Promise<string | null> {
   try {
-    const response = await axios.get(modelInfoEndpoint(modelId), { timeout: timeoutMs });
+    const access = await authorizeLlmEndpoint({
+      kind: "huggingface",
+      endpointUrl: "https://huggingface.co",
+    });
+    const response = await axios.get(
+      modelInfoEndpoint(modelId),
+      llmAxiosRequestConfig({ access, timeoutMs }),
+    );
     const mapping = (response.data?.inferenceProviderMapping || {}) as InferenceProviderMap;
     const providers = Object.entries(mapping)
       .filter(([, info]) => String(info?.status || "").toLowerCase() === "live")
@@ -108,7 +121,9 @@ async function resolveProviderForModel(modelId: string, timeoutMs: number): Prom
 }
 
 export async function runHuggingFacePrompt(args: {
-  apiKey: string;
+  apiKey?: string;
+  serverApiKey?: string;
+  configuredEndpointUrl?: string;
   modelId: string;
   prompt: string;
   timeoutMs: number;
@@ -145,23 +160,46 @@ export async function runHuggingFacePrompt(args: {
         response: responseAudit,
         requestPayload: context.requestPayload,
         responsePayload: context.responsePayload,
+        metadata: {
+          endpointTrust: endpointAccess.trust,
+          credentialSource: callerApiKey ? "caller" : apiKey ? "server" : "none",
+        },
       }));
     }
     return context.outputText;
   };
 
-  const headers = {
-    Authorization: `Bearer ${args.apiKey}`,
+  const cleanEndpointUrl = typeof args.endpointUrl === "string" ? args.endpointUrl.trim() : "";
+  const endpointAccess = await authorizeLlmEndpoint({
+    kind: "huggingface",
+    endpointUrl: cleanEndpointUrl || "https://router.huggingface.co",
+    configuredEndpointUrls: args.configuredEndpointUrl ? [args.configuredEndpointUrl] : [],
+  });
+  const callerApiKey = String(args.apiKey || "").trim();
+  const apiKey = callerApiKey || (
+    endpointAccess.mayUseServerCredential
+      ? String(args.serverApiKey || "").trim()
+      : ""
+  );
+  if (!apiKey && !cleanEndpointUrl) {
+    throw new Error("HUGGINGFACE_API_KEY is missing");
+  }
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   const temperature = typeof args.temperature === "number" ? args.temperature : 0.2;
   const topP = typeof args.topP === "number" ? args.topP : undefined;
   const topK = typeof args.topK === "number" ? args.topK : undefined;
   const minP = typeof args.minP === "number" ? args.minP : undefined;
-  const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : 1400;
+  const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : LLM_GATEWAY_MAX_OUTPUT_TOKENS;
+  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > LLM_GATEWAY_MAX_OUTPUT_TOKENS) {
+    throw new Error(`maxTokens must be an integer between 1 and ${LLM_GATEWAY_MAX_OUTPUT_TOKENS}`);
+  }
 
-  const cleanEndpointUrl = typeof args.endpointUrl === "string" ? args.endpointUrl.trim() : "";
-  const baseEndpointUrl = cleanEndpointUrl.replace(/\/+$/, "");
+  const baseEndpointUrl = cleanEndpointUrl
+    ? endpointAccess.endpointUrl.replace(/\/+$/, "")
+    : "";
   const endpointCandidates: Array<{ kind: "chat" | "text"; url: string }> = [];
 
   if (baseEndpointUrl) {
@@ -189,7 +227,7 @@ export async function runHuggingFacePrompt(args: {
         const response = await axios.post(
           candidate.url,
           requestPayload,
-          { timeout: args.timeoutMs, headers },
+          llmAxiosRequestConfig({ access: endpointAccess, timeoutMs: args.timeoutMs, headers }),
         );
         const content = extractChatCompletionContent(response.data);
         if (content && content.trim()) {
@@ -222,7 +260,7 @@ export async function runHuggingFacePrompt(args: {
       const response = await axios.post(
         candidate.url,
         requestPayload,
-        { timeout: args.timeoutMs, headers },
+        llmAxiosRequestConfig({ access: endpointAccess, timeoutMs: args.timeoutMs, headers }),
       );
       const outputText = extractHuggingFaceGeneratedText(response.data);
       return emitAudit({
@@ -245,10 +283,18 @@ export async function runHuggingFacePrompt(args: {
         endpointError = error;
       }
     }
-    // Endpoint misconfigured/unreachable; fall back to router methods below.
-    void endpointError;
+    if (endpointAccess.trust !== "official") {
+      if (axios.isAxiosError(endpointError)) {
+        const detail = normalizeError(endpointError.response?.data || endpointError.message);
+        throw new Error(detail || "unknown Hugging Face endpoint error");
+      }
+      throw endpointError instanceof Error
+        ? endpointError
+        : new Error("unknown Hugging Face endpoint error");
+    }
   }
 
+  const routerAccess: LlmEndpointAccess = endpointAccess;
   const provider = await resolveProviderForModel(args.modelId, args.timeoutMs);
   if (provider) {
     try {
@@ -261,7 +307,7 @@ export async function runHuggingFacePrompt(args: {
           max_tokens: maxTokens,
           ...(typeof topP === "number" ? { top_p: topP } : {}),
         },
-        { timeout: args.timeoutMs, headers },
+        llmAxiosRequestConfig({ access: routerAccess, timeoutMs: args.timeoutMs, headers }),
       );
       const content = extractChatCompletionContent(response.data);
       if (content && content.trim()) {
@@ -310,7 +356,7 @@ export async function runHuggingFacePrompt(args: {
           wait_for_model: true,
         },
       },
-      { timeout: args.timeoutMs, headers },
+      llmAxiosRequestConfig({ access: routerAccess, timeoutMs: args.timeoutMs, headers }),
     );
     const outputText = extractHuggingFaceGeneratedText(response.data);
     return emitAudit({

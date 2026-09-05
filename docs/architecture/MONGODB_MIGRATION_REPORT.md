@@ -1,5 +1,12 @@
 # MongoDB Native Migration and Decommission Report
 
+> Point-in-time migration evidence. The storage-engine decommission remains
+> valid, but a 2026-08-31 architecture audit found legacy HTTP routes that import
+> infrastructure MongoDB models directly and incomplete durable consumer-inbox
+> coverage. Current boundary status is in
+> [the DDD consolidation](../DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md) and
+> [the backlog](../../BACKLOG.md).
+
 - Completed: 2026-08-05
 - Last reverified: 2026-08-06
 - Authoritative database: `daily_ev_news_agent`
@@ -247,7 +254,7 @@ Sharding may be approved only after all of these gates pass:
 | MongoDB unavailable | Buffering is disabled; requests fail promptly rather than queue invisibly | Health failure, pool/selection alerts; restore or fail over |
 | Transaction abort/unknown commit | Transaction callback is retried by the driver where safe; idempotency protects repeats | Abort/error metrics and idempotency-conflict audit |
 | Broker/Redis/Elasticsearch outage | MongoDB mutation and outbox remain authoritative; projections lag | Outbox-age/DLQ alerts; replay after dependency recovery |
-| Duplicate event delivery | Unique idempotency keys and consumer offsets prevent duplicate authority changes | Conflict metrics and replay audit |
+| Duplicate event delivery | Stable event identities enable deduplication, but offsets are dispatch markers; only consumers with a durable inbox claim protect authority today | Conflict metrics, replay audit, and `PLAT-002` inbox coverage tests |
 | Bad shard key or skew (future) | No shard activation is allowed by the policy gate | `analyzeShardKey`, chunk/balancer/skew alerts; reshard only through approved runbook |
 | Backup corruption/operator error | No destructive restore over the authority | Restore into isolation, reconcile counts/references/hash, then controlled URI switch |
 

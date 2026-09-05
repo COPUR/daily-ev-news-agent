@@ -1,15 +1,13 @@
 import {
   SignJWT,
   exportJWK,
-  importJWK,
   type JWK,
-  type KeyLike,
   generateKeyPair,
 } from "jose";
 
 export type DpopKeyPair = {
   alg: "ES256";
-  privateJwk: JWK;
+  privateKey: CryptoKey | Uint8Array;
   publicJwk: JWK;
 };
 
@@ -21,18 +19,20 @@ async function sha256Base64Url(value: string): Promise<string> {
 }
 
 export async function generateDpopKeyPair(): Promise<DpopKeyPair> {
-  const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
-  const privateJwk = await exportJWK(privateKey);
+  const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: false });
   const publicJwk = await exportJWK(publicKey);
   return {
     alg: "ES256",
-    privateJwk,
+    privateKey,
     publicJwk,
   };
 }
 
-async function importPrivateKey(jwk: JWK): Promise<CryptoKey | KeyLike | Uint8Array> {
-  return importJWK(jwk, "ES256");
+export function canonicalizeDpopHtu(value: string): string {
+  const url = new URL(String(value || ""));
+  url.search = "";
+  url.hash = "";
+  return url.toString();
 }
 
 export async function createDpopProof(args: {
@@ -42,11 +42,10 @@ export async function createDpopProof(args: {
   accessToken?: string;
   nonce?: string;
 }): Promise<string> {
-  const key = await importPrivateKey(args.keyPair.privateJwk);
   const iat = Math.floor(Date.now() / 1000);
   const jwt = new SignJWT({
     htm: String(args.htm || "GET").toUpperCase(),
-    htu: String(args.htu || ""),
+    htu: canonicalizeDpopHtu(args.htu),
     iat,
     jti: crypto.randomUUID(),
     ...(args.nonce ? { nonce: args.nonce } : {}),
@@ -58,5 +57,5 @@ export async function createDpopProof(args: {
       jwk: args.keyPair.publicJwk,
     });
 
-  return jwt.sign(key);
+  return jwt.sign(args.keyPair.privateKey);
 }

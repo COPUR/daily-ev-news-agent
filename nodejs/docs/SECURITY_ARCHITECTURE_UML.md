@@ -7,7 +7,8 @@ dashboard uses WebAuthn passkeys to obtain short-lived internal JWT sessions for
 administrative routes. Public credential metadata lives in
 `internal_auth_passkeys`; one-use ceremonies live temporarily in
 `internal_auth_passkey_challenges`; active token lifecycle records live in
-`internal_auth_tokens`. Runtime secrets are AES-encrypted envelopes in
+`internal_auth_tokens`; shared, source-scoped lock/rate state lives temporarily
+in `internal_auth_attempt_states`. Runtime secrets are AES-encrypted envelopes in
 `runtime_secrets`; their master key is supplied from the process/workload secret
 boundary and is never stored beside ciphertext.
 

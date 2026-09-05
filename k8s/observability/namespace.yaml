@@ -4,6 +4,7 @@ metadata:
   name: observability
   labels:
     app.kubernetes.io/part-of: daily-ev-news-agent
+    security.daily-ev-news.io/metrics: "true"
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted

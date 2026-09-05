@@ -202,7 +202,7 @@ export async function generateArticleVariant(args: {
         model: env.LOCAL_LLM_MODEL,
         messages: [{ role: "user", content: activePrompt }],
         temperature: 0.6,
-        maxTokens: 1200,
+        maxTokens: 900,
         jsonSchema: STEERF0CUS_NEWSLETTER_JSON_SCHEMA,
         timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
       });

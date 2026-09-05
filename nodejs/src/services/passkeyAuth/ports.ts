@@ -1,6 +1,11 @@
 export type PasskeyCeremony = "registration" | "authentication";
 export type PasskeyAuthorization = "bootstrap" | "session";
 
+export type PasskeySessionAuthorization = {
+  username: string;
+  jti: string;
+};
+
 export class PasskeyCredentialConflictError extends Error {
   constructor() {
     super("Passkey credential already exists");
@@ -33,6 +38,8 @@ export type PasskeyChallengeRecord = {
   username: string;
   userHandle: string | null;
   authorization: PasskeyAuthorization;
+  sessionSubject: string | null;
+  sessionJti: string | null;
   expiresAt: Date;
 };
 
@@ -42,7 +49,13 @@ export interface PasskeyRepositoryPort {
   listCredentialsByRpId(rpId: string): Promise<PasskeyCredentialRecord[]>;
   findCredential(credentialId: string): Promise<PasskeyCredentialRecord | null>;
   createCredential(credential: PasskeyCredentialRecord): Promise<void>;
-  updateCredentialUsage(credentialId: string, counter: number, backedUp: boolean, usedAt: Date): Promise<void>;
+  updateCredentialUsage(
+    credentialId: string,
+    expectedCounter: number,
+    newCounter: number,
+    backedUp: boolean,
+    usedAt: Date,
+  ): Promise<boolean>;
   createChallenge(challenge: PasskeyChallengeRecord): Promise<void>;
   consumeChallenge(id: string, ceremony: PasskeyCeremony, now: Date): Promise<PasskeyChallengeRecord | null>;
 }

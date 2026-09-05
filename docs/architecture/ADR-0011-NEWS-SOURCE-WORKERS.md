@@ -34,7 +34,14 @@ avoid repeated requests and incorrect access decisions.
 6. Route RSS, HTML, redirects, discovered feeds, and Playwright subrequests
    through the public HTTP policy. Resolve and pin DNS, reject private and
    reserved ranges, limit redirects and response size, and evaluate cached
-   user-agent-specific robots rules before fetching content.
+   user-agent-specific robots rules before fetching content. Chromium itself
+   has deny-all egress through a loopback rejection proxy and disabled direct
+   DNS/UDP paths; intercepted HTTP(S) requests are fulfilled only by the pinned
+   Node client. Each render has request-count, aggregate-byte, per-response,
+   concurrency, and timeout bounds. Every document navigation, including each
+   browser-followed redirect, is authorized against robots policy before its
+   transport opens, and upstream requests always use the configured fixed
+   `USER_AGENT`.
 7. Apply Kubernetes egress policy as defense in depth: scraper workloads may
    use public ports 80 and 443 but private and reserved CIDRs remain excluded.
 8. Persist source attempt state independently from successful fetch cadence.

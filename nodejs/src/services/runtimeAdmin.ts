@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import path from "node:path";
 import { env } from "../config/env.js";
 import { RuntimeSecretModel } from "../infrastructure/mongodb/models.js";
 import {
@@ -126,7 +125,6 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "KAFKA_BROKERS_CSV", type: "string", description: "Kafka broker list (csv)" },
   { key: "KAFKA_CLIENT_ID", type: "string", description: "Kafka client id for outbox dispatcher publisher" },
   { key: "KAFKA_TOPIC_PREFIX", type: "string", description: "Optional topic prefix for Kafka publish routing" },
-  { key: "RABBITMQ_URL", type: "string", description: "RabbitMQ connection URL" },
   { key: "RABBITMQ_EXCHANGE", type: "string", description: "RabbitMQ exchange for event publish" },
   { key: "RABBITMQ_ROUTING_PREFIX", type: "string", description: "Optional RabbitMQ routing key prefix" },
   { key: "SUPPORTED_SCRAPE_LANGUAGES_CSV", type: "string", description: "Supported scrape languages" },
@@ -150,6 +148,9 @@ const SECRET_KEYS = [
   "INTERNAL_AUTH_PASSWORD",
   "INTERNAL_AUTH_PASSWORD_HASH",
   "INTERNAL_AUTH_JWT_SECRET",
+  // AMQP URIs commonly embed userinfo. Treat the entire URI as a secret so a
+  // system:config principal cannot retrieve broker credentials.
+  "RABBITMQ_URL",
 ] as const;
 
 type SecretKey = (typeof SECRET_KEYS)[number];
@@ -165,7 +166,7 @@ function asSecretKey(key: string): SecretKey {
 }
 
 function envPath() {
-  return path.resolve(process.cwd(), ".env");
+  return env.RUNTIME_CONFIG_FILE;
 }
 
 function ensureEnvFile() {
@@ -195,6 +196,12 @@ function loadEnvFileMap(): Map<string, string> {
 function persistEnvMap(map: Map<string, string>) {
   const lines = [...map.entries()].map(([key, value]) => `${key}=${value}`);
   fs.writeFileSync(ensureEnvFile(), lines.join("\n") + "\n", "utf-8");
+}
+
+function runtimeConfigWritable(): boolean {
+  return !["0", "false", "no", "off"].includes(
+    String(process.env.RUNTIME_CONFIG_WRITABLE ?? "true").trim().toLowerCase(),
+  );
 }
 
 function coerce(spec: ConfigSpec, raw: string): string {
@@ -256,9 +263,60 @@ function stripSecretFromEnvFile(secretKey: SecretKey) {
   persistEnvMap(map);
 }
 
+/**
+ * Older releases treated RABBITMQ_URL as ordinary runtime configuration even
+ * though AMQP URIs commonly contain credentials. On startup, migrate only a
+ * credential-bearing legacy file value into encrypted MongoDB storage. A
+ * pre-existing encrypted value wins after successful decryption. Read-only
+ * production files fail closed and require an operator-managed secret rollout.
+ */
+export async function migrateLegacyPlaintextRabbitMqSecret() {
+  const map = loadEnvFileMap();
+  const plainText = String(map.get("RABBITMQ_URL") || "").trim();
+  if (!plainText) return { migrated: false, stripped: false };
+  let parsed: URL;
+  try {
+    parsed = new URL(plainText);
+  } catch {
+    throw new Error("Legacy RABBITMQ_URL in runtime configuration is not a valid URL");
+  }
+  if (!(["amqp:", "amqps:"] as string[]).includes(parsed.protocol)) {
+    throw new Error("Legacy RABBITMQ_URL must use amqp or amqps");
+  }
+  if (!parsed.username && !parsed.password) {
+    return { migrated: false, stripped: false };
+  }
+  if (!runtimeConfigWritable()) {
+    throw new Error(
+      "Credential-bearing RABBITMQ_URL exists in a read-only runtime config; move it to the encrypted secret store before rollout",
+    );
+  }
+  const masterKey = resolveRuntimeSecretMasterKey(true);
+  const existing = await RuntimeSecretModel.findOne({ _id: "RABBITMQ_URL" }).lean() as Record<string, any> | null;
+  if (existing) {
+    const storedValue = decryptRuntimeSecret(existing.encryptedValue, masterKey);
+    setRuntimeSecretValue("RABBITMQ_URL", storedValue);
+    stripSecretFromEnvFile("RABBITMQ_URL");
+    return { migrated: false, stripped: true };
+  }
+  const encryptedValue = encryptRuntimeSecret(plainText, masterKey);
+  await RuntimeSecretModel.updateOne(
+    { _id: "RABBITMQ_URL" },
+    { $set: { encryptedValue, maskedPreview: mask(plainText) } },
+    { upsert: true },
+  );
+  stripSecretFromEnvFile("RABBITMQ_URL");
+  setRuntimeSecretValue("RABBITMQ_URL", plainText);
+  return { migrated: true, stripped: true };
+}
+
 export async function hydrateRuntimeSecretsFromDb(force = false, options: { log?: boolean } = {}) {
   if (runtimeSecretsHydrated && !force) {
     return { loaded: 0, failed: 0, skipped: true };
+  }
+  const legacyRabbitMq = await migrateLegacyPlaintextRabbitMqSecret();
+  if ((legacyRabbitMq.migrated || legacyRabbitMq.stripped) && options.log !== false) {
+    logger.warn(legacyRabbitMq, "legacy_plaintext_rabbitmq_secret_migrated");
   }
   const rows = await RuntimeSecretModel.find({}).lean() as Array<Record<string, any>>;
   if (rows.length === 0) {
@@ -328,10 +386,7 @@ export function updateConfig(key: string, value: string) {
   const spec = CONFIG_SPECS.find((item) => item.key === key);
   if (!spec) throw new Error(`unsupported config key: ${key}`);
 
-  const configWritable = !["0", "false", "no", "off"].includes(
-    String(process.env.RUNTIME_CONFIG_WRITABLE ?? "true").trim().toLowerCase(),
-  );
-  if (!configWritable) {
+  if (!runtimeConfigWritable()) {
     throw new Error(
       "runtime configuration is deployment-managed; update the Kubernetes ConfigMap and roll out the workload",
     );

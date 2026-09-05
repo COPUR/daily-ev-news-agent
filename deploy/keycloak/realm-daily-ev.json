@@ -18,18 +18,23 @@
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
-      "fullScopeAllowed": true,
+      "fullScopeAllowed": false,
       "redirectUris": [
-        "http://127.0.0.1:5173/*",
-        "http://localhost:5173/*"
+        "http://127.0.0.1:5173/",
+        "http://localhost:5173/"
       ],
       "webOrigins": [
         "http://127.0.0.1:5173",
         "http://localhost:5173"
       ],
       "attributes": {
-        "pkce.code.challenge.method": "S256"
+        "pkce.code.challenge.method": "S256",
+        "dpop.bound.access.tokens": "true"
       },
+      "defaultClientScopes": [
+        "basic",
+        "news:read"
+      ],
       "protocolMappers": [
         {
           "name": "audience",
@@ -49,16 +54,53 @@
       "name": "Daily EV API",
       "enabled": true,
       "publicClient": false,
+      "bearerOnly": true,
       "protocol": "openid-connect",
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
-      "serviceAccountsEnabled": true,
-      "clientAuthenticatorType": "client-secret"
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false
     }
   ],
   "clientScopes": [
     {
-      "name": "dpop",
+      "name": "basic",
+      "description": "OpenID Connect basic identity claims required by the resource server",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "auth_time",
+            "jsonType.label": "long"
+          }
+        }
+      ]
+    },
+    {
+      "name": "news:read",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true"

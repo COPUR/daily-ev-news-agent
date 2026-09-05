@@ -27,10 +27,32 @@ This project follows practical, testable principles for local-first operation.
 
 ## 5) Reproducible delivery
 - CI validates principles, compiles code, runs tests, and smoke-tests Docker Compose.
-- Release workflow publishes multi-arch images to GHCR.
+- Release packaging publishes multi-arch images to GHCR; it is not an environment
+  deployment. Each platform is built once and pushed by digest; the assembled
+  digest is scanned on AMD64 and ARM64, ARM64-smoked, provenance-attested,
+  keylessly signed, verified, and only then promoted. A commit SHA identifies
+  source and a registry digest identifies immutable image content.
+  Release/SHA-shaped/`latest` tags are mutable registry concepts and never
+  deployment pins; the release workflow additionally refuses to overwrite its
+  release/SHA locators with different content.
 - Repository hygiene enforces Node-only artifacts (no Python sources/caches/virtualenvs).
 
-## 6) Development guardrail: secrets recipe
+## 6) Domain ownership and integration
+
+- A bounded context owns its aggregates, invariants, persistence, commands, and
+  public events. Another context cannot import its repositories or mutate its
+  collections.
+- Event delivery, model providers, observability, caches, and projections are
+  platform mechanisms; none is business authority.
+- Aggregate state and required outbox events commit in one local transaction.
+  Cross-context workflows use idempotent commands/events and reconciliation, not
+  a distributed transaction or an exactly-once claim.
+- Transport DTOs, UI serializers, provider payloads, Mongoose documents, and
+  domain types remain distinct boundary representations.
+- A runtime or service extraction requires workload evidence and an ADR covering
+  ownership, data migration, compatibility, failure recovery, rollback, and cost.
+
+## 7) Development guardrail: secrets recipe
 Use this recipe for all credentials and sensitive values:
 
 1. Define only non-secret defaults in `.env.example`.

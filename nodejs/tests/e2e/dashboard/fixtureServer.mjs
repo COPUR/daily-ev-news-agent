@@ -48,11 +48,26 @@ function workflowSummary(proposals) {
   };
 }
 
+function readyPipelinePreflight() {
+  return {
+    ready: true,
+    checkedAt: nowIso(),
+    checks: [
+      { id: "database.mongodb", label: "MongoDB authority", status: "ready", required: true, detail: "replica-set writable endpoint is reachable." },
+      { id: "sources.enabled", label: "Enabled sources", status: "ready", required: true, detail: "2 enabled source(s) are available." },
+      { id: "pipeline.active_run", label: "Active pipeline lease", status: "ready", required: true, detail: "No conflicting pipeline run is active." },
+    ],
+    blockers: [],
+    warnings: [],
+  };
+}
+
 export async function startDashboardFixtureServer() {
   const state = createDashboardSeed();
   const requests = [];
   let showProposals = true;
   let nextSourceId = 2;
+  let preparedPipelineConfirmation = "";
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://localhost");
@@ -69,7 +84,7 @@ export async function startDashboardFixtureServer() {
     if (url.pathname === "/dashboard" || url.pathname === "/dashboard/") {
       const html = await readFile(path.join(dashboardRoot, "index.html"), "utf8");
       const isolatedHtml = html.replace(
-        '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>',
+        '<script src="./vendor/chart-4.5.1.umd.js"></script>',
         '<script>window.Chart = class { destroy() {} };</script>',
       );
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -112,7 +127,29 @@ export async function startDashboardFixtureServer() {
       });
     }
     if (url.pathname === "/auth/passkeys/status") {
-      return json(response, 200, { configured: false, configuredCount: 0, bootstrapAvailable: false });
+      return json(response, 200, { configured: true, configuredCount: 1, bootstrapAvailable: false });
+    }
+    if (url.pathname === "/auth/passkeys/authentication/options" && method === "POST") {
+      return json(response, 200, {
+        challengeId: "fixture-passkey-challenge",
+        options: {
+          challenge: "Zml4dHVyZS1wYXNza2V5LWNoYWxsZW5nZQ",
+          rpId: "localhost",
+          timeout: 60_000,
+          userVerification: "required",
+          allowCredentials: [],
+        },
+      });
+    }
+    if (url.pathname === "/auth/passkeys/authentication/verify" && method === "POST") {
+      return json(response, 200, {
+        token: "fixture-session-token",
+        tokenType: "Bearer",
+        username: "fixture-operator",
+        issuedAt: "2026-08-10T00:00:00.000Z",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        expiresInSeconds: 2_300_000_000,
+      });
     }
     if (url.pathname === "/oauth/x/status") {
       return json(response, 200, {
@@ -212,20 +249,23 @@ export async function startDashboardFixtureServer() {
     }
 
     if (url.pathname === "/pipeline/preflight") {
+      return json(response, 200, readyPipelinePreflight());
+    }
+    if (url.pathname === "/pipeline/operations/prepare" && method === "POST") {
+      const idempotencyKey = String(body?.idempotencyKey || "");
+      preparedPipelineConfirmation = `RUN_PIPELINE|trigger|${idempotencyKey}|${"e".repeat(64)}`;
       return json(response, 200, {
-        ready: true,
-        checkedAt: nowIso(),
-        checks: [
-          { id: "database.mongodb", label: "MongoDB authority", status: "ready", required: true, detail: "replica-set writable endpoint is reachable." },
-          { id: "sources.enabled", label: "Enabled sources", status: "ready", required: true, detail: "2 enabled source(s) are available." },
-          { id: "pipeline.active_run", label: "Active pipeline lease", status: "ready", required: true, detail: "No conflicting pipeline run is active." },
-        ],
-        blockers: [],
-        warnings: [],
+        confirmationPhrase: preparedPipelineConfirmation,
+        preflight: readyPipelinePreflight(),
       });
     }
     if (url.pathname === "/pipeline/runs/page") return json(response, 200, page([state.run]));
-    if (url.pathname === "/pipeline/run/async" && method === "POST") return json(response, 202, { runId: "run-e2e-pipeline" });
+    if (url.pathname === "/pipeline/run/async" && method === "POST") {
+      if (!preparedPipelineConfirmation || body?.confirmation !== preparedPipelineConfirmation) {
+        return json(response, 400, { detail: "Action-time pipeline confirmation did not match.", code: "pipeline_confirmation_mismatch" });
+      }
+      return json(response, 202, { runId: "run-e2e-pipeline" });
+    }
     if (/^\/pipeline\/runs\/[^/]+\/logs\/page$/.test(url.pathname)) {
       const offset = Number(url.searchParams.get("offset") || 0);
       return json(response, 200, page(offset ? [] : [{ ts: nowIso(), level: "info", step: "post_generation", message: "Fixture pipeline completed" }]));

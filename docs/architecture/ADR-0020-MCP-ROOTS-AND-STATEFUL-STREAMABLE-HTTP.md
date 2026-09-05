@@ -41,12 +41,29 @@ client session and server-to-client communication.
 7. The editorial Streamable HTTP adapter is stateful. Initialization creates a
    cryptographically random session ID; all later requests require that ID.
    Unknown IDs fail with 404 and absent/invalid IDs fail with 400.
-8. Each session is bound to the validated OAuth client ID and subject. A valid
-   token for a different identity cannot attach to an existing session. The
-   process holds at most 100 active sessions and closes them during shutdown.
+8. Each session is bound to the validated OAuth client ID, subject,
+   initialization-token expiry, and initialization scope ceiling. A valid token
+   for a different identity cannot attach, a later token cannot elevate the
+   ceiling or extend the session lifetime, and expiry requires initialization of
+   a new session. The process holds at most 100 active sessions and closes them
+   during shutdown.
 9. SSE response mode remains enabled (`enableJsonResponse: false`). Stateless
    and JSON-only configurations are rejected by repository guardrails because
    they reduce the negotiated feature set this workflow requires.
+10. Short requests have per-session and per-principal in-flight limits and a
+    per-principal post-initialization rate limit. The one long-lived standalone
+    GET/SSE stream is accounted separately. Sampling and elicitation carry the
+    originating request ID so privileged requests remain on their POST response
+    stream instead of crossing a narrower standalone channel.
+11. JSON-RPC response IDs are not authorization. Each outbound Sampling or
+    elicitation request is bound to the originating tool request's principal,
+    scopes, and token expiry. Incoming results, errors, cancellation, and
+    progress are checked against the correct directional ID space before
+    transport dispatch. A token narrowed below that requirement cannot act as a
+    confused deputy.
+12. JSON-RPC batch POSTs are unsupported and rejected before session admission.
+    Per-principal rate and concurrency limits therefore account for exactly one
+    message, rather than one HTTP envelope containing unbounded parallel work.
 
 ## Protocol Lifecycle
 

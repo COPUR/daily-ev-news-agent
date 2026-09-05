@@ -3,9 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Build/deployment-owned. Leave empty for the dashboard's own origin, or set one exact trusted API base. -->
+    <meta name="daily-ev-api-base" content="" />
     <title>Daily EV News Agent - Node</title>
     <link rel="stylesheet" href="./style.css" />
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="./vendor/chart-4.5.1.umd.js"></script>
   </head>
   <body>
     <header class="app-header">
@@ -744,7 +746,7 @@
             </select>
           </label>
           <label>Temp <input id="localLlmTemperatureInput" value="0.6" /></label>
-          <label>Max tokens <input id="localLlmMaxTokensInput" value="1200" /></label>
+          <label>Max tokens <input id="localLlmMaxTokensInput" type="number" min="1" max="900" value="900" /></label>
           <button id="localLlmSendPromptBtn" type="button">Send Prompt</button>
         </div>
 
@@ -793,7 +795,7 @@
         <div class="row">
           <label class="inline-field">Max input tokens <input id="llmEditorMaxInputTokens" value="7000" /></label>
           <label class="inline-field">Overlap tokens <input id="llmEditorOverlapTokens" value="400" /></label>
-          <label class="inline-field">Output tokens <input id="llmEditorOutputTokens" value="1400" /></label>
+          <label class="inline-field">Output tokens <input id="llmEditorOutputTokens" type="number" min="128" max="900" value="900" /></label>
           <label class="inline-field">Temperature <input id="llmEditorTemperature" value="0.2" /></label>
           <label class="inline-field">Chunk <select id="llmEditorChunkIndex"></select></label>
         </div>

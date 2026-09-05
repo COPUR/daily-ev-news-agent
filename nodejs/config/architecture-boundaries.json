@@ -75,6 +75,11 @@
       "fromPrefix": "nodejs/src/routes/platformAdmin.ts",
       "toPrefix": "nodejs/src/services/scheduler.ts",
       "reason": "Platform admin route must dispatch scheduler commands via platformAdmin service boundary."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/internalAuth.ts",
+      "toPrefix": "nodejs/src/infrastructure/mongodb/",
+      "reason": "Internal auth application policy must use its token repository port; MongoDB belongs in the infrastructure adapter."
     }
   ],
   "packageImportPolicies": [

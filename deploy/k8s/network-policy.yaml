@@ -1,0 +1,90 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: daily-ev-news-app-default-deny
+  namespace: daily-ev-news
+spec:
+  podSelector:
+    matchLabels:
+      app: daily-ev-news-app
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Label the approved ingress-controller namespace with
+    # security.daily-ev-news.io/ingress: "true" before deployment. With no
+    # matching namespace, the API remains unreachable rather than opening a
+    # broad cluster ingress path.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              security.daily-ev-news.io/ingress: "true"
+      ports:
+        - protocol: TCP
+          port: 8000
+    # The unauthenticated scrape listener is reachable only from a namespace
+    # explicitly admitted for monitoring; it is never exposed through ingress.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              security.daily-ev-news.io/metrics: "true"
+      ports:
+        - protocol: TCP
+          port: 9090
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # A same-namespace MongoDB is permitted only through its exact workload
+    # label. Managed/private MongoDB requires an environment overlay containing
+    # only its approved CIDRs; do not add unrestricted private-network egress.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mongodb
+      ports:
+        - protocol: TCP
+          port: 27017
+    # Durable outbox delivery is restricted to the exact same-namespace
+    # RabbitMQ workload label and TLS listener. A managed broker requires a
+    # reviewed overlay with only its resolved private endpoint CIDRs.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+      ports:
+        - protocol: TCP
+          port: 5671
+    # News retrieval, OIDC discovery/JWKS, EPDK, and hosted model providers use
+    # public TLS. Application-layer DNS pinning and URL policies remain the
+    # hostname controls because Kubernetes NetworkPolicy is IP/port based.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.0.2.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 198.51.100.0/24
+              - 203.0.113.0/24
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - protocol: TCP
+          port: 443

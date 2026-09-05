@@ -32,3 +32,6 @@ spec:
     - name: http
       port: 8000
       targetPort: http
+    - name: metrics
+      port: 9090
+      targetPort: metrics

@@ -12,6 +12,12 @@ import {
   createLlmPolicyAuditSnapshot,
   type LlmPolicyAuditSnapshot,
 } from "./policy.js";
+import {
+  authorizeHostedSdkEndpoint,
+  authorizeLlmEndpoint,
+  llmAxiosRequestConfig,
+} from "./endpointPolicy.js";
+import { LLM_GATEWAY_MAX_OUTPUT_TOKENS, LLM_GATEWAY_MAX_TIMEOUT_MS } from "./limits.js";
 
 function asNonEmptyString(value: unknown): string | null {
   const normalized = String(value ?? "").trim();
@@ -71,14 +77,6 @@ function textOnlyMessages(messages: LlmGatewayMessage[]): Array<{ role: "system"
   }));
 }
 
-function resolveHuggingFaceApiKey(args: { apiKey?: string }): string {
-  const apiKey = asNonEmptyString(args.apiKey) || asNonEmptyString(env.HUGGINGFACE_API_KEY);
-  if (!apiKey) {
-    throw new Error("HUGGINGFACE_API_KEY is missing");
-  }
-  return apiKey;
-}
-
 function resolveModel(provider: LlmGatewayProvider, args: { model?: string }): string {
   const requested = asNonEmptyString(args.model);
   if (requested) return requested;
@@ -112,10 +110,14 @@ function createAnthropicStrategy(): LlmProviderStrategyPort {
       const promptAudit = buildPromptPolicyAudit({ text: promptText });
       assertPolicyAllowed(promptAudit);
 
+      const endpointAccess = authorizeHostedSdkEndpoint({
+        provider: "anthropic",
+        requestedEndpointUrl: args.endpointUrl,
+      });
       const apiKey = asNonEmptyString(args.apiKey) || asNonEmptyString(env.ANTHROPIC_API_KEY);
       if (!apiKey) throw new Error("ANTHROPIC_API_KEY is missing");
       const model = resolveModel("anthropic", args);
-      const endpointUrl = asNonEmptyString(args.endpointUrl);
+      const endpointUrl = endpointAccess.endpointUrl;
       const textMessages = textOnlyMessages(args.messages);
       const system = textMessages
         .filter((message) => message.role === "system")
@@ -126,16 +128,17 @@ function createAnthropicStrategy(): LlmProviderStrategyPort {
         .filter((message) => message.role !== "system")
         .map((message) => ({ role: message.role as "user" | "assistant", content: message.content }));
       if (!messages.length) throw new Error("anthropic requires at least one user or assistant message");
-      const maxTokens = Math.max(1, Math.floor(asNumber(args.maxTokens) ?? 1_400));
+      const maxTokens = Math.max(1, Math.floor(asNumber(args.maxTokens) ?? LLM_GATEWAY_MAX_OUTPUT_TOKENS));
       const { default: Anthropic } = await import("@anthropic-ai/sdk");
       const client = new Anthropic({
         apiKey,
-        ...(endpointUrl ? { baseURL: endpointUrl } : {}),
+        baseURL: endpointUrl,
         timeout: resolveTimeoutMs(args),
+        maxRetries: 0,
       });
       const requestPayload = {
         provider: "anthropic" as const,
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         model,
         system: system || null,
         messages,
@@ -160,7 +163,7 @@ function createAnthropicStrategy(): LlmProviderStrategyPort {
         useCase: "llm_gateway.anthropic.chat",
         provider: "anthropic",
         model,
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         startedAtMs: startedAt,
         prompt: promptAudit,
         response: responseAudit,
@@ -169,7 +172,7 @@ function createAnthropicStrategy(): LlmProviderStrategyPort {
       });
       return {
         provider: "anthropic",
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         model: String(response.model || model),
         durationMs: Date.now() - startedAt,
         request: requestPayload,
@@ -183,11 +186,11 @@ function createAnthropicStrategy(): LlmProviderStrategyPort {
 }
 
 function resolveTimeoutMs(args: { timeoutMs?: number }): number {
-  return asNumber(args.timeoutMs) ?? (env.REQUEST_TIMEOUT_SECONDS * 1000);
+  return Math.min(LLM_GATEWAY_MAX_TIMEOUT_MS, asNumber(args.timeoutMs) ?? (env.REQUEST_TIMEOUT_SECONDS * 1000));
 }
 
 function resolveLocalTimeoutMs(args: { timeoutMs?: number }): number {
-  return asNumber(args.timeoutMs) ?? (env.LOCAL_LLM_TIMEOUT_SECONDS * 1000);
+  return Math.min(LLM_GATEWAY_MAX_TIMEOUT_MS, asNumber(args.timeoutMs) ?? (env.LOCAL_LLM_TIMEOUT_SECONDS * 1000));
 }
 
 function ollamaGenerationOptions(args: {
@@ -204,7 +207,9 @@ function ollamaGenerationOptions(args: {
   const topK = asNumber(args.topK);
   const minP = asNumber(args.minP);
   if (temperature !== undefined) options.temperature = Math.max(0, Math.min(2, temperature));
-  if (maxTokens !== undefined && maxTokens > 0) options.num_predict = Math.min(32_768, Math.floor(maxTokens));
+  if (maxTokens !== undefined && maxTokens > 0) {
+    options.num_predict = Math.min(LLM_GATEWAY_MAX_OUTPUT_TOKENS, Math.floor(maxTokens));
+  }
   if (topP !== undefined) options.top_p = Math.max(0, Math.min(1, topP));
   if (topK !== undefined && topK > 0) options.top_k = Math.min(1_000, Math.floor(topK));
   if (minP !== undefined) options.min_p = Math.max(0, Math.min(1, minP));
@@ -266,15 +271,16 @@ function createHuggingFaceStrategy(): LlmProviderStrategyPort {
         throw new Error("HUGGINGFACE_MODEL_ID is missing");
       }
 
-      const apiKey = resolveHuggingFaceApiKey(args);
       const endpointUrl = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.HUGGINGFACE_ENDPOINT_URL);
       const prompt = String(args.prompt || "");
       const temperature = asNumber(args.temperature) ?? env.HUGGINGFACE_TEMPERATURE;
-      const maxTokens = asNumber(args.maxTokens) ?? 1400;
+      const maxTokens = asNumber(args.maxTokens) ?? LLM_GATEWAY_MAX_OUTPUT_TOKENS;
       let policyAudit: LlmPolicyAuditSnapshot | undefined;
 
       const content = await runHuggingFacePrompt({
-        apiKey,
+        apiKey: args.apiKey,
+        serverApiKey: env.HUGGINGFACE_API_KEY,
+        configuredEndpointUrl: env.HUGGINGFACE_ENDPOINT_URL,
         modelId: model,
         endpointUrl: endpointUrl || undefined,
         prompt,
@@ -353,25 +359,32 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
       assertPolicyAllowed(promptAudit);
 
       const model = resolveModel(provider, args);
+      const endpointAccess = authorizeHostedSdkEndpoint({
+        provider,
+        requestedEndpointUrl: args.endpointUrl,
+        configuredXaiBaseUrl: env.XAI_BASE_URL,
+      });
       const apiKey = asNonEmptyString(args.apiKey) || (
         provider === "openai" ? asNonEmptyString(env.OPENAI_API_KEY) : asNonEmptyString(env.XAI_API_KEY)
       );
       if (!apiKey) {
         throw new Error(provider === "openai" ? "OPENAI_API_KEY is missing" : "XAI_API_KEY is missing");
       }
-      const endpointUrl = provider === "xai"
-        ? (asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.XAI_BASE_URL))
-        : asNonEmptyString(args.endpointUrl);
+      const endpointUrl = endpointAccess.endpointUrl;
 
-      const client = provider === "xai"
-        ? new OpenAI({ apiKey, baseURL: endpointUrl || env.XAI_BASE_URL })
-        : new OpenAI({ apiKey });
+      const client = new OpenAI({
+        apiKey,
+        baseURL: endpointUrl,
+        timeout: resolveTimeoutMs(args),
+        maxRetries: 0,
+      });
 
+      const maxTokens = asNumber(args.maxTokens) ?? LLM_GATEWAY_MAX_OUTPUT_TOKENS;
       const response = await client.chat.completions.create({
         model,
         messages: args.messages as any,
         temperature: asNumber(args.temperature) ?? 0.2,
-        ...(asNumber(args.maxTokens) ? { max_tokens: Math.floor(asNumber(args.maxTokens) as number) } : {}),
+        max_tokens: Math.floor(maxTokens),
         ...(asNumber(args.topP) ? { top_p: asNumber(args.topP) } : {}),
         ...(provider === "openai" && args.jsonSchema
           ? {
@@ -392,11 +405,11 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
 
       const requestPayload = {
         provider,
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         model,
         messages: textOnlyMessages(args.messages),
         temperature: asNumber(args.temperature) ?? 0.2,
-        maxTokens: asNumber(args.maxTokens) ?? null,
+        maxTokens,
         topP: asNumber(args.topP) ?? null,
         jsonSchema: args.jsonSchema ?? null,
       };
@@ -404,7 +417,7 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
         useCase: `llm_gateway.${provider}.chat`,
         provider,
         model,
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         startedAtMs: startedAt,
         prompt: promptAudit,
         response: responseAudit,
@@ -414,7 +427,7 @@ function createOpenAiLikeStrategy(provider: "openai" | "xai"): LlmProviderStrate
 
       return {
         provider,
-        endpointUrl: endpointUrl || null,
+        endpointUrl,
         model,
         durationMs: Date.now() - startedAt,
         request: requestPayload,
@@ -435,10 +448,17 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
       const promptText = String(args.prompt || "");
       const promptAudit = buildPromptPolicyAudit({ text: promptText });
       assertPolicyAllowed(promptAudit);
-      const endpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
-      if (!endpoint) {
+      const requestedEndpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
+      if (!requestedEndpoint) {
         throw new Error("OLLAMA_BASE_URL is missing");
       }
+      const endpointAccess = await authorizeLlmEndpoint({
+        kind: "local",
+        endpointUrl: requestedEndpoint,
+        configuredEndpointUrls: [env.OLLAMA_BASE_URL, env.LOCAL_LLM_BASE_URL],
+        allowConfiguredPrivateNetwork: true,
+      });
+      const endpoint = endpointAccess.endpointUrl.replace(/\/+$/, "");
       const model = resolveModel("ollama", args);
       const options = ollamaGenerationOptions(args);
       const requestBody = {
@@ -452,7 +472,7 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
       const response = await axios.post(
         `${endpoint.replace(/\/$/, "")}/api/generate`,
         requestBody,
-        { timeout: resolveTimeoutMs(args) },
+        llmAxiosRequestConfig({ access: endpointAccess, timeoutMs: resolveTimeoutMs(args) }),
       );
       const content = ollamaContent(response.data);
       if (!content.trim()) {
@@ -492,10 +512,17 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
       const promptText = buildSingleTurnPrompt(args.messages);
       const promptAudit = buildPromptPolicyAudit({ text: promptText });
       assertPolicyAllowed(promptAudit);
-      const endpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
-      if (!endpoint) {
+      const requestedEndpoint = asNonEmptyString(args.endpointUrl) || asNonEmptyString(env.OLLAMA_BASE_URL);
+      if (!requestedEndpoint) {
         throw new Error("OLLAMA_BASE_URL is missing");
       }
+      const endpointAccess = await authorizeLlmEndpoint({
+        kind: "local",
+        endpointUrl: requestedEndpoint,
+        configuredEndpointUrls: [env.OLLAMA_BASE_URL, env.LOCAL_LLM_BASE_URL],
+        allowConfiguredPrivateNetwork: true,
+      });
+      const endpoint = endpointAccess.endpointUrl.replace(/\/+$/, "");
       const model = resolveModel("ollama", args);
       const options = ollamaGenerationOptions(args);
       const requestBody = {
@@ -509,7 +536,7 @@ function createOllamaStrategy(): LlmProviderStrategyPort {
       const response = await axios.post(
         `${endpoint.replace(/\/$/, "")}/api/chat`,
         requestBody,
-        { timeout: resolveTimeoutMs(args) },
+        llmAxiosRequestConfig({ access: endpointAccess, timeoutMs: resolveTimeoutMs(args) }),
       );
       const content = ollamaContent(response.data);
       if (!content.trim()) {

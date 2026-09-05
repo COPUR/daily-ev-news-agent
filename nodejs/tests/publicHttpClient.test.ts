@@ -5,13 +5,25 @@ import {
   createPinnedLookup,
   isPrivateNetworkAddress,
   resolvePublicHttpUrl,
+  secureGetBuffer,
   secureGetText,
 } from "../src/infrastructure/http/publicHttpClient.js";
 
 const publicLookup = (async () => [{ address: "93.184.216.34", family: 4 }]) as any;
 
 describe("public HTTP policy", () => {
-  it.each(["127.0.0.1", "10.0.0.1", "169.254.169.254", "192.168.1.1", "::1", "fd00::1"])(
+  it.each([
+    "127.0.0.1",
+    "10.0.0.1",
+    "169.254.169.254",
+    "192.168.1.1",
+    "::1",
+    "fd00::1",
+    "::ffff:7f00:1",
+    "::ffff:a00:1",
+    "::ffff:a9fe:a9fe",
+    "[::ffff:a9fe:a9fe]",
+  ])(
     "classifies %s as private",
     (address) => expect(isPrivateNetworkAddress(address)).toBe(true),
   );
@@ -20,6 +32,19 @@ describe("public HTTP policy", () => {
     const privateLookup = (async () => [{ address: "169.254.169.254", family: 4 }]) as any;
     await expect(resolvePublicHttpUrl("https://metadata.example/latest", privateLookup)).rejects.toThrow(/private/i);
     await expect(resolvePublicHttpUrl("https://user:pass@example.com/path", privateLookup)).rejects.toThrow(/credentials/i);
+  });
+
+  it.each(["::ffff:7f00:1", "::ffff:a00:1", "::ffff:a9fe:a9fe"])(
+    "rejects an IPv4-mapped private DNS answer encoded as %s",
+    async (address) => {
+      const mappedLookup = (async () => [{ address, family: 6 }]) as any;
+      await expect(resolvePublicHttpUrl("https://mapped.example/latest", mappedLookup)).rejects.toThrow(/private/i);
+    },
+  );
+
+  it("rejects a bracketed IPv4-mapped metadata literal", async () => {
+    await expect(resolvePublicHttpUrl("https://[::ffff:a9fe:a9fe]/latest/meta-data"))
+      .rejects.toThrow(/private or reserved/i);
   });
 
   it("accepts a public DNS answer", async () => {
@@ -141,5 +166,67 @@ describe("public HTTP policy", () => {
     }
     expect(message).toMatch(/credential parameters/i);
     expect(message).not.toContain("do-not-log-this-value");
+  });
+
+  it("returns a DNS-pinned bounded binary response without following redirects", async () => {
+    const abortController = new AbortController();
+    const authorizeUrl = vi.fn(async () => ({ allowed: true }));
+    const transport = vi.fn(async (_url, config) => {
+      expect(config.responseType).toBe("arraybuffer");
+      expect(config.maxRedirects).toBe(0);
+      expect(config.proxy).toBe(false);
+      expect(config.signal).toBe(abortController.signal);
+      const lookup = (config.httpsAgent as any).options.lookup;
+      let resolved: unknown[] = [];
+      lookup("news.example", { all: false }, (...args: unknown[]) => { resolved = args; });
+      expect(resolved).toEqual([null, "93.184.216.34", 4]);
+      return {
+        status: 302,
+        data: Buffer.from("redirect", "utf8"),
+        headers: { location: "https://cdn.example/article" },
+      };
+    });
+
+    const response = await secureGetBuffer({
+      url: "https://news.example/article",
+      timeoutMs: 1_234,
+      lookup: publicLookup,
+      signal: abortController.signal,
+      authorizeUrl,
+      transport,
+    });
+
+    expect(response.statusCode).toBe(302);
+    expect(response.body.toString("utf8")).toBe("redirect");
+    expect(response.headers.location).toBe("https://cdn.example/article");
+    expect(authorizeUrl).toHaveBeenCalledWith("https://news.example/article");
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("authorizes binary navigation fetches before opening the pinned transport", async () => {
+    const transport = vi.fn(async () => ({ status: 200, data: Buffer.from("no"), headers: {} }));
+    await expect(secureGetBuffer({
+      url: "https://news.example/private",
+      timeoutMs: 1_000,
+      lookup: publicLookup,
+      authorizeUrl: async () => ({ allowed: false, reason: "robots_disallowed" }),
+      transport,
+    })).rejects.toThrow(/robots policy/i);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("rejects a binary response whose declared length exceeds its allowance", async () => {
+    const transport = vi.fn(async () => ({
+      status: 200,
+      data: Buffer.from("short"),
+      headers: { "content-length": "2048" },
+    }));
+    await expect(secureGetBuffer({
+      url: "https://news.example/oversized",
+      timeoutMs: 1_000,
+      maxBytes: 1_024,
+      lookup: publicLookup,
+      transport,
+    })).rejects.toThrow(/size limit/i);
   });
 });

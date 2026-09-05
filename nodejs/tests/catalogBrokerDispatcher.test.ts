@@ -12,6 +12,8 @@ vi.mock("../src/config/env.js", () => ({
 
 import type { CatalogBrokerOutboxPort, CatalogEventPublisherPort } from "../src/services/catalog/ports.js";
 import { CatalogBrokerDispatcher } from "../src/services/catalog/brokerDispatcher.js";
+import { CatalogEventBrokerPublisher } from "../src/services/catalog/brokerPublisher.js";
+import type { EventBrokerPublisher, EventBrokerRoutingDecision } from "../src/services/eventing/broker.js";
 
 function event() {
   return {
@@ -32,6 +34,12 @@ function outboxStub(): CatalogBrokerOutboxPort {
     markBrokerDispatched: vi.fn(async () => undefined),
     markBrokerFailed: vi.fn(async () => undefined),
   };
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
 }
 
 describe("catalog broker dispatcher", () => {
@@ -64,5 +72,44 @@ describe("catalog broker dispatcher", () => {
       expect.stringContaining("broker unavailable"),
       1_000,
     );
+  });
+
+  it("drains an in-flight catalog publish before server shutdown closes the shared broker", async () => {
+    const publishGate = deferred();
+    const order: string[] = [];
+    const outbox = outboxStub();
+    outbox.markBrokerDispatched = vi.fn(async () => { order.push("marked-dispatched"); });
+    const sharedBroker: EventBrokerPublisher = {
+      provider: "kafka",
+      connect: vi.fn(async () => undefined),
+      checkReadiness: vi.fn(async () => undefined),
+      publish: vi.fn(async () => {
+        await publishGate.promise;
+        order.push("publish-complete");
+      }),
+      close: vi.fn(async () => { order.push("shared-broker-close"); }),
+    };
+    const decision: EventBrokerRoutingDecision = {
+      topic: "catalog.product.changed",
+      selectedProvider: "kafka",
+      recommendedProvider: "kafka",
+      reason: "test",
+      warning: null,
+    };
+    const publisher = new CatalogEventBrokerPublisher(() => ({ publisher: sharedBroker, decision }));
+    const dispatcher = new CatalogBrokerDispatcher(outbox, publisher);
+
+    const dispatch = dispatcher.dispatchOnce();
+    await vi.waitFor(() => expect(sharedBroker.publish).toHaveBeenCalledTimes(1));
+    const shutdown = (async () => {
+      await dispatcher.stop();
+      await sharedBroker.close();
+    })();
+
+    await Promise.resolve();
+    expect(sharedBroker.close).not.toHaveBeenCalled();
+    publishGate.resolve();
+    await expect(Promise.all([dispatch, shutdown])).resolves.toEqual([1, undefined]);
+    expect(order).toEqual(["publish-complete", "marked-dispatched", "shared-broker-close"]);
   });
 });

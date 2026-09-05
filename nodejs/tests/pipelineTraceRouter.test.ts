@@ -54,6 +54,16 @@ vi.mock("../src/services/pipeline.js", () => ({
   runPipeline: vi.fn(),
   startPipelineRunAsync: vi.fn(),
 }));
+vi.mock("../src/infrastructure/pipeline/pipelinePreflightAdapter.js", () => ({ inspectPipelinePreflight: vi.fn() }));
+vi.mock("../src/services/internalAuthBoundary.js", () => ({ internalAuthBoundary: vi.fn() }));
+vi.mock("../src/services/pipelineOperations/index.js", async () => {
+  const service = await import("../src/services/pipelineOperations/service.js");
+  return {
+    PipelineOperationError: service.PipelineOperationError,
+    PipelineOperationsService: service.PipelineOperationsService,
+    pipelineOperationsService: vi.fn(() => ({})),
+  };
+});
 vi.mock("../src/services/newsletter/index.js", () => ({ newsletterService: vi.fn() }));
 
 describe("pipeline trace route", () => {

@@ -5,6 +5,7 @@ on:
     branches: ["master", "main"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -27,17 +28,17 @@ jobs:
         working-directory: nodejs
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Helm
-        uses: azure/setup-helm@v5.0.0
+        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
-          version: v4.2.3
+          version: v4.2.4
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "24.18.0"
+          node-version: "24.20.0"
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
@@ -58,6 +59,22 @@ jobs:
 
       - name: Verify dependency guardrails
         run: node ../scripts/check_dependency_guardrails.mjs
+
+      - name: Verify supply-chain immutability
+        run: npm run supply-chain:guardrails
+
+      - name: Verify dashboard script provenance
+        run: npm run dashboard:asset-guardrails
+
+      - name: Reject known high-severity dependency vulnerabilities
+        run: npm audit --audit-level=high
+
+      - name: Verify decoupled UI
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm audit --audit-level=high
+          npm run build
 
       - name: Verify architecture boundaries
         run: node ../scripts/check_architecture_boundaries.mjs
@@ -85,7 +102,7 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
-          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a --replSet rs0 --bind_ip_all
           for i in $(seq 1 60); do
             if docker exec mongodb-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then break; fi
             sleep 1
@@ -184,7 +201,7 @@ jobs:
 
       - name: Upload CI runtime logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: quality-runtime-logs
           retention-days: 7
@@ -194,8 +211,37 @@ jobs:
             nodejs/.runtime/uat-workflows-report.json
             nodejs/.runtime/*.log
 
+  keycloak-dpop-contract:
+    name: Keycloak 26.7 DPoP Contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: nodejs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.20.0"
+          cache: "npm"
+          cache-dependency-path: nodejs/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify static realm and Compose policy
+        run: npm run test:keycloak-dpop-contract
+
+      - name: Verify real DPoP token and project middleware
+        env:
+          KEYCLOAK_HOST_PORT: "18080"
+        run: npm run test:integration:keycloak-dpop
+
   eventing-smoke:
-    name: Eventing Smoke (Kafka Outbox)
+    name: Eventing Topology Smoke (Kafka)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: quality
@@ -204,12 +250,12 @@ jobs:
         working-directory: nodejs
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "24.18.0"
+          node-version: "24.20.0"
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
@@ -234,7 +280,7 @@ jobs:
 
       - name: Upload eventing artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: eventing-smoke-artifacts
           retention-days: 7
@@ -249,10 +295,10 @@ jobs:
     name: Docker Build
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    needs: [quality, eventing-smoke]
+    needs: [quality, eventing-smoke, keycloak-dpop-contract]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build image
         run: docker build -t daily-ev-news-agent-node:ci ./nodejs
@@ -264,7 +310,7 @@ jobs:
     needs: docker-build
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Prepare env
         run: cp nodejs/.env.example nodejs/.env

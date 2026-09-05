@@ -4,15 +4,40 @@ import { OAuthClient } from "./auth/oauthClient";
 import { ApiTokenManager } from "./auth/tokenManager";
 
 const config = loadUiAuthConfig();
+// Remove credentials persisted by pre-hardening builds; current tokens and DPoP keys are memory-only.
+sessionStorage.removeItem("daily_ev_ui.oauth_tokens.v1");
 const oauthClient = config.authDisabled ? null : new OAuthClient(config);
-const tokenManager = oauthClient ? new ApiTokenManager(oauthClient) : null;
+const tokenManager = oauthClient ? new ApiTokenManager(oauthClient, config.apiBaseUrl) : null;
 
 function tokenSummary() {
   if (config.authDisabled) return "Auth disabled (local development mode).";
-  const token = tokenManager.tokenState;
+  const token = tokenManager?.tokenState;
   if (!token) return "No active token session.";
   const remainingSeconds = Math.max(0, Math.floor((token.expiresAtEpochMs - Date.now()) / 1000));
   return `client token type=${token.tokenType || "DPoP"}, expires in ${remainingSeconds}s, scope=${token.scope || "-"}`;
+}
+
+function createElement<K extends keyof HTMLElementTagNameMap>(
+  tagName: K,
+  options: { className?: string; text?: string } = {},
+): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tagName);
+  if (options.className) element.className = options.className;
+  if (options.text !== undefined) element.textContent = options.text;
+  return element;
+}
+
+function createButton(args: {
+  id: string;
+  text: string;
+  className?: string;
+  disabled?: boolean;
+}): HTMLButtonElement {
+  const button = createElement("button", { className: args.className, text: args.text });
+  button.id = args.id;
+  button.type = "button";
+  button.disabled = Boolean(args.disabled);
+  return button;
 }
 
 function render(message = "") {
@@ -21,35 +46,68 @@ function render(message = "") {
   const canCallProtectedApi = config.authDisabled || tokenActive;
   const app = document.getElementById("app");
   if (!app) return;
-  app.innerHTML = `
-    <main>
-      <h1>Daily EV News SPA</h1>
-      <p>${config.authDisabled
+
+  const main = createElement("main");
+  main.append(
+    createElement("h1", { text: "Daily EV News SPA" }),
+    createElement("p", {
+      text: config.authDisabled
         ? "Decoupled UI service in no-auth mode."
-        : "Decoupled UI service with Keycloak Authorization Code + PKCE + DPoP, and API token lifecycle manager."}</p>
+        : "Decoupled UI service with Keycloak Authorization Code + PKCE + DPoP, and API token lifecycle manager.",
+    }),
+  );
 
-      <section class="panel">
-        ${config.authDisabled
-          ? `<p class="small status-ok">Security is disabled for local development.</p>`
-          : `<div class="row">
-              <button id="loginBtn" type="button">Login</button>
-              <button id="registerBtn" type="button" class="secondary">Register</button>
-              <button id="logoutBtn" type="button" class="secondary" ${tokenActive ? "" : "disabled"}>Logout</button>
-            </div>`}
-        <p class="small">${config.authDisabled ? "Legacy dashboard and API are open in this mode." : "Legacy dashboard is disabled in decoupled SPA mode."}</p>
-        <p class="small ${tokenActive ? "status-ok" : "status-warn"}">${tokenSummary()}</p>
-      </section>
+  const authPanel = createElement("section", { className: "panel" });
+  if (config.authDisabled) {
+    authPanel.append(
+      createElement("p", {
+        className: "small status-ok",
+        text: "Security is disabled for local development.",
+      }),
+    );
+  } else {
+    const authActions = createElement("div", { className: "row" });
+    authActions.append(
+      createButton({ id: "loginBtn", text: "Login" }),
+      createButton({ id: "registerBtn", text: "Register", className: "secondary" }),
+      createButton({ id: "logoutBtn", text: "Logout", className: "secondary", disabled: !tokenActive }),
+    );
+    authPanel.append(authActions);
+  }
+  authPanel.append(
+    createElement("p", {
+      className: "small",
+      text: config.authDisabled
+        ? "Legacy dashboard and API are open in this mode."
+        : "Legacy dashboard is disabled in decoupled SPA mode.",
+    }),
+    createElement("p", {
+      className: `small ${tokenActive ? "status-ok" : "status-warn"}`,
+      text: tokenSummary(),
+    }),
+  );
+  main.append(authPanel);
 
-      <section class="panel">
-        <div class="row">
-          <button id="healthBtn" type="button" class="secondary">GET /health (public)</button>
-          <button id="articlesBtn" type="button" ${canCallProtectedApi ? "" : "disabled"}>GET /articles/page (${config.authDisabled ? "no auth" : "DPoP"})</button>
-        </div>
-      </section>
+  const apiPanel = createElement("section", { className: "panel" });
+  const apiActions = createElement("div", { className: "row" });
+  apiActions.append(
+    createButton({ id: "healthBtn", text: "GET /health (public)", className: "secondary" }),
+    createButton({
+      id: "articlesBtn",
+      text: `GET /articles/page (${config.authDisabled ? "no auth" : "DPoP"})`,
+      disabled: !canCallProtectedApi,
+    }),
+  );
+  apiPanel.append(apiActions);
+  main.append(apiPanel);
 
-      ${message ? `<section class="panel"><pre>${message}</pre></section>` : ""}
-    </main>
-  `;
+  if (message) {
+    const messagePanel = createElement("section", { className: "panel" });
+    messagePanel.append(createElement("pre", { text: message }));
+    main.append(messagePanel);
+  }
+
+  app.replaceChildren(main);
 
   if (!config.authDisabled && oauthClient && tokenManager) {
     document.getElementById("loginBtn")?.addEventListener("click", async () => {
@@ -102,11 +160,11 @@ async function bootstrap() {
     const searchParams = new URLSearchParams(window.location.search);
     const oidcError = searchParams.get("error");
     if (oidcError) {
-      const detail = searchParams.get("error_description") || oidcError;
-      // Clear stale callback params/transaction to avoid repeated bootstrap failures on refresh.
-      sessionStorage.removeItem("daily_ev_ui.oauth_tx.v1");
+      const matchedTransaction = oauthClient!.consumeRedirectError(searchParams);
       window.history.replaceState({}, "", window.location.pathname);
-      render(`bootstrap error: OIDC error: ${detail}\n\nStale callback state was cleared. Click Login again.`);
+      render(matchedTransaction
+        ? "bootstrap error: The identity provider declined the login request. Click Login to retry."
+        : "bootstrap error: Ignored an invalid or unsolicited OAuth error callback.");
       return;
     }
 

@@ -7,6 +7,7 @@ describe("catalog broker publisher", () => {
     const broker: EventBrokerPublisher = {
       provider: "kafka",
       connect: vi.fn(async () => undefined),
+      checkReadiness: vi.fn(async () => undefined),
       publish: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
     };

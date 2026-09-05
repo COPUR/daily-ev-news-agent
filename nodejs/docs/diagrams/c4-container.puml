@@ -10,7 +10,7 @@ System_Ext(keycloak, "Keycloak", "OIDC/OAuth 2.1 identity and DPoP token issuer.
 System_Ext(sources, "News/CPO Sources", "RSS, HTML, X read, Grok, and tariff endpoints.")
 System_Ext(models, "Model Providers", "Local/Ollama, OpenAI, Hugging Face, and xAI.")
 System_Ext(x_api, "X API", "Approved create and verification calls.")
-System_Ext(consumers, "Downstream Consumers", "Idempotent consumers of versioned contracts.")
+System_Ext(consumers, "Downstream Consumers", "Consumers of versioned contracts; durable inbox coverage is explicit per consumer.")
 
 System_Boundary(system, "Daily EV News Agent") {
   Container(spa, "SPA", "TypeScript/Vite", "PKCE, DPoP, token lifecycle, and operator views.")
@@ -33,7 +33,7 @@ Rel(dashboard, api, "Calls same-origin APIs", "HTTP(S)/JSON")
 Rel(pipeline_mcp, mongo, "Commits receipt, audit, and outbox atomically; reads minimized status", "MongoDB wire protocol")
 Rel(api, mongo, "Executes native document reads and majority-journaled transactions", "MongoDB wire protocol")
 Rel(api, brokers, "Dispatches committed canonical envelopes", "Kafka/RabbitMQ")
-Rel(consumers, brokers, "Consumes idempotently", "Kafka/RabbitMQ")
+Rel(consumers, brokers, "Consumes at least once; claims inbox where implemented", "Kafka/RabbitMQ")
 Rel(api, redis, "Reads/invalidates derived cache", "RESP/TLS")
 Rel(api, search, "Builds versioned projection", "HTTPS")
 Rel(api, keycloak, "Validates claims", "JWKS/JWT")

@@ -16,8 +16,13 @@ function filesAt(target, predicate) {
 }
 
 const markdownFiles = filesAt(repositoryRoot, (file) => file.endsWith(".md"));
-const diagramRoot = path.join(repositoryRoot, "nodejs", "docs", "diagrams");
-const plantUmlFiles = filesAt(diagramRoot, (file) => file.endsWith(".puml"));
+const diagramRoots = [
+  path.join(repositoryRoot, "nodejs", "docs", "diagrams"),
+  path.join(repositoryRoot, "docs", "aws-serverless", "diagrams"),
+];
+const plantUmlFiles = diagramRoots.flatMap((diagramRoot) =>
+  filesAt(diagramRoot, (file) => file.endsWith(".puml")),
+);
 
 for (const file of markdownFiles) {
   const contents = fs.readFileSync(file, "utf8");
@@ -64,7 +69,7 @@ for (const file of plantUmlFiles) {
     failures.push(`${relativeFile}: use a named @startuml block for deterministic render parity`);
     continue;
   }
-  const render = path.join(diagramRoot, "rendered", `${start[1]}.svg`);
+  const render = path.join(path.dirname(file), "rendered", `${start[1]}.svg`);
   expectedRenders.add(path.resolve(render));
   if (!fs.existsSync(render)) {
     failures.push(`${relativeFile}: missing render ${path.relative(repositoryRoot, render)}`);
@@ -79,9 +84,11 @@ for (const file of plantUmlFiles) {
   }
 }
 
-for (const render of filesAt(path.join(diagramRoot, "rendered"), (file) => file.endsWith(".svg"))) {
-  if (!expectedRenders.has(path.resolve(render))) {
-    failures.push(`${path.relative(repositoryRoot, render)}: stale render has no canonical PlantUML source`);
+for (const diagramRoot of diagramRoots) {
+  for (const render of filesAt(path.join(diagramRoot, "rendered"), (file) => file.endsWith(".svg"))) {
+    if (!expectedRenders.has(path.resolve(render))) {
+      failures.push(`${path.relative(repositoryRoot, render)}: stale render has no canonical PlantUML source`);
+    }
   }
 }
 

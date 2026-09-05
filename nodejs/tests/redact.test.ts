@@ -16,6 +16,26 @@ describe("redactSensitive", () => {
     const sha256 = "4f6a0afbc7f8dca386e0cfbb6ebf44d58417f6cb30a2b666f001f0f7d2f6d5b6";
     expect(redactSensitive(sha256)).toBe(sha256);
   });
+
+  it("redacts action-time human confirmation proofs by key", () => {
+    expect(redactSensitive({
+      confirmation: "RUN_PIPELINE|trigger|request-1234|digest",
+      confirmationPhrase: "RUN_PIPELINE|trigger|request-1234|digest",
+    })).toEqual({
+      confirmation: "[REDACTED]",
+      confirmationPhrase: "[REDACTED]",
+    });
+  });
+
+  it("redacts the dedicated internal-session authorization header", () => {
+    expect(redactSensitive({
+      authorization: "DPoP oauth-token",
+      "x-internal-authorization": "Bearer internal-token",
+    })).toEqual({
+      authorization: "[REDACTED]",
+      "x-internal-authorization": "[REDACTED]",
+    });
+  });
 });
 
 describe("findSensitivePaths", () => {

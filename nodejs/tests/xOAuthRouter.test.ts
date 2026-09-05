@@ -88,6 +88,24 @@ describe("X OAuth routes", () => {
     expect(auditMock.callbackFailed).toHaveBeenCalledWith("x_account_mismatch");
   });
 
+  it("rejects over-quota callback attempts before service or Mongo-backed state consumption", async () => {
+    const service = serviceMock();
+    const rateLimit = vi.fn(() => ({ allowed: false as const, retryAfterSeconds: 45 }));
+    const app = express();
+    app.use(createXOAuthCallbackRouter(service, rateLimit));
+
+    const response = await request(app).get("/oauth/x/callback?code=random&state=random");
+
+    expect(response.status).toBe(429);
+    expect(response.headers["retry-after"]).toBe("45");
+    expect(response.body).toEqual({
+      detail: "X OAuth callback rate limit exceeded",
+      code: "x_oauth_callback_rate_limited",
+    });
+    expect(service.completeCallback).not.toHaveBeenCalled();
+    expect(auditMock.callbackCompleted).not.toHaveBeenCalled();
+  });
+
   it("protects connect, status, refresh, and disconnect through the admin boundary", async () => {
     const service = serviceMock();
     const authorize = vi.fn(async () => undefined);

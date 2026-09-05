@@ -14,6 +14,7 @@ function harness(input: { progressToken?: string | number; aborted?: boolean } =
   const sendNotification = vi.fn(async () => undefined);
   const extra: McpToolNotificationExtra = {
     signal: controller.signal,
+    requestId: "tool-request-1",
     sessionId: "session-1",
     _meta: input.progressToken === undefined ? {} : { progressToken: input.progressToken },
     sendNotification,

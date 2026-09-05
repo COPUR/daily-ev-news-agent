@@ -15,7 +15,7 @@ spec:
       app.kubernetes.io/component: api
       observability.daily-ev/scrape: "true"
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: 15s
       scrapeTimeout: 10s
@@ -100,7 +100,7 @@ spec:
             description: Application p95 latency has exceeded two seconds for ten minutes.
             runbook_url: docs/RUNBOOK.md#verify-system-health
         - alert: DailyEvNewsPodRestartLoop
-          expr: increase(kube_pod_container_status_restarts_total{namespace="daily-ev-news", container="api"}[15m]) > 2
+          expr: increase(kube_pod_container_status_restarts_total{namespace="daily-ev-news", container=~"api|app"}[15m]) > 2
           for: 2m
           labels:
             severity: critical
@@ -119,6 +119,17 @@ spec:
             summary: OpenTelemetry Collector export failures detected
             description: One or more trace or log records could not be exported during the last ten minutes.
             runbook_url: docs/RUNBOOK.md#codex-assisted-local-observation
+        - alert: DailyEvNewsAuthorizationDenialSpike
+          expr: sum(increase(daily_ev_news_http_requests_total{status_code=~"401|403|429"}[5m])) > 25
+          for: 2m
+          labels:
+            severity: warning
+            service: daily-ev-news-agent
+            owner: security-operations
+          annotations:
+            summary: Authentication, authorization, or abuse-control denials are elevated
+            description: More than 25 HTTP 401, 403, or 429 responses occurred within five minutes and the condition persisted for two minutes.
+            runbook_url: docs/RUNBOOK.md#security-denial-alerts
         - alert: DailyEvNewsMongoQueryLatencyHigh
           expr: sum(rate(daily_ev_news_mongodb_command_duration_seconds_count{command=~"find|aggregate|count|distinct|getmore"}[5m])) > 0.01 and daily_ev_news:sli_mongodb_query_latency_p95_seconds:rate5m > 0.25
           for: 10m

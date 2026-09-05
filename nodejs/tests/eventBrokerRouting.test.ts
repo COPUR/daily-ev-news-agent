@@ -3,6 +3,7 @@ import { env } from "../src/config/env.js";
 import {
   closeAllEventBrokerPublishers,
   getEventBrokerPublisherForTopic,
+  getRequiredEventBrokerProviders,
 } from "../src/services/eventing/broker.js";
 
 const baseline = {
@@ -94,5 +95,30 @@ describe("event broker routing policy", () => {
     const notification = getEventBrokerPublisherForTopic("pricing.notification.created");
     expect(notification.publisher.provider).toBe("kafka");
     expect(notification.decision.reason).toContain("*.notification.*");
+  });
+
+  it("requires every provider that policy routing can select", () => {
+    env.EVENT_BROKER_PROVIDER = "kafka";
+    env.EVENT_BROKER_ROUTING_MODE = "policy";
+    env.EVENT_BROKER_RABBITMQ_TOPICS = [];
+    env.EVENT_BROKER_KAFKA_TOPICS = [];
+
+    expect(getRequiredEventBrokerProviders()).toEqual(["kafka", "rabbitmq"]);
+
+    env.EVENT_BROKER_KAFKA_TOPICS = ["*"];
+    expect(getRequiredEventBrokerProviders()).toEqual(["kafka"]);
+
+    env.EVENT_BROKER_RABBITMQ_TOPICS = ["pricing.*"];
+    expect(getRequiredEventBrokerProviders()).toEqual(["rabbitmq", "kafka"]);
+
+    env.EVENT_BROKER_RABBITMQ_TOPICS = ["*"];
+    expect(getRequiredEventBrokerProviders()).toEqual(["rabbitmq"]);
+  });
+
+  it("requires only the fixed provider when policy routing is disabled", () => {
+    env.EVENT_BROKER_ROUTING_MODE = "fixed";
+    env.EVENT_BROKER_PROVIDER = "rabbitmq";
+
+    expect(getRequiredEventBrokerProviders()).toEqual(["rabbitmq"]);
   });
 });

@@ -1,5 +1,17 @@
 import axios from "axios";
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/config/env.js", () => ({
+  env: {
+    OLLAMA_BASE_URL: "http://127.0.0.1:11434",
+    LOCAL_LLM_BASE_URL: "http://127.0.0.1:11434",
+    OLLAMA_MODEL: "qwen3.8:latest",
+    LOCAL_LLM_MODEL: "qwen3.8:latest",
+    REQUEST_TIMEOUT_SECONDS: 25,
+    LOCAL_LLM_TIMEOUT_SECONDS: 120,
+  },
+}));
+
 import { LlmGatewayService, createDefaultLlmProviderStrategies } from "../src/services/llmGateway/index.js";
 
 describe("Ollama gateway", () => {
@@ -30,7 +42,7 @@ describe("Ollama gateway", () => {
         options: { temperature: 0, num_predict: 500 },
         stream: false,
       }),
-      { timeout: 1_000 },
+      expect.objectContaining({ timeout: 1_000, maxRedirects: 0, proxy: false }),
     );
     expect(result.content).toBe("{\"summary\":\"ok\"}");
     post.mockRestore();
@@ -61,7 +73,7 @@ describe("Ollama gateway", () => {
         think: false,
         options: { temperature: 0, num_predict: 260 },
       }),
-      { timeout: 1_000 },
+      expect.objectContaining({ timeout: 1_000, maxRedirects: 0, proxy: false }),
     );
     post.mockRestore();
   });

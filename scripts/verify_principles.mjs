@@ -132,8 +132,11 @@ function checkEnvExample(errors) {
 function checkComposeFiles(errors) {
   for (const composeFile of ["docker-compose.yml", "docker-compose.prod.yml"]) {
     const content = readFile(composeFile);
-    if (!content.includes("context: ./nodejs")) {
+    if (composeFile === "docker-compose.yml" && !content.includes("context: ./nodejs")) {
       errors.push(`${composeFile} should build from ./nodejs`);
+    }
+    if (composeFile === "docker-compose.prod.yml" && content.includes("build:")) {
+      errors.push("docker-compose.prod.yml must deploy the admitted immutable image without rebuilding source");
     }
     if (!content.includes("8000:8000")) {
       errors.push(`${composeFile} should expose port 8000`);
@@ -172,7 +175,11 @@ function checkWorkflowStandards(errors) {
   if (!release.includes("workflow_dispatch")) {
     errors.push("Release workflow should support manual dispatch");
   }
-  if (!release.includes("platforms: linux/amd64,linux/arm64")) {
+  const releasePlatforms = [...release.matchAll(/^\s+platform:\s+(linux\/(?:amd64|arm64))\s*$/gm)]
+    .map((match) => match[1])
+    .sort();
+  if (JSON.stringify(releasePlatforms) !== JSON.stringify(["linux/amd64", "linux/arm64"])
+    || !release.includes("platforms: ${{ matrix.platform }}")) {
     errors.push("Release workflow should build multi-arch images");
   }
   if (!release.includes("context: ./nodejs")) {

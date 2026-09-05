@@ -14,6 +14,7 @@
     "@xdevplatform/xdk",
     "amqplib",
     "axios",
+    "chart.js",
     "cheerio",
     "cors",
     "dotenv",
@@ -44,7 +45,8 @@
     "supertest",
     "tsx",
     "typescript",
-    "vitest"
+    "vitest",
+    "yaml"
   ],
   "requiredDependencies": [
     "amqplib",

@@ -12,11 +12,12 @@ const privacyPath = path.join(root, "nodejs", "src", "infrastructure", "http", "
 const routesPath = path.join(root, "nodejs", "src", "routes", "epdkStations.ts");
 const serializerPath = path.join(root, "nodejs", "src", "services", "epdkStations", "uiSerializers.ts");
 const serverPath = path.join(root, "nodejs", "src", "server.ts");
+const httpRequestPolicyPath = path.join(root, "nodejs", "src", "security", "httpRequestPolicy.ts");
 const securityAnalysisPath = path.join(root, "docs", "EPDK_STATION_API_SECURITY_ANALYSIS.md");
 const officialBaseUrl = "https://sarjtr.epdk.gov.tr/sarjet/api";
 
 const errors = [];
-for (const requiredPath of [collectionPath, adapterPath, networkPolicyPath, privacyPath, routesPath, serializerPath, serverPath, securityAnalysisPath]) {
+for (const requiredPath of [collectionPath, adapterPath, networkPolicyPath, privacyPath, routesPath, serializerPath, serverPath, httpRequestPolicyPath, securityAnalysisPath]) {
   if (!fs.existsSync(requiredPath)) errors.push(`Required EPDK security artifact is missing: ${path.relative(root, requiredPath)}`);
 }
 if (errors.length) finish();
@@ -92,8 +93,12 @@ for (const required of ["safeExternalHttpUrl", '"http:"', '"https:"', "parsed.us
   if (!serializerSource.includes(required)) errors.push(`UI URL guard is missing: ${required}`);
 }
 const serverSource = fs.readFileSync(serverPath, "utf8");
-for (const required of ["redactEpdkRequestQuery", 'noStorePath.startsWith("/epdk/")', 'noStorePath.startsWith("/api/epdk/")', '"Cache-Control", "no-store"']) {
+for (const required of ["redactEpdkRequestQuery", "requiresNoStoreResponse", '"Cache-Control", "no-store"']) {
   if (!serverSource.includes(required)) errors.push(`EPDK HTTP privacy control is missing: ${required}`);
+}
+const httpRequestPolicySource = fs.readFileSync(httpRequestPolicyPath, "utf8");
+for (const required of ['pathname.startsWith("/api/")', 'path === "/epdk"', 'path.startsWith("/epdk/")']) {
+  if (!httpRequestPolicySource.includes(required)) errors.push(`EPDK compatibility no-store policy is missing: ${required}`);
 }
 
 finish();

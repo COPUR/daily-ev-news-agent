@@ -1,11 +1,7 @@
 import type { Request } from "express";
-import {
-  authenticate,
-  authorizeBearerToken,
-  authorizeRequest,
-  logout,
-  tokenSessionPolicy,
-} from "./internalAuth.js";
+import { MongoInternalAuthTokenRepository } from "../infrastructure/mongodb/internalAuthTokenRepository.js";
+import { MongoInternalAuthAttemptRepository } from "../infrastructure/mongodb/internalAuthAttemptRepository.js";
+import { InternalAuthApplicationService } from "./internalAuth.js";
 export type {
   InternalAuthAuthenticateResult,
   InternalAuthContext,
@@ -19,6 +15,7 @@ import type {
 
 export interface InternalAuthBoundaryPort {
   authenticate(username: string, password: string, request?: Request): Promise<InternalAuthAuthenticateResult>;
+  authenticatePasskeySubject(username: string, request: Request): Promise<InternalAuthAuthenticateResult>;
   authorizeRequest(request: Request): Promise<InternalAuthContext>;
   authorizeBearerToken(token: string): Promise<InternalAuthContext>;
   logout(request: Request): Promise<InternalAuthContext>;
@@ -26,24 +23,37 @@ export interface InternalAuthBoundaryPort {
 }
 
 export class InternalAuthBoundaryAdapter implements InternalAuthBoundaryPort {
+  private readonly service: InternalAuthApplicationService;
+
+  constructor(service = new InternalAuthApplicationService(
+    new MongoInternalAuthTokenRepository(),
+    new MongoInternalAuthAttemptRepository(),
+  )) {
+    this.service = service;
+  }
+
   authenticate(username: string, password: string, request?: Request): Promise<InternalAuthAuthenticateResult> {
-    return authenticate(username, password, request);
+    return this.service.authenticate(username, password, request);
+  }
+
+  authenticatePasskeySubject(username: string, request: Request): Promise<InternalAuthAuthenticateResult> {
+    return this.service.authenticatePasskeySubject(username, request);
   }
 
   authorizeRequest(request: Request): Promise<InternalAuthContext> {
-    return authorizeRequest(request);
+    return this.service.authorizeRequest(request);
   }
 
   authorizeBearerToken(token: string): Promise<InternalAuthContext> {
-    return authorizeBearerToken(token);
+    return this.service.authorizeBearerToken(token);
   }
 
   logout(request: Request): Promise<InternalAuthContext> {
-    return logout(request);
+    return this.service.logout(request);
   }
 
   tokenSessionPolicy(): InternalAuthTokenSessionPolicy {
-    return tokenSessionPolicy();
+    return this.service.tokenSessionPolicy();
   }
 }
 

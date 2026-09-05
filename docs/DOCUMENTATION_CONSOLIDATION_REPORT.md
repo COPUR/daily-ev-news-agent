@@ -1,5 +1,10 @@
 # MongoDB-Native Architecture and Documentation Consolidation Report
 
+> Point-in-time evidence: every count, inventory, image digest, and completion
+> claim in this report describes the 2026-08-06 consolidation. Use
+> [the documentation index](README.md), [the current backlog](../BACKLOG.md), and
+> live guardrail output for current status.
+
 - Completed: 2026-08-06
 - Consolidation branch: `codex/mongodb-native-consolidation`
 - Local deployment: Docker Desktop Kubernetes, `daily-ev-news` namespace

@@ -11,81 +11,31 @@ import {
   getBauSetupBlockers,
   SETUP_BLOCKING_BANNER_DURATION_MS,
 } from "./setupLandingPolicy.js";
+import {
+  resolveTrustedApiBase,
+  trustedApiRequestUrl,
+} from "./apiOriginPolicy.js";
 
-function resolveApiBase(locationLike) {
-  const origin = String(locationLike?.origin || "").replace(/\/+$/, "");
-  const pathname = String(locationLike?.pathname || "");
-  // Gitpod/remote IDEs may serve dashboard under a proxy prefix (e.g. /proxy/8000/dashboard/).
-  const match = pathname.match(/^(.*)\/dashboard(?:\/.*)?$/);
-  const prefix = match?.[1] ? String(match[1]).replace(/\/+$/, "") : "";
-  return `${origin}${prefix}`;
+const configuredApiBase = document
+  .querySelector('meta[name="daily-ev-api-base"]')
+  ?.getAttribute("content") || "";
+let trustedApiBase = "";
+let trustedApiBaseError = "";
+try {
+  trustedApiBase = resolveTrustedApiBase(window.location, configuredApiBase);
+} catch (error) {
+  trustedApiBaseError = String(error instanceof Error ? error.message : error);
 }
 
-function normalizeApiBase(raw) {
-  const text = String(raw || "").trim().replace(/\/+$/, "");
-  if (!text) return "";
-  if (/^https?:\/\//i.test(text)) return text;
-  if (text.startsWith("//")) return `${window.location.protocol}${text}`;
-  if (text.startsWith("/")) return `${window.location.origin}${text}`;
-  return `http://${text}`;
+const LEGACY_INTERNAL_AUTH_SESSION_KEY = "dailyEvInternalAuthSession";
+try {
+  // Internal bearer credentials are memory-only. Remove sessions written by older builds.
+  window.sessionStorage.removeItem(LEGACY_INTERNAL_AUTH_SESSION_KEY);
+} catch {
+  // ignore storage errors in privacy-restricted environments
 }
 
-function buildApiBaseCandidates(locationLike) {
-  const list = [];
-  const pushUnique = (value) => {
-    const normalized = normalizeApiBase(value);
-    if (!normalized) return;
-    if (!list.includes(normalized)) list.push(normalized);
-  };
-
-  pushUnique(resolveApiBase(locationLike));
-
-  try {
-    const params = new URLSearchParams(String(locationLike?.search || ""));
-    pushUnique(params.get("apiBase"));
-  } catch {
-    // ignore invalid search params
-  }
-
-  const stored = (() => {
-    try {
-      return window.localStorage.getItem("dashboardApiBaseOverride");
-    } catch {
-      return "";
-    }
-  })();
-  pushUnique(stored);
-
-  // Fallback for desktop/webview launches where dashboard origin differs from backend origin.
-  pushUnique("http://127.0.0.1:8000");
-  pushUnique("http://localhost:8000");
-
-  return list;
-}
-
-const API_CANDIDATES = buildApiBaseCandidates(window.location);
-let API = API_CANDIDATES[0] || resolveApiBase(window.location);
-const INTERNAL_AUTH_SESSION_KEY = "dailyEvInternalAuthSession";
-
-function loadInternalAuthSession() {
-  try {
-    const raw = window.sessionStorage.getItem(INTERNAL_AUTH_SESSION_KEY);
-    if (!raw) return { token: "", username: "", expiresAt: "" };
-    const parsed = JSON.parse(raw);
-    const session = {
-      token: String(parsed?.token || ""),
-      username: String(parsed?.username || ""),
-      expiresAt: String(parsed?.expiresAt || ""),
-    };
-    return hasActiveInternalAuthSession(session)
-      ? session
-      : { token: "", username: "", expiresAt: "" };
-  } catch {
-    return { token: "", username: "", expiresAt: "" };
-  }
-}
-
-const initialInternalAuth = loadInternalAuthSession();
+const initialInternalAuth = { token: "", username: "", expiresAt: "" };
 const LOCAL_LLM_PROVIDER_DEFAULT_MODEL = {
   local: "qwen3.8:latest",
   huggingface: "ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1",
@@ -94,7 +44,7 @@ const LOCAL_LLM_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
 const LLM_EDITOR_PRESET_3_PAGES = {
   maxInputTokens: 7000,
   overlapTokens: 400,
-  outputTokens: 1400,
+  outputTokens: 900,
   temperature: 0.2,
 };
 const LLM_EDITOR_WORDS_PER_TOKEN = 0.72;
@@ -1201,30 +1151,20 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/oauth/x/status"
     || cleanPath === "/oauth/x/refresh"
     || cleanPath === "/oauth/x/connection"
+    || cleanPath === "/logout"
+    || cleanPath === "/business"
+    || cleanPath === "/auth/policy"
+    || cleanPath === "/catalog"
+    || cleanPath.startsWith("/catalog/")
+    || cleanPath === "/pipeline/run"
+    || cleanPath === "/pipeline/run/async"
+    || cleanPath.startsWith("/pipeline/operations/")
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/prepare-x-post"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
     || cleanPath === "/scheduler/jobs"
     || cleanPath.startsWith("/scheduler/jobs/")
-    || cleanPath === "/auth/passkeys/registration/options";
-}
-
-function persistInternalAuthSession() {
-  try {
-    if (state.internalAuth.token) {
-      window.sessionStorage.setItem(
-        INTERNAL_AUTH_SESSION_KEY,
-        JSON.stringify({
-          token: state.internalAuth.token,
-          username: state.internalAuth.username || "",
-          expiresAt: state.internalAuth.expiresAt || "",
-        }),
-      );
-    } else {
-      window.sessionStorage.removeItem(INTERNAL_AUTH_SESSION_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
+    || cleanPath === "/auth/passkeys/registration/options"
+    || cleanPath === "/auth/passkeys/registration/verify";
 }
 
 function renderInternalAuthStatus(message) {
@@ -1313,7 +1253,6 @@ function setInternalAuthSession(session) {
   state.internalAuth.token = String(session?.token || "");
   state.internalAuth.username = String(session?.username || "");
   state.internalAuth.expiresAt = String(session?.expiresAt || "");
-  persistInternalAuthSession();
   syncInternalAuthUi();
 }
 
@@ -1527,7 +1466,6 @@ async function registerPasskey() {
         response: serializePublicKeyCredential(credential),
         displayName: "Dashboard passkey",
       }),
-      skipInternalAuth: true,
     });
     renderPasskeyReadiness("Passkey created. Use it to unlock the operator session.", "success");
     return await refreshPasskeyStatus();
@@ -1543,17 +1481,12 @@ async function fetchJson(path, options = {}) {
     skipInternalAuth = false,
     ...fetchOptions
   } = options || {};
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
   const normalizedPath = String(path || "");
-  const absolutePath = /^https?:\/\//i.test(normalizedPath);
-  const relativePath = normalizedPath.startsWith("/") ? normalizedPath : `/${normalizedPath}`;
-  const candidates = absolutePath
-    ? [normalizedPath]
-    : [...new Set([API, ...API_CANDIDATES])]
-      .filter(Boolean)
-      .map((base) => `${base}${relativePath}`);
-  const headers = {
+  if (!trustedApiBase) {
+    throw new Error(trustedApiBaseError || "The dashboard API origin is not trusted.");
+  }
+  const targetUrl = trustedApiRequestUrl(trustedApiBase, normalizedPath);
+  const baseHeaders = {
     "Content-Type": "application/json",
     ...(fetchOptions.headers || {}),
   };
@@ -1561,75 +1494,44 @@ async function fetchJson(path, options = {}) {
   if (protectedRequest && state.internalAuth.token && !hasActiveInternalAuthSession(state.internalAuth)) {
     clearInternalAuthSession();
   }
+  const headers = { ...baseHeaders };
   if (protectedRequest && hasActiveInternalAuthSession(state.internalAuth)) {
-    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+    headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
   }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
 
   try {
-    let lastError = null;
-    for (let index = 0; index < candidates.length; index += 1) {
-      const targetUrl = candidates[index];
+    const response = await fetch(targetUrl, {
+      headers,
+      signal: controller.signal,
+      ...fetchOptions,
+    });
+    if (!response.ok) {
+      const payload = await response.text();
+      let apiPayload = null;
       try {
-        const response = await fetch(targetUrl, {
-          headers,
-          signal: controller.signal,
-          ...fetchOptions,
-        });
-        if (!response.ok) {
-          const payload = await response.text();
-          let apiPayload = null;
-          try {
-            apiPayload = JSON.parse(payload);
-          } catch {
-            apiPayload = null;
-          }
-          if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
-            clearInternalAuthSession();
-          }
-          const staleGitpodEnvironment = /environment not found/i.test(payload);
-          const hint = staleGitpodEnvironment
-            ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
-            : response.status === 401 && isInternalProtectedPath(normalizedPath)
-              ? " (Authenticate from the Config & Secrets tab to access internal config/secrets APIs.)"
-              : "";
-          const error = new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
-          error.httpStatus = response.status;
-          error.apiCode = String(apiPayload?.code || "");
-          error.apiDetail = String(apiPayload?.detail || "");
-          error.apiPayload = apiPayload;
-          const canFallback = !absolutePath && index < candidates.length - 1 && [404, 503].includes(response.status);
-          if (canFallback) {
-            lastError = error;
-            continue;
-          }
-          throw error;
-        }
-
-        if (!absolutePath) {
-          const matchedBase = targetUrl.slice(0, targetUrl.length - relativePath.length);
-          if (matchedBase && matchedBase !== API) {
-            API = matchedBase;
-            try {
-              window.localStorage.setItem("dashboardApiBaseOverride", matchedBase);
-            } catch {
-              // ignore storage errors
-            }
-          }
-        }
-        return response.status === 204 ? null : response.json();
-      } catch (error) {
-        const networkLike =
-          error instanceof TypeError
-          || /load failed|failed to fetch|networkerror/i.test(String(error instanceof Error ? error.message : error));
-        const canFallback = !absolutePath && index < candidates.length - 1 && networkLike;
-        if (canFallback) {
-          lastError = error;
-          continue;
-        }
-        throw error;
+        apiPayload = JSON.parse(payload);
+      } catch {
+        apiPayload = null;
       }
+      if (response.status === 401 && isInternalProtectedPath(normalizedPath)) {
+        clearInternalAuthSession();
+      }
+      const staleGitpodEnvironment = /environment not found/i.test(payload);
+      const hint = staleGitpodEnvironment
+        ? " (Gitpod environment URL appears stale. Re-open the dashboard from the current workspace URL.)"
+        : response.status === 401 && isInternalProtectedPath(normalizedPath)
+          ? " (Authenticate from the Config & Secrets tab to access internal config/secrets APIs.)"
+          : "";
+      const error = new Error(`${response.status} ${normalizedPath} ${payload}${hint}`);
+      error.httpStatus = response.status;
+      error.apiCode = String(apiPayload?.code || "");
+      error.apiDetail = String(apiPayload?.detail || "");
+      error.apiPayload = apiPayload;
+      throw error;
     }
-    throw lastError || new Error(`Unable to reach API for ${normalizedPath}`);
+    return response.status === 204 ? null : response.json();
   } finally {
     window.clearTimeout(timer);
   }
@@ -1638,24 +1540,45 @@ async function fetchJson(path, options = {}) {
 function renderTable(containerId, rows) {
   const root = document.getElementById(containerId);
   if (!root) return;
+  root.replaceChildren();
   if (!rows || !rows.length) {
-    root.innerHTML = "<p>No data</p>";
+    const empty = document.createElement("p");
+    empty.textContent = "No data";
+    root.append(empty);
     return;
   }
 
   const columns = Object.keys(rows[0]);
-  const head = `<tr>${columns.map((column) => `<th>${column}</th>`).join("")}</tr>`;
-  const body = rows
-    .map((row) => `<tr>${columns.map((column) => `<td>${formatCell(row[column])}</td>`).join("")}</tr>`)
-    .join("");
+  const wrapper = document.createElement("div");
+  wrapper.className = "table";
+  const table = document.createElement("table");
+  const headingRow = document.createElement("tr");
+  columns.forEach((column) => {
+    const heading = document.createElement("th");
+    heading.textContent = column;
+    headingRow.append(heading);
+  });
+  table.append(headingRow);
 
-  root.innerHTML = `<div class=\"table\"><table>${head}${body}</table></div>`;
-}
+  rows.forEach((row) => {
+    const tableRow = document.createElement("tr");
+    columns.forEach((column) => {
+      const cell = document.createElement("td");
+      const value = row[column];
+      if (value != null && typeof value === "object") {
+        const preformatted = document.createElement("pre");
+        preformatted.textContent = JSON.stringify(value, null, 2);
+        cell.append(preformatted);
+      } else {
+        cell.textContent = value == null ? "" : String(value);
+      }
+      tableRow.append(cell);
+    });
+    table.append(tableRow);
+  });
 
-function formatCell(value) {
-  if (value == null) return "";
-  if (typeof value === "object") return `<pre>${JSON.stringify(value, null, 2)}</pre>`;
-  return String(value);
+  wrapper.append(table);
+  root.append(wrapper);
 }
 
 function formatDateTime(value) {
@@ -1870,7 +1793,7 @@ function renderInlineMarkdown(value) {
   const escaped = escapeHtml(value);
   return escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_all, label, href) => {
     const safeLabel = escapeHtml(label);
-    const safeHref = escapeHtml(href);
+    const safeHref = escapeHtml(safeExternalHref(href));
     return `<a href="${safeHref}" target="_blank" rel="noreferrer">${safeLabel}</a>`;
   });
 }
@@ -2801,7 +2724,7 @@ function renderXPreview(data) {
       const reasons = cluster ? cluster.reasons.join(", ") : "";
       const publishedAt = item.publishedAt ? formatDateTime(item.publishedAt) : "";
       const title = escapeHtml(truncateText(item.summary || item.title || "", 160));
-      const url = escapeHtml(item.url || "");
+      const url = escapeHtml(safeExternalHref(item.url));
       const handle = escapeHtml(item.handle || "");
       const clusterId = escapeHtml(dedup.clusterId || "");
       const primaryFlag = dedup.isPrimary ? "<span class=\"nl-badge\">primary</span>" : "<span class=\"nl-badge\">dup</span>";
@@ -2945,7 +2868,7 @@ function renderSourceSignalPreview(payload) {
                 <td>${item.accepted ? "<span class=\"nl-badge\">accepted</span>" : `<span class="status-chip status-deleted">${escapeHtml(String(item.skipReason || "rejected"))}</span>`}</td>
                 <td>
                   <div class="title-wrap">
-                    <a href="${escapeHtml(String(item.url || "#"))}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(item.title || "Untitled", 110))}</a>
+                    <a href="${escapeHtml(safeExternalHref(item.url))}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(item.title || "Untitled", 110))}</a>
                     <div class="muted small">${escapeHtml(truncateText(item.summary || "", 140))}</div>
                   </div>
                 </td>
@@ -3099,7 +3022,7 @@ function renderArticlesTable(items, page) {
                 <td><span class="status-chip status-${escapeHtml(status)}">${escapeHtml(status)}</span></td>
                 <td>
                   <div class="title-wrap">
-                    <a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
+                    <a href="${escapeHtml(safeExternalHref(url))}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
                     <div class="muted small">${escapeHtml(truncateText(summary, 140))}</div>
                   </div>
                 </td>
@@ -3206,7 +3129,7 @@ async function showArticleDetail(articleId) {
         <div class="panel-actions">
           <button class="pill-link" data-enrich-article="${escapeHtml(String(article.id || ""))}">${escapeHtml(enrichButtonLabel)}</button>
           <button class="pill-link" data-open-local-llm="${escapeHtml(String(article.id || ""))}">Localize/Chat</button>
-          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Open</a>
+          <a class="pill-link" href="${escapeHtml(safeExternalHref(article.url))}" target="_blank" rel="noreferrer">Open</a>
         </div>
       </div>
       <div class="nl-kv">
@@ -3258,7 +3181,7 @@ async function showArticleDetail(articleId) {
 
         <details class="panel-section news-detail-card">
           <summary>Related Links</summary>
-          ${relatedLinks.length ? `<ul>${relatedLinks.map((link) => `<li><a href="${escapeHtml(link.url)}" target="_blank" rel="noreferrer">${escapeHtml(link.title || link.url)}</a></li>`).join("")}</ul>` : "<p class=\"muted\">None</p>"}
+          ${relatedLinks.length ? `<ul>${relatedLinks.map((link) => `<li><a href="${escapeHtml(safeExternalHref(link.url))}" target="_blank" rel="noreferrer">${escapeHtml(link.title || link.url)}</a></li>`).join("")}</ul>` : "<p class=\"muted\">None</p>"}
         </details>
 
         <details class="panel-section news-detail-card">
@@ -3401,7 +3324,7 @@ function renderTurkishNewsTable(items, page) {
                 <td>${escapeHtml(provider)}</td>
                 <td>
                   <div class="title-wrap">
-                    <a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
+                    <a href="${escapeHtml(safeExternalHref(url))}" target="_blank" rel="noreferrer">${escapeHtml(truncateText(title, 96))}</a>
                     <div class="muted small">${escapeHtml(truncateText(row.summary || "", 140))}</div>
                   </div>
                 </td>
@@ -3488,7 +3411,7 @@ async function showTurkishVariantDetail(variantId) {
           <button class="pill-link" data-open-original="${escapeHtml(String(article.id || ""))}">Open Original</button>
           <button class="pill-link" data-open-local-llm="${escapeHtml(String(article.id || ""))}">Chat</button>
           <button class="pill-link" data-open-tr-publishing>Publish on X</button>
-          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
+          <a class="pill-link" href="${escapeHtml(safeExternalHref(article.url))}" target="_blank" rel="noreferrer">Source</a>
         </div>
       </div>
 
@@ -3606,7 +3529,7 @@ function llmEditorTokenEstimate(text) {
 function getLlmEditorSettings() {
   const maxInputTokens = clampNumber(document.getElementById("llmEditorMaxInputTokens")?.value ?? "", 500, 8192);
   const overlapTokens = clampNumber(document.getElementById("llmEditorOverlapTokens")?.value ?? "", 0, 4000);
-  const outputTokens = clampNumber(document.getElementById("llmEditorOutputTokens")?.value ?? "", 128, 4096);
+  const outputTokens = clampNumber(document.getElementById("llmEditorOutputTokens")?.value ?? "", 128, 900);
   const temperature = clampNumber(document.getElementById("llmEditorTemperature")?.value ?? "", 0, 2);
   return {
     maxInputTokens: Math.floor(maxInputTokens),
@@ -3857,7 +3780,7 @@ async function loadLocalLlmArticle(articleId) {
         <h3>Article Context</h3>
         <div class="panel-actions">
           <button class="pill-link" data-open-article="${escapeHtml(String(article.id || ""))}">Open in News</button>
-          <a class="pill-link" href="${escapeHtml(article.url || "#")}" target="_blank" rel="noreferrer">Source</a>
+          <a class="pill-link" href="${escapeHtml(safeExternalHref(article.url))}" target="_blank" rel="noreferrer">Source</a>
         </div>
       </div>
 
@@ -5721,7 +5644,7 @@ function renderCpoSourcesTable(items) {
     const text = String(value || "").trim();
     if (!text) return "<span class=\"muted\">To be found</span>";
     const label = text.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-    return `<a href="${escapeHtml(text)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
+    return `<a href="${escapeHtml(safeExternalHref(text))}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
   };
 
   const sortAccessors = {
@@ -6194,7 +6117,7 @@ function renderCpoResultsTable(items) {
     const text = String(value || "").trim();
     if (!text) return "<span class=\"muted\">To be found</span>";
     const label = text.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
-    return `<a href="${escapeHtml(text)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
+    return `<a href="${escapeHtml(safeExternalHref(text))}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
   };
 
   const formatPriceCell = (value, unit) => {
@@ -6783,7 +6706,7 @@ async function buildXApiRequest() {
     if (output) output.value = String(request?.curl || "");
     if (copyButton) copyButton.disabled = !output?.value;
     if (manualComposer && request?.manualComposerUrl) {
-      manualComposer.href = String(request.manualComposerUrl);
+      manualComposer.href = safeExternalHref(request.manualComposerUrl);
       manualComposer.classList.remove("hidden");
     }
     if (status) status.textContent = `${String(request?.method || "")} ${String(request?.url || "")} ready`;
@@ -7000,7 +6923,7 @@ function renderCompactHitlPublishing({
           </div>
           <p>${escapeHtml(prepared.rewrittenText || "")}</p>
           <small>${escapeHtml(prepared.agentMode || "text")} · ${escapeHtml(prepared.agentProvider || "unknown")} · ${escapeHtml(prepared.agentModel || "unknown")}</small>
-          ${prepared.xPostUrl ? `<p><a href="${escapeHtml(prepared.xPostUrl)}" target="_blank" rel="noreferrer">Open published X post</a></p>` : ""}
+          ${prepared.xPostUrl ? `<p><a href="${escapeHtml(safeExternalHref(prepared.xPostUrl))}" target="_blank" rel="noreferrer">Open published X post</a></p>` : ""}
         </div>
       ` : ""}
       ${result ? `<div class="nl-trace-summary ${result.isError ? "is-error" : "is-success"}">${escapeHtml(result.message)}</div>` : ""}
@@ -7294,7 +7217,7 @@ function renderArticleTraceCards(news, variant) {
     .map((article, index) => {
       const trace = computeArticleTrace(article, variant);
       const url = String(article?.url || "");
-      const href = /^https?:\/\//i.test(url) ? escapeHtml(url) : "#";
+      const href = escapeHtml(safeExternalHref(url));
       const title = escapeHtml(article?.title || "Untitled");
       const summary = escapeHtml(article?.summary || "");
       const publishedAt = formatDateTime(article?.published_at);
@@ -7597,7 +7520,7 @@ function renderNewsletterEditor(doc) {
           <div class="nl-kv">
             <span>Citation</span><span><code>${escapeHtml(String(citationProbe || "A?"))}</code></span>
             <span>Title</span><span>${escapeHtml(selectedArticle?.title || "Untitled")}</span>
-            <span>URL</span><span><a href="${escapeHtml(urlProbe || "#")}" target="_blank" rel="noreferrer">${escapeHtml(urlProbe || "-")}</a></span>
+            <span>URL</span><span><a href="${escapeHtml(safeExternalHref(urlProbe))}" target="_blank" rel="noreferrer">${escapeHtml(urlProbe || "-")}</a></span>
             <span>Topic</span><span>${escapeHtml(selectedArticle?.topic || "Other")}</span>
           </div>
           <p>${emphasizeProbes(sourceSnippet || "No summary text available.", probes)}</p>
@@ -7770,7 +7693,7 @@ function renderNewsletterEditor(doc) {
           <article class="nl-posted-item">
             <div><span class="nl-flag ${item.status === "posted" ? "ok" : "warn"}">${escapeHtml(item.status)}</span> ${escapeHtml(item.agentMode)} · ${escapeHtml(item.agentProvider)}</div>
             <p>${escapeHtml(item.rewrittenText)}</p>
-            ${item.xPostUrl ? `<a href="${escapeHtml(item.xPostUrl)}" target="_blank" rel="noreferrer">Open X post</a>` : ""}
+            ${item.xPostUrl ? `<a href="${escapeHtml(safeExternalHref(item.xPostUrl))}" target="_blank" rel="noreferrer">Open X post</a>` : ""}
           </article>
         `).join("")
         : "<p class=\"muted\">No per-news X publications yet.</p>";
@@ -7937,6 +7860,18 @@ function escapeHtml(value) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function safeExternalHref(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "#";
+  try {
+    const parsed = new URL(raw);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return "#";
+    return parsed.href;
+  } catch {
+    return "#";
+  }
 }
 
 async function refreshVersionStudio() {
@@ -8536,7 +8471,7 @@ async function followPipelineRun(runId) {
           ? `<div class="pipeline-summary-list">
               ${selectedArticles.map((item) => `
                 <div class="pipeline-summary-item">
-                  <h4><a href="${escapeHtml(item.url || "#")}" target="_blank" rel="noreferrer">${escapeHtml(item.title || "Untitled")}</a></h4>
+                  <h4><a href="${escapeHtml(safeExternalHref(item.url))}" target="_blank" rel="noreferrer">${escapeHtml(item.title || "Untitled")}</a></h4>
                   <p>${escapeHtml(item.summary || "")}</p>
                   <div class="nl-source-flags">
                     <span class="nl-flag ok">${escapeHtml(String(item.topic || ""))}</span>
@@ -8704,10 +8639,42 @@ async function startPipelineRun(requestedLanguage = "") {
     if (meta) meta.textContent = `checked ${preflight.checkedAt || "now"}`;
     if (progress) progress.value = 2;
 
-    const outputLanguage = requestedLanguage === "tr" ? "tr" : requestedLanguage === "en" ? "en" : undefined;
+    const idempotencyKey = `dashboard-${crypto.randomUUID()}`;
+    const reason = requestedLanguage === "tr" || requestedLanguage === "en"
+      ? `Dashboard ingestion request; preferred review language ${requestedLanguage}`
+      : "Dashboard ingestion request";
+    const command = {
+      operation: "trigger",
+      idempotencyKey,
+      reason,
+    };
+    const prepared = await fetchJson("/pipeline/operations/prepare", {
+      method: "POST",
+      body: JSON.stringify(command),
+    });
+    renderPipelinePreflight(prepared.preflight || preflight);
+    const confirmationPhrase = String(prepared.confirmationPhrase || "");
+    const enteredConfirmation = window.prompt(
+      [
+        "This starts a bounded, ingestion-only pipeline run.",
+        "Publishing and force overrides are disabled.",
+        "Enter the exact confirmation phrase to continue:",
+        confirmationPhrase,
+      ].join("\n\n"),
+      "",
+    );
+    if (enteredConfirmation !== confirmationPhrase) {
+      const error = new Error("Pipeline request cancelled: exact action-time confirmation was not provided.");
+      error.apiCode = "pipeline_confirmation_mismatch";
+      throw error;
+    }
     const outcome = await fetchJson("/pipeline/run/async", {
       method: "POST",
-      body: JSON.stringify({ forcePost: false, ...(outputLanguage ? { outputLanguage } : {}) }),
+      body: JSON.stringify({
+        idempotencyKey,
+        reason,
+        confirmation: enteredConfirmation,
+      }),
     });
     const runId = outcome.runId;
     renderPipelinePreflight(outcome.preflight || preflight);

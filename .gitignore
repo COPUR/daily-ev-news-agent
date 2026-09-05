@@ -9,6 +9,7 @@ __pycache__/
 
 # Local environment
 .env
+deploy/k8s/secrets.env
 
 # Local databases and logs
 *.db

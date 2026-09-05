@@ -9,7 +9,7 @@ flowchart LR
     mongo --> db["MongoDB rs0 authority"]
     db --> outbox["Transactional outbox"]
     outbox --> delivery["Kafka / RabbitMQ"]
-    delivery --> consumers["Idempotent consumers"]
+    delivery --> consumers["Consumers; durable inbox where implemented"]
     apps --> llm["LLM gateway"]
     llm --> providers["Local / hosted models"]
     apps --> external["Source / search / X adapters"]
@@ -29,3 +29,8 @@ flowchart LR
 Cross-collection reads use bounded indexed aggregations. Write services operate
 on aggregate-owned documents and explicit references rather than an SQL-shaped
 compatibility layer.
+
+Consumer offsets describe dispatch progress; they do not deduplicate a business
+effect. Every external consumer that mutates authority must add a durable inbox
+claim in the same local transaction as its effect. Complete coverage is tracked
+as `PLAT-002`.

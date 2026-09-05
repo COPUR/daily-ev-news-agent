@@ -1,26 +1,65 @@
-import { Router, type Request } from "express";
+import { Router, type Request, type Response } from "express";
 import { env } from "../config/env.js";
 import { MongoPasskeyRepository } from "../infrastructure/mongodb/passkeyRepository.js";
 import { SimpleWebAuthnAdapter } from "../infrastructure/webauthn/simpleWebAuthnAdapter.js";
 import {
-  authenticatePasskeySubject,
-  authorizeRequest,
+  InternalAuthError,
   isPrivateOrLoopbackRequest,
   type InternalAuthAuthenticateResult,
   type InternalAuthContext,
 } from "../services/internalAuth.js";
-import { PasskeyAuthApplicationService } from "../services/passkeyAuth/service.js";
+import { internalAuthBoundary } from "../services/internalAuthBoundary.js";
+import { PasskeyAuthApplicationService, PasskeyAuthError } from "../services/passkeyAuth/service.js";
+import { FixedWindowRateLimiter } from "../security/fixedWindowRateLimiter.js";
+import { canonicalizeClientIp } from "../security/clientIp.js";
+import { auditUnexpectedPasskeyRouteFailure } from "../infrastructure/security/passkeyRouteAudit.js";
 import { sendError } from "./http.js";
 
 type PasskeyRouterDependencies = {
   service: PasskeyAuthApplicationService;
   enabled: boolean;
-  authorizeRequest(request: Request): Promise<InternalAuthContext | { username: string }>;
+  authorizeRequest(request: Request): Promise<InternalAuthContext>;
   issueSession(username: string, request: Request): Promise<InternalAuthAuthenticateResult>;
   isPrivateRequest(request: Request): boolean;
+  assertStatusRequestAllowed(request: Request): void;
+  assertCeremonyRequestAllowed(request: Request, ceremony: string): void;
 };
 
 let singleton: PasskeyAuthApplicationService | null = null;
+const statusRateLimiter = new FixedWindowRateLimiter(
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_MAX_REQUESTS,
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_WINDOW_SECONDS * 1000,
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_BLOCK_SECONDS * 1000,
+);
+const ceremonyRateLimiter = new FixedWindowRateLimiter(
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_MAX_REQUESTS,
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_WINDOW_SECONDS * 1000,
+  env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_BLOCK_SECONDS * 1000,
+);
+
+function assertDefaultStatusRequestAllowed(request: Request): void {
+  const clientIp = canonicalizeClientIp(request.ip || request.socket?.remoteAddress);
+  const decision = statusRateLimiter.consume(clientIp);
+  if (!decision.allowed) {
+    throw routeError(
+      429,
+      "passkey_status_rate_limited",
+      `Passkey status rate limit exceeded. Retry in ${decision.retryAfterSeconds}s`,
+    );
+  }
+}
+
+function assertDefaultCeremonyRequestAllowed(request: Request, ceremony: string): void {
+  const clientIp = canonicalizeClientIp(request.ip || request.socket?.remoteAddress);
+  const decision = ceremonyRateLimiter.consume(`${clientIp}:${ceremony}`);
+  if (!decision.allowed) {
+    throw routeError(
+      429,
+      "passkey_rate_limited",
+      `Passkey ceremony rate limit exceeded. Retry in ${decision.retryAfterSeconds}s`,
+    );
+  }
+}
 
 function defaultService(): PasskeyAuthApplicationService {
   if (!singleton) {
@@ -43,7 +82,19 @@ function defaultService(): PasskeyAuthApplicationService {
 }
 
 function routeError(statusCode: number, code: string, message: string) {
-  return Object.assign(new Error(message), { statusCode, code });
+  return new PasskeyAuthError(statusCode, code, message);
+}
+
+function sendPasskeyRouteError(request: Request, reply: Response, error: unknown) {
+  if (error instanceof PasskeyAuthError || error instanceof InternalAuthError) {
+    return sendError(reply, error);
+  }
+
+  auditUnexpectedPasskeyRouteFailure(request);
+  return reply.status(500).json({
+    detail: "Passkey request failed",
+    code: "passkey_internal_error",
+  });
 }
 
 function browserOrigin(request: Request): string {
@@ -84,65 +135,83 @@ function assertEnabled(dependencies: PasskeyRouterDependencies) {
   }
 }
 
+function hasInternalSessionHeader(request: Request): boolean {
+  if (String(request.headers["x-internal-authorization"] || "").trim()) return true;
+  return !env.OAUTH2_DPOP_ENABLED && /^Bearer\s+/i.test(String(request.headers.authorization || "").trim());
+}
+
 export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependencies> = {}) {
   const router = Router();
   const dependencies: PasskeyRouterDependencies = {
     service: overrides.service || defaultService(),
     enabled: overrides.enabled ?? env.INTERNAL_AUTH_PASSKEY_ENABLED,
-    authorizeRequest: overrides.authorizeRequest || authorizeRequest,
-    issueSession: overrides.issueSession || authenticatePasskeySubject,
+    authorizeRequest: overrides.authorizeRequest || ((request) => internalAuthBoundary().authorizeRequest(request)),
+    issueSession: overrides.issueSession || ((username, request) => (
+      internalAuthBoundary().authenticatePasskeySubject(username, request)
+    )),
     isPrivateRequest: overrides.isPrivateRequest || isPrivateOrLoopbackRequest,
+    assertStatusRequestAllowed: overrides.assertStatusRequestAllowed || assertDefaultStatusRequestAllowed,
+    assertCeremonyRequestAllowed: overrides.assertCeremonyRequestAllowed || assertDefaultCeremonyRequestAllowed,
   };
 
   router.get("/auth/passkeys/status", async (request, reply) => {
     try {
       assertEnabled(dependencies);
+      dependencies.assertStatusRequestAllowed(request);
       reply.json(await dependencies.service.status({
         origin: statusOrigin(request),
         privateNetwork: dependencies.isPrivateRequest(request),
       }));
     } catch (error) {
-      sendError(reply, error);
+      sendPasskeyRouteError(request, reply, error);
     }
   });
 
   router.post("/auth/passkeys/registration/options", async (request, reply) => {
     try {
       assertEnabled(dependencies);
-      const authorization = String(request.headers.authorization || "").trim();
-      const subject = authorization ? (await dependencies.authorizeRequest(request)).username : undefined;
-      reply.json(await dependencies.service.createRegistrationOptions(contextFor(request, dependencies), subject));
+      dependencies.assertCeremonyRequestAllowed(request, "registration-options");
+      const session = hasInternalSessionHeader(request) ? await dependencies.authorizeRequest(request) : undefined;
+      reply.json(await dependencies.service.createRegistrationOptions(
+        contextFor(request, dependencies),
+        session ? { username: session.username, jti: session.jti } : undefined,
+      ));
     } catch (error) {
-      sendError(reply, error);
+      sendPasskeyRouteError(request, reply, error);
     }
   });
 
   router.post("/auth/passkeys/registration/verify", async (request, reply) => {
     try {
       assertEnabled(dependencies);
+      dependencies.assertCeremonyRequestAllowed(request, "registration-verify");
+      const session = hasInternalSessionHeader(request) ? await dependencies.authorizeRequest(request) : undefined;
       reply.json(await dependencies.service.verifyRegistration({
         ...contextFor(request, dependencies),
         challengeId: request.body?.challengeId,
         response: request.body?.response,
         displayName: request.body?.displayName,
+        authenticatedSession: session ? { username: session.username, jti: session.jti } : undefined,
       }));
     } catch (error) {
-      sendError(reply, error);
+      sendPasskeyRouteError(request, reply, error);
     }
   });
 
   router.post("/auth/passkeys/authentication/options", async (request, reply) => {
     try {
       assertEnabled(dependencies);
+      dependencies.assertCeremonyRequestAllowed(request, "authentication-options");
       reply.json(await dependencies.service.createAuthenticationOptions(contextFor(request, dependencies)));
     } catch (error) {
-      sendError(reply, error);
+      sendPasskeyRouteError(request, reply, error);
     }
   });
 
   router.post("/auth/passkeys/authentication/verify", async (request, reply) => {
     try {
       assertEnabled(dependencies);
+      dependencies.assertCeremonyRequestAllowed(request, "authentication-verify");
       const verified = await dependencies.service.verifyAuthentication({
         ...contextFor(request, dependencies),
         challengeId: request.body?.challengeId,
@@ -151,7 +220,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
       const session = await dependencies.issueSession(verified.username, request);
       reply.json({ ...verified, ...session, username: verified.username });
     } catch (error) {
-      sendError(reply, error);
+      sendPasskeyRouteError(request, reply, error);
     }
   });
 

@@ -8,6 +8,7 @@ import {
 } from "../observability/reliabilityMetrics.js";
 import { logger } from "../../utils/logger.js";
 import { authoritativeMongoModels } from "./models.js";
+import { reconcileDuplicateActiveInternalAuthTokens } from "./internalAuthTokenReconciliation.js";
 
 let connectPromise: Promise<typeof mongoose> | null = null;
 let listenersInstalled = false;
@@ -179,6 +180,10 @@ export async function withMongoTransaction<T>(
 
 export async function ensureMongoIndexes(): Promise<void> {
   await connectToDatabase();
+  const reconciliation = await reconcileDuplicateActiveInternalAuthTokens();
+  if (reconciliation.revokedTokens > 0) {
+    logger.warn(reconciliation, "internal_auth_duplicate_active_tokens_reconciled");
+  }
   for (const model of authoritativeMongoModels) {
     await model.syncIndexes();
   }

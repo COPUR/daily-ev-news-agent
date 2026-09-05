@@ -42,17 +42,43 @@ async function run() {
   const publishingCovered = [];
 
   try {
+    await driver.sendDevToolsCommand("Page.addScriptToEvaluateOnNewDocument", {
+      source: `
+        Object.defineProperty(CredentialsContainer.prototype, "get", {
+          configurable: true,
+          value: async () => ({
+            id: "fixture-passkey",
+            rawId: new Uint8Array([1, 2, 3]).buffer,
+            type: "public-key",
+            response: {},
+            toJSON: () => ({
+              id: "fixture-passkey",
+              rawId: "AQID",
+              type: "public-key",
+              response: {
+                authenticatorData: "AQID",
+                clientDataJSON: "AQID",
+                signature: "AQID",
+                userHandle: null
+              }
+            })
+          })
+        });
+      `,
+    });
     await page.open(fixture.baseUrl);
-    await driver.executeScript(`
-      window.sessionStorage.setItem('dailyEvInternalAuthSession', JSON.stringify({
-        token: 'fixture-session-token',
-        username: 'fixture-operator',
-        expiresAt: '2099-01-01T00:00:00.000Z'
-      }));
-    `);
-    await driver.navigate().refresh();
     await driver.wait(async () => (await page.text("#healthBadge")) === "backend: ok", 10_000);
-    await driver.executeScript("window.confirm = () => true;");
+    await driver.wait(async () => (
+      await (await page.element("#internalAuthPasskeyBtn")).isEnabled()
+    ) === true, 10_000);
+    await driver.executeScript('document.getElementById("internalAuthPasskeyBtn").click();');
+    await driver.wait(async () => String(await driver.executeScript(
+      'return document.getElementById("internalAuthStatus").textContent;',
+    )).includes("Authenticated as fixture-operator"), 10_000);
+    await driver.executeScript(`
+      window.confirm = () => true;
+      window.prompt = (message) => String(message || "").split("\\n\\n").at(-1) || "";
+    `);
 
     const reviewLanding = await page.element("#tab-review");
     const installationLanding = await page.element("#tab-setup");
@@ -69,14 +95,14 @@ async function run() {
     await page.waitForText("#trNewsTable", "Publish on X");
     await page.click('[data-open-tr-publish="variant-tr-e2e"]');
     const prepareXBefore = countRequests(fixture.requests, (item) => item.path.endsWith("/prepare-x-post"));
-    await page.click('[data-compact-hitl-prepare="64a000000000000000000001"]');
+    await page.click('#trNewsXPublishing [data-compact-hitl-prepare="64a000000000000000000001"]');
     await waitForRequest(driver, fixture.requests, (item) => item.path.endsWith("/prepare-x-post"), prepareXBefore);
     await page.waitForText("#trNewsXPublishing", "Exact text awaiting approval");
     publishingCovered.push("tr-news.prepare-x-draft");
 
-    await page.click('[data-compact-hitl-confirm="64a000000000000000000001"]');
+    await page.click('#trNewsXPublishing [data-compact-hitl-confirm="64a000000000000000000001"]');
     const publishXBefore = countRequests(fixture.requests, (item) => item.path.endsWith("/approve-and-post-to-x"));
-    await page.click('[data-compact-hitl-publish="64a000000000000000000001"]');
+    await page.click('#trNewsXPublishing [data-compact-hitl-publish="64a000000000000000000001"]');
     await waitForRequest(driver, fixture.requests, (item) => item.path.endsWith("/approve-and-post-to-x"), publishXBefore);
     await page.waitForText("#trNewsXPublishing", "Human approval was recorded");
     publishingCovered.push("tr-news.approve-and-publish-x");
@@ -198,6 +224,12 @@ async function run() {
       capturedApiRequests: fixture.requests.length,
     }, null, 2));
   } catch (error) {
+    try {
+      console.error("recentFixtureRequests=", JSON.stringify(fixture.requests.slice(-20)));
+      console.error("browserLogs=", JSON.stringify(await driver.manage().logs().get(logging.Type.BROWSER)));
+    } catch {
+      // Preserve the original E2E failure.
+    }
     try {
       const screenshot = await driver.takeScreenshot();
       await writeFile("/tmp/daily-ev-dashboard-e2e-failure.png", screenshot, "base64");

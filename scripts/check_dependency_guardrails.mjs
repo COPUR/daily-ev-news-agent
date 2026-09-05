@@ -73,6 +73,7 @@ function extractImportsFromContent(content) {
     /export\s+[^"']*?\s+from\s+["']([^"']+)["']/g,
     /import\s*\(\s*["']([^"']+)["']\s*\)/g,
     /require\s*\(\s*["']([^"']+)["']\s*\)/g,
+    /require\.resolve\s*\(\s*["']([^"']+)["']\s*\)/g,
   ];
   for (const pattern of patterns) {
     let match = pattern.exec(content);

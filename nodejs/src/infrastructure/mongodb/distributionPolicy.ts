@@ -62,6 +62,7 @@ export const mongoDistributionPolicy = {
         "pipeline_runs",
         "pipeline_operation_commands",
         "internal_auth_tokens",
+        "internal_auth_attempt_states",
         "internal_auth_passkeys",
         "internal_auth_passkey_challenges",
         "runtime_secrets",

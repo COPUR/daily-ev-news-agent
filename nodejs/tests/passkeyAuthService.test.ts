@@ -15,17 +15,22 @@ function createHarness(options: { bootstrapEnabled?: boolean; credentials?: Pass
     countCredentials: vi.fn(async () => credentials.length),
     findUserHandle: vi.fn(async (username) => credentials.find((item) => item.username === username)?.userHandle || null),
     listCredentialsByRpId: vi.fn(async (rpId) => credentials.filter((item) => item.rpId === rpId)),
-    findCredential: vi.fn(async (credentialId) => credentials.find((item) => item.credentialId === credentialId) || null),
+    findCredential: vi.fn(async (credentialId) => {
+      const credential = credentials.find((item) => item.credentialId === credentialId);
+      return credential ? { ...credential, publicKey: new Uint8Array(credential.publicKey) } : null;
+    }),
     createCredential: vi.fn(async (credential) => {
       if (credentials.some((item) => item.credentialId === credential.credentialId)) throw new PasskeyCredentialConflictError();
       credentials.push(credential);
     }),
-    updateCredentialUsage: vi.fn(async (credentialId, counter, backedUp, usedAt) => {
+    updateCredentialUsage: vi.fn(async (credentialId, expectedCounter, newCounter, backedUp, usedAt) => {
       const credential = credentials.find((item) => item.credentialId === credentialId);
       if (!credential) throw new Error("missing credential");
-      credential.counter = counter;
+      if (credential.counter !== expectedCounter) return false;
+      credential.counter = newCounter;
       credential.backedUp = backedUp;
       credential.lastUsedAt = usedAt;
+      return true;
     }),
     createChallenge: vi.fn(async (challenge) => {
       challenges.set(challenge.id, challenge);
@@ -103,7 +108,47 @@ describe("passkey auth application service", () => {
     const existing = createHarness({ credentials: [credentialFixture()] });
     await expect(existing.service.createRegistrationOptions(localContext))
       .rejects.toMatchObject({ code: "passkey_enrollment_requires_session", statusCode: 401 });
-    await expect(existing.service.createRegistrationOptions(localContext, "internal-admin")).resolves.toHaveProperty("challengeId");
+    await expect(existing.service.createRegistrationOptions(
+      localContext,
+      { username: "internal-admin", jti: "session-a" },
+    )).resolves.toHaveProperty("challengeId");
+  });
+
+  it("binds later enrollment to the initiating subject and live session identifier", async () => {
+    const first = createHarness({ credentials: [credentialFixture()] });
+    const issuedWithoutSession = await first.service.createRegistrationOptions(
+      localContext,
+      { username: "internal-admin", jti: "session-a" },
+    );
+    await expect(first.service.verifyRegistration({
+      ...localContext,
+      challengeId: issuedWithoutSession.challengeId,
+      response: { id: "credential-1" },
+    })).rejects.toMatchObject({ code: "passkey_registration_session_required", statusCode: 401 });
+
+    const second = createHarness({ credentials: [credentialFixture()] });
+    const issuedForSessionA = await second.service.createRegistrationOptions(
+      localContext,
+      { username: "internal-admin", jti: "session-a" },
+    );
+    await expect(second.service.verifyRegistration({
+      ...localContext,
+      challengeId: issuedForSessionA.challengeId,
+      response: { id: "credential-1" },
+      authenticatedSession: { username: "internal-admin", jti: "session-b" },
+    })).rejects.toMatchObject({ code: "passkey_registration_session_mismatch", statusCode: 403 });
+
+    const third = createHarness({ credentials: [credentialFixture()] });
+    const issuedForLiveSession = await third.service.createRegistrationOptions(
+      localContext,
+      { username: "internal-admin", jti: "session-live" },
+    );
+    await expect(third.service.verifyRegistration({
+      ...localContext,
+      challengeId: issuedForLiveSession.challengeId,
+      response: { id: "credential-1" },
+      authenticatedSession: { username: "internal-admin", jti: "session-live" },
+    })).resolves.toMatchObject({ verified: true, configuredCount: 2 });
   });
 
   it("binds challenges to the exact origin and consumes them to block replay", async () => {
@@ -153,7 +198,69 @@ describe("passkey auth application service", () => {
     expect(result).toEqual({ verified: true, username: "internal-admin" });
     expect(repository.updateCredentialUsage).toHaveBeenCalledWith(
       "credential-existing",
+      2,
       7,
+      true,
+      expect.any(Date),
+    );
+  });
+
+  it("allows only one concurrent authentication to advance a signature counter", async () => {
+    const { service, webAuthn } = createHarness({ credentials: [credentialFixture()] });
+    const first = await service.createAuthenticationOptions(localContext);
+    const second = await service.createAuthenticationOptions(localContext);
+    let verificationCount = 0;
+    let releaseVerifications!: () => void;
+    const bothVerifying = new Promise<void>((resolve) => {
+      releaseVerifications = resolve;
+    });
+    vi.mocked(webAuthn.verifyAuthentication).mockImplementation(async () => {
+      verificationCount += 1;
+      if (verificationCount === 2) releaseVerifications();
+      await bothVerifying;
+      return { verified: true, newCounter: 7, backedUp: true };
+    });
+
+    const results = await Promise.allSettled([
+      service.verifyAuthentication({
+        ...localContext,
+        challengeId: first.challengeId,
+        response: { id: "credential-existing" },
+      }),
+      service.verifyAuthentication({
+        ...localContext,
+        challengeId: second.challengeId,
+        response: { id: "credential-existing" },
+      }),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((result) => result.status === "rejected");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      reason: { code: "passkey_authentication_failed", statusCode: 401 },
+    });
+  });
+
+  it("accepts a zero-to-zero counter for counterless authenticators", async () => {
+    const counterless = { ...credentialFixture(), counter: 0 };
+    const { service, repository, webAuthn } = createHarness({ credentials: [counterless] });
+    vi.mocked(webAuthn.verifyAuthentication).mockResolvedValueOnce({
+      verified: true,
+      newCounter: 0,
+      backedUp: true,
+    });
+    const issued = await service.createAuthenticationOptions(localContext);
+
+    await expect(service.verifyAuthentication({
+      ...localContext,
+      challengeId: issued.challengeId,
+      response: { id: "credential-existing" },
+    })).resolves.toEqual({ verified: true, username: "internal-admin" });
+    expect(repository.updateCredentialUsage).toHaveBeenCalledWith(
+      "credential-existing",
+      0,
+      0,
       true,
       expect.any(Date),
     );

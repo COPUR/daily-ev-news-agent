@@ -1,10 +1,16 @@
 import { createHash, createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import net from "node:net";
 import type { Request } from "express";
-import { InternalAuthTokenModel } from "../infrastructure/mongodb/models.js";
 import { env } from "../config/env.js";
+import { canonicalizeClientIp } from "../security/clientIp.js";
 import { redactSensitive } from "../utils/redact.js";
 import { logger } from "../utils/logger.js";
+import { INTERNAL_AUTH_SOURCE_BUCKET_COUNT } from "./internalAuth/ports.js";
+import type {
+  InternalAuthAttemptRepositoryPort,
+  InternalAuthAttemptScopes,
+  InternalAuthTokenRepositoryPort,
+} from "./internalAuth/ports.js";
 
 type JwtHeader = {
   alg: "HS256";
@@ -91,28 +97,9 @@ function headerValue(value: unknown): string {
   return safeString(value);
 }
 
-function normalizeIp(rawValue: string): string {
-  let value = safeString(rawValue);
-  if (!value) return "";
-  if (value.includes(",")) {
-    value = value.split(",")[0]?.trim() || "";
-  }
-  if (value.startsWith("[") && value.endsWith("]")) {
-    value = value.slice(1, -1);
-  }
-  if (value.startsWith("::ffff:")) {
-    value = value.slice("::ffff:".length);
-  }
-  const zoneIdx = value.indexOf("%");
-  if (zoneIdx > 0) {
-    value = value.slice(0, zoneIdx);
-  }
-  return value;
-}
-
 function isPrivateOrLoopbackIp(rawIp: string): boolean {
-  const ip = normalizeIp(rawIp);
-  if (!ip) return false;
+  const ip = canonicalizeClientIp(rawIp);
+  if (ip === "unknown") return false;
   const version = net.isIP(ip);
   if (version === 4) {
     const parts = ip.split(".").map((part) => Number(part));
@@ -135,10 +122,13 @@ function isPrivateOrLoopbackIp(rawIp: string): boolean {
 }
 
 function extractRequestMetadata(request?: Request): RequestMetadata {
-  const xForwardedFor = headerValue(request?.headers?.["x-forwarded-for"]);
   const requestIp = headerValue((request as any)?.ip);
   const socketIp = headerValue((request as any)?.socket?.remoteAddress || (request as any)?.connection?.remoteAddress);
-  const clientIp = normalizeIp(xForwardedFor) || normalizeIp(requestIp) || normalizeIp(socketIp) || "unknown";
+  // Express derives request.ip from X-Forwarded-For only when the immediate
+  // peer matches the server's explicit trust-proxy policy. Reading the header
+  // directly here would let any caller spoof a private address.
+  const trustedRequestIp = canonicalizeClientIp(requestIp);
+  const clientIp = trustedRequestIp !== "unknown" ? trustedRequestIp : canonicalizeClientIp(socketIp);
   const requestId = headerValue(request?.headers?.["x-request-id"]) || randomUUID();
   const userAgent = headerValue(request?.headers?.["user-agent"]) || "unknown";
   return { clientIp, requestId, userAgent };
@@ -185,30 +175,11 @@ function currentUnix(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-type AuthLockState = {
-  failedAttempts: number;
-  lockUntilMs: number;
-};
-
-type AuthRateState = {
-  windowStartMs: number;
-  requestCount: number;
-  blockUntilMs: number;
-};
-
 export type RequestMetadata = {
   clientIp: string;
   requestId: string;
   userAgent: string;
 };
-
-const authLockState = new Map<string, AuthLockState>();
-const authRateState = new Map<string, AuthRateState>();
-const AUTH_RATE_STATE_CLEANUP_THRESHOLD = 50;
-
-function lockStateKey(config: InternalAuthConfig): string {
-  return config.username.toLowerCase();
-}
 
 function sleep(ms: number) {
   return new Promise<void>((resolve) => {
@@ -225,59 +196,85 @@ async function enforceMinAuthResponse(startedAtMs: number, minResponseMs: number
   }
 }
 
-function lockRemainingMs(config: InternalAuthConfig): number {
-  const state = authLockState.get(lockStateKey(config));
-  if (!state) return 0;
-  return Math.max(0, state.lockUntilMs - Date.now());
+function opaqueStateKey(namespace: string, value: string, secret: string): string {
+  return createHmac("sha256", secret).update(`${namespace}\0${value}`).digest("hex");
 }
 
-function registerFailedAttempt(config: InternalAuthConfig, metadata?: RequestMetadata) {
-  const key = lockStateKey(config);
-  const current = authLockState.get(key) || { failedAttempts: 0, lockUntilMs: 0 };
-  const nextFailedAttempts = current.failedAttempts + 1;
-  const shouldLock = nextFailedAttempts >= config.maxFailedAttempts;
-  const nextState: AuthLockState = {
-    failedAttempts: shouldLock ? 0 : nextFailedAttempts,
-    lockUntilMs: shouldLock ? Date.now() + config.lockoutSeconds * 1000 : current.lockUntilMs,
+function attemptScopes(config: InternalAuthConfig, metadata: RequestMetadata): InternalAuthAttemptScopes {
+  const accountKey = opaqueStateKey(
+    "internal-auth-account-v2",
+    config.username.trim().toLowerCase(),
+    config.jwtSecret,
+  );
+  const rawSourceKey = opaqueStateKey(
+    "internal-auth-source-v2",
+    canonicalizeClientIp(metadata.clientIp),
+    config.jwtSecret,
+  );
+  const sourceBucket = Number.parseInt(rawSourceKey.slice(0, 8), 16) % INTERNAL_AUTH_SOURCE_BUCKET_COUNT;
+  const sourceKey = opaqueStateKey("internal-auth-source-bucket-v2", String(sourceBucket), config.jwtSecret);
+  return {
+    account: {
+      id: opaqueStateKey("internal-auth-account-state-v2", accountKey, config.jwtSecret),
+      kind: "account",
+      accountKey,
+      sourceKey: opaqueStateKey("internal-auth-account-global-v2", accountKey, config.jwtSecret),
+      sourceBucket: null,
+    },
+    accountSource: {
+      id: opaqueStateKey("internal-auth-account-source-state-v2", `${accountKey}\0${sourceBucket}`, config.jwtSecret),
+      kind: "account_source",
+      accountKey,
+      sourceKey,
+      sourceBucket,
+    },
   };
-  authLockState.set(key, nextState);
+}
+
+function attemptStateExpiresAt(config: InternalAuthConfig, now: Date): Date {
+  const retentionMs = Math.max(
+    config.lockoutSeconds * 1000,
+    (config.rateLimitWindowSeconds + config.rateLimitBlockSeconds) * 1000,
+    60_000,
+  );
+  return new Date(now.getTime() + retentionMs + 60_000);
+}
+
+async function registerFailedAttempt(
+  repository: InternalAuthAttemptRepositoryPort,
+  config: InternalAuthConfig,
+  metadata: RequestMetadata,
+  scopes: InternalAuthAttemptScopes,
+) {
+  const now = new Date(Date.now());
+  const outcome = await repository.registerFailure({
+    scopes,
+    now,
+    maxFailedAttempts: config.maxFailedAttempts,
+    lockoutMs: config.lockoutSeconds * 1000,
+    expiresAt: attemptStateExpiresAt(config, now),
+  });
   logger.warn(
     {
       username: config.username,
-      failedAttempts: nextFailedAttempts,
-      lockApplied: shouldLock,
-      lockoutSeconds: shouldLock ? config.lockoutSeconds : 0,
-      clientIp: metadata?.clientIp || "unknown",
-      requestId: metadata?.requestId || "n/a",
+      failedAttempts: outcome.failedAttempts,
+      lockApplied: outcome.lockApplied,
+      lockAppliedBy: outcome.lockAppliedBy,
+      accountFailedAttempts: outcome.account.failedAttempts,
+      accountSourceFailedAttempts: outcome.accountSource.failedAttempts,
+      lockoutSeconds: outcome.lockApplied ? config.lockoutSeconds : 0,
+      clientIp: metadata.clientIp,
+      requestId: metadata.requestId,
     },
     "internal_auth_failed_attempt",
   );
-}
-
-function resetFailedAttempts(config: InternalAuthConfig) {
-  authLockState.delete(lockStateKey(config));
-}
-
-function rateStateKey(metadata: RequestMetadata): string {
-  const clientIp = normalizeIp(metadata.clientIp);
-  return clientIp || "unknown";
-}
-
-function clearExpiredRateStates(nowMs: number) {
-  if (authRateState.size <= AUTH_RATE_STATE_CLEANUP_THRESHOLD) return;
-  for (const [key, value] of authRateState.entries()) {
-    const inactiveWindow = nowMs - value.windowStartMs > 24 * 60 * 60 * 1000;
-    if (inactiveWindow && value.blockUntilMs <= nowMs) {
-      authRateState.delete(key);
-    }
-  }
 }
 
 function enforceNetworkPolicy(config: InternalAuthConfig, metadata: RequestMetadata) {
   if (!config.requirePrivateNetwork) return;
   if (metadata.clientIp === "unknown") {
     logger.warn({ requestId: metadata.requestId }, "internal_auth_network_unknown");
-    return;
+    throw new InternalAuthError(403, "auth_forbidden_network", "Client IP could not be verified");
   }
   if (!isPrivateOrLoopbackIp(metadata.clientIp)) {
     logger.warn(
@@ -291,65 +288,39 @@ function enforceNetworkPolicy(config: InternalAuthConfig, metadata: RequestMetad
   }
 }
 
-function enforceRequestRateLimit(config: InternalAuthConfig, metadata: RequestMetadata) {
-  if (metadata.clientIp === "unknown") return;
-  const nowMs = Date.now();
-  clearExpiredRateStates(nowMs);
-  const key = rateStateKey(metadata);
-  const current = authRateState.get(key) || {
-    windowStartMs: nowMs,
-    requestCount: 0,
-    blockUntilMs: 0,
-  };
-
-  if (current.blockUntilMs > nowMs) {
-    const retryAfterSeconds = Math.ceil((current.blockUntilMs - nowMs) / 1000);
+async function enforceRequestRateLimit(
+  repository: InternalAuthAttemptRepositoryPort,
+  config: InternalAuthConfig,
+  metadata: RequestMetadata,
+): Promise<{ scopes: InternalAuthAttemptScopes; lockRemainingMs: number; lockedBy: "account" | "account_source" | null }> {
+  const now = new Date(Date.now());
+  const scopes = attemptScopes(config, metadata);
+  const outcome = await repository.consumeRequest({
+    scopes,
+    now,
+    windowMs: config.rateLimitWindowSeconds * 1000,
+    maxRequests: config.rateLimitMaxRequests,
+    blockMs: config.rateLimitBlockSeconds * 1000,
+    expiresAt: attemptStateExpiresAt(config, now),
+  });
+  if (outcome.rateLimited) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(outcome.rateRetryAfterMs / 1000));
     logger.warn(
       {
         clientIp: metadata.clientIp,
         requestId: metadata.requestId,
         retryAfterSeconds,
+        rateLimitedBy: outcome.rateLimitedBy,
       },
       "internal_auth_rate_limited",
     );
     throw new InternalAuthError(
       429,
       "auth_rate_limited",
-      `Authentication rate limit exceeded for client IP. Retry in ${retryAfterSeconds}s`,
+      `Authentication rate limit exceeded. Retry in ${retryAfterSeconds}s`,
     );
   }
-
-  const windowMs = config.rateLimitWindowSeconds * 1000;
-  const nextState: AuthRateState = { ...current };
-  if (nowMs - nextState.windowStartMs >= windowMs) {
-    nextState.windowStartMs = nowMs;
-    nextState.requestCount = 0;
-    nextState.blockUntilMs = 0;
-  }
-
-  nextState.requestCount += 1;
-  if (nextState.requestCount > config.rateLimitMaxRequests) {
-    nextState.blockUntilMs = nowMs + config.rateLimitBlockSeconds * 1000;
-    authRateState.set(key, nextState);
-    const retryAfterSeconds = Math.ceil((nextState.blockUntilMs - nowMs) / 1000);
-    logger.warn(
-      {
-        clientIp: metadata.clientIp,
-        requestId: metadata.requestId,
-        rateLimitWindowSeconds: config.rateLimitWindowSeconds,
-        rateLimitMaxRequests: config.rateLimitMaxRequests,
-        retryAfterSeconds,
-      },
-      "internal_auth_rate_limit_exceeded",
-    );
-    throw new InternalAuthError(
-      429,
-      "auth_rate_limited",
-      `Authentication rate limit exceeded for client IP. Retry in ${retryAfterSeconds}s`,
-    );
-  }
-
-  authRateState.set(key, nextState);
+  return { scopes, lockRemainingMs: outcome.lockRemainingMs, lockedBy: outcome.lockedBy };
 }
 
 function loadConfig(): InternalAuthConfig {
@@ -514,10 +485,10 @@ function verifyJwt(token: string, config: InternalAuthConfig): JwtPayload {
   return payload;
 }
 
-function parseBearerToken(request: Request): string {
-  const authHeader = String(request.headers.authorization ?? "");
+function parseBearerValue(rawHeader: unknown, headerName: string): string {
+  const authHeader = String(rawHeader ?? "");
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
-    throw new InternalAuthError(401, "auth_required", "Authorization: Bearer token is required");
+    throw new InternalAuthError(401, "auth_required", `${headerName}: Bearer token is required`);
   }
   const token = authHeader.slice("bearer ".length).trim();
   if (!token) {
@@ -526,7 +497,25 @@ function parseBearerToken(request: Request): string {
   return token;
 }
 
+function parseInternalBearerToken(request: Request): string {
+  const dedicatedHeader = request.headers["x-internal-authorization"];
+  if (headerValue(dedicatedHeader)) {
+    return parseBearerValue(dedicatedHeader, "X-Internal-Authorization");
+  }
+  if (env.OAUTH2_DPOP_ENABLED) {
+    // Authorization belongs exclusively to the OAuth DPoP boundary in this
+    // mode. Never reinterpret its access token as an internal operator token.
+    throw new InternalAuthError(
+      401,
+      "auth_required",
+      "X-Internal-Authorization: Bearer token is required",
+    );
+  }
+  return parseBearerValue(request.headers.authorization, "Authorization");
+}
+
 async function issueAuthenticatedSession(
+  repository: InternalAuthTokenRepositoryPort,
   config: InternalAuthConfig,
   metadata: RequestMetadata,
   authenticationMethod: "password" | "passkey",
@@ -544,32 +533,13 @@ async function issueAuthenticatedSession(
   };
   const token = signJwt(payload, config.jwtSecret);
 
-  await InternalAuthTokenModel.updateMany({
-      username: config.username,
-      tokenActive: true,
-      $or: [{ expiresAt: { $lte: now } }, { revokedAt: { $ne: null } }],
-    }, { $set: {
-      tokenActive: false,
-      revokedAt: now,
-      revokedReason: "expired_or_revoked_cleanup",
-    } },
-  );
-
-  await InternalAuthTokenModel.updateMany({ username: config.username, tokenActive: true }, { $set: {
-      tokenActive: false,
-      revokedAt: now,
-      revokedReason: "replaced_on_authenticate",
-    } },
-  );
-
-  await InternalAuthTokenModel.create({
-      username: config.username,
-      jti: payload.jti,
-      tokenHash: tokenHash(token),
-      tokenActive: true,
-      issuedAt: new Date(iat * 1000),
-      expiresAt: new Date(exp * 1000),
-    });
+  await repository.replaceActiveToken({
+    username: config.username,
+    jti: payload.jti,
+    tokenHash: tokenHash(token),
+    issuedAt: new Date(iat * 1000),
+    expiresAt: new Date(exp * 1000),
+  }, now);
 
   logger.info(
     {
@@ -598,7 +568,9 @@ export function isPrivateOrLoopbackRequest(request: Request): boolean {
   return metadata.clientIp !== "unknown" && isPrivateOrLoopbackIp(metadata.clientIp);
 }
 
-export async function authenticatePasskeySubject(
+async function authenticatePasskeySubjectWithRepository(
+  repository: InternalAuthTokenRepositoryPort,
+  attemptRepository: InternalAuthAttemptRepositoryPort,
   username: string,
   request: Request,
 ): Promise<InternalAuthAuthenticateResult> {
@@ -606,11 +578,11 @@ export async function authenticatePasskeySubject(
   const metadata = extractRequestMetadata(request);
   try {
     enforceNetworkPolicy(config, metadata);
-    enforceRequestRateLimit(config, metadata);
+    await enforceRequestRateLimit(attemptRepository, config, metadata);
     if (!safeEqualString(safeString(username), config.username)) {
       throw new InternalAuthError(403, "passkey_subject_invalid", "Passkey subject does not match internal operator");
     }
-    return await issueAuthenticatedSession(config, metadata, "passkey");
+    return await issueAuthenticatedSession(repository, config, metadata, "passkey");
   } catch (error) {
     logger.error(
       {
@@ -627,7 +599,9 @@ export async function authenticatePasskeySubject(
   }
 }
 
-export async function authenticate(
+async function authenticateWithRepository(
+  repository: InternalAuthTokenRepositoryPort,
+  attemptRepository: InternalAuthAttemptRepositoryPort,
   username: string,
   password: string,
   request?: Request,
@@ -637,14 +611,15 @@ export async function authenticate(
   const metadata = extractRequestMetadata(request);
   try {
     enforceNetworkPolicy(config, metadata);
-    enforceRequestRateLimit(config, metadata);
+    const guard = await enforceRequestRateLimit(attemptRepository, config, metadata);
 
-    const remainingLockMs = lockRemainingMs(config);
+    const remainingLockMs = guard.lockRemainingMs;
     if (remainingLockMs > 0) {
       logger.warn(
         {
           username: config.username,
           retryAfterSeconds: Math.ceil(remainingLockMs / 1000),
+          lockedBy: guard.lockedBy,
           clientIp: metadata.clientIp,
           requestId: metadata.requestId,
         },
@@ -674,12 +649,15 @@ export async function authenticate(
     const passwordValid = verifyPasswordAgainstConfig(normalizedPass, config);
     const userValid = safeEqualString(normalizedUser, config.username);
     if (!userValid || !passwordValid) {
-      registerFailedAttempt(config, metadata);
+      await registerFailedAttempt(attemptRepository, config, metadata, guard.scopes);
       throw new InternalAuthError(401, "auth_invalid_credentials", "Invalid credentials");
     }
-    resetFailedAttempts(config);
+    await attemptRepository.clearSourceFailures({
+      scope: guard.scopes.accountSource,
+      expiresAt: attemptStateExpiresAt(config, new Date(Date.now())),
+    });
 
-    return await issueAuthenticatedSession(config, metadata, "password");
+    return await issueAuthenticatedSession(repository, config, metadata, "password");
   } catch (error) {
     if (error instanceof InternalAuthError) {
       const logPayload = {
@@ -711,34 +689,34 @@ export async function authenticate(
   }
 }
 
-async function authorizeToken(token: string, requestMetadata: RequestMetadata): Promise<InternalAuthContext> {
+async function authorizeToken(
+  repository: InternalAuthTokenRepositoryPort,
+  token: string,
+  requestMetadata: RequestMetadata,
+): Promise<InternalAuthContext> {
   const config = loadConfig();
   enforceNetworkPolicy(config, requestMetadata);
   const payload = verifyJwt(token, config);
   const now = new Date();
-  const record = await InternalAuthTokenModel.findOne({ jti: payload.jti }).lean() as Record<string, any> | null;
-
-  if (!record || !record.tokenActive) {
+  const matched = await repository.matchActiveTokenAndTouch({
+    jti: payload.jti,
+    username: payload.sub,
+    tokenHash: tokenHash(token),
+    now,
+  });
+  if (matched.kind === "miss") {
+    if (matched.reason === "expired") {
+      throw new InternalAuthError(401, "token_expired", "Token is expired");
+    }
+    if (matched.reason === "subject_mismatch") {
+      throw new InternalAuthError(401, "token_invalid", "Token subject mismatch");
+    }
+    if (matched.reason === "hash_mismatch") {
+      throw new InternalAuthError(401, "token_invalid", "Token hash mismatch");
+    }
     throw new InternalAuthError(401, "token_inactive", "Token is not active");
   }
-  if (record.username !== payload.sub) {
-    throw new InternalAuthError(401, "token_invalid", "Token subject mismatch");
-  }
-  if (record.expiresAt.getTime() <= now.getTime()) {
-    await InternalAuthTokenModel.updateOne({ _id: record._id, tokenActive: true }, { $set: {
-        tokenActive: false,
-        revokedAt: now,
-        revokedReason: "expired",
-        lastUsedAt: now,
-      } },
-    );
-    throw new InternalAuthError(401, "token_expired", "Token is expired");
-  }
-  if (!safeEqualString(record.tokenHash, tokenHash(token))) {
-    throw new InternalAuthError(401, "token_invalid", "Token hash mismatch");
-  }
-
-  await InternalAuthTokenModel.updateOne({ _id: record._id, tokenActive: true }, { $set: { lastUsedAt: now } });
+  const record = matched.token;
 
   logger.debug(
     {
@@ -759,44 +737,66 @@ async function authorizeToken(token: string, requestMetadata: RequestMetadata): 
   };
 }
 
-export async function authorizeBearerToken(
-  tokenRaw: string,
-  metadata: RequestMetadata = {
-    clientIp: "127.0.0.1",
-    requestId: randomUUID(),
-    userAgent: "daily-ev-pipeline-operations-mcp",
-  },
-): Promise<InternalAuthContext> {
-  const token = safeString(tokenRaw);
-  if (!token) throw new InternalAuthError(401, "auth_required", "Bearer token is empty");
-  return authorizeToken(token, metadata);
-}
+export class InternalAuthApplicationService {
+  constructor(
+    private readonly repository: InternalAuthTokenRepositoryPort,
+    private readonly attemptRepository: InternalAuthAttemptRepositoryPort,
+  ) {}
 
-export async function authorizeRequest(request: Request, metadata?: RequestMetadata): Promise<InternalAuthContext> {
-  return authorizeToken(parseBearerToken(request), metadata || extractRequestMetadata(request));
-}
+  authenticatePasskeySubject(username: string, request: Request): Promise<InternalAuthAuthenticateResult> {
+    return authenticatePasskeySubjectWithRepository(this.repository, this.attemptRepository, username, request);
+  }
 
-export async function logout(request: Request): Promise<InternalAuthContext> {
-  const metadata = extractRequestMetadata(request);
-  const context = await authorizeRequest(request, metadata);
-  const now = new Date();
-  await InternalAuthTokenModel.updateOne({ jti: context.jti, tokenActive: true }, { $set: {
-      tokenActive: false,
-      revokedAt: now,
-      revokedReason: "logout",
-      lastUsedAt: now,
-    } },
-  );
-  logger.info(
-    {
-      username: context.username,
-      jti: context.jti,
-      clientIp: metadata.clientIp,
-      requestId: metadata.requestId,
+  authenticate(username: string, password: string, request?: Request): Promise<InternalAuthAuthenticateResult> {
+    return authenticateWithRepository(this.repository, this.attemptRepository, username, password, request);
+  }
+
+  async authorizeBearerToken(
+    tokenRaw: string,
+    metadata: RequestMetadata = {
+      clientIp: "127.0.0.1",
+      requestId: randomUUID(),
+      userAgent: "daily-ev-pipeline-operations-mcp",
     },
-    "internal_auth_logout",
-  );
-  return context;
+  ): Promise<InternalAuthContext> {
+    const token = safeString(tokenRaw);
+    if (!token) throw new InternalAuthError(401, "auth_required", "Bearer token is empty");
+    return authorizeToken(this.repository, token, metadata);
+  }
+
+  async authorizeRequest(request: Request, metadata?: RequestMetadata): Promise<InternalAuthContext> {
+    return authorizeToken(
+      this.repository,
+      parseInternalBearerToken(request),
+      metadata || extractRequestMetadata(request),
+    );
+  }
+
+  async logout(request: Request): Promise<InternalAuthContext> {
+    const metadata = extractRequestMetadata(request);
+    const context = await this.authorizeRequest(request, metadata);
+    const now = new Date();
+    await this.repository.revokeActiveToken({
+      jti: context.jti,
+      username: context.username,
+      revokedAt: now,
+      reason: "logout",
+    });
+    logger.info(
+      {
+        username: context.username,
+        jti: context.jti,
+        clientIp: metadata.clientIp,
+        requestId: metadata.requestId,
+      },
+      "internal_auth_logout",
+    );
+    return context;
+  }
+
+  tokenSessionPolicy(): InternalAuthTokenSessionPolicy {
+    return tokenSessionPolicy();
+  }
 }
 
 export function buildPasswordHash(password: string): string {

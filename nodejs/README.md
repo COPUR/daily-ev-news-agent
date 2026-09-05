@@ -3,7 +3,7 @@
 Local-first EV/SDV/Battery news agent implemented in Node.js.
 
 ## Stack
-- Node.js 24.15+ LTS (24.18.0 pinned in CI and containers)
+- Node.js 24.15+ LTS (24.20.0 pinned in CI and containers)
 - ExpressJS API + static dashboard
 - Mongoose 9 with MongoDB 8
 - MongoDB replica-set authority with native ObjectId references and transactions
@@ -82,6 +82,14 @@ Inspired by tool/workflow patterns but implemented as code services:
 - `src/services/retrievalTools.ts`
   - `textRetrievalTool`: fetch + readable-text extraction + block detection metadata.
   - `urlRetrievalTool`: link extraction + absolute URL resolution + dedupe/filter.
+  - JS rendering gives Chromium no direct egress. A DNS-disabled browser routes
+    to a loopback deny proxy, while intercepted HTTP(S) requests are fulfilled
+    only through the public-only DNS-pinned Node client. Navigations and browser
+    redirects are robots-authorized, the configured `USER_AGENT` is fixed, and
+    request, aggregate-byte, response-byte, concurrency, and timeout budgets
+    fail closed. Tune those bounds with `JS_RENDER_MAX_REQUESTS`,
+    `JS_RENDER_MAX_TOTAL_BYTES`, `JS_RENDER_MAX_RESPONSE_BYTES`, and
+    `JS_RENDER_MAX_CONCURRENCY`.
 - `src/services/connectors/scrape.ts`
   - Uses retrieval tool pattern for resilient link discovery.
   - Selector fallback: if strict selectors return no links, retries with `article/main/a` selectors.
@@ -173,11 +181,14 @@ The base deployment disables first-passkey bootstrap. The `local-sentinel`
 overlay enables it for exact loopback origins only. Open the dashboard at
 `http://localhost:8000/dashboard/`, select **Create first passkey**, complete
 Touch ID/Windows Hello/FIDO2 verification, then select **Use passkey**. Later
-passkeys can be added only while an operator session is active.
+passkeys can be added only while an operator session is active. The enrollment
+challenge is tied to that session and cannot be completed after logout,
+revocation, expiry, or by a replacement session.
 
 Do not persist passkeys, private keys, session tokens, or fallback credentials
 in local files. The server stores only public credential metadata in MongoDB;
-the browser session token remains in `sessionStorage` and is cleared on lock.
+the browser session token remains only in JavaScript memory and is cleared on
+lock or page reload.
 The operator token uses a three-hour absolute TTL by default. Activity does not
 extend it, and lock/logout or server-side revocation ends it immediately.
 
@@ -315,11 +326,22 @@ npm run run:pipeline
 
 Or API:
 
+The example below is for local legacy mode with OAuth DPoP disabled. In a DPoP
+deployment, keep the OAuth credential in `Authorization: DPoP ...` with its
+`DPoP` proof and send the operator token separately as
+`X-Internal-Authorization: Bearer ...`.
+
 ```bash
-curl -X POST http://localhost:8000/pipeline/run/async \
+curl -X POST http://localhost:8000/pipeline/operations/prepare \
+  -H "Authorization: Bearer $INTERNAL_OPERATOR_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"outputLanguage":"tr","forcePost":false}'
+  -d '{"operation":"trigger","idempotencyKey":"replace-with-unique-key","reason":"Manual ingestion request"}'
 ```
+
+Present the returned `confirmationPhrase` to the human, then submit the exact
+phrase with the same command fields to `POST /pipeline/operations/accept`.
+Acceptance is ingestion-only and durable through the command/audit/outbox
+transaction; the API does not support `forcePost` or model/output overrides.
 
 ## Dummy data + admin bootstrap (guardrail-safe)
 
@@ -424,6 +446,13 @@ configured base ends in `/v1`. It uses inference endpoints only; LM Studio model
 load/download administration is intentionally outside the application runtime.
 Model output remains untrusted and passes the same prompt, response, schema, and
 human-approval boundaries regardless of the selected model.
+
+Hosted-provider credentials are origin-bound in the gateway. OpenAI and
+Anthropic SDK calls use only their official API origins; xAI uses the configured
+`XAI_BASE_URL` only when it remains on the official `api.x.ai` HTTPS origin.
+Caller-selected hosted endpoints are rejected before a provider key is read or
+an SDK client is constructed. OpenAI-compatible self-hosted runtimes must use
+the separately governed `local` provider path instead.
 
 For the Docker Desktop Kubernetes `local-sentinel` profile, host Ollama
 `qwen3.8:latest` is the shared provider for advisory analysis, ambiguous-only

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import {
   CreateMessageRequestSchema,
   ElicitRequestSchema,
@@ -70,7 +71,10 @@ function repository(overrides: Partial<XApprovalRepositoryPort> = {}): XApproval
 
 describe("Editorial HITL MCP", () => {
   const closes: Array<() => Promise<void>> = [];
-  afterEach(async () => Promise.all(closes.splice(0).map((close) => close())));
+  afterEach(async () => {
+    vi.useRealTimers();
+    await Promise.all(closes.splice(0).map((close) => close()));
+  });
 
   async function connected(options: { draft?: XApprovalDraft; elicitation?: "review" | "publish" } = {}) {
     const repo = repository();
@@ -162,6 +166,113 @@ describe("Editorial HITL MCP", () => {
       expect.objectContaining({ event: "editorial.review.awaiting_human" }),
       expect.objectContaining({ event: "editorial.review.completed" }),
     ]));
+  });
+
+  it("checks OAuth review and publish scopes before repository reads or elicitation", async () => {
+    const repo = repository();
+    const service = new XApprovalService(repo);
+    const server = createEditorialHitlMcpServer(service, {
+      mode: "oauth_http",
+      scopes: {
+        read: "editorial:read",
+        review: "editorial:review",
+        publish: "editorial:publish",
+      },
+    });
+    const client = new Client({ name: "editorial-scope-order-test", version: "1.0.0" }, {
+      capabilities: { elicitation: { form: {} } },
+    });
+    const elicitation = vi.fn(async () => ({ action: "cancel" as const }));
+    client.setRequestHandler(ElicitRequestSchema, elicitation);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    closes.push(async () => { await client.close(); await server.close(); });
+
+    const review = await client.callTool({
+      name: "review_tesla_x_draft",
+      arguments: { draftId: pending.id },
+    });
+    const publish = await client.callTool({
+      name: "publish_tesla_x_draft",
+      arguments: { draftId: pending.id },
+    });
+
+    expect(review.isError).toBe(true);
+    expect(publish.isError).toBe(true);
+    expect(repo.findById).not.toHaveBeenCalled();
+    expect(elicitation).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { tool: "review_tesla_x_draft", draft: pending, sideEffect: "decide" as const },
+    { tool: "publish_tesla_x_draft", draft: { ...pending, status: "approved" as const }, sideEffect: "publish" as const },
+  ])("rejects $tool when its OAuth token expires during human elicitation", async ({ tool, draft, sideEffect }) => {
+    const startedAt = new Date("2026-08-08T14:48:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"], now: startedAt });
+    const repo = repository({ findById: vi.fn(async () => draft) });
+    const publishing = {
+      preflight: vi.fn(async () => ({
+        connected: true as const,
+        username: "steerf0cus",
+        scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
+        accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
+      })),
+      post: vi.fn(),
+    };
+    const server = createEditorialHitlMcpServer(
+      new XApprovalService(repo, undefined, () => startedAt, publishing),
+      {
+        mode: "oauth_http",
+        scopes: {
+          read: "editorial:read",
+          review: "editorial:review",
+          publish: "editorial:publish",
+        },
+      },
+    );
+    const client = new Client({ name: "editorial-expiry-test", version: "1.0.0" }, {
+      capabilities: { elicitation: { form: {} } },
+    });
+    client.setRequestHandler(ElicitRequestSchema, async () => {
+      vi.setSystemTime(new Date(startedAt.getTime() + 6_000));
+      return {
+        action: "accept" as const,
+        content: tool === "review_tesla_x_draft"
+          ? {
+              reviewer: "human-reviewer",
+              decision: "approve",
+              confirmation: `APPROVE ${draft.id}`,
+            }
+          : {
+              actor: "human-publisher",
+              confirmation: `PUBLISH_X|${draft.id}|${draft.contentHash}|@steerf0cus`,
+            },
+      };
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const authInfo: AuthInfo = {
+      token: "test-token",
+      clientId: "editorial-client",
+      scopes: ["editorial:read", "editorial:review", "editorial:publish"],
+      expiresAt: Math.floor(startedAt.getTime() / 1000) + 5,
+      extra: { subject: "operator-a" },
+    };
+    const send = clientTransport.send.bind(clientTransport);
+    clientTransport.send = (message, options) => send(message, { ...options, authInfo });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    closes.push(async () => { await client.close(); await server.close(); });
+
+    const result = await client.callTool({ name: tool, arguments: { draftId: draft.id } });
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([expect.objectContaining({ text: expect.stringMatching(/expired before action completion/i) })]);
+    if (sideEffect === "decide") expect(repo.decide).not.toHaveBeenCalled();
+    else {
+      expect(repo.activateForPublishing).not.toHaveBeenCalled();
+      expect(publishing.post).not.toHaveBeenCalled();
+    }
   });
 
   it("prepares drafts through client-controlled sampling with two 900-token tool-free passes", async () => {

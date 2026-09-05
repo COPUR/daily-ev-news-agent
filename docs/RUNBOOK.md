@@ -16,6 +16,15 @@ Primary runtime is `$REPO_ROOT/nodejs`.
 7. `npm run seed`
 8. `npm run dev`
 
+`mongo:indexes` performs the internal-auth token reconciliation before creating
+the partial unique active-session index. For every username with legacy
+duplicates it deterministically keeps the newest `issuedAt` row (highest `_id`
+breaks ties) and revokes older active rows with reason
+`legacy_duplicate_reconciliation`. The operation is idempotent. Treat any
+reconciliation or index-build error as a failed deployment; retain the database
+backup and logs, stop admission, and investigate the rows rather than dropping
+the index or deleting records manually.
+
 ## Local start (Docker)
 1. `cp nodejs/.env.example nodejs/.env`
 2. `docker compose up --build`
@@ -39,8 +48,16 @@ docker compose exec redpanda rpk topic list --brokers=redpanda:9092
 
 ## Verify system health
 - API health: `curl http://localhost:8000/health`
+- API readiness: `curl --fail http://localhost:8000/ready`
 - API verbose health: `curl http://localhost:8000/health/verbose`
 - Dashboard: `http://localhost:8000/dashboard/`
+
+Those unauthenticated verbose-health commands are for the default local mode
+with OAuth disabled. In OAuth/DPoP deployments, `/health/verbose` and `/metrics`
+require a DPoP-bound token carrying `system:operations`; `/health` and the
+status-only `/ready` probe are public. `/ready` returns no dependency details and
+becomes unavailable on a live MongoDB or outbox-broker failure. External provider
+probes are disabled unless an authorized request explicitly sets `probe=true`.
 
 ## Local Qwen 3.8 workflow
 
@@ -187,10 +204,16 @@ manager. See
 
 ## Database and delivery alerts
 
-All REL-004 alerts are read-only signals. First confirm the sample is current:
+All REL-004 alerts are read-only signals. In Kubernetes, Prometheus reaches the
+minimal unauthenticated listener on service port `metrics`/9090 only from a
+namespace labeled `security.daily-ev-news.io/metrics=true`; it cannot reach API
+or mutation routes through that listener. For local Compose, the container's
+port 9090 is published as loopback-only port 19090 so it cannot collide with the
+Prometheus port-forward on 9090. First confirm the direct application sample and
+then Prometheus alerts independently:
 
 ```bash
-curl -fsS http://127.0.0.1:8000/metrics | rg 'daily_ev_news_(reliability_collector_up|mongodb_|outbox_|dead_letters)'
+curl -fsS http://127.0.0.1:19090/metrics | rg 'daily_ev_news_(reliability_collector_up|mongodb_|outbox_|dead_letters)'
 curl -fsS http://127.0.0.1:9090/api/v1/alerts
 ```
 
@@ -231,6 +254,31 @@ outbox row is dispatched or any dead letter has an explicit audited lifecycle
 outcome. Threshold rationale and limitations are in
 [REL-004 Database and Delivery Observability Gates](architecture/REL-004-OBSERVABILITY-GATES.md).
 
+## Security denial alerts
+
+`DailyEvNewsAuthorizationDenialSpike` detects a sustained rise in HTTP 401, 403,
+and 429 responses. Correlate the alert window with the structured
+`oauth_dpop_auth_rejected`, `internal_auth_rejected`,
+`internal_auth_rate_limited`, and passkey error codes. Confirm whether the
+traffic is an expected security test or a trusted operator before taking
+action.
+
+- Preserve request IDs, bounded route templates, source-network evidence, and
+  identity-provider audit records. Never copy bearer tokens, DPoP proofs,
+  passkey responses, or secret values into an incident ticket.
+- For repeated unauthenticated traffic, apply throttling or blocking at the
+  trusted ingress/WAF. Do not broaden trusted-proxy CIDRs, CORS origins, OAuth
+  scopes, or passkey origins to clear the alert.
+- In a multi-replica deployment, verify that the shared ingress/WAF passkey
+  limiter is active. The in-process ceremony limiter is intentionally only a
+  bounded single-replica defense and does not aggregate attempts across pods.
+- For legitimate clients, verify clock synchronization, canonical public
+  origin, issuer/audience/JWKS configuration, DPoP replay behavior, and the
+  assigned route scope before changing policy.
+- Treat unexplained successful mutations in the same interval as a security
+  incident. Reconcile MongoDB audit/outbox records and rotate affected
+  credentials through the approved secret-management workflow.
+
 ## Run pipeline manually
 - Cross-check:
   - `curl http://localhost:8000/pipeline/preflight`
@@ -238,13 +286,25 @@ outcome. Threshold rationale and limitations are in
     `warnings` describe degraded but recoverable capabilities such as LLM
     fallback or delayed outbox dispatch.
 - API:
-  - `curl -X POST http://localhost:8000/pipeline/run -H 'Content-Type: application/json' -d '{"forcePost":false}'`
-  - `curl -X POST http://localhost:8000/pipeline/run/async -H 'Content-Type: application/json' -d '{"forcePost":false,"outputLanguage":"tr"}'`
-  - Async `202` means the authoritative `pipeline_runs` record exists; follow
-    the returned `runId`. It does not mean execution has completed.
+  - Authenticate with a short-lived internal operator token, or with the
+    configured OAuth DPoP pipeline scope.
+  - Call `POST /pipeline/operations/prepare` with `operation=trigger`, a unique
+    12-120 character `idempotencyKey`, an operator `reason`, and an optional
+    bounded `sourceIds` array.
+  - Present the returned `confirmationPhrase` to the human. Submit the exact
+    phrase and the unchanged command fields to
+    `POST /pipeline/operations/accept`. The `/pipeline/run` and
+    `/pipeline/run/async` paths are compatibility aliases for this governed
+    acceptance step; they do not execute the worker directly.
+  - `202` means the authoritative command/audit/outbox transaction committed
+    and the stable `runId` was reserved. It does not mean dispatch or execution
+    has completed. Follow `GET /pipeline/operations/<command_id>/status`.
+  - `forcePost`, output-language/model/provider overrides, URLs, prompts, and
+    unknown fields are rejected. Governed manual runs are ingestion-only.
   - `503 pipeline_preflight_blocked` includes the complete safe checklist.
-  - `503 pipeline_dispatch_failed` means no run was accepted and includes a
-    redacted dispatch detail plus the preflight snapshot.
+  - Policy conflicts return stable `pipeline_active_*`, `pipeline_cooldown`,
+    `pipeline_rate_limited`, idempotency, or confirmation error codes without
+    starting work.
 - CLI:
   - `cd $REPO_ROOT/nodejs && npm run run:pipeline`
 
@@ -277,15 +337,20 @@ it.
 
 ## Recover a failed run
 - API:
-  - `curl -X POST http://localhost:8000/pipeline/runs/<run_id>/recover`
+  - Prepare `operation=retry_failed_sources` with `originalRunId=<run_id>` via
+    `POST /pipeline/operations/prepare` and obtain fresh human confirmation.
+  - Submit the same idempotency key/reason and exact phrase to
+    `POST /pipeline/runs/<run_id>/recover`. Do not send `sourceIds`; the service
+    derives them exclusively from persisted failed outcomes.
 
 ## Governed local pipeline MCP
 
-Use `daily_ev_pipeline_ops` when a local MCP operator needs durable command
-acceptance instead of the legacy direct HTTP trigger. Export a short-lived
-internal operator token only into the MCP launcher environment, enable the
-disabled-by-default project registration, and start the API with MongoDB,
-outbox delivery, broker, and pipeline operations dispatcher available.
+Use `daily_ev_pipeline_ops` when a local MCP client needs the same durable
+command acceptance with native form elicitation and progress notifications.
+Export a short-lived internal operator token only into the MCP launcher
+environment, enable the disabled-by-default project registration, and start the
+API with MongoDB, outbox delivery, broker, and pipeline operations dispatcher
+available.
 
 - Read-only validation: `cd nodejs && npm run smoke:mcp:pipeline-operations`
 - Guardrails: `cd nodejs && npm run mcp:pipeline-operations:guardrails`
@@ -310,7 +375,7 @@ Detailed setup and failure codes are in
 - Principles check: `node scripts/verify_principles.mjs`
 - Node-only guard + coverage gate: `cd nodejs && npm run test:node-only`
 - Workflow UAT suite: `cd nodejs && npm run test:uat`
-- Full local CI pass: `make ci-local`
+- Local core check (not full GitHub CI parity): `make ci-local`
 - Compose smoke: `make compose-smoke`
 
 ## Stop services

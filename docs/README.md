@@ -35,13 +35,21 @@ decommissioned.
 - [Governed Pipeline Operations MCP ADR](architecture/ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md)
 - [Editorial HITL MCP usage](EDITORIAL_HITL_MCP.md)
 - [Managed X OAuth2 publishing](architecture/X_OAUTH2_PUBLISHING.md)
-- [MongoDB migration and decommission report](architecture/MONGODB_MIGRATION_REPORT.md)
-- [Architecture and documentation consolidation report](DOCUMENTATION_CONSOLIDATION_REPORT.md)
 - [MongoDB migration runbook](architecture/NOSQL_MIGRATION_RUNBOOK.md)
 - [Kubernetes state resilience](architecture/KUBERNETES_STATE_RESILIENCE.md)
 - [Eventing guardrails](architecture/EVENTING_MONGODB_GUARDRAILS.md)
 - [Catalog reliability](architecture/CATALOG_RELIABILITY_ENGINE.md)
+- [DDD and hexagonal architecture consolidation](DDD_HEX_MICROSERVICES_REFACTOR_PLAN.md)
+- [Current 47-collection domain data ownership catalogue](architecture/CURRENT_DOMAIN_DATA_OWNERSHIP.md)
 - [DDD/EDA consolidation roadmap](architecture/EDA_DDD_DECOUPLING_ROADMAP_BACKLOG.md)
+- [Proposed Go native AWS serverless repository plan](GO_AWS_SERVERLESS_REPOSITORY_PLAN.md)
+- [Complete proposed Go/AWS serverless architecture package](aws-serverless/README.md)
+  - [Solution architecture](aws-serverless/SOLUTION_ARCHITECTURE.md)
+  - [Bills of materials](aws-serverless/BILL_OF_MATERIALS.md)
+  - [Domain and integration architecture](aws-serverless/DOMAIN_AND_INTEGRATION_ARCHITECTURE.md)
+  - [CI/CD architecture](aws-serverless/CI_CD_ARCHITECTURE.md)
+  - [Implementation project plan](aws-serverless/IMPLEMENTATION_PROJECT_PLAN.md)
+  - [Requirements traceability](aws-serverless/REQUIREMENTS_TRACEABILITY.md)
 - [Architecture decision index](architecture/adr/README.md)
 - [Engineering principles](PRINCIPLES.md)
 - [Engineering harness](engineering/HARNESS.md)
@@ -49,7 +57,7 @@ decommissioned.
 ## Product domains
 
 - [CPO pricing engine](CPO_PRICING_ENGINE_HOW_IT_WORKS.md)
-- [CPO microservice design](CPO_PRICING_ENGINE_MICROSERVICE.md)
+- [CPO bounded-context module design](CPO_PRICING_ENGINE_MICROSERVICE.md)
 - [CPO analysis template](CPO_PRICING_ANALYSIS_TEMPLATE.md)
 - [Şarj@TR EPDK interoperability contract](../analysis_results.md)
 - [EPDK station API security analysis](EPDK_STATION_API_SECURITY_ANALYSIS.md)
@@ -59,16 +67,28 @@ decommissioned.
 - [AI harness backlog](ai-harness/BACKLOG.md)
 - [Dashboard interaction audit](UI_REVISION.md)
 
+## Historical and point-in-time evidence
+
+These reports preserve measurements and conclusions from their stated dates.
+Their collection, document, and diagram counts are not current inventory.
+
+- [MongoDB migration and decommission report](architecture/MONGODB_MIGRATION_REPORT.md)
+- [Architecture and documentation consolidation report](DOCUMENTATION_CONSOLIDATION_REPORT.md)
+
 ## Documentation maintenance
 
 PlantUML sources and generated SVGs live under
-[`nodejs/docs/diagrams/`](../nodejs/docs/diagrams/README.md). Validate active
-Markdown links, storage terminology, route coverage, and diagram source/render
-parity with:
+[`nodejs/docs/diagrams/`](../nodejs/docs/diagrams/README.md) for the current
+runtime and
+[`docs/aws-serverless/diagrams/`](aws-serverless/diagrams/README.md) for the
+proposed target. The Node guardrail
+validates links, storage terminology, route coverage, required source blocks, and
+expected render existence. PlantUML syntax must currently be compiled separately;
+fresh-render comparison is tracked by `PLAT-001`:
 
 ```bash
 node scripts/check_docs_integrity.mjs
-plantuml -checkonly nodejs/docs/diagrams/*.puml
+plantuml -checkonly nodejs/docs/diagrams/*.puml docs/aws-serverless/diagrams/*.puml
 ```
 
 Files under `nodejs/migration-backups/` are recovery or historical evidence.

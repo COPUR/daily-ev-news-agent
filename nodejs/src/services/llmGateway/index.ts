@@ -28,6 +28,15 @@ export type {
 export type { LlmGatewayPort, LlmProviderStrategyPort } from "./ports.js";
 export { buildSingleTurnPrompt, createDefaultLlmProviderStrategies } from "./strategies.js";
 export {
+  LLM_GATEWAY_MAX_INPUT_CHARACTERS,
+  LLM_GATEWAY_MAX_MESSAGE_CHARACTERS,
+  LLM_GATEWAY_MAX_MESSAGES,
+  LLM_GATEWAY_MAX_OUTPUT_TOKENS,
+  LLM_GATEWAY_MAX_RESPONSE_CHARACTERS,
+  normalizeLlmChatRequest,
+  normalizeLlmPromptRequest,
+} from "./limits.js";
+export {
   LlmPolicyViolationError,
   assertPolicyAllowed,
   buildPromptPolicyAudit,

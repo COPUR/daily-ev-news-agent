@@ -13,21 +13,27 @@ participant "Configured Integrations" as External
 
 Operator -> UI : open dashboard
 UI -> API : GET /health
-API --> UI : liveness + UTC time
+API --> UI : {status: ok} only
 opt Extended probe
-  UI -> API : GET /health/verbose?probe=true
-  par Authority checks
-    API -> Mongo : ping, topology, secret and run checks
-    Mongo --> API : primary/readiness state
-  else Integration checks
-    API -> External : bounded provider, broker, and LLM probes
-    External --> API : ready / degraded / unavailable
+  UI -> Auth : DPoP GET /health/verbose?probe=true
+  Auth -> Auth : validate token, system:operations, proof, replay
+  alt Authorized
+    Auth -> API : forward diagnostics request
+    par Authority checks
+      API -> Mongo : ping, topology, secret and run checks
+      Mongo --> API : primary/readiness state
+    else Explicit integration checks
+      API -> External : single-flight, cached, pinned bounded probes
+      External --> API : sanitized aggregate status
+    end
+    API --> UI : sanitized per-check status and latency
+  else Unauthorized
+    Auth --> UI : 401/403; no diagnostics disclosed
   end
-  API --> UI : per-check status and latency
 end
 
 Operator -> UI : open metrics/logs
-UI -> Auth : protected GET /system/metrics or /system/logs/*
+UI -> Auth : protected GET /metrics or /system/logs/*
 Auth -> Auth : validate token, scope, proof, and replay
 alt Authorized
   Auth -> API : forward validated filters

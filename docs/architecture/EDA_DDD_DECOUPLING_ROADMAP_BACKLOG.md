@@ -1,6 +1,6 @@
 # EDA and DDD Consolidation Roadmap
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-09-01
 
 ## Objective
 
@@ -10,7 +10,7 @@ keeping each business invariant inside one local application transaction. Split 
 context into an independently deployed service only after measured scaling or
 isolation evidence and an approved ADR.
 
-## Current architecture
+## Target architecture and current exceptions
 
 | Layer | Responsibility | Guardrail |
 | --- | --- | --- |
@@ -20,24 +20,37 @@ isolation evidence and an approved ADR.
 | Infrastructure | MongoDB, broker, cache/search, source, and provider adapters | No ownership of business policy |
 | Composition | Wire adapters to ports and start workers | No hidden domain behavior |
 
-Bounded contexts are ingestion, content, deduplication, publishing, newsletter,
-LLM/editorial harness, platform administration, eventing, CPO pricing, and
-catalog. MongoDB is the sole application authority. Kafka/RabbitMQ are delivery;
+Core business contexts are source acquisition, content/editorial, publishing, and
+CPO pricing. Deduplication, newsletter, and catalog are supporting contexts.
+Identity/administration, workflow operations, model gateway, event delivery, and
+observability are generic platform capabilities rather than business bounded
+contexts. MongoDB is the sole application authority. Kafka/RabbitMQ are delivery;
 Redis and Elasticsearch are derived.
+
+The [current domain data ownership catalogue](CURRENT_DOMAIN_DATA_OWNERSHIP.md)
+expands the context summary into all 47 registered Mongoose collections and
+separates domain authority, operational authority/evidence, and technical
+delivery state.
+
+The table is the intended dependency rule. Legacy routes still import Mongoose
+models directly, and the current boundary configuration does not detect every
+`infrastructure/mongodb/models.ts` import. `DDD-EDA-029` tracks that code and
+fitness-rule debt. Likewise, durable inbox protection is not complete for every
+mutating consumer; `PLAT-002` remains open.
 
 ## Phase status
 
 | Phase | Outcome | Status |
 | --- | --- | --- |
 | PH-0 Event foundation | Canonical envelope, correlation, structured logs, MongoDB transactional outbox | Completed |
-| PH-1 HTTP decomposition | Domain routers and thin-controller guardrails | Completed |
+| PH-1 HTTP decomposition | Domain routers and thin-controller guardrails | Partial; extracted paths completed, legacy route debt remains |
 | PH-2 Ingestion | Application service and RSS/scrape/X/Grok connector ports | Completed |
 | PH-3 Content | Normalization/enrichment/status invariants and dedup request port | Completed |
 | PH-4 Publishing | Ranking and post generation application boundary | Completed |
 | PH-5 Newsletter | Aggregate/application boundary and lifecycle ports | Completed |
 | PH-6 LLM gateway | Provider-neutral gateway, policy clauses, DLP, redacted audit | Completed |
 | PH-7 Platform administration | Internal auth, runtime secrets/config, scheduler commands and leases | Completed |
-| PH-8 EDA/reliability | Idempotency, DLQ/replay, storage distribution policy, dependency and boundary gates | Completed locally; production drills remain |
+| PH-8 EDA/reliability | Outbox, DLQ/replay, storage distribution policy, dependency and boundary gates | Partial; mutating-consumer inbox coverage and end-to-end duplicate tests remain |
 
 ## Backlog
 
@@ -45,7 +58,7 @@ Redis and Elasticsearch are derived.
 | --- | --- | --- | --- | --- |
 | DDD-EDA-001 | P0 | Canonical event envelope | All emitters carry stable event/correlation/version metadata | Completed |
 | DDD-EDA-002 | P0 | Transactional outbox | Business mutation and event commit atomically in MongoDB | Completed |
-| DDD-EDA-003 | P0 | Router decomposition | Routes validate/dispatch; boundary check blocks repository imports | Completed |
+| DDD-EDA-003 | P0 | Router decomposition | Extracted routes validate/dispatch through application ports | Partial; superseded by DDD-EDA-029 for legacy routes |
 | DDD-EDA-004 | P0 | Ingestion ports | Connectors implement application-owned contracts | Completed |
 | DDD-EDA-005 | P0 | Ingestion events | Versioned raw-ingested and ingestion-completed events | Completed |
 | DDD-EDA-006 | P0 | Content invariants | Article transformations and transitions owned by content service | Completed |
@@ -57,12 +70,12 @@ Redis and Elasticsearch are derived.
 | DDD-EDA-012 | P1 | Model policy/audit | Prompt/output clauses and redacted evidence enforced | Completed |
 | DDD-EDA-013 | P1 | Internal auth | Token/session policy behind reusable application boundary | Completed |
 | DDD-EDA-014 | P1 | Scheduler commands | Scheduler dispatches attributable commands with lease safety | Completed |
-| DDD-EDA-015 | P0 | Duplicate delivery | Stable idempotency keys prevent repeated authority changes | Completed |
+| DDD-EDA-015 | P0 | Duplicate delivery | Covered consumers use stable idempotency identities | Partial; full durable inbox coverage is PLAT-002 |
 | DDD-EDA-016 | P1 | DLQ and replay | Durable dead letters and audited replay tooling | Completed |
 | DDD-EDA-017 | P0 | Service tests | Focused TDD/coverage gates run in CI | Completed |
 | DDD-EDA-018 | P1 | ADRs | Accepted decisions indexed and linked | Completed |
 | DDD-EDA-019 | P0 | MongoDB cutover | Reconciled authority; Prisma/SQLite/JSON runtimes removed | Completed |
-| DDD-EDA-020 | P0 | Coupling fitness | Cycles and cross-context repository imports fail CI | Completed |
+| DDD-EDA-020 | P0 | Coupling fitness | Configured cycles and cross-context repository imports fail CI | Partial; direct model-import coverage is incomplete |
 | DDD-EDA-021 | P0 | Dependency governance | Allowlist/inventory/storage and messaging policy enforced | Completed |
 | DDD-EDA-022 | P1 | Readiness | Secret/outbox/topology misconfiguration is deterministic | Completed |
 | DDD-EDA-023 | P1 | Blocked-source continuity | Repeated access failures preserve source intent, allow governed fixed-egress review, use tested approved-channel fallback, and prohibit access-control circumvention | Completed |
@@ -71,6 +84,7 @@ Redis and Elasticsearch are derived.
 | DDD-EDA-026 | P1 | Retention/capacity | Audit/history retention and archival policies meet capacity SLOs | Planned |
 | DDD-EDA-027 | P0 | HITL implementation dispatch | Human approval and a versioned, data-minimized implementation command commit atomically; Qwen is not called after HITL | Completed |
 | DDD-EDA-028 | P0 | Restricted patch executor | Approved proposal resolves to an immutable patch artifact, runs in an isolated worktree with no secrets/production access, records test evidence, and never deploys without a separate approval | Planned |
+| DDD-EDA-029 | P1 | Route/application boundary | All legacy routes call application command/query ports; direct Mongoose/model imports are denied by the machine-readable context map | Partial; exact 47-collection ownership catalogue complete, route extraction and machine rule remain |
 
 ## Distribution boundary
 

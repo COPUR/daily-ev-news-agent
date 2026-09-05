@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: deploy/docker/llm-gemma/Dockerfile
       args:
-        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-master}
+        LLAMA_CPP_REF: ${LLAMA_CPP_REF:-4d9176092d00586775af140581bb0b558ddc4389}
     image: daily-ev-news-llm-gemma:latest
     environment:
       MODEL_PATH: /models/model.gguf
@@ -18,7 +18,7 @@ services:
     volumes:
       - ${LLM_MODEL_FILE:-./nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf}:/models/model.gguf:ro
     ports:
-      - "${LLM_HOST_PORT:-8081}:8081"
+      - "127.0.0.1:${LLM_HOST_PORT:-8081}:8081"
     healthcheck:
       test:
         - CMD-SHELL
@@ -38,6 +38,7 @@ services:
     env_file:
       - ./nodejs/.env
     environment:
+      APP_HOST: 0.0.0.0
       LOCAL_LLM_BASE_URL: http://llm-gemma:8081
       LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-model-q4_k_m.gguf}
       OLLAMA_BASE_URL: ""
@@ -46,7 +47,7 @@ services:
       llm-gemma:
         condition: service_healthy
     ports:
-      - "${APP_HOST_PORT:-8000}:8000"
+      - "127.0.0.1:${APP_HOST_PORT:-8000}:8000"
     volumes:
       - ./nodejs/data:/app/data
       - ./nodejs/.runtime:/app/.runtime

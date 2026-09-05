@@ -1,14 +1,27 @@
 import crypto from "node:crypto";
-import { Router, type Response } from "express";
-import { RunStatus, RunTrigger, type SortOrder } from "../domain/persistence.js";
+import { Router, type Request, type Response } from "express";
+import { type SortOrder } from "../domain/persistence.js";
+import { env } from "../config/env.js";
 import { AiHarnessRunModel, ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
 import { inspectPipelinePreflight } from "../infrastructure/pipeline/pipelinePreflightAdapter.js";
-import { runPipeline, startPipelineRunAsync, type RunPipelineOptions } from "../services/pipeline.js";
 import type { PipelinePreflightResult } from "../services/pipelinePreflight.js";
 import { buildPipelineTrace } from "../services/pipelineTrace.js";
 import { redactHttpResponseEvidence } from "../infrastructure/http/responseRedaction.js";
 import { newsletterService } from "../services/newsletter/index.js";
-import { httpError, sendError } from "./http.js";
+import { internalAuthBoundary } from "../services/internalAuthBoundary.js";
+import {
+  PipelineOperationError,
+  PipelineOperationsService,
+  pipelineOperationsService,
+  type PipelineOperationCommandInput,
+  type PipelineOperationPreviewInput,
+} from "../services/pipelineOperations/index.js";
+import {
+  PIPELINE_OPERATION_SCOPE,
+  type PipelineOperation,
+  type PipelineOperator,
+} from "../services/pipelineOperations/types.js";
+import { createApiError, sendError } from "./http.js";
 
 function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
@@ -22,15 +35,102 @@ function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): st
 
 export interface PipelineRouterDependencies {
   inspectPreflight?: () => Promise<PipelinePreflightResult>;
-  runPipeline?: (options?: RunPipelineOptions) => ReturnType<typeof runPipeline>;
-  startPipelineRunAsync?: (options?: RunPipelineOptions) => ReturnType<typeof startPipelineRunAsync>;
+  pipelineOperations?: Pick<PipelineOperationsService, "preview" | "prepareMutation" | "accept" | "status">;
+  authorizePipelineOperator?: (request: Request) => Promise<PipelineOperator>;
+}
+
+function requestBody(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new PipelineOperationError("pipeline_input_invalid", "Request body must be a JSON object.");
+  }
+  return raw as Record<string, unknown>;
+}
+
+function rejectUnknownFields(body: Record<string, unknown>, allowed: readonly string[]): void {
+  const allowedFields = new Set(allowed);
+  const unsupported = Object.keys(body).filter((key) => !allowedFields.has(key)).sort();
+  if (unsupported.length > 0) {
+    throw new PipelineOperationError(
+      "pipeline_input_invalid",
+      `Unsupported pipeline operation fields: ${unsupported.join(", ")}.`,
+    );
+  }
+}
+
+function operation(raw: unknown): PipelineOperation {
+  if (raw === "trigger" || raw === "retry_failed_sources") return raw;
+  throw new PipelineOperationError("pipeline_input_invalid", "operation must be trigger or retry_failed_sources.");
+}
+
+function previewInput(body: Record<string, unknown>, forced?: {
+  operation: PipelineOperation;
+  originalRunId?: string;
+}): PipelineOperationPreviewInput {
+  return {
+    operation: forced?.operation ?? operation(body.operation),
+    sourceIds: body.sourceIds as string[] | undefined,
+    originalRunId: forced?.originalRunId ?? body.originalRunId as string | undefined,
+  };
+}
+
+function commandInput(body: Record<string, unknown>, forced?: {
+  operation: PipelineOperation;
+  originalRunId?: string;
+}): PipelineOperationCommandInput {
+  return {
+    ...previewInput(body, forced),
+    idempotencyKey: String(body.idempotencyKey ?? ""),
+    reason: String(body.reason ?? ""),
+  };
+}
+
+async function authorizePipelineOperator(request: Request): Promise<PipelineOperator> {
+  if (request.oauth) {
+    const requiredScope = String(env.OAUTH2_PIPELINE_OPERATE_SCOPE || "pipeline:operate").trim();
+    if (requiredScope && !request.oauth.scopes.includes(requiredScope)) {
+      throw createApiError(403, `OAuth token lacks ${requiredScope} scope.`, "pipeline_scope_required");
+    }
+    if (!request.oauth.subject || !request.oauth.clientId || !request.oauth.tokenExpiresAt) {
+      throw createApiError(401, "OAuth pipeline operator identity is incomplete.", "pipeline_oauth_identity_invalid");
+    }
+    const expiresAt = new Date(request.oauth.tokenExpiresAt * 1_000);
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) {
+      throw createApiError(401, "OAuth pipeline operator token is expired.", "pipeline_oauth_identity_invalid");
+    }
+    return {
+      actorId: request.oauth.subject,
+      clientId: request.oauth.clientId,
+      scopes: [PIPELINE_OPERATION_SCOPE],
+      tokenId: crypto.createHash("sha256").update(request.oauth.cnfJkt).digest("hex"),
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  const context = await internalAuthBoundary().authorizeRequest(request);
+  return {
+    actorId: context.username,
+    clientId: "daily_ev_api:internal_auth",
+    scopes: [PIPELINE_OPERATION_SCOPE],
+    tokenId: context.jti,
+    expiresAt: context.expiresAt,
+  };
+}
+
+function sendPipelineOperationError(reply: Response, error: unknown) {
+  if (!(error instanceof PipelineOperationError)) return sendError(reply, error);
+  const statusCode = error.code === "pipeline_scope_required" ? 403
+    : error.code === "pipeline_command_not_found" || error.code === "pipeline_run_not_found" ? 404
+      : error.code === "pipeline_rate_limited" ? 429
+        : error.code === "pipeline_input_invalid" || error.code === "pipeline_source_limit" ? 400
+          : 409;
+  return reply.status(statusCode).json({ detail: error.message, code: error.code });
 }
 
 export function createPipelineRouter(dependencies: PipelineRouterDependencies = {}) {
   const router = Router();
   const inspectPreflight = dependencies.inspectPreflight ?? inspectPipelinePreflight;
-  const executePipeline = dependencies.runPipeline ?? runPipeline;
-  const executePipelineAsync = dependencies.startPipelineRunAsync ?? startPipelineRunAsync;
+  const pipelineOperations = dependencies.pipelineOperations ?? pipelineOperationsService();
+  const authorizeOperator = dependencies.authorizePipelineOperator ?? authorizePipelineOperator;
 
   const requireReadyPreflight = async (reply: Response): Promise<PipelinePreflightResult | null> => {
     const preflight = await inspectPreflight();
@@ -51,49 +151,71 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
     }
   });
 
-  router.post("/pipeline/run", async (request, reply) => {
-    let preflight: PipelinePreflightResult | null = null;
+  router.post("/pipeline/operations/preview", async (request, reply) => {
     try {
-      preflight = await requireReadyPreflight(reply);
-      if (!preflight) return;
-      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
-      const outcome = await executePipeline({
-        trigger: RunTrigger.api,
-        // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
-        respectPolling: false,
-        forcePost: Boolean(body.forcePost),
-        outputLanguage: body.outputLanguage,
-      });
-      reply.json({ ...outcome, preflight });
+      const operator = await authorizeOperator(request);
+      const body = requestBody(request.body);
+      rejectUnknownFields(body, ["operation", "sourceIds", "originalRunId"]);
+      return reply.json(await pipelineOperations.preview(operator, previewInput(body)));
     } catch (error) {
-      return reply.status(503).json({
-        detail: `Pipeline dispatch failed: ${httpError(error).message}`,
-        code: "pipeline_dispatch_failed",
-        ...(preflight ? { preflight } : {}),
-      });
+      return sendPipelineOperationError(reply, error);
     }
   });
 
-  router.post("/pipeline/run/async", async (request, reply) => {
+  router.post("/pipeline/operations/prepare", async (request, reply) => {
     let preflight: PipelinePreflightResult | null = null;
     try {
+      const operator = await authorizeOperator(request);
+      const body = requestBody(request.body);
+      rejectUnknownFields(body, ["operation", "sourceIds", "originalRunId", "idempotencyKey", "reason"]);
       preflight = await requireReadyPreflight(reply);
       if (!preflight) return;
-      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
-      const outcome = await executePipelineAsync({
-        trigger: RunTrigger.api,
-        // Manual/API-triggered runs should execute immediately and not be gated by polling cadence.
-        respectPolling: false,
-        forcePost: Boolean(body.forcePost),
-        outputLanguage: body.outputLanguage,
-      });
-      return reply.status(202).json({ ...outcome, generatedPostId: null, preflight });
+      const prepared = await pipelineOperations.prepareMutation(operator, commandInput(body));
+      return reply.json({ ...prepared, preflight });
     } catch (error) {
-      return reply.status(503).json({
-        detail: `Pipeline dispatch failed: ${httpError(error).message}`,
-        code: "pipeline_dispatch_failed",
-        ...(preflight ? { preflight } : {}),
-      });
+      return sendPipelineOperationError(reply, error);
+    }
+  });
+
+  const acceptOperation = async (
+    request: Request,
+    reply: Response,
+    forced?: { operation: PipelineOperation; originalRunId?: string },
+  ) => {
+    let preflight: PipelinePreflightResult | null = null;
+    try {
+      const operator = await authorizeOperator(request);
+      const body = requestBody(request.body);
+      const allowed = forced
+        ? ["sourceIds", "idempotencyKey", "reason", "confirmation"]
+        : ["operation", "sourceIds", "originalRunId", "idempotencyKey", "reason", "confirmation"];
+      rejectUnknownFields(body, allowed);
+      preflight = await requireReadyPreflight(reply);
+      if (!preflight) return;
+      const receipt = await pipelineOperations.accept(
+        operator,
+        commandInput(body, forced),
+        String(body.confirmation ?? ""),
+      );
+      return reply.status(202).json({ ...receipt, generatedPostId: null, preflight });
+    } catch (error) {
+      return sendPipelineOperationError(reply, error);
+    }
+  };
+
+  router.post("/pipeline/operations/accept", (request, reply) => acceptOperation(request, reply));
+
+  // Kept as compatibility aliases, but they now only enqueue an ingestion-only
+  // command through the authoritative command/audit/outbox transaction.
+  router.post("/pipeline/run", (request, reply) => acceptOperation(request, reply, { operation: "trigger" }));
+  router.post("/pipeline/run/async", (request, reply) => acceptOperation(request, reply, { operation: "trigger" }));
+
+  router.get("/pipeline/operations/:commandId/status", async (request, reply) => {
+    try {
+      const operator = await authorizeOperator(request);
+      return reply.json(await pipelineOperations.status(operator, String(request.params.commandId || "")));
+    } catch (error) {
+      return sendPipelineOperationError(reply, error);
     }
   });
 
@@ -198,75 +320,10 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
   });
 
   router.post("/pipeline/runs/:runId/recover", async (request, reply) => {
-    try {
-      const failedRun = await PipelineRunModel.findById(request.params.runId).lean() as Record<string, any> | null;
-      if (!failedRun) {
-        return reply.status(400).json({
-          detail: `Pipeline run not found for recovery: ${request.params.runId}`,
-          code: "pipeline_run_not_found",
-        });
-      }
-      if (failedRun.status !== RunStatus.failed) {
-        return reply.status(409).json({
-          detail: `Only failed runs can be recovered (run ${failedRun._id} is ${failedRun.status}).`,
-          code: "pipeline_run_not_failed",
-        });
-      }
-
-      const preflight = await requireReadyPreflight(reply);
-      if (!preflight) return;
-
-      const body = (request.body ?? {}) as { forcePost?: boolean; outputLanguage?: "en" | "tr" };
-      const recoveredAt = new Date().toISOString();
-      const recoveryReason = "manual_recover_endpoint";
-      const outcome = await executePipeline({
-        trigger: RunTrigger.api,
-        // Recovery should re-run now, regardless of source polling intervals.
-        respectPolling: false,
-        forcePost: Boolean(body.forcePost),
-        outputLanguage: body.outputLanguage,
-        runId: crypto.randomUUID(),
-      });
-
-      const summary = failedRun.summary && typeof failedRun.summary === "object" ? failedRun.summary as Record<string, unknown> : {};
-      const existingRecovery =
-        summary.recovery && typeof summary.recovery === "object" && !Array.isArray(summary.recovery)
-          ? (summary.recovery as Record<string, unknown>)
-          : {};
-
-      await PipelineRunModel.updateOne({ _id: failedRun._id, status: RunStatus.failed }, { $set: {
-          summary: {
-            ...summary,
-            recovery: {
-              ...existingRecovery,
-              recoveredByRunId: outcome.runId,
-              recoveredAt,
-              recoveryReason,
-            },
-          },
-        } });
-
-      await PipelineLogModel.create({
-          runId: failedRun._id,
-          level: "info",
-          step: "run",
-          message: "Run recovered via /pipeline/runs/:runId/recover endpoint.",
-          payload: {
-            recoveryReason,
-            recoveredAt,
-            recoveredByRunId: outcome.runId,
-          },
-      });
-
-      return reply.json({
-        recoveredFromRunId: failedRun._id,
-        recoveredAt,
-        recoveryReason,
-        run: outcome,
-      });
-    } catch (error) {
-      return sendError(reply, error);
-    }
+    return acceptOperation(request, reply, {
+      operation: "retry_failed_sources",
+      originalRunId: String(request.params.runId || ""),
+    });
   });
 
   router.get("/pipeline/runs/:runId/logs/page", async (request, reply) => {

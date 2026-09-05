@@ -1,15 +1,17 @@
+# Local developer stack only. All published ports are loopback-only and
+# credentials must be supplied explicitly by the operator.
 services:
   keycloak-db:
-    image: postgres:16.14-alpine
+    image: postgres:16.14-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD}
     volumes:
       - keycloak-db-data:/var/lib/postgresql/data
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.0
+    image: quay.io/keycloak/keycloak:26.7.2@sha256:9d1f1b2b7261ff53c66cb1092dfcdc34a5fb77e81f9e6a6e75b8b6a795de8067
     depends_on:
       - keycloak-db
     command:
@@ -18,34 +20,36 @@ services:
       - --http-port=8080
       - --hostname-strict=false
     environment:
-      KEYCLOAK_ADMIN: admin
-      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:?set KEYCLOAK_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD}
       KC_DB: postgres
       KC_DB_URL_HOST: keycloak-db
       KC_DB_URL_DATABASE: keycloak
       KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${KEYCLOAK_HOST_PORT:-8080}:8080"
     volumes:
       - ./deploy/keycloak/realm-daily-ev.json:/opt/keycloak/data/import/realm-daily-ev.json:ro
 
   ui:
-    image: node:24.18.0-bookworm-slim
+    image: node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
     working_dir: /workspace/ui
     command: ["bash", "-lc", "npm install && npm run dev -- --host 0.0.0.0 --port 5173"]
     environment:
       VITE_API_BASE_URL: http://127.0.0.1:8000
       VITE_KEYCLOAK_ISSUER: http://127.0.0.1:8080/realms/daily-ev
       VITE_KEYCLOAK_CLIENT_ID: daily-ev-spa
-      VITE_KEYCLOAK_SCOPES: openid
+      VITE_KEYCLOAK_SCOPES: openid news:read
       VITE_KEYCLOAK_REDIRECT_URI: http://127.0.0.1:5173/
       VITE_KEYCLOAK_POST_LOGOUT_REDIRECT_URI: http://127.0.0.1:5173/
       VITE_LEGACY_DASHBOARD_URL: http://127.0.0.1:8000/dashboard/
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
-      - ./:/workspace
+      - ./ui:/workspace/ui
+      - ui-node-modules:/workspace/ui/node_modules
 
 volumes:
   keycloak-db-data:
+  ui-node-modules:

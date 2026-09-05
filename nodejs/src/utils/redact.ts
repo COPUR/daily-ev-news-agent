@@ -1,7 +1,7 @@
 // Be careful: avoid matching generic keys like `max_tokens` or `prompt_tokens`.
 // We only redact keys that are likely to contain credentials.
 const SENSITIVE_KEY_RE = /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|bearer[_-]?token|token|secret|password)($|_)/i;
-const SENSITIVE_KEY_EXACT_RE = /^authorization$/i;
+const SENSITIVE_KEY_EXACT_RE = /^(authorization|x[-_]?internal[-_]?authorization|confirmation|confirmationPhrase)$/i;
 
 function isSensitiveKey(key: string) {
   return SENSITIVE_KEY_EXACT_RE.test(key) || SENSITIVE_KEY_RE.test(key);

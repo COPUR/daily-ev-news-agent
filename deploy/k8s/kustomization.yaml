@@ -3,7 +3,22 @@ kind: Kustomization
 namespace: daily-ev-news
 resources:
   - namespace.yaml
-  - configmap.yaml
+  - service-account.yaml
   - api-deployment.yaml
   - api-service.yaml
-# secret.example.yaml and ingress.example.yaml are templates; copy and customize before applying.
+  - network-policy.yaml
+configMapGenerator:
+  - name: daily-ev-news-config
+    envs:
+      - config.env
+    options:
+      annotations:
+        security.daily-ev-news.io/dashboard-rollout: blocked-requires-dpop-feature-parity
+secretGenerator:
+  # This checked-in source intentionally cannot start production. Replace this
+  # generator in a private overlay; the generated name hash rolls pods whenever
+  # credentials rotate.
+  - name: daily-ev-news-secrets
+    envs:
+      - secrets.env.example
+# ingress.example.yaml remains a template; customize it in an environment overlay.

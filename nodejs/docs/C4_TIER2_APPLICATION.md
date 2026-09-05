@@ -8,11 +8,11 @@
 | --- | --- | --- |
 | SPA / bundled dashboard | Operator interaction, token lifecycle, explicit approvals | No durable business authority |
 | Local pipeline operations MCP | Four-tool STDIO protocol, per-call operator verification, form elicitation, minimized status | Can request only a bounded transactional command; cannot execute workers or publish |
-| Node API and workers | HTTP validation, use cases, schedulers, pipelines, publication, outbox dispatch | Uses MongoDB only through ports/adapters |
+| Node API and workers | HTTP validation, use cases, schedulers, pipelines, publication, outbox dispatch | Target is MongoDB through ports/adapters; named legacy route/model exceptions remain under `DDD-EDA-029` |
 | MongoDB replica set | Aggregates, reference records, audit ledgers, secrets, leases, and outbox | Sole application authority |
 | Redis | Cache-aside catalog views with bounded TTL and single-flight fill | Disposable; miss falls back to MongoDB |
 | Elasticsearch | Versioned catalog/search projection | Disposable; replay rebuilds it |
-| Kafka / RabbitMQ | At-least-once event transport after MongoDB commit | Delivery only; consumers deduplicate |
+| Kafka / RabbitMQ | At-least-once event transport after MongoDB commit | Delivery only; covered consumers use durable inbox claims and complete coverage remains `PLAT-002` |
 | Model providers | Optional policy-guarded inference | Never approval, publication, migration, or secret authority |
 
 ## Availability boundary

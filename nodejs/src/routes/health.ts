@@ -1,4 +1,3 @@
-import axios from "axios";
 import { Router } from "express";
 import { SourceType } from "../domain/persistence.js";
 import { env } from "../config/env.js";
@@ -8,8 +7,42 @@ import { newsletterService } from "../services/newsletter/index.js";
 import { schedulerStatus } from "../services/scheduler.js";
 import { getRuntimeSecretsReadiness } from "../services/runtimeAdmin.js";
 import { getEventOutboxDispatcher } from "../services/eventing/outbox.js";
+import {
+  ExternalHealthProbeCoordinator,
+  externalProbeErrorCode,
+  externalProbeSkippedChecks,
+  runExternalHealthProbes,
+  type ExternalHealthProbeConfig,
+  type OperationalHealthCheck,
+  type OperationalHealthStatus,
+} from "../services/health/externalProbes.js";
 
-type HealthStatus = "ok" | "warn" | "fail" | "skip";
+type HealthStatus = OperationalHealthStatus;
+
+const externalProbeCoordinator = new ExternalHealthProbeCoordinator<OperationalHealthCheck[]>(
+  30_000,
+  10_000,
+);
+
+function externalHealthProbeConfig(): ExternalHealthProbeConfig {
+  return {
+    llmProvider: env.LLM_PROVIDER,
+    userAgent: env.USER_AGENT,
+    openAiApiKey: env.OPENAI_API_KEY,
+    xaiApiKey: env.XAI_API_KEY,
+    xaiBaseUrl: env.XAI_BASE_URL,
+    huggingFaceApiKey: env.HUGGINGFACE_API_KEY,
+    localLlmBaseUrl: env.LOCAL_LLM_BASE_URL,
+    localLlmApiKey: env.LOCAL_LLM_API_KEY,
+    ollamaBaseUrl: env.OLLAMA_BASE_URL,
+    twitterBearerToken: env.TWITTER_BEARER_TOKEN,
+    twitterPostHandle: env.TWITTER_POST_HANDLE,
+  };
+}
+
+export function isExternalHealthProbeRequested(rawValue: unknown): boolean {
+  return ["1", "true", "yes", "on"].includes(String(rawValue ?? "false").trim().toLowerCase());
+}
 
 async function timedProbe<T>(fn: () => Promise<T>) {
   const startedAt = Date.now();
@@ -24,21 +57,104 @@ async function timedProbe<T>(fn: () => Promise<T>) {
     return {
       ok: false,
       latencyMs: Date.now() - startedAt,
-      error: String(error instanceof Error ? error.message : error),
+      errorCode: externalProbeErrorCode(error),
     };
   }
 }
 
-export function createHealthRouter() {
+type ReadinessDependencies = {
+  pingDatabase?: () => Promise<{ writablePrimary: boolean }>;
+  checkOutbox?: () => Promise<boolean>;
+  outboxRequired?: boolean;
+  timeoutMs?: number;
+  cacheTtlMs?: number;
+};
+
+async function withinReadinessDeadline<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("readiness_deadline_exceeded")), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function createLivenessHealthRouter(dependencies: ReadinessDependencies = {}) {
   const router = Router();
+  const timeoutMs = Math.max(100, Math.min(dependencies.timeoutMs ?? 2_000, 10_000));
+  const cacheTtlMs = Math.max(0, Math.min(dependencies.cacheTtlMs ?? 1_000, 5_000));
+  const outboxRequired = dependencies.outboxRequired
+    ?? (env.EVENT_OUTBOX_ENABLED && env.EVENT_OUTBOX_DISPATCHER_ENABLED);
+  const databaseProbe = dependencies.pingDatabase ?? pingDatabase;
+  const outboxProbe = dependencies.checkOutbox
+    ?? (() => getEventOutboxDispatcher().checkReadiness());
+  let probeInFlight: Promise<boolean> | null = null;
+  let cachedProbe: { ready: boolean; completedAt: number } | null = null;
+
+  const runSharedReadinessProbe = (): Promise<boolean> => {
+    const now = Date.now();
+    if (cacheTtlMs > 0 && cachedProbe && now - cachedProbe.completedAt <= cacheTtlMs) {
+      return Promise.resolve(cachedProbe.ready);
+    }
+    if (probeInFlight) return probeInFlight;
+
+    // Defer invocation so even a synchronous adapter/configuration failure is
+    // captured by the shared promise instead of starting a fresh database probe
+    // for every concurrent request.
+    const probe = Promise.allSettled([
+      Promise.resolve().then(databaseProbe).then((result) => result.writablePrimary === true),
+      outboxRequired ? Promise.resolve().then(outboxProbe) : Promise.resolve(true),
+    ])
+      .then(([databaseResult, outboxResult]) => (
+        databaseResult.status === "fulfilled"
+        && databaseResult.value
+        && outboxResult.status === "fulfilled"
+        && outboxResult.value
+      ));
+    probeInFlight = probe;
+    void probe.then((ready) => {
+      cachedProbe = { ready, completedAt: Date.now() };
+    }).finally(() => {
+      if (probeInFlight === probe) probeInFlight = null;
+    });
+    return probe;
+  };
+
   router.get("/health", (_, reply) => {
-    reply.json({ status: "ok", app: "Daily EV News Agent Node (Express)", utcTime: new Date().toISOString() });
+    reply.setHeader("Cache-Control", "no-store");
+    reply.json({ status: "ok" });
+  });
+  router.get("/ready", async (_, reply) => {
+    reply.setHeader("Cache-Control", "no-store");
+    let ready = false;
+    try {
+      ready = await withinReadinessDeadline(runSharedReadinessProbe(), timeoutMs);
+    } catch {
+      ready = false;
+    }
+    reply.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
   });
 
+  return router;
+}
+
+export function createOperationalHealthRouter() {
+  const router = Router();
   router.get("/health/verbose", async (request, reply) => {
+    reply.setHeader("Cache-Control", "no-store");
     const startedAt = Date.now();
-    const probe = !["0", "false", "no", "off"].includes(String(request.query.probe ?? "true").toLowerCase());
-    const timeoutMs = Math.max(1000, Math.min(Number(request.query.timeoutMs ?? 5000), 20000));
+    const probe = isExternalHealthProbeRequested(request.query.probe);
+    const requestedTimeoutMs = Number(request.query.timeoutMs ?? 5000);
+    const timeoutMs = Number.isFinite(requestedTimeoutMs)
+      ? Math.max(1000, Math.min(Math.floor(requestedTimeoutMs), 10_000))
+      : 5000;
+    let externalProbeSource: "disabled" | "fresh" | "shared" | "cache" | "rate_limited" = "disabled";
     const checks: Array<{
       id: string;
       category: string;
@@ -68,7 +184,13 @@ export function createHealthRouter() {
         ArticleModel.countDocuments(),
         PipelineRunModel.countDocuments(),
       ]);
-      return { sources, articles, runs, ...database };
+      return {
+        sources,
+        articles,
+        runs,
+        topology: database.topology,
+        writablePrimary: database.writablePrimary,
+      };
     });
     addCheck({
       id: "database.mongodb",
@@ -77,7 +199,7 @@ export function createHealthRouter() {
       latencyMs: dbHealth.latencyMs,
       configured: true,
       message: dbHealth.ok ? `MongoDB ${dbHealth.data?.topology || "transactional"} writable endpoint reachable` : "Database probe failed",
-      details: dbHealth.ok ? dbHealth.data : { error: dbHealth.error },
+      details: dbHealth.ok ? dbHealth.data : { errorCode: dbHealth.errorCode },
     });
 
     const runtimeSecrets = await timedProbe(() => getRuntimeSecretsReadiness());
@@ -100,26 +222,30 @@ export function createHealthRouter() {
             : "No persisted runtime secrets require decryption",
       details: runtimeSecrets.ok
         ? { persistedSecretCount, masterKeyConfigured }
-        : { error: runtimeSecrets.error },
+        : { errorCode: runtimeSecrets.errorCode },
     });
 
     const outboxDispatcher = getEventOutboxDispatcher().getStatus();
     const outboxDisabled = !env.EVENT_OUTBOX_ENABLED || !env.EVENT_OUTBOX_DISPATCHER_ENABLED;
+    const outboxReady = !outboxDisabled && outboxDispatcher.started && outboxDispatcher.connected;
     addCheck({
       id: "eventing.outbox_dispatcher",
       category: "eventing",
-      status: outboxDisabled ? (env.NODE_ENV === "production" ? "fail" : "warn") : "ok",
+      status: outboxDisabled
+        ? (env.NODE_ENV === "production" ? "fail" : "warn")
+        : outboxReady ? "ok" : (env.NODE_ENV === "production" ? "fail" : "warn"),
       configured: !outboxDisabled,
       message: outboxDisabled
         ? env.NODE_ENV === "production"
           ? "Outbox dispatcher is disabled in production"
           : "Outbox dispatcher is disabled for local or development work"
-        : "Outbox dispatcher enabled",
+        : outboxReady ? "Outbox dispatcher connected" : "Outbox dispatcher has not connected to its broker",
       details: {
         environment: env.NODE_ENV,
         eventOutboxEnabled: env.EVENT_OUTBOX_ENABLED,
         dispatcherEnabled: env.EVENT_OUTBOX_DISPATCHER_ENABLED,
         started: outboxDispatcher.started,
+        connected: outboxDispatcher.connected,
         brokerProvider: outboxDispatcher.brokerProvider,
       },
     });
@@ -131,7 +257,11 @@ export function createHealthRouter() {
       status: scheduler.running ? "ok" : "warn",
       configured: true,
       message: scheduler.running ? "Scheduler running" : "Scheduler not running",
-      details: scheduler,
+      details: {
+        running: scheduler.running,
+        timezone: scheduler.timezone,
+        jobCount: Array.isArray(scheduler.jobs) ? scheduler.jobs.length : 0,
+      },
     });
 
     const newsletterHealth = await timedProbe(async () => {
@@ -142,7 +272,7 @@ export function createHealthRouter() {
       return {
         store: "mongodb",
         totalDocuments: total,
-        latestDocumentId: latest?._id ?? null,
+        hasLatestDocument: Boolean(latest),
         latestUpdatedAt: latest?.updatedAt?.toISOString?.() ?? null,
       };
     });
@@ -153,7 +283,7 @@ export function createHealthRouter() {
       configured: true,
       latencyMs: newsletterHealth.latencyMs,
       message: newsletterHealth.ok ? "Newsletter aggregate store reachable (MongoDB)" : "Newsletter store unavailable",
-      details: newsletterHealth.ok ? newsletterHealth.data : { error: newsletterHealth.error },
+      details: newsletterHealth.ok ? newsletterHealth.data : { errorCode: newsletterHealth.errorCode },
     });
 
     const sourceDistribution = await timedProbe(async () => {
@@ -177,7 +307,7 @@ export function createHealthRouter() {
       configured: true,
       latencyMs: sourceDistribution.latencyMs,
       message: sourceDistribution.ok ? "Source connectors loaded from DB" : "Source connector overview unavailable",
-      details: sourceDistribution.ok ? sourceDistribution.data : { error: sourceDistribution.error },
+      details: sourceDistribution.ok ? sourceDistribution.data : { errorCode: sourceDistribution.errorCode },
     });
 
     const latestRun = await timedProbe(async () => PipelineRunModel.findOne({}).sort({ startedAt: -1 }).lean());
@@ -190,12 +320,12 @@ export function createHealthRouter() {
       message: latestRun.ok ? "Latest pipeline run resolved" : "Could not load latest pipeline run",
       details: latestRun.ok
         ? {
-          runId: latestRun.data?._id ?? null,
+          hasRun: Boolean(latestRun.data),
           status: latestRun.data?.status ?? null,
           startedAt: latestRun.data?.startedAt ?? null,
           finishedAt: latestRun.data?.finishedAt ?? null,
         }
-        : { error: latestRun.error },
+        : { errorCode: latestRun.errorCode },
     });
 
     const scraperSanity = await timedProbe(async () => {
@@ -205,21 +335,18 @@ export function createHealthRouter() {
         return {
           enabledScrapeSources: 0,
           successfulSources: 0,
-          blockedSources: [] as string[],
-          errorSources: [] as string[],
-          sampleIssues: [] as Array<{ sourceId: string; sourceName: string; ts: string; level: string; message: string }>,
+          blockedSourceCount: 0,
+          errorSourceCount: 0,
         };
       }
 
       const sourceIds = scrapeSources.map((source) => source._id);
-      const sourceNameById = new Map(scrapeSources.map((source) => [String(source._id), source.name]));
       const logs = await PipelineLogModel.find({ step: "ingestion", sourceId: { $in: sourceIds } })
         .sort({ ts: -1 }).limit(800).lean() as Array<Record<string, any>>;
 
       const successfulSourceIds = new Set<string>();
       const blockedSourceIds = new Set<string>();
       const errorSourceIds = new Set<string>();
-      const sampleIssues: Array<{ sourceId: string; sourceName: string; ts: string; level: string; message: string }> = [];
 
       for (const row of logs) {
         const sourceId = String(row.sourceId || "");
@@ -236,26 +363,13 @@ export function createHealthRouter() {
         if (blocked) blockedSourceIds.add(sourceId);
         if (hardError) errorSourceIds.add(sourceId);
 
-        if ((blocked || hardError) && sampleIssues.length < 12) {
-          sampleIssues.push({
-            sourceId,
-            sourceName: String(sourceNameById.get(sourceId) || `source-${sourceId}`),
-            ts: row.ts.toISOString(),
-            level: row.level,
-            message,
-          });
-        }
       }
-
-      const toNames = (ids: Set<string>) =>
-        [...ids].map((id) => String(sourceNameById.get(id) || `source-${id}`)).sort((a, b) => a.localeCompare(b));
 
       return {
         enabledScrapeSources: scrapeSources.length,
         successfulSources: successfulSourceIds.size,
-        blockedSources: toNames(blockedSourceIds),
-        errorSources: toNames(errorSourceIds),
-        sampleIssues,
+        blockedSourceCount: blockedSourceIds.size,
+        errorSourceCount: errorSourceIds.size,
       };
     });
     if (!scraperSanity.ok) {
@@ -266,12 +380,12 @@ export function createHealthRouter() {
         configured: true,
         latencyMs: scraperSanity.latencyMs,
         message: "Scraper sanity check unavailable",
-        details: { error: scraperSanity.error },
+        details: { errorCode: scraperSanity.errorCode },
       });
     } else {
       const data = scraperSanity.data!;
-      const blockedCount = data.blockedSources.length;
-      const errorCount = data.errorSources.length;
+      const blockedCount = data.blockedSourceCount;
+      const errorCount = data.errorSourceCount;
       const hasIssues = blockedCount > 0 || errorCount > 0;
       const hasSuccess = data.successfulSources > 0;
       const status: HealthStatus =
@@ -307,20 +421,16 @@ export function createHealthRouter() {
       if (!doc) {
         return {
           hasDocument: false,
-          documentId: null as string | null,
-          collectionId: null as string | null,
-          pipelineRunId: null as string | null,
           enVariantStatus: null as string | null,
           trVariantStatus: null as string | null,
           trTrace: null as {
             valid: boolean;
             linkedRatio: number;
-            missingCitations: string[];
-            orphanCitations: string[];
+            missingCitationCount: number;
+            orphanCitationCount: number;
           } | null,
           warningCount: 0,
           errorCount: 0,
-          recentTurkishLogs: [] as Array<{ ts: string; level: string; message: string; payload: unknown }>,
         };
       }
 
@@ -341,31 +451,22 @@ export function createHealthRouter() {
         ? {
             valid: Boolean(validation.valid),
             linkedRatio: Number(validation.linked_ratio ?? 0),
-            missingCitations: Array.isArray(validation.missing_citations)
-              ? validation.missing_citations.map((item: unknown) => String(item))
-              : [],
-            orphanCitations: Array.isArray(validation.orphan_citations)
-              ? validation.orphan_citations.map((item: unknown) => String(item))
-              : [],
+            missingCitationCount: Array.isArray(validation.missing_citations)
+              ? validation.missing_citations.length
+              : 0,
+            orphanCitationCount: Array.isArray(validation.orphan_citations)
+              ? validation.orphan_citations.length
+              : 0,
           }
         : null;
 
       return {
         hasDocument: true,
-        documentId: String(doc.id || ""),
-        collectionId: String(collection?.collection_id || "") || null,
-        pipelineRunId,
         enVariantStatus: enVariant ? String(enVariant.post_status || "draft") : null,
         trVariantStatus: trVariant ? String(trVariant.post_status || "draft") : null,
         trTrace,
         warningCount,
         errorCount,
-        recentTurkishLogs: turkishLogs.slice(0, 10).map((entry) => ({
-          ts: entry.ts.toISOString(),
-          level: entry.level,
-          message: entry.message,
-          payload: entry.payload ?? null,
-        })),
       };
     });
     if (!converterSanity.ok) {
@@ -376,7 +477,7 @@ export function createHealthRouter() {
         configured: true,
         latencyMs: converterSanity.latencyMs,
         message: "News converter sanity check unavailable",
-        details: { error: converterSanity.error },
+        details: { errorCode: converterSanity.errorCode },
       });
     } else {
       const data = converterSanity.data!;
@@ -421,118 +522,27 @@ export function createHealthRouter() {
       });
     }
 
-    const openAiConfigured = Boolean(env.OPENAI_API_KEY);
-    const openAiActive = env.LLM_PROVIDER === "openai";
-    if (openAiConfigured && probe) {
-      const openAiProbe = await timedProbe(async () => {
-        const response = await axios.get("https://api.openai.com/v1/models", {
-          timeout: timeoutMs,
-          headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` },
+    const externalConfig = externalHealthProbeConfig();
+    if (probe) {
+      try {
+        const coordinated = await externalProbeCoordinator.run(
+          () => runExternalHealthProbes(externalConfig, timeoutMs),
+        );
+        externalProbeSource = coordinated.source;
+        checks.push(...coordinated.value);
+      } catch (error) {
+        externalProbeSource = "rate_limited";
+        addCheck({
+          id: "external.probe_suite",
+          category: "integration",
+          status: "warn",
+          configured: true,
+          message: "External probe suite was not executed",
+          details: { errorCode: externalProbeErrorCode(error) },
         });
-        return { reachable: true, modelsCount: Array.isArray(response.data?.data) ? response.data.data.length : null };
-      });
-      addCheck({
-        id: "llm.openai",
-        category: "llm",
-        status: openAiProbe.ok ? "ok" : env.LLM_PROVIDER === "openai" ? "fail" : "warn",
-        configured: true,
-        latencyMs: openAiProbe.latencyMs,
-        message: openAiProbe.ok ? "OpenAI API reachable" : "OpenAI probe failed",
-        details: openAiProbe.ok ? openAiProbe.data : { error: openAiProbe.error },
-      });
+      }
     } else {
-      addCheck({
-        id: "llm.openai",
-        category: "llm",
-        status: openAiConfigured ? "skip" : openAiActive ? "fail" : "skip",
-        configured: openAiConfigured,
-        message: openAiConfigured
-          ? "OpenAI configured; probe skipped"
-          : openAiActive
-            ? "OpenAI API key missing for active provider"
-            : "OpenAI not configured (inactive provider)",
-      });
-    }
-
-    const xaiConfigured = Boolean(env.XAI_API_KEY);
-    const xaiActive = env.LLM_PROVIDER === "xai";
-    if (xaiConfigured && probe) {
-      const xaiProbe = await timedProbe(async () => {
-        const response = await axios.get(`${env.XAI_BASE_URL.replace(/\/$/, "")}/models`, {
-          timeout: timeoutMs,
-          headers: { Authorization: `Bearer ${env.XAI_API_KEY}` },
-        });
-        return { reachable: true, modelsCount: Array.isArray(response.data?.data) ? response.data.data.length : null };
-      });
-      addCheck({
-        id: "llm.xai",
-        category: "llm",
-        status: xaiProbe.ok ? "ok" : env.LLM_PROVIDER === "xai" ? "fail" : "warn",
-        configured: true,
-        latencyMs: xaiProbe.latencyMs,
-        message: xaiProbe.ok ? "xAI API reachable" : "xAI probe failed",
-        details: xaiProbe.ok ? xaiProbe.data : { baseUrl: env.XAI_BASE_URL, error: xaiProbe.error },
-      });
-    } else {
-      addCheck({
-        id: "llm.xai",
-        category: "llm",
-        status: xaiConfigured ? "skip" : xaiActive ? "fail" : "skip",
-        configured: xaiConfigured,
-        message: xaiConfigured
-          ? "xAI configured; probe skipped"
-          : xaiActive
-            ? "XAI_API_KEY missing for active provider"
-            : "xAI not configured (inactive provider)",
-      });
-    }
-
-    const hfConfigured = Boolean(env.HUGGINGFACE_API_KEY);
-    const hfActive = env.LLM_PROVIDER === "huggingface";
-    if (hfConfigured && probe) {
-      const hfProbe = await timedProbe(async () => {
-        const [whoami, modelInfo] = await Promise.all([
-          axios.get("https://huggingface.co/api/whoami-v2", {
-            timeout: timeoutMs,
-            headers: { Authorization: `Bearer ${env.HUGGINGFACE_API_KEY}` },
-          }),
-          axios.get(`https://huggingface.co/api/models/${env.HUGGINGFACE_MODEL_ID}?expand=inferenceProviderMapping`, {
-            timeout: timeoutMs,
-          }),
-        ]);
-        const mapping = modelInfo.data?.inferenceProviderMapping || {};
-        return {
-          whoami: whoami.data?.name ?? null,
-          modelId: env.HUGGINGFACE_MODEL_ID,
-          endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
-          providers: Object.keys(mapping),
-        };
-      });
-      addCheck({
-        id: "llm.huggingface",
-        category: "llm",
-        status: hfProbe.ok ? "ok" : env.LLM_PROVIDER === "huggingface" ? "fail" : "warn",
-        configured: true,
-        latencyMs: hfProbe.latencyMs,
-        message: hfProbe.ok ? "Hugging Face reachable and token valid" : "Hugging Face probe failed",
-        details: hfProbe.ok ? hfProbe.data : { modelId: env.HUGGINGFACE_MODEL_ID, error: hfProbe.error },
-      });
-    } else {
-      addCheck({
-        id: "llm.huggingface",
-        category: "llm",
-        status: hfConfigured ? "skip" : hfActive ? "fail" : "skip",
-        configured: hfConfigured,
-        message: hfConfigured
-          ? "Hugging Face configured; probe skipped"
-          : hfActive
-            ? "HUGGINGFACE_API_KEY missing for active provider"
-            : "Hugging Face not configured (inactive provider)",
-        details: {
-          modelId: env.HUGGINGFACE_MODEL_ID,
-          endpointConfigured: Boolean(env.HUGGINGFACE_ENDPOINT_URL),
-        },
-      });
+      checks.push(...externalProbeSkippedChecks(externalConfig));
     }
 
     const hfToOpenAiFallbackEnabled = env.LLM_PROVIDER === "huggingface" && Boolean(env.OPENAI_API_KEY);
@@ -548,132 +558,6 @@ export function createHealthRouter() {
           : "HF -> OpenAI fallback not applicable (LLM_PROVIDER is not 'huggingface')",
       details: { llmProvider: env.LLM_PROVIDER },
     });
-
-    const localConfigured = Boolean(String(env.LOCAL_LLM_BASE_URL || "").trim());
-    if (localConfigured && probe) {
-      const localProbe = await timedProbe(async () => {
-        const base = String(env.LOCAL_LLM_BASE_URL || "").trim().replace(/\/+$/, "");
-        const headers = env.LOCAL_LLM_API_KEY ? { Authorization: `Bearer ${env.LOCAL_LLM_API_KEY}` } : undefined;
-        const openAiModelsUrl = base.includes("/v1/")
-          ? base.endsWith("/v1")
-            ? `${base}/models`
-            : base.endsWith("/models")
-              ? base
-              : `${base}/models`
-          : `${base}/v1/models`;
-
-        try {
-          const response = await axios.get(openAiModelsUrl, { timeout: timeoutMs, headers });
-          const models = response.data?.data;
-          return {
-            reachable: true,
-            protocol: "openai_compatible",
-            baseUrl: env.LOCAL_LLM_BASE_URL,
-            modelHint: env.LOCAL_LLM_MODEL,
-            modelsCount: Array.isArray(models) ? models.length : null,
-          };
-        } catch (openAiError) {
-          const ollamaTagsUrl = base.includes("/api/") ? `${base.replace(/\/api\/.*$/, "/api")}/tags` : `${base}/api/tags`;
-          try {
-            const response = await axios.get(ollamaTagsUrl, { timeout: timeoutMs, headers });
-            const models = response.data?.models;
-            return {
-              reachable: true,
-              protocol: "ollama",
-              baseUrl: env.LOCAL_LLM_BASE_URL,
-              modelHint: env.LOCAL_LLM_MODEL,
-              modelsCount: Array.isArray(models) ? models.length : null,
-            };
-          } catch (ollamaError) {
-            const openAiMessage = String(openAiError instanceof Error ? openAiError.message : openAiError);
-            const ollamaMessage = String(ollamaError instanceof Error ? ollamaError.message : ollamaError);
-            throw new Error(`openai_probe_failed:${openAiMessage}; ollama_probe_failed:${ollamaMessage}`);
-          }
-        }
-      });
-      addCheck({
-        id: "llm.local",
-        category: "llm",
-        status: localProbe.ok ? "ok" : "warn",
-        configured: true,
-        latencyMs: localProbe.latencyMs,
-        message: localProbe.ok ? "Local LLM endpoint reachable" : "Local LLM probe failed",
-        details: localProbe.ok ? localProbe.data : { baseUrl: env.LOCAL_LLM_BASE_URL, error: localProbe.error },
-      });
-    } else {
-      addCheck({
-        id: "llm.local",
-        category: "llm",
-        status: localConfigured ? "skip" : "warn",
-        configured: localConfigured,
-        message: localConfigured ? "Local LLM configured; probe skipped" : "LOCAL_LLM_BASE_URL not configured",
-        details: { baseUrl: env.LOCAL_LLM_BASE_URL, modelHint: env.LOCAL_LLM_MODEL },
-      });
-    }
-
-    const ollamaConfigured = Boolean(env.OLLAMA_BASE_URL);
-    if (ollamaConfigured && probe) {
-      const ollamaProbe = await timedProbe(async () => {
-        const response = await axios.get(`${env.OLLAMA_BASE_URL.replace(/\/$/, "")}/api/tags`, { timeout: timeoutMs });
-        return {
-          reachable: true,
-          modelsCount: Array.isArray(response.data?.models) ? response.data.models.length : null,
-        };
-      });
-      addCheck({
-        id: "llm.ollama",
-        category: "llm",
-        status: ollamaProbe.ok ? "ok" : env.LLM_PROVIDER === "ollama" ? "fail" : "warn",
-        configured: true,
-        latencyMs: ollamaProbe.latencyMs,
-        message: ollamaProbe.ok ? "Ollama reachable" : "Ollama probe failed",
-        details: ollamaProbe.ok ? ollamaProbe.data : { baseUrl: env.OLLAMA_BASE_URL, error: ollamaProbe.error },
-      });
-    } else {
-      addCheck({
-        id: "llm.ollama",
-        category: "llm",
-        status: env.LLM_PROVIDER === "ollama" ? "fail" : "skip",
-        configured: false,
-        message:
-          env.LLM_PROVIDER === "ollama"
-            ? "OLLAMA_BASE_URL missing for active provider"
-            : "Ollama not configured (inactive provider)",
-      });
-    }
-
-    const xReadConfigured = Boolean(env.TWITTER_BEARER_TOKEN);
-    if (xReadConfigured && probe) {
-      const probeHandle = (env.TWITTER_POST_HANDLE || "").replace(/^@/, "").trim() || "XDevelopers";
-      const xReadProbe = await timedProbe(async () => {
-        const response = await axios.get(`https://api.x.com/2/users/by/username/${probeHandle}`, {
-          timeout: timeoutMs,
-          headers: { Authorization: `Bearer ${env.TWITTER_BEARER_TOKEN}` },
-        });
-        return {
-          reachable: true,
-          userId: response.data?.data?.id ?? null,
-          username: response.data?.data?.username ?? probeHandle,
-        };
-      });
-      addCheck({
-        id: "integration.x.read",
-        category: "integration",
-        status: xReadProbe.ok ? "ok" : "warn",
-        configured: true,
-        latencyMs: xReadProbe.latencyMs,
-        message: xReadProbe.ok ? "X read API reachable" : "X read probe failed",
-        details: xReadProbe.ok ? xReadProbe.data : { error: xReadProbe.error },
-      });
-    } else {
-      addCheck({
-        id: "integration.x.read",
-        category: "integration",
-        status: xReadConfigured ? "skip" : "warn",
-        configured: xReadConfigured,
-        message: xReadConfigured ? "X read configured; probe skipped" : "TWITTER_BEARER_TOKEN not configured",
-      });
-    }
 
     const xOAuth1Configured = Boolean(
       env.TWITTER_API_KEY
@@ -691,7 +575,6 @@ export function createHealthRouter() {
         ? "X API v2 posting credentials configured"
         : "X posting credentials missing (OAuth 2.0 user token or OAuth 1.0a credentials)",
       details: {
-        postHandle: env.TWITTER_POST_HANDLE || null,
         authMode: env.TWITTER_USER_ACCESS_TOKEN ? "oauth2_user_token" : xOAuth1Configured ? "oauth1a" : "none",
       },
     });
@@ -705,7 +588,6 @@ export function createHealthRouter() {
       message: serperConfigured
         ? "Serper key configured; live probe intentionally skipped to avoid billable query"
         : "SERPER_API_KEY not configured",
-      details: { endpoint: env.SERPER_ENDPOINT },
     });
 
     const providerStatus =
@@ -720,6 +602,7 @@ export function createHealthRouter() {
       app: "Daily EV News Agent Node (Express)",
       utcTime: new Date().toISOString(),
       probeEnabled: probe,
+      externalProbeSource,
       timeoutMs,
       activeLlmProvider: env.LLM_PROVIDER,
       durationMs: Date.now() - startedAt,

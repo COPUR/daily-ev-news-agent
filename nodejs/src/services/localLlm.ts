@@ -1,5 +1,6 @@
 import axios from "axios";
 import { env } from "../config/env.js";
+import { LLM_GATEWAY_MAX_OUTPUT_TOKENS, LLM_GATEWAY_MAX_TIMEOUT_MS } from "./llmGateway/limits.js";
 import {
   assertPolicyAllowed,
   buildPromptPolicyAudit,
@@ -7,6 +8,10 @@ import {
   createLlmPolicyAuditSnapshot,
   type LlmPolicyAuditSnapshot,
 } from "./llmGateway/policy.js";
+import {
+  authorizeLlmEndpoint,
+  llmAxiosRequestConfig,
+} from "./llmGateway/endpointPolicy.js";
 
 export type LocalLlmChatMessage = {
   role: "system" | "user" | "assistant";
@@ -147,15 +152,36 @@ export async function localChatCompletion(args: {
   reasoning: string | null;
   policyAudit: LlmPolicyAuditSnapshot;
 }> {
-  const endpointUrl = normalizeBaseUrl(args.endpointUrl || env.LOCAL_LLM_BASE_URL);
+  const requestedEndpointUrl = normalizeBaseUrl(args.endpointUrl || env.LOCAL_LLM_BASE_URL);
+  if (!requestedEndpointUrl) {
+    throw new Error("LOCAL_LLM_BASE_URL is not configured");
+  }
+  const endpointAccess = await authorizeLlmEndpoint({
+    kind: "local",
+    endpointUrl: requestedEndpointUrl,
+    configuredEndpointUrls: [env.LOCAL_LLM_BASE_URL, env.OLLAMA_BASE_URL],
+    allowConfiguredPrivateNetwork: true,
+  });
+  const endpointUrl = normalizeBaseUrl(endpointAccess.endpointUrl);
   const requestedModel = String(args.model || "").trim();
   const configuredModel = String(env.LOCAL_LLM_MODEL || "").trim();
   const model = requestedModel
     || (configuredModel && configuredModel !== "local-model" ? configuredModel : String(env.OLLAMA_MODEL || "local-model"));
   const temperature = typeof args.temperature === "number" ? args.temperature : 0.6;
-  const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : 1200;
+  const maxTokens = typeof args.maxTokens === "number" ? args.maxTokens : LLM_GATEWAY_MAX_OUTPUT_TOKENS;
+  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > LLM_GATEWAY_MAX_OUTPUT_TOKENS) {
+    throw new Error(`maxTokens must be an integer between 1 and ${LLM_GATEWAY_MAX_OUTPUT_TOKENS}`);
+  }
   const timeoutMs = typeof args.timeoutMs === "number" ? args.timeoutMs : env.LOCAL_LLM_TIMEOUT_SECONDS * 1000;
-  const apiKey = String(args.apiKey || env.LOCAL_LLM_API_KEY || "").trim();
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > LLM_GATEWAY_MAX_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be an integer between 1000 and ${LLM_GATEWAY_MAX_TIMEOUT_MS}`);
+  }
+  const callerApiKey = String(args.apiKey || "").trim();
+  const apiKey = callerApiKey || (
+    endpointAccess.mayUseServerCredential
+      ? String(env.LOCAL_LLM_API_KEY || "").trim()
+      : ""
+  );
   const endpoints = resolveChatCompletionEndpoints(endpointUrl);
   const promptText = args.messages
     .map((item) => `${String(item.role || "").toUpperCase()}: ${String(item.content || "")}`)
@@ -204,7 +230,11 @@ export async function localChatCompletion(args: {
         };
 
     try {
-      const response = await axios.post(target.url, requestBody, { timeout: timeoutMs, headers });
+      const response = await axios.post(
+        target.url,
+        requestBody,
+        llmAxiosRequestConfig({ access: endpointAccess, timeoutMs, headers }),
+      );
       const { content, reasoning } =
         target.kind === "openai" ? extractOpenAiChatCompletion(response.data) : extractOllamaChatCompletion(response.data);
       const trimmed = (content || "").trim();
@@ -234,6 +264,8 @@ export async function localChatCompletion(args: {
           endpointBase: endpointUrl,
           endpointKind: target.kind,
           endpointCandidates: endpoints.length,
+          endpointTrust: endpointAccess.trust,
+          credentialSource: callerApiKey ? "caller" : apiKey ? "server" : "none",
         },
       });
 

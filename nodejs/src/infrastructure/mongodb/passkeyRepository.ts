@@ -46,6 +46,8 @@ function challengeRecord(row: Record<string, any>): PasskeyChallengeRecord {
     username: String(row.username),
     userHandle: row.userHandle ? String(row.userHandle) : null,
     authorization: row.authorization,
+    sessionSubject: row.sessionSubject ? String(row.sessionSubject) : null,
+    sessionJti: row.sessionJti ? String(row.sessionJti) : null,
     expiresAt: new Date(row.expiresAt),
   };
 }
@@ -102,18 +104,18 @@ export class MongoPasskeyRepository implements PasskeyRepositoryPort {
 
   async updateCredentialUsage(
     credentialId: string,
-    counter: number,
+    expectedCounter: number,
+    newCounter: number,
     backedUp: boolean,
     usedAt: Date,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const result = await InternalAuthPasskeyModel.updateOne(
-      { _id: credentialId },
+      { _id: credentialId, counter: expectedCounter },
       {
-        $max: { counter },
-        $set: { backedUp, lastUsedAt: usedAt },
+        $set: { counter: newCounter, backedUp, lastUsedAt: usedAt },
       },
     );
-    if (result.matchedCount !== 1) throw new Error("Passkey credential disappeared during authentication");
+    return result.matchedCount === 1;
   }
 
   async createChallenge(challenge: PasskeyChallengeRecord): Promise<void> {
@@ -126,6 +128,8 @@ export class MongoPasskeyRepository implements PasskeyRepositoryPort {
       username: challenge.username,
       userHandle: challenge.userHandle,
       authorization: challenge.authorization,
+      sessionSubject: challenge.sessionSubject,
+      sessionJti: challenge.sessionJti,
       expiresAt: challenge.expiresAt,
     });
   }

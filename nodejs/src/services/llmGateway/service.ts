@@ -8,6 +8,11 @@ import type {
   LlmGatewayTaskRequest,
   LlmGatewayTaskResponse,
 } from "./types.js";
+import {
+  assertBoundedLlmResponse,
+  normalizeLlmChatRequest,
+  normalizeLlmPromptRequest,
+} from "./limits.js";
 
 function normalizeProvider(raw: unknown): string {
   return String(raw ?? "").trim().toLowerCase();
@@ -50,6 +55,8 @@ function normalizeTaskPolicy(raw: LlmGatewayTaskExecutionPolicy): LlmGatewayTask
 
 export class LlmGatewayService implements LlmGatewayPort {
   private readonly providerMap: Map<LlmGatewayProvider, LlmProviderStrategyPort>;
+  private activeInvocations = 0;
+  private readonly maxConcurrentInvocations = 8;
 
   constructor(strategies: LlmProviderStrategyPort[]) {
     this.providerMap = new Map(strategies.map((strategy) => [strategy.provider, strategy]));
@@ -65,11 +72,25 @@ export class LlmGatewayService implements LlmGatewayPort {
   }
 
   async runPrompt(args: LlmGatewayPromptRequest): Promise<LlmGatewayResponse> {
-    return this.resolve(args.provider).runPrompt(args);
+    const normalized = normalizeLlmPromptRequest(args);
+    return this.runBounded(() => this.resolve(normalized.provider).runPrompt(normalized));
   }
 
   async runChat(args: LlmGatewayChatRequest): Promise<LlmGatewayResponse> {
-    return this.resolve(args.provider).runChat(args);
+    const normalized = normalizeLlmChatRequest(args);
+    return this.runBounded(() => this.resolve(normalized.provider).runChat(normalized));
+  }
+
+  private async runBounded(run: () => Promise<LlmGatewayResponse>): Promise<LlmGatewayResponse> {
+    if (this.activeInvocations >= this.maxConcurrentInvocations) {
+      throw new Error("LLM gateway concurrency capacity is exhausted");
+    }
+    this.activeInvocations += 1;
+    try {
+      return assertBoundedLlmResponse(await run());
+    } finally {
+      this.activeInvocations -= 1;
+    }
   }
 
   async executeTask(args: LlmGatewayTaskRequest): Promise<LlmGatewayTaskResponse> {

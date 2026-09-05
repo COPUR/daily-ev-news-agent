@@ -1,11 +1,14 @@
+import http from "node:http";
 import * as cheerio from "cheerio";
 import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 import { env } from "../config/env.js";
 import { canonicalDomain, normalizeUrl } from "../utils/url.js";
 import {
+  PublicHttpPolicyError,
   resolvePublicHttpUrl,
   SCRAPER_HTTP_RETRY_POLICY,
+  secureGetBuffer,
   secureGetText,
 } from "../infrastructure/http/publicHttpClient.js";
 import { RobotsService } from "../infrastructure/robots/robotsService.js";
@@ -27,6 +30,208 @@ export interface WebsiteFetchResult {
   statusCode: number | null;
   blocked: boolean;
   blockedReason: string | null;
+}
+
+export class RenderedFetchBudgetExceededError extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = "RenderedFetchBudgetExceededError";
+  }
+}
+
+export type RenderedFetchPermit = {
+  maxBytes: number;
+  complete(actualBytes: number): void;
+  fail(): void;
+};
+
+/**
+ * Per-render budget. Request admission, byte reservation, and the semaphore all
+ * live in one object so concurrent Playwright route handlers cannot race past
+ * the aggregate limit.
+ */
+export class RenderedFetchBudget {
+  private requestCount = 0;
+  private committedBytes = 0;
+  private reservedBytes = 0;
+  private activeRequests = 0;
+  private exceededReason: string | null = null;
+  private readonly waiters: Array<{
+    resolve: () => void;
+    reject: (error: RenderedFetchBudgetExceededError) => void;
+  }> = [];
+
+  private readonly maxRequests: number;
+  private readonly maxTotalBytes: number;
+  private readonly maxResponseBytes: number;
+  private readonly maxConcurrency: number;
+
+  constructor(options: {
+    maxRequests: number;
+    maxTotalBytes: number;
+    maxResponseBytes: number;
+    maxConcurrency: number;
+    onExceeded?: (reason: string) => void;
+  }) {
+    this.maxRequests = Math.max(1, Math.floor(options.maxRequests));
+    this.maxTotalBytes = Math.max(1024, Math.floor(options.maxTotalBytes));
+    this.maxResponseBytes = Math.max(1024, Math.min(Math.floor(options.maxResponseBytes), this.maxTotalBytes));
+    this.maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency));
+    this.onExceeded = options.onExceeded;
+  }
+
+  private readonly onExceeded?: (reason: string) => void;
+
+  private budgetError(reason: string): RenderedFetchBudgetExceededError {
+    if (!this.exceededReason) {
+      this.exceededReason = reason;
+      const error = new RenderedFetchBudgetExceededError(reason);
+      for (const waiter of this.waiters.splice(0)) waiter.reject(error);
+      try {
+        this.onExceeded?.(reason);
+      } catch {
+        // The budget remains tripped even if a cleanup callback fails.
+      }
+    }
+    return new RenderedFetchBudgetExceededError(this.exceededReason);
+  }
+
+  exceed(reason: string): RenderedFetchBudgetExceededError {
+    return this.budgetError(reason);
+  }
+
+  private async acquireSlot(): Promise<void> {
+    if (this.exceededReason) throw new RenderedFetchBudgetExceededError(this.exceededReason);
+    if (this.activeRequests < this.maxConcurrency) {
+      this.activeRequests += 1;
+      return;
+    }
+    await new Promise<void>((resolve, reject) => this.waiters.push({ resolve, reject }));
+  }
+
+  private releaseSlot(): void {
+    if (!this.exceededReason) {
+      const next = this.waiters.shift();
+      if (next) {
+        next.resolve();
+        return;
+      }
+    }
+    this.activeRequests = Math.max(0, this.activeRequests - 1);
+  }
+
+  async beginRequest(): Promise<RenderedFetchPermit> {
+    if (this.exceededReason) throw new RenderedFetchBudgetExceededError(this.exceededReason);
+    this.requestCount += 1;
+    if (this.requestCount > this.maxRequests) {
+      throw this.budgetError("js_render_request_budget_exceeded");
+    }
+
+    await this.acquireSlot();
+    if (this.exceededReason) {
+      this.releaseSlot();
+      throw new RenderedFetchBudgetExceededError(this.exceededReason);
+    }
+
+    const remainingBytes = this.maxTotalBytes - this.committedBytes - this.reservedBytes;
+    if (remainingBytes < 1024) {
+      this.releaseSlot();
+      throw this.budgetError("js_render_aggregate_byte_budget_exceeded");
+    }
+
+    const allowance = Math.min(this.maxResponseBytes, remainingBytes);
+    this.reservedBytes += allowance;
+    let released = false;
+    const release = (actualBytes: number | null) => {
+      if (released) return;
+      released = true;
+      this.reservedBytes = Math.max(0, this.reservedBytes - allowance);
+      if (actualBytes !== null) this.committedBytes += actualBytes;
+      this.releaseSlot();
+    };
+
+    return {
+      maxBytes: allowance,
+      complete: (actualBytes: number) => {
+        if (!Number.isSafeInteger(actualBytes) || actualBytes < 0 || actualBytes > allowance) {
+          release(null);
+          throw this.budgetError("js_render_aggregate_byte_budget_exceeded");
+        }
+        release(actualBytes);
+      },
+      fail: () => release(null),
+    };
+  }
+}
+
+type DenyAllBrowserProxy = {
+  url: string;
+  close: () => Promise<void>;
+};
+
+async function startDenyAllBrowserProxy(): Promise<DenyAllBrowserProxy> {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(403, { Connection: "close", "Content-Type": "text/plain" });
+    response.end("Browser direct egress is disabled");
+  });
+  server.on("connect", (_request, socket) => socket.destroy());
+  server.on("upgrade", (_request, socket) => socket.destroy());
+  server.on("clientError", (_error, socket) => socket.destroy());
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  server.unref();
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    server.close();
+    throw new Error("Unable to bind browser deny proxy");
+  }
+
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: async () => {
+      server.closeIdleConnections();
+      server.closeAllConnections();
+      if (!server.listening) return;
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    },
+  };
+}
+
+export function chromiumDenyEgressArgs(proxyUrl: string): string[] {
+  return [
+    "--disable-background-networking",
+    "--disable-quic",
+    "--disable-features=AsyncDns,DnsOverHttps,UseDnsHttpsSvcbAlpn",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    `--proxy-server=${proxyUrl}`,
+    "--proxy-bypass-list=<-loopback>",
+    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+  ];
+}
+
+const RENDERED_FORWARD_HEADER_NAMES = [
+  "accept", "accept-language", "content-type", "if-modified-since",
+  "if-none-match", "range", "referer", "origin", "cookie",
+] as const;
+
+export function renderedUpstreamHeaders(
+  browserHeaders: Record<string, string>,
+  configuredUserAgent: string,
+): Record<string, string> {
+  const upstreamHeaders: Record<string, string> = { "User-Agent": configuredUserAgent };
+  for (const name of RENDERED_FORWARD_HEADER_NAMES) {
+    const value = browserHeaders[name];
+    if (typeof value === "string" && value) upstreamHeaders[name] = value;
+  }
+  return upstreamHeaders;
 }
 
 const BLOCK_STATUS = new Set([401, 403, 429, 451, 503]);
@@ -344,47 +549,131 @@ export async function fetchWebsiteHtml(
   }
 
   if (jsRender) {
+    let renderFailureReason = "js_render_failed";
     try {
       await resolvePublicHttpUrl(normalized);
-      const { chromium } = await import("playwright");
-      const browser = await chromium.launch({ headless: true });
+      const denyProxy = await startDenyAllBrowserProxy();
       try {
-        const page = await browser.newPage({ userAgent: env.USER_AGENT });
-        await page.route("**/*", async (route) => {
-          try {
-            await resolvePublicHttpUrl(route.request().url());
-            await route.continue();
-          } catch {
-            await route.abort("blockedbyclient");
-          }
+        const { chromium } = await import("playwright");
+        const renderAbortController = new AbortController();
+        const browser = await chromium.launch({
+          headless: true,
+          args: chromiumDenyEgressArgs(denyProxy.url),
         });
-        await page.setExtraHTTPHeaders({ "Accept-Language": headers["Accept-Language"] });
-        return await scheduleForHost(normalized, async () => {
-          const response = await page.goto(normalized, { waitUntil: "networkidle", timeout: timeoutMs });
-          const html = await page.content();
-          const finalUrl = page.url() || normalized;
-          const statusCode = response?.status?.() ?? 200;
-          const blocked = looksBlocked(statusCode, html);
-          return {
-            requestedUrl: normalized,
-            finalUrl,
-            html,
-            statusCode,
-            blocked: blocked.blocked,
-            blockedReason: blocked.reason,
+        try {
+          const context = await browser.newContext({
+            userAgent: env.USER_AGENT,
+            serviceWorkers: "block",
+          });
+          const abortRender = (reason: string) => {
+            renderFailureReason = reason;
+            renderAbortController.abort();
+            void context.close().catch(() => undefined);
           };
-        });
+          const budget = new RenderedFetchBudget({
+            maxRequests: env.JS_RENDER_MAX_REQUESTS,
+            maxTotalBytes: env.JS_RENDER_MAX_TOTAL_BYTES,
+            maxResponseBytes: env.JS_RENDER_MAX_RESPONSE_BYTES,
+            maxConcurrency: env.JS_RENDER_MAX_CONCURRENCY,
+            onExceeded: abortRender,
+          });
+          await context.addInitScript({ content: `
+            for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
+              try { Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false }); } catch {}
+            }
+            try { Object.defineProperty(navigator, "sendBeacon", { value: () => false, writable: false, configurable: false }); } catch {}
+          ` });
+          await context.routeWebSocket("**/*", (webSocket) => webSocket.close());
+          await context.route("**/*", async (route) => {
+            let permit: RenderedFetchPermit | null = null;
+            let authorizeNavigation = false;
+            try {
+              permit = await budget.beginRequest();
+              const browserRequest = route.request();
+              const requestUrl = new URL(browserRequest.url());
+              if (!["http:", "https:"].includes(requestUrl.protocol) || browserRequest.method() !== "GET") {
+                permit.complete(0);
+                permit = null;
+                await route.abort("blockedbyclient");
+                return;
+              }
+
+              const forwardedHeaders = renderedUpstreamHeaders(browserRequest.headers(), env.USER_AGENT);
+              authorizeNavigation = browserRequest.isNavigationRequest() || browserRequest.resourceType() === "document";
+              const upstream = await secureGetBuffer({
+                url: requestUrl.toString(),
+                headers: forwardedHeaders,
+                timeoutMs,
+                maxBytes: permit.maxBytes,
+                signal: renderAbortController.signal,
+                authorizeUrl: authorizeNavigation ? authorizeByRobots : undefined,
+              });
+              permit.complete(upstream.body.byteLength);
+              permit = null;
+
+              const responseHeaders: Record<string, string> = {};
+              const excludedResponseHeaders = new Set([
+                "connection", "content-encoding", "content-length", "keep-alive",
+                "proxy-authenticate", "set-cookie", "transfer-encoding", "upgrade",
+              ]);
+              for (const [rawName, rawValue] of Object.entries(upstream.headers)) {
+                const name = rawName.toLowerCase();
+                if (excludedResponseHeaders.has(name) || rawValue == null || Array.isArray(rawValue)) continue;
+                const value = String(rawValue);
+                if (!/[\r\n]/.test(value)) responseHeaders[name] = value;
+              }
+              await route.fulfill({
+                status: upstream.statusCode,
+                headers: responseHeaders,
+                body: upstream.body,
+              });
+            } catch (error) {
+              permit?.fail();
+              if (error instanceof PublicHttpPolicyError && /size limit/i.test(error.message)) {
+                budget.exceed("js_render_response_byte_budget_exceeded");
+              } else if (authorizeNavigation && error instanceof PublicHttpPolicyError) {
+                abortRender(/robots policy/i.test(error.message)
+                  ? "robots_disallowed"
+                  : "js_render_navigation_policy_denied");
+              }
+              await route.abort("blockedbyclient").catch(() => undefined);
+            }
+          });
+          const page = await context.newPage();
+          await page.setExtraHTTPHeaders({ "Accept-Language": headers["Accept-Language"] });
+          return await scheduleForHost(normalized, async () => {
+            const response = await page.goto(normalized, { waitUntil: "networkidle", timeout: timeoutMs });
+            const html = await page.content();
+            const finalUrl = page.url() || normalized;
+            const statusCode = response?.status?.() ?? 200;
+            const blocked = looksBlocked(statusCode, html);
+            return {
+              requestedUrl: normalized,
+              finalUrl,
+              html,
+              statusCode,
+              blocked: blocked.blocked,
+              blockedReason: blocked.reason,
+            };
+          });
+        } finally {
+          renderAbortController.abort();
+          await browser.close();
+        }
       } finally {
-        await browser.close();
+        await denyProxy.close();
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof RenderedFetchBudgetExceededError) {
+        renderFailureReason = error.reason;
+      }
       return {
         requestedUrl: normalized,
         finalUrl: normalized,
         html: null,
         statusCode: null,
         blocked: false,
-        blockedReason: "js_render_failed",
+        blockedReason: renderFailureReason,
       };
     }
   }

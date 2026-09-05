@@ -1,6 +1,6 @@
 # AI Harness Backlog
 
-Status values: `ready`, `blocked`, `later`.
+Status values: `done`, `ready`, `blocked`, `later`.
 
 | ID | Priority | Status | Deliverable | Acceptance Criteria |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ Status values: `ready`, `blocked`, `later`.
 | HARN-006 | P1 | done | Shadow-mode orchestration | Default-off, bounded observation runs after deterministic ranking; failures cannot change selection, approval, drafts, or publication state. |
 | HARN-007 | P1 | done | Approved behavioural fixtures | Versioned CI fixtures cover injection, citation drift, malformed output, numeric-evidence fidelity, DLP, locale, and provider outage. Semantic factuality remains an editorial-review responsibility. |
 | HARN-008 | P1 | later | Approval integration | Validated draft is added to newsletter review; only authenticated approval can authorize publication. |
-| HARN-009 | P1 | later | Observability | Dashboard metrics now expose harness count, outcome, and completed latency from the redacted ledger. OpenTelemetry export remains a deployment integration once a collector and trace backend are selected. |
+| HARN-009 | P1 | later | Production trace export | Dashboard metrics and the accepted local observability backend expose harness count, outcome, latency, and correlated traces; selecting and operating the production collector/backend remains a deployment decision. |
 | HARN-010 | P1 | done | Kill switch and circuit breaker | `AI_HARNESS_SHADOW_MODE=disabled` halts new work. A provider/model circuit opens after bounded execution failures, retains ledger outcomes, and leaves deterministic publication fail-open. |
 | HARN-011 | P2 | ready | Dedicated Kubernetes worker | Deploy as a separately scalable worker against the MongoDB replica set after capacity and ownership are approved. |
 | HARN-012 | P2 | later | Secret-store integration | Worker receives scoped, short-lived secrets from a managed store rather than broad environment injection. |

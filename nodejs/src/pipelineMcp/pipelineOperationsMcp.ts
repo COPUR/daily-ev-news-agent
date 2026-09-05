@@ -100,7 +100,12 @@ async function elicitConfirmation(
       },
       required: ["acknowledgeIngestionOnly", "confirmation"],
     },
-  }, { signal: extra.signal, timeout: 600_000, maxTotalTimeout: 600_000 });
+  }, {
+    signal: extra.signal,
+    timeout: 600_000,
+    maxTotalTimeout: 600_000,
+    relatedRequestId: extra.requestId,
+  });
   if (result.action !== "accept" || !result.content) {
     return { accepted: false, confirmation: "", reason: result.action };
   }

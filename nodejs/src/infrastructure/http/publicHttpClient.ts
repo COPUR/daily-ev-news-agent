@@ -17,6 +17,11 @@ export type PublicHttpTransport = (
   config: AxiosRequestConfig,
 ) => Promise<{ status: number; data: unknown; headers: Record<string, unknown> }>;
 
+export type PublicHttpBinaryTransport = (
+  url: string,
+  config: AxiosRequestConfig,
+) => Promise<{ status: number; data: unknown; headers: Record<string, unknown> }>;
+
 export type PublicHttpRetryPolicy = {
   maxAttempts: number;
   retryableStatusCodes: number[];
@@ -48,8 +53,13 @@ export function createPinnedLookup(pinned: ResolvedAddress) {
   };
 }
 
-function isPrivateIpv4(address: string): boolean {
+function parseIpv4Bytes(address: string): number[] | null {
   const parts = address.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return null;
+  return parts;
+}
+
+function isPrivateIpv4Bytes(parts: number[]): boolean {
   if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
   const [a, b] = parts;
   return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) ||
@@ -59,16 +69,85 @@ function isPrivateIpv4(address: string): boolean {
     (a === 198 && b === 51 && parts[2] === 100) || (a === 203 && b === 0 && parts[2] === 113) || a >= 224;
 }
 
-export function isPrivateNetworkAddress(raw: string): boolean {
-  const address = raw.toLowerCase().split("%")[0];
+export type CanonicalIpAddress = {
+  address: string;
+  family: 4 | 6;
+  bytes: readonly number[];
+};
+
+/** Parse an IP literal to canonical bytes before applying network policy. */
+export function canonicalIpAddress(raw: string): CanonicalIpAddress | null {
+  const address = String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .split("%", 1)[0] || "";
   const family = net.isIP(address);
-  if (family === 4) return isPrivateIpv4(address);
-  if (family !== 6) return true;
-  if (address === "::" || address === "::1") return true;
-  if (/^(fc|fd)/.test(address) || /^fe[89ab]/.test(address)) return true;
-  if (address.startsWith("ff") || address.startsWith("2001:db8:")) return true;
-  const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
-  return mapped ? isPrivateIpv4(mapped) : false;
+  if (family === 4) {
+    const bytes = parseIpv4Bytes(address);
+    return bytes ? { address, family: 4, bytes } : null;
+  }
+  if (family !== 6) return null;
+
+  let expanded = address;
+  if (expanded.includes(".")) {
+    const lastColon = expanded.lastIndexOf(":");
+    const ipv4 = parseIpv4Bytes(expanded.slice(lastColon + 1));
+    if (lastColon < 0 || !ipv4) return null;
+    expanded = `${expanded.slice(0, lastColon)}:${((ipv4[0] << 8) | ipv4[1]).toString(16)}:${((ipv4[2] << 8) | ipv4[3]).toString(16)}`;
+  }
+
+  const halves = expanded.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const omitted = 8 - left.length - right.length;
+  if ((halves.length === 1 && omitted !== 0) || (halves.length === 2 && omitted < 1)) return null;
+  const groups = [...left, ...Array(Math.max(0, omitted)).fill("0"), ...right];
+  if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/i.test(group))) return null;
+  const bytes = groups.flatMap((group) => {
+    const value = Number.parseInt(group, 16);
+    return [value >> 8, value & 0xff];
+  });
+  return { address, family: 6, bytes };
+}
+
+export function ipv4BytesEmbeddedInIpv6(bytes: readonly number[]): number[] | null {
+  if (bytes.length !== 16) return null;
+  const ipv4Mapped = bytes.slice(0, 10).every((value) => value === 0)
+    && bytes[10] === 0xff
+    && bytes[11] === 0xff;
+  const ipv4Compatible = bytes.slice(0, 12).every((value) => value === 0);
+  if (ipv4Mapped || ipv4Compatible) return [...bytes.slice(12, 16)];
+
+  // RFC 6052 well-known and local-use NAT64 prefixes. Treat the embedded
+  // destination according to IPv4 policy so metadata/private space stays blocked.
+  const wellKnownNat64 = bytes[0] === 0x00 && bytes[1] === 0x64
+    && bytes[2] === 0xff && bytes[3] === 0x9b
+    && bytes.slice(4, 12).every((value) => value === 0);
+  const localNat64 = bytes[0] === 0x00 && bytes[1] === 0x64
+    && bytes[2] === 0xff && bytes[3] === 0x9b
+    && bytes[4] === 0x00 && bytes[5] === 0x01;
+  return wellKnownNat64 || localNat64 ? [...bytes.slice(12, 16)] : null;
+}
+
+export function isPrivateNetworkAddress(raw: string): boolean {
+  const parsed = canonicalIpAddress(raw);
+  if (!parsed) return true;
+  if (parsed.family === 4) return isPrivateIpv4Bytes([...parsed.bytes]);
+  const bytes = parsed.bytes;
+  const embeddedIpv4 = ipv4BytesEmbeddedInIpv6(bytes);
+  if (embeddedIpv4) return isPrivateIpv4Bytes(embeddedIpv4);
+  const unspecified = bytes.every((value) => value === 0);
+  const loopback = bytes.slice(0, 15).every((value) => value === 0) && bytes[15] === 1;
+  const uniqueLocal = (bytes[0] & 0xfe) === 0xfc;
+  const linkLocal = bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80;
+  const siteLocal = bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0xc0;
+  const multicast = bytes[0] === 0xff;
+  const documentation = bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8;
+  const teredo = bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00;
+  const sixToFour = bytes[0] === 0x20 && bytes[1] === 0x02;
+  return unspecified || loopback || uniqueLocal || linkLocal || siteLocal || multicast || documentation || teredo || sixToFour;
 }
 
 export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = dns.promises.lookup) {
@@ -83,7 +162,7 @@ export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = d
   if ([...url.searchParams.keys()].some((key) => /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)($|_)/i.test(key))) {
     throw new PublicHttpPolicyError("URL query credential parameters are not allowed");
   }
-  const hostname = url.hostname.toLowerCase();
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
     throw new PublicHttpPolicyError("Local hostnames are not allowed");
   }
@@ -182,4 +261,77 @@ export async function secureGetText(args: {
     };
   }
   throw new PublicHttpPolicyError("Redirect limit exceeded");
+}
+
+export async function secureGetBuffer(args: {
+  url: string;
+  headers?: Record<string, string>;
+  timeoutMs: number;
+  maxBytes?: number;
+  lookup?: DnsLookup;
+  signal?: AbortSignal;
+  authorizeUrl?: (url: string) => Promise<PublicHttpAuthorizationDecision>;
+  transport?: PublicHttpBinaryTransport;
+}) {
+  const maxBytes = Math.max(1024, Math.min(args.maxBytes ?? 5_000_000, 10_000_000));
+  const resolved = await resolvePublicHttpUrl(args.url, args.lookup);
+  if (args.authorizeUrl) {
+    const authorization = await args.authorizeUrl(resolved.url.toString());
+    if (!authorization.allowed) {
+      const suffix = authorization.reason ? `: ${authorization.reason}` : "";
+      throw new PublicHttpPolicyError(`URL access denied by robots policy${suffix}`);
+    }
+  }
+  const pinned = resolved.addresses[0];
+  const pinnedLookup = createPinnedLookup(pinned) as any;
+  const config: AxiosRequestConfig = {
+    timeout: args.timeoutMs,
+    headers: args.headers,
+    responseType: "arraybuffer",
+    maxRedirects: 0,
+    maxContentLength: maxBytes,
+    maxBodyLength: maxBytes,
+    validateStatus: () => true,
+    proxy: false,
+    signal: args.signal,
+    httpAgent: new http.Agent({ lookup: pinnedLookup }),
+    httpsAgent: new https.Agent({ lookup: pinnedLookup }),
+  };
+  const transport: PublicHttpBinaryTransport = args.transport ?? (async (url, requestConfig) => {
+    const response = await axios.get<ArrayBuffer>(url, requestConfig);
+    return {
+      status: response.status,
+      data: response.data,
+      headers: response.headers as unknown as Record<string, unknown>,
+    };
+  });
+  let response: Awaited<ReturnType<PublicHttpBinaryTransport>>;
+  try {
+    response = await transport(resolved.url.toString(), config);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/maxContentLength|maxBodyLength|response size|content length/i.test(message)) {
+      throw new PublicHttpPolicyError("Response size limit exceeded");
+    }
+    throw error;
+  }
+  const declaredLength = Number(response.headers["content-length"]);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new PublicHttpPolicyError("Response size limit exceeded");
+  }
+  const body = Buffer.isBuffer(response.data)
+    ? response.data
+    : response.data instanceof ArrayBuffer
+      ? Buffer.from(response.data)
+      : ArrayBuffer.isView(response.data)
+        ? Buffer.from(response.data.buffer, response.data.byteOffset, response.data.byteLength)
+        : Buffer.from(String(response.data ?? ""), "utf8");
+  if (body.byteLength > maxBytes) throw new PublicHttpPolicyError("Response size limit exceeded");
+  return {
+    requestedUrl: args.url,
+    finalUrl: resolved.url.toString(),
+    statusCode: response.status,
+    body,
+    headers: response.headers,
+  };
 }

@@ -91,8 +91,12 @@ for (const required of [
   "EDITORIAL_MCP_SAMPLING_MAX_TOKENS = 900",
   'includeContext: "none"',
   'tool_use: "forbidden"',
+  "relatedRequestId: extra.requestId",
 ]) {
   if (!mcpSource.includes(required)) errors.push(`Editorial MCP Sampling guard is missing: ${required}`);
+}
+if ((mcpSource.match(/relatedRequestId:\s*extra\.requestId/g) || []).length < 3) {
+  errors.push("Every editorial Sampling/form-elicitation request must retain its originating request ID.");
 }
 for (const required of [
   "capabilities: { logging: {} }",
@@ -150,10 +154,31 @@ for (const required of [
   "isInitializeRequest",
   "sessionIdGenerator: () => randomUUID()",
   "enableJsonResponse: false",
-  "MAX_ACTIVE_MCP_SESSIONS = 100",
+  "EditorialMcpHttpSessionRegistry",
+  "EDITORIAL_MCP_MAX_ACTIVE_SESSIONS",
+  "EDITORIAL_MCP_MAX_SESSIONS_PER_PRINCIPAL",
+  "EDITORIAL_MCP_MAX_IN_FLIGHT_REQUESTS_PER_SESSION",
+  "EDITORIAL_MCP_MAX_IN_FLIGHT_REQUESTS_PER_PRINCIPAL",
+  "EDITORIAL_MCP_SESSION_IDLE_TTL_SECONDS",
+  "EDITORIAL_MCP_SESSION_ABSOLUTE_TTL_SECONDS",
+  "EDITORIAL_MCP_INITIALIZE_RATE_LIMIT_MAX_REQUESTS",
+  "EDITORIAL_MCP_POST_INIT_RATE_LIMIT_MAX_REQUESTS",
+  "sessions.removeExpired()",
   "MCP session identity mismatch",
+  "authorizationExpiresAtMs",
+  "scopeCeiling",
+  "McpResponseAuthorizationGuard",
+  "response_authorization_mismatch",
+  "MCP response authorization does not match the related request",
+  "authorization for the related MCP request has expired",
+  "malformed_transport",
+  "batch_not_supported",
+  "JSON-RPC batch requests are not supported",
+  'response.setHeader("Cache-Control", "no-store")',
+  'response.json({ status: "ok" })',
+  "editorial_mcp_session_request_denied",
 ]) {
-  if (!httpSource.includes(required)) errors.push(`Remote editorial MCP guard is missing: ${required}`);
+  if (!mcpSource.includes(required)) errors.push(`Remote editorial MCP guard is missing: ${required}`);
 }
 for (const forbiddenTransportMode of ["sessionIdGenerator: undefined", "enableJsonResponse: true"]) {
   if (httpSource.includes(forbiddenTransportMode)) {
@@ -198,6 +223,18 @@ console.log(JSON.stringify({
   rootAuthorization: "deny-by-default",
   statefulStreamableHttp: true,
   jsonOnlyResponses: false,
+  boundedSessionLifetimes: true,
+  initializationScopeCeiling: true,
+  perPrincipalSessionLimits: true,
+  boundedInFlightRequests: true,
+  initializationRateLimit: true,
+  postInitializationRateLimit: true,
+  requestCorrelatedSamplingAndElicitation: true,
+  responseAuthorizationBoundToOriginatingRequest: true,
+  categoricalBearerAndTransportAudit: true,
+  jsonRpcBatchFanoutDisabled: true,
+  minimalNoStoreHealth: true,
+  redactedSessionDenialAudit: true,
   publishingTools: publishingTools.length,
   destructiveMongoOperations: 0,
   persistedEnvironmentValues: 0,

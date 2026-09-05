@@ -1,6 +1,6 @@
 # Architecture Decision Records (ADR)
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-08-31
 
 This folder contains accepted architecture decisions for DDD/EDA extraction phases.
 
@@ -22,6 +22,13 @@ This folder contains accepted architecture decisions for DDD/EDA extraction phas
 | [ADR-0012](../ADR-0012-OBSERVABILITY-BACKEND.md) | Operations | Accepted | Local full-stack observability backend |
 | [ADR-0013](../ADR-0013-AGENTIVE-SCRAPER-ADVISOR.md) | Ingestion AI | Accepted | Tool-free agentive scraper advisor |
 | [ADR-0014](../ADR-0014-GOVERNED-SCRAPER-IMPROVEMENT-PROPOSALS.md) | Ingestion AI | Accepted | Governed scraper improvement proposals and run trace explorer |
+| [ADR-0015](../ADR-0015-READ-ONLY-BUSINESS-INTELLIGENCE-MCP.md) | Business intelligence | Accepted | Read-only Business Intelligence MCP |
+| [ADR-0016](../ADR-0016-EDITORIAL-HITL-MCP.md) | Editorial | Accepted | Editorial HITL MCP |
+| [ADR-0017](../ADR-0017-GOVERNED-MCP-X-PUBLICATION.md) | Publishing | Accepted | Governed MCP X publication |
+| [ADR-0018](../ADR-0018-CLIENT-CONTROLLED-MCP-SAMPLING.md) | Editorial AI | Accepted | Client-controlled MCP Sampling |
+| [ADR-0019](../ADR-0019-GUARDED-MCP-WORKFLOW-NOTIFICATIONS.md) | Operations | Accepted | Guarded MCP workflow notifications |
+| [ADR-0020](../ADR-0020-MCP-ROOTS-AND-STATEFUL-STREAMABLE-HTTP.md) | MCP security | Accepted | MCP Roots and stateful Streamable HTTP |
+| [ADR-0021](../ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md) | Pipeline operations | Accepted | Governed Pipeline Operations MCP |
 
 ## Template
 
@@ -33,3 +40,11 @@ Use this structure for new ADRs:
 4. `Decision`
 5. `Consequences`
 6. `Related backlog items`
+
+## Proposed Go/AWS decision package
+
+The existing ADRs above govern the current Node/MongoDB runtime. Proposed Go/AWS
+decisions are not accepted ADRs and must not be added to the accepted table until
+Gate G0. Their required topics, evidence, and sequencing are defined by the
+[AWS serverless architecture package](../../aws-serverless/README.md) and
+[implementation project plan](../../aws-serverless/IMPLEMENTATION_PROJECT_PLAN.md).

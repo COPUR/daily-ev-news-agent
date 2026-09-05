@@ -23,11 +23,13 @@ boundary.
 
 ## Shared write contract
 
-All authoritative write paths validate input at the boundary, invoke an
-application service through a domain port, execute a native MongoDB operation,
-and commit any required outbox event with the business mutation. Model output and
-scraped data stay untrusted. Publication, secrets, catalog administration, and
-infrastructure changes retain explicit policy and human authorization boundaries.
+The target write contract validates input at the boundary, invokes an application
+service through a port, executes a native MongoDB operation, and commits any
+required outbox event with the owning business mutation. Extracted workflows
+follow it; legacy route/model exceptions remain tracked by `DDD-EDA-029`. Model
+output and scraped data stay untrusted. Publication, secrets, catalog
+administration, and infrastructure changes retain explicit policy and human
+authorization boundaries.
 
 PlantUML sources and regeneration instructions are in
 [`diagrams/README.md`](diagrams/README.md).

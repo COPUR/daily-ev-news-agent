@@ -5,6 +5,20 @@ workers. With `MONGODB_REQUIRE_REPLICA_SET=true`, standalone topology is rejecte
 replica-set and `mongos` endpoints are accepted. Mongoose buffering is disabled,
 so unavailable authority fails promptly instead of accumulating hidden writes.
 
+`GET /health` is the public status-only liveness signal. When OAuth/DPoP is
+enabled, `GET /health/verbose` and `GET /metrics` require a valid DPoP-bound
+token with `system:operations`. Verbose health does not contact providers unless
+the authorized operator explicitly supplies `probe=true`; those calls are
+single-flight, briefly cached, DNS-pinned, no-proxy/no-redirect, size bounded,
+and expose only sanitized aggregate results.
+
+Immutable production deployments keep `RUNTIME_CONFIG_WRITABLE=false`, point
+`RUNTIME_CONFIG_FILE` at the read-only image, and do not attach a writable mount
+at that path. Configuration then changes only through a reviewed rollout.
+Controlled local overlays may opt into a small writable directory explicitly.
+The default remains `$PWD/.env` for local execution; never use the runtime
+config file for provider credentials or other secrets.
+
 ## Release checks
 
 ```bash
@@ -16,6 +30,13 @@ npm run mongo:query-plans
 npm run mongo:distribution-readiness
 npm run verify:fast
 ```
+
+`mongo:indexes` runs an idempotent repair of legacy duplicate active internal
+operator tokens before synchronizing indexes. It keeps the newest token per
+username (`issuedAt` descending, `_id` descending as the tie-breaker), revokes
+the losers, and then creates the partial unique active-session index. Run this
+from the release image before admitting traffic. An error is a release blocker;
+do not bypass it by dropping the invariant or manually deleting authority rows.
 
 ## Signals and responses
 

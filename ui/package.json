@@ -8,8 +8,11 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 5173"
+    "build": "npm run typecheck && npm run test && npm run test:security && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 5173",
+    "test": "vitest run",
+    "test:security": "node scripts/check-dom-xss-sinks.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "jose": "^6.2.8"
@@ -17,6 +20,7 @@
   "devDependencies": {
     "esbuild": "^0.28.1",
     "typescript": "^7.0.2",
-    "vite": "^8.2.0"
+    "vite": "^8.2.0",
+    "vitest": "4.1.10"
   }
 }

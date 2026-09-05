@@ -35,6 +35,7 @@ export type EditorialSamplingPhaseEvent = {
 export type EditorialSamplingRewriteAgentOptions = {
   signal?: AbortSignal;
   onPhase?: (event: EditorialSamplingPhaseEvent) => void | Promise<void>;
+  assertAuthorized?: () => void;
 };
 
 const SENSITIVE_QUERY_KEY_RE = /(token|secret|signature|credential|password|api[_-]?key|access[_-]?key)/i;
@@ -132,6 +133,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
     }
 
     await this.options.onPhase?.({ phase: "localization", status: "started" });
+    this.options.assertAuthorized?.();
     const draft = await this.createMessage(samplingRequest({
       phase: "localization",
       temperature: 0.2,
@@ -146,10 +148,12 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
       timeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
       maxTotalTimeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
     });
+    this.options.assertAuthorized?.();
     await this.options.onPhase?.({ phase: "localization", status: "completed" });
     const draftText = textFromSamplingResult(draft);
 
     await this.options.onPhase?.({ phase: "homologation", status: "started" });
+    this.options.assertAuthorized?.();
     const homologated = await this.createMessage(samplingRequest({
       phase: "homologation",
       temperature: 0.1,
@@ -164,6 +168,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
       timeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
       maxTotalTimeout: EDITORIAL_MCP_SAMPLING_REQUEST_TIMEOUT_MS,
     });
+    this.options.assertAuthorized?.();
     await this.options.onPhase?.({ phase: "homologation", status: "completed" });
     const finalText = textFromSamplingResult(homologated);
     const grounding = JSON.stringify({

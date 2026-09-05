@@ -532,10 +532,46 @@ const InternalAuthTokenSchema = new Schema(
     revokedAt: { type: Date, default: null },
     revokedReason: { type: String, default: null },
   },
-  { ...baseOptions, collection: "internal_auth_tokens", timestamps: true },
+  {
+    ...baseOptions,
+    collection: "internal_auth_tokens",
+    timestamps: true,
+    // The unique active-session index has a legacy-data reconciliation step.
+    // Keep automatic model initialization from racing that migration.
+    autoIndex: false,
+  },
 );
-InternalAuthTokenSchema.index({ username: 1, tokenActive: 1 });
+InternalAuthTokenSchema.index(
+  { username: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { tokenActive: true },
+    name: "unique_active_internal_auth_token_per_username",
+  },
+);
 InternalAuthTokenSchema.index({ expiresAt: 1 });
+
+const InternalAuthAttemptStateSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    scopeKind: { type: String, enum: ["account", "account_source"], required: true, immutable: true },
+    accountKey: { type: String, required: true, immutable: true },
+    sourceKey: { type: String, required: true, immutable: true },
+    // Source identities are mapped to 64 opaque deterministic buckets. This
+    // caps attacker-controlled document cardinality while retaining an
+    // account+source budget alongside the global account budget.
+    sourceBucket: { type: Number, min: 0, max: 63, default: null, immutable: true },
+    failedAttempts: { type: Number, required: true, min: 0, default: 0 },
+    lastFailedAt: { type: Date, default: null },
+    lockUntil: { type: Date, default: null },
+    rateWindowStartedAt: { type: Date, required: true },
+    rateRequestCount: { type: Number, required: true, min: 0, default: 0 },
+    rateBlockedUntil: { type: Date, default: null },
+    expiresAt: { type: Date, required: true },
+  },
+  { ...baseOptions, collection: "internal_auth_attempt_states", timestamps: true },
+);
+InternalAuthAttemptStateSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const InternalAuthPasskeySchema = new Schema(
   {
@@ -571,6 +607,8 @@ const InternalAuthPasskeyChallengeSchema = new Schema(
     username: { type: String, required: true },
     userHandle: { type: String, default: null },
     authorization: { type: String, enum: ["bootstrap", "session"], required: true },
+    sessionSubject: { type: String, default: null },
+    sessionJti: { type: String, default: null },
     expiresAt: { type: Date, required: true },
   },
   { ...baseOptions, collection: "internal_auth_passkey_challenges", timestamps: true },
@@ -632,6 +670,7 @@ NewsletterDocumentSchema.index({ dailyPostId: 1 }, { sparse: true });
 const LocalLlmPromptRunSchema = new Schema(
   {
     id: { type: String, default: () => crypto.randomUUID(), unique: true, immutable: true },
+    ownerId: { type: String, required: true, immutable: true, maxlength: 64 },
     articleId: { type: Schema.Types.ObjectId, ref: "Article", default: null },
     articleSnapshot: { type: Schema.Types.Mixed, default: null },
     label: { type: String, default: null },
@@ -652,8 +691,9 @@ const LocalLlmPromptRunSchema = new Schema(
   },
   { ...baseOptions, collection: "local_llm_prompt_runs" },
 );
-LocalLlmPromptRunSchema.index({ articleId: 1, createdAt: -1 }, { sparse: true });
-LocalLlmPromptRunSchema.index({ status: 1, createdAt: -1 });
+LocalLlmPromptRunSchema.index({ ownerId: 1, articleId: 1, createdAt: -1 });
+LocalLlmPromptRunSchema.index({ ownerId: 1, status: 1, createdAt: -1 });
+LocalLlmPromptRunSchema.index({ ownerId: 1, createdAt: -1, id: 1 });
 
 const ChatMessageSchema = new Schema(
   {
@@ -671,9 +711,11 @@ const ChatMessageSchema = new Schema(
 const LocalLlmChatSessionSchema = new Schema(
   {
     id: { type: String, default: () => crypto.randomUUID(), unique: true, immutable: true },
+    ownerId: { type: String, required: true, immutable: true, maxlength: 64 },
     title: { type: String, required: true },
     articleId: { type: Schema.Types.ObjectId, ref: "Article", default: null },
     articleSnapshot: { type: Schema.Types.Mixed, default: null },
+    provider: { type: String, enum: ["local", "huggingface"], default: null },
     endpointUrl: { type: String, required: true },
     model: { type: String, required: true },
     systemPrompt: { type: String, default: null },
@@ -682,9 +724,9 @@ const LocalLlmChatSessionSchema = new Schema(
   },
   { ...baseOptions, collection: "local_llm_chat_sessions", timestamps: true },
 );
-LocalLlmChatSessionSchema.index({ articleId: 1, updatedAt: -1 }, { sparse: true });
-LocalLlmChatSessionSchema.index({ updatedAt: -1, id: 1 });
-LocalLlmChatSessionSchema.index({ "messages.id": 1 }, { sparse: true });
+LocalLlmChatSessionSchema.index({ ownerId: 1, articleId: 1, updatedAt: -1 });
+LocalLlmChatSessionSchema.index({ ownerId: 1, updatedAt: -1, id: 1 });
+LocalLlmChatSessionSchema.index({ ownerId: 1, "messages.id": 1 });
 
 const InventorySchema = new Schema(
   {
@@ -1178,6 +1220,8 @@ export const ScraperImprovementProposalModel = mongoose.models.ScraperImprovemen
 export const PostedNewsModel = mongoose.models.PostedNews || mongoose.model("PostedNews", PostedNewsSchema);
 export const AiHarnessRunModel = mongoose.models.AiHarnessRun || mongoose.model("AiHarnessRun", AiHarnessRunSchema);
 export const InternalAuthTokenModel = mongoose.models.InternalAuthToken || mongoose.model("InternalAuthToken", InternalAuthTokenSchema);
+export const InternalAuthAttemptStateModel = mongoose.models.InternalAuthAttemptState
+  || mongoose.model("InternalAuthAttemptState", InternalAuthAttemptStateSchema);
 export const InternalAuthPasskeyModel = mongoose.models.InternalAuthPasskey
   || mongoose.model("InternalAuthPasskey", InternalAuthPasskeySchema);
 export const InternalAuthPasskeyChallengeModel = mongoose.models.InternalAuthPasskeyChallenge
@@ -1229,6 +1273,7 @@ export const authoritativeMongoModels = [
   PostedNewsModel,
   AiHarnessRunModel,
   InternalAuthTokenModel,
+  InternalAuthAttemptStateModel,
   InternalAuthPasskeyModel,
   InternalAuthPasskeyChallengeModel,
   RuntimeSecretModel,

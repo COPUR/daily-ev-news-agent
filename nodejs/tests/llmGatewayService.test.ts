@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LlmProviderStrategyPort } from "../src/services/llmGateway/index.js";
-import { LlmGatewayService, buildSingleTurnPrompt } from "../src/services/llmGateway/index.js";
+import {
+  LLM_GATEWAY_MAX_INPUT_CHARACTERS,
+  LLM_GATEWAY_MAX_OUTPUT_TOKENS,
+  LlmGatewayService,
+  buildSingleTurnPrompt,
+} from "../src/services/llmGateway/index.js";
 
 function createStrategy(provider: LlmProviderStrategyPort["provider"]) {
   return {
@@ -44,6 +49,7 @@ describe("LlmGatewayService", () => {
       provider: "openai",
       prompt: "hello",
       model: "gpt-test",
+      maxTokens: LLM_GATEWAY_MAX_OUTPUT_TOKENS,
     });
     expect(result.provider).toBe("openai");
     expect(result.content).toBe("openai:prompt");
@@ -59,6 +65,9 @@ describe("LlmGatewayService", () => {
     });
 
     expect(local.runChat).toHaveBeenCalledTimes(1);
+    expect(local.runChat).toHaveBeenCalledWith(expect.objectContaining({
+      maxTokens: LLM_GATEWAY_MAX_OUTPUT_TOKENS,
+    }));
     expect(result.provider).toBe("local");
     expect(result.content).toBe("local:chat");
   });
@@ -99,6 +108,68 @@ describe("LlmGatewayService", () => {
       task: { id: "editorial.recommendation.v1", toolMode: "named-allowlist", allowedToolNames: ["publish.post"] },
       messages: [{ role: "user", content: "Publish this." }],
     })).rejects.toThrow("tool execution is not enabled");
+  });
+
+  it("rejects output budgets above 900 before provider dispatch", async () => {
+    const local = createStrategy("local");
+    const service = new LlmGatewayService([local]);
+
+    await expect(service.runChat({
+      provider: "local",
+      messages: [{ role: "user", content: "bounded request" }],
+      maxTokens: LLM_GATEWAY_MAX_OUTPUT_TOKENS + 1,
+    })).rejects.toThrow(/between 1 and 900/);
+    expect(local.runChat).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized input and non-public image URLs before provider dispatch", async () => {
+    const openai = createStrategy("openai");
+    const service = new LlmGatewayService([openai]);
+
+    await expect(service.runPrompt({
+      provider: "openai",
+      prompt: "x".repeat(LLM_GATEWAY_MAX_INPUT_CHARACTERS + 1),
+    })).rejects.toThrow(/exceeds/);
+    await expect(service.runChat({
+      provider: "openai",
+      messages: [{
+        role: "user",
+        content: [{ type: "image_url", image_url: { url: "http://127.0.0.1/private.png" } }],
+      }],
+    })).rejects.toThrow(/public HTTPS hostname/);
+    expect(openai.runPrompt).not.toHaveBeenCalled();
+    expect(openai.runChat).not.toHaveBeenCalled();
+  });
+
+  it("fails closed instead of queueing beyond the global concurrency ceiling", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const strategy = createStrategy("local");
+    strategy.runChat.mockImplementation(async (args) => {
+      await pending;
+      return {
+        provider: "local",
+        endpointUrl: null,
+        model: args.model || "local-model",
+        durationMs: 1,
+        request: args,
+        response: { ok: true },
+        content: "done",
+        reasoning: null,
+      };
+    });
+    const service = new LlmGatewayService([strategy]);
+    const active = Array.from({ length: 8 }, () => service.runChat({
+      provider: "local",
+      messages: [{ role: "user", content: "work" }],
+    }));
+
+    await expect(service.runChat({
+      provider: "local",
+      messages: [{ role: "user", content: "overflow" }],
+    })).rejects.toThrow(/concurrency capacity/);
+    release();
+    await expect(Promise.all(active)).resolves.toHaveLength(8);
   });
 });
 

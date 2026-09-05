@@ -1,18 +1,36 @@
 services:
   app:
-    build:
-      context: ./nodejs
-      dockerfile: Dockerfile
-    image: daily-ev-news-agent-node:latest
+    # The literal digest separator makes mutable tag-only deployment impossible;
+    # Compose/Docker also reject a missing or malformed sha256 value.
+    image: ${APP_IMAGE_REPOSITORY:?Set_APP_IMAGE_REPOSITORY}@sha256:${APP_IMAGE_SHA256:?Set_APP_IMAGE_SHA256_to_verified_64_hex_digest}
+    pull_policy: always
     container_name: daily-ev-news-agent-node
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     env_file:
-      - ./nodejs/.env
+      - path: ${APP_RUNTIME_ENV_FILE:?Set APP_RUNTIME_ENV_FILE to a deployment-managed production environment file}
+        required: true
+    environment:
+      APP_HOST: 0.0.0.0
+      INTERNAL_METRICS_ENABLED: "true"
+      INTERNAL_METRICS_HOST: 0.0.0.0
+      INTERNAL_METRICS_PORT: "9090"
+      NODE_ENV: production
+      LOG_LEVEL: info
+      RUNTIME_CONFIG_FILE: /app/config/runtime.env
+      RUNTIME_CONFIG_WRITABLE: "false"
+      SERVE_DASHBOARD_STATIC: "false"
+      SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: "true"
+      CATALOG_ADMIN_REQUIRE_INTERNAL_AUTH: "true"
     ports:
-      - "8000:8000"
-    volumes:
-      - node_data:/app/data
-      - node_runtime:/app/.runtime
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:19090:9090"
+    tmpfs:
+      - /tmp:size=256m,mode=1777
     healthcheck:
       test:
         - CMD-SHELL
@@ -21,7 +39,3 @@ services:
       interval: 20s
       timeout: 5s
       retries: 5
-
-volumes:
-  node_data:
-  node_runtime:

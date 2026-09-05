@@ -1,6 +1,6 @@
 # CPO Pricing Engine - How It Works
 
-Last reviewed: 2026-08-06
+Last reviewed: 2026-08-31
 
 ## 1) What this service does
 
@@ -23,7 +23,10 @@ This service is exposed under both:
 
 - High cohesion, low coupling: scraping, aggregation, comparison, notifications are separate stages.
 - Kafka-like orchestration: in-memory topic bus + consumer groups + worker concurrency.
-- Single source of truth: writes are serialized through an aggregator commit mutex.
+- Authority and concurrency: MongoDB transactions, unique indexes, optimistic
+  conditions, and runtime leases protect persisted invariants. The in-process
+  aggregator mutex is only a local scheduling optimization and is not a source of
+  truth across replicas.
 - Tenant model: each CPO scraper is a tenant (`tenantId = cpoKey`).
 - Catalog aligned: source configs are seeded from EPDK CSV and controlled by enablement config.
 

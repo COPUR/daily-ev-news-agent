@@ -652,7 +652,7 @@ export async function refineNewsletterVariant(args: RefineNewsletterArgs): Promi
         prompt: activePrompt,
         timeoutMs: env.REQUEST_TIMEOUT_SECONDS * 1000,
         temperature: activeProvider === "huggingface" ? env.HUGGINGFACE_TEMPERATURE : 0.2,
-        maxTokens: 1400,
+        maxTokens: 900,
         ...(activeProvider === "huggingface"
           ? {
               endpointUrl: env.HUGGINGFACE_ENDPOINT_URL,

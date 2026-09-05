@@ -43,6 +43,9 @@ spec:
             - name: http
               containerPort: 8000
               protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
           envFrom:
             - configMapRef:
                 name: daily-ev-news-agent-config
@@ -74,7 +77,7 @@ spec:
             failureThreshold: 36
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: http
             periodSeconds: 10
             timeoutSeconds: 3
@@ -87,9 +90,14 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 3
           volumeMounts:
+            - name: runtime-config
+              mountPath: /app/runtime-config
             - name: tmp
               mountPath: /tmp
       volumes:
+        - name: runtime-config
+          emptyDir:
+            sizeLimit: 1Mi
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi

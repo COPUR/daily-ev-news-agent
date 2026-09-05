@@ -16,9 +16,12 @@ import {
   DedupClusterModel,
   EventDeadLetterModel,
   EventOutboxModel,
+  LocalLlmChatSessionModel,
+  LocalLlmPromptRunModel,
   RawItemModel,
   SourceModel,
 } from "../infrastructure/mongodb/models.js";
+import { legacyLocalLlmOwnerFilter } from "../infrastructure/mongodb/localLlmOwnershipMigration.js";
 
 type OrphanCheck = { name: string; count: number };
 
@@ -36,6 +39,8 @@ async function countOrphans(): Promise<OrphanCheck[]> {
     ["cpo_comparison_lines.comparisonId", CpoComparisonLineModel.countDocuments({ comparisonId: { $nin: await CpoPriceComparisonModel.distinct("id") } })],
     ["cpo_notifications.comparisonId", CpoNotificationModel.countDocuments({ comparisonId: { $nin: await CpoPriceComparisonModel.distinct("id") } })],
     ["event_dead_letters.eventId", EventDeadLetterModel.countDocuments({ eventId: { $nin: await EventOutboxModel.distinct("eventId") } })],
+    ["local_llm_prompt_runs.ownerId", LocalLlmPromptRunModel.countDocuments(legacyLocalLlmOwnerFilter())],
+    ["local_llm_chat_sessions.ownerId", LocalLlmChatSessionModel.countDocuments(legacyLocalLlmOwnerFilter())],
   ];
   return Promise.all(checks.map(async ([name, promise]) => ({ name, count: await promise })));
 }

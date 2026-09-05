@@ -7,56 +7,825 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: release-images-${{ github.ref }}
+  group: release-images-${{ github.repository }}
   cancel-in-progress: false
 
+env:
+  BUILDX_VERSION: v0.37.0
+  BUILDKIT_IMAGE: moby/buildkit:v0.33.0@sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3
+  COSIGN_VERSION: v3.1.3
+  MONGO_IMAGE: mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a
+  QEMU_IMAGE: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+  SLSA_PREDICATE_TYPE: https://slsa.dev/provenance/v1
+  TRIVY_VERSION: v0.74.0
+
 jobs:
-  publish:
+  verify:
+    name: Release admission
+    uses: ./.github/workflows/ci.yml
+
+  codeql:
+    name: Release CodeQL admission
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
+  secret-scan:
+    name: Release secret-scan admission
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/secret-scan.yml
+
+  prepare:
+    name: Verify release source
+    needs:
+      - verify
+      - codeql
+      - secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.release.outputs.image }}
+      candidate_tag: ${{ steps.release.outputs.candidate_tag }}
+      release_branch: ${{ steps.source.outputs.release_branch }}
+    steps:
+      - name: Checkout exact release revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+
+      - name: Verify release source is the protected branch tip
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune --no-tags
+
+          matched_branch=""
+          for protected_branch in master main; do
+            protected_ref="refs/remotes/origin/${protected_branch}"
+            if git show-ref --verify --quiet "${protected_ref}" && \
+               [[ "${GITHUB_SHA}" == "$(git rev-parse "${protected_ref}")" ]]; then
+              matched_branch="${protected_branch}"
+              break
+            fi
+          done
+
+          if [[ -z "${matched_branch}" ]]; then
+            echo "Release commit must equal the current tip of protected master or main." >&2
+            exit 1
+          fi
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF_NAME}" != "${matched_branch}" ]]; then
+            echo "Manual releases must be dispatched from the matching protected branch tip." >&2
+            exit 1
+          fi
+
+          active_rules="$(gh api \
+            --method GET \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "/repos/${GITHUB_REPOSITORY}/rules/branches/${matched_branch}?per_page=100")"
+          printf '%s' "${active_rules}" | jq -e '
+            def has_rule($type): any(.[]; .type == $type);
+            has_rule("deletion") and
+            has_rule("non_fast_forward") and
+            any(.[];
+              .type == "pull_request" and
+              ((.parameters.required_approving_review_count // 0) >= 1) and
+              (.parameters.dismiss_stale_reviews_on_push == true) and
+              (.parameters.require_last_push_approval == true)
+            ) and
+            (
+              any(.[];
+                .type == "required_status_checks" and
+                ((.parameters.required_status_checks // []) | length) > 0 and
+                (.parameters.strict_required_status_checks_policy == true)
+              ) or
+              any(.[];
+                .type == "workflows" and
+                ((.parameters.workflows // []) | length) > 0
+              )
+            )
+          ' >/dev/null || {
+            echo "Release branch lacks the required active review, strict check/workflow, deletion, or force-push rules." >&2
+            exit 1
+          }
+
+          echo "Release commit ${GITHUB_SHA} equals origin/${matched_branch}."
+          echo "release_branch=${matched_branch}" >> "${GITHUB_OUTPUT}"
+
+      - name: Resolve immutable release coordinates
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${owner}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "Repository owner cannot form a safe OCI image name." >&2
+            exit 1
+          fi
+
+          image="ghcr.io/${owner}/daily-ev-news-agent-node"
+          candidate_tag="${image}:quarantine-do-not-deploy-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "image=${image}" >> "${GITHUB_OUTPUT}"
+          echo "candidate_tag=${candidate_tag}" >> "${GITHUB_OUTPUT}"
+
+  build-platforms:
+    name: Build ${{ matrix.platform }} by digest
+    needs:
+      - prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - id: amd64
+            platform: linux/amd64
+          - id: arm64
+            platform: linux/arm64
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+    env:
+      IMAGE: ${{ needs.prepare.outputs.image }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Normalize image owner
-        run: echo "IMAGE_OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+      - name: Checkout exact release revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@1f40c72289eff860ee54a304f1438e3cff362e0a # v4.3.0
+        with:
+          image: ${{ env.QEMU_IMAGE }}
+          platforms: arm64
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        with:
+          version: ${{ env.BUILDX_VERSION }}
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata (node)
-        id: meta_node
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ env.IMAGE_OWNER }}/daily-ev-news-agent-node
-          tags: |
-            type=ref,event=tag
-            type=sha
-            type=raw,value=latest
-
-      - name: Build and push Node image
-        uses: docker/build-push-action@v6
+      - name: Build once and push the platform manifest by digest
+        id: build
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
         with:
           context: ./nodejs
           file: ./nodejs/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta_node.outputs.tags }}
-          labels: ${{ steps.meta_node.outputs.labels }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=release-${{ matrix.id }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.id }}
+
+      - name: Record the platform digest
+        shell: bash
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORM_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${BUILD_DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Build did not return a valid sha256 digest." >&2
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/release-digests"
+          printf '%s\n' "${BUILD_DIGEST}" > "${RUNNER_TEMP}/release-digests/digest-${PLATFORM_ID}.txt"
+
+      - name: Transfer platform digest to admission job
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: image-digest-${{ matrix.id }}
+          path: ${{ runner.temp }}/release-digests/digest-${{ matrix.id }}.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  admit-and-promote:
+    name: Admit and promote immutable image
+    needs:
+      - prepare
+      - build-platforms
+    environment:
+      name: production-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
+      IMAGE: ${{ needs.prepare.outputs.image }}
+      RELEASE_BRANCH: ${{ needs.prepare.outputs.release_branch }}
+    steps:
+      - name: Download platform digests only
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: image-digest-*
+          path: ${{ runner.temp }}/release-digests
+          merge-multiple: true
+
+      - name: Set up QEMU for the ARM64 runtime smoke
+        uses: docker/setup-qemu-action@1f40c72289eff860ee54a304f1438e3cff362e0a # v4.3.0
+        with:
+          image: ${{ env.QEMU_IMAGE }}
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        with:
+          version: ${{ env.BUILDX_VERSION }}
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Assemble the unadmitted multi-architecture candidate
+        id: manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          amd64_digest="$(tr -d '\n\r' < "${RUNNER_TEMP}/release-digests/digest-amd64.txt")"
+          arm64_digest="$(tr -d '\n\r' < "${RUNNER_TEMP}/release-digests/digest-arm64.txt")"
+          for digest in "${amd64_digest}" "${arm64_digest}"; do
+            if [[ ! "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "A platform digest is missing or malformed." >&2
+              exit 1
+            fi
+          done
+          if [[ "${amd64_digest}" == "${arm64_digest}" ]]; then
+            echo "Platform builds unexpectedly produced the same digest." >&2
+            exit 1
+          fi
+
+          docker buildx imagetools create \
+            --tag "${CANDIDATE_TAG}" \
+            --metadata-file "${RUNNER_TEMP}/candidate-manifest-metadata.json" \
+            "${IMAGE}@${amd64_digest}" \
+            "${IMAGE}@${arm64_digest}"
+
+          digest="$(jq -er '."containerimage.descriptor".digest' "${RUNNER_TEMP}/candidate-manifest-metadata.json")"
+          if [[ ! "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Candidate index did not resolve to a valid digest." >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+          echo "AMD64_DIGEST=${amd64_digest}" >> "${GITHUB_ENV}"
+          echo "ARM64_DIGEST=${arm64_digest}" >> "${GITHUB_ENV}"
+          echo "IMAGE_DIGEST=${digest}" >> "${GITHUB_ENV}"
+
+      - name: Validate the final OCI manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="$(docker buildx imagetools inspect --raw "${IMAGE}@${IMAGE_DIGEST}")"
+          printf '%s' "${manifest}" | jq -e '
+            .schemaVersion == 2 and
+            ([.manifests[]
+              | select(.platform.os == "linux")
+              | select(.platform.architecture == "amd64" or .platform.architecture == "arm64")
+              | .platform.architecture] | sort) == ["amd64", "arm64"] and
+            ([.manifests[]
+              | select(.platform.os != "unknown")
+              | [.platform.os, .platform.architecture]] | length) == 2
+          ' >/dev/null
+
+      - name: Scan final AMD64 manifest by immutable digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ steps.manifest.outputs.digest }}
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          exit-code: "1"
+          format: table
+          timeout: 15m
+
+      - name: Scan final ARM64 manifest by immutable digest
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ steps.manifest.outputs.digest }}
+          scanners: vuln,secret
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          exit-code: "1"
+          format: table
+          timeout: 15m
+
+      - name: Start and health-check the final ARM64 application by immutable digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mongo_name="release-mongodb-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          app_name="release-arm64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cleanup() {
+            docker logs "${app_name}" 2>/dev/null || true
+            docker logs "${mongo_name}" 2>/dev/null || true
+            docker rm --force "${app_name}" "${mongo_name}" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run --detach --name "${mongo_name}" --network host "${MONGO_IMAGE}" \
+            --replSet rs0 --bind_ip_all --port 27018
+          mongo_ready=false
+          for _ in $(seq 1 45); do
+            if docker exec "${mongo_name}" mongosh --quiet --port 27018 \
+              --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+              mongo_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "${mongo_ready}" != "true" ]]; then
+            echo "MongoDB did not become reachable within 45 seconds." >&2
+            exit 1
+          fi
+
+          docker exec "${mongo_name}" mongosh --quiet --port 27018 \
+            --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27018"}]})' >/dev/null
+          primary_ready=false
+          for _ in $(seq 1 45); do
+            if docker exec "${mongo_name}" mongosh --quiet --port 27018 \
+              --eval 'db.hello().isWritablePrimary' | grep -q true; then
+              primary_ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "${primary_ready}" != "true" ]]; then
+            echo "MongoDB replica set did not elect a primary within 45 seconds." >&2
+            exit 1
+          fi
+
+          docker run --detach --name "${app_name}" --network host --platform linux/arm64 \
+            --env APP_HOST=127.0.0.1 \
+            --env APP_PORT=18080 \
+            --env CATALOG_BROKER_DISPATCHER_ENABLED=false \
+            --env CATALOG_PROJECTION_DISPATCHER_ENABLED=false \
+            --env DEDUP_AI_PROVIDER=none \
+            --env EVENT_OUTBOX_ENABLED=false \
+            --env INTERNAL_METRICS_ENABLED=false \
+            --env LLM_PROVIDER=none \
+            --env LOG_LEVEL=info \
+            --env MONGODB_AUTO_INDEX=false \
+            --env MONGODB_REQUIRE_REPLICA_SET=true \
+            --env MONGODB_URI='mongodb://127.0.0.1:27018/release_smoke?replicaSet=rs0' \
+            --env NEWS_SOURCE_CATALOG_SYNC_ON_STARTUP=false \
+            --env NEWS_SOURCE_WORKER_ENABLED=false \
+            --env NODE_ENV=test \
+            --env PIPELINE_OPERATIONS_DISPATCHER_ENABLED=false \
+            --env RUNTIME_CONFIG_WRITABLE=false \
+            --env SERVE_DASHBOARD_STATIC=false \
+            --env SKIP_DOTENV_LOAD=true \
+            "${IMAGE}@${IMAGE_DIGEST}"
+
+          app_ready=false
+          for _ in $(seq 1 60); do
+            if curl --fail --silent --show-error --max-time 2 \
+              "http://127.0.0.1:18080/health" > "${RUNNER_TEMP}/arm64-health.json"; then
+              app_ready=true
+              break
+            fi
+            if [[ "$(docker inspect --format '{{.State.Running}}' "${app_name}")" != "true" ]]; then
+              echo "ARM64 application exited before becoming healthy." >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          if [[ "${app_ready}" != "true" ]]; then
+            echo "ARM64 application did not become healthy within 60 seconds." >&2
+            exit 1
+          fi
+
+          jq -e '.status == "ok"' "${RUNNER_TEMP}/arm64-health.json" >/dev/null
+          docker exec "${app_name}" node -e '
+            if (process.arch !== "arm64") throw new Error(`unexpected architecture: ${process.arch}`);
+            if (typeof process.getuid !== "function" || process.getuid() === 0) throw new Error("runtime must be non-root");
+          '
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: ${{ env.COSIGN_VERSION }}
+
+      - name: Create registry-attached SLSA v1 provenance with GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_repository="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          source_uri="git+${source_repository}@${GITHUB_REF}"
+          invocation_id="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}"
+          jq -n \
+            --arg amd64_digest "${AMD64_DIGEST#sha256:}" \
+            --arg arm64_digest "${ARM64_DIGEST#sha256:}" \
+            --arg build_type "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/release-images.yml/v1" \
+            --arg event_name "${GITHUB_EVENT_NAME}" \
+            --arg image "${IMAGE}" \
+            --arg invocation_id "${invocation_id}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg source_ref "${GITHUB_REF}" \
+            --arg source_repository "${source_repository}" \
+            --arg source_revision "${GITHUB_SHA}" \
+            --arg source_uri "${source_uri}" \
+            --arg workflow_ref "${GITHUB_WORKFLOW_REF}" \
+            --arg workflow_sha "${GITHUB_SHA}" \
+            '{
+              buildDefinition: {
+                buildType: $build_type,
+                externalParameters: {
+                  source: {
+                    repository: $source_repository,
+                    ref: $source_ref,
+                    digest: {gitCommit: $source_revision}
+                  },
+                  workflow: {
+                    path: ".github/workflows/release-images.yml",
+                    ref: $workflow_ref
+                  },
+                  platforms: ["linux/amd64", "linux/arm64"]
+                },
+                internalParameters: {
+                  github: {
+                    eventName: $event_name,
+                    repository: env.GITHUB_REPOSITORY,
+                    runId: $run_id,
+                    runAttempt: $run_attempt,
+                    workflowRef: $workflow_ref,
+                    workflowSha: $workflow_sha
+                  }
+                },
+                resolvedDependencies: [
+                  {uri: $source_uri, digest: {gitCommit: $source_revision}},
+                  {uri: ("oci://" + $image + "@sha256:" + $amd64_digest), digest: {sha256: $amd64_digest}},
+                  {uri: ("oci://" + $image + "@sha256:" + $arm64_digest), digest: {sha256: $arm64_digest}}
+                ]
+              },
+              runDetails: {
+                builder: {id: "https://github.com/actions/runner/github-hosted"},
+                metadata: {invocationId: $invocation_id}
+              }
+            }' > "${RUNNER_TEMP}/release-provenance-predicate.json"
+
+          cosign attest --yes \
+            --type slsaprovenance1 \
+            --predicate "${RUNNER_TEMP}/release-provenance-predicate.json" \
+            "${IMAGE}@${IMAGE_DIGEST}"
+
+      - name: Sign the admitted digest with GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE}@${IMAGE_DIGEST}"
+
+      - name: Verify signature and provenance before promotion
+        shell: bash
+        run: |
+          set -euo pipefail
+          certificate_identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/release-images.yml@${GITHUB_REF}"
+          certificate_controls=(
+            --certificate-identity "${certificate_identity}"
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+            --certificate-github-workflow-name "${GITHUB_WORKFLOW}"
+            --certificate-github-workflow-repository "${GITHUB_REPOSITORY}"
+            --certificate-github-workflow-ref "${GITHUB_REF}"
+            --certificate-github-workflow-sha "${GITHUB_SHA}"
+            --certificate-github-workflow-trigger "${GITHUB_EVENT_NAME}"
+          )
+          cosign verify \
+            "${certificate_controls[@]}" \
+            --output json \
+            "${IMAGE}@${IMAGE_DIGEST}" > "${RUNNER_TEMP}/cosign-verification.json"
+
+          cosign verify-attestation \
+            --type slsaprovenance1 \
+            "${certificate_controls[@]}" \
+            --output json \
+            "${IMAGE}@${IMAGE_DIGEST}" > "${RUNNER_TEMP}/cosign-attestation-verification.json"
+
+          jq -ser \
+            --arg amd64_digest "${AMD64_DIGEST#sha256:}" \
+            --arg arm64_digest "${ARM64_DIGEST#sha256:}" \
+            --arg build_type "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/release-images.yml/v1" \
+            --arg event_name "${GITHUB_EVENT_NAME}" \
+            --arg image_digest "${IMAGE_DIGEST#sha256:}" \
+            --arg predicate_type "${SLSA_PREDICATE_TYPE}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg source_ref "${GITHUB_REF}" \
+            --arg source_repository "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --arg source_revision "${GITHUB_SHA}" \
+            --arg workflow_ref "${GITHUB_WORKFLOW_REF}" \
+            '
+              [
+                .[]
+                | if type == "array" then .[] else . end
+                | (.payload // .dsseEnvelope.payload)
+                | @base64d
+                | fromjson
+                | select(
+                    ._type == "https://in-toto.io/Statement/v0.1" and
+                    .predicateType == $predicate_type and
+                    any(.subject[]; .digest.sha256 == $image_digest) and
+                    .predicate.buildDefinition.buildType == $build_type and
+                    .predicate.buildDefinition.externalParameters.source.repository == $source_repository and
+                    .predicate.buildDefinition.externalParameters.source.ref == $source_ref and
+                    .predicate.buildDefinition.externalParameters.source.digest.gitCommit == $source_revision and
+                    .predicate.buildDefinition.externalParameters.workflow.path == ".github/workflows/release-images.yml" and
+                    .predicate.buildDefinition.externalParameters.workflow.ref == $workflow_ref and
+                    .predicate.buildDefinition.internalParameters.github.eventName == $event_name and
+                    .predicate.buildDefinition.internalParameters.github.repository == env.GITHUB_REPOSITORY and
+                    .predicate.buildDefinition.internalParameters.github.runId == $run_id and
+                    .predicate.buildDefinition.internalParameters.github.runAttempt == $run_attempt and
+                    .predicate.buildDefinition.internalParameters.github.workflowRef == $workflow_ref and
+                    .predicate.buildDefinition.internalParameters.github.workflowSha == $source_revision and
+                    any(.predicate.buildDefinition.resolvedDependencies[]; .digest.sha256 == $amd64_digest) and
+                    any(.predicate.buildDefinition.resolvedDependencies[]; .digest.sha256 == $arm64_digest)
+                  )
+              ]
+              | if length == 1 then .[0]
+                elif length == 0 then error("no attestation matched the exact release invocation")
+                else error("multiple attestations matched the exact release invocation")
+                end
+            ' "${RUNNER_TEMP}/cosign-attestation-verification.json" \
+            > "${RUNNER_TEMP}/verified-release-provenance.json"
+
+      - name: Promote admitted digest to release locators
+        id: promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${RELEASE_BRANCH}" != "master" && "${RELEASE_BRANCH}" != "main" ]]; then
+            echo "Release branch output is invalid." >&2
+            exit 1
+          fi
+          current_branch_sha="$(gh api \
+            --method GET \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "/repos/${GITHUB_REPOSITORY}/git/ref/heads/${RELEASE_BRANCH}" \
+            --jq '.object.sha')"
+          if [[ "${current_branch_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "Protected branch moved while release admission was running; refusing promotion." >&2
+            exit 1
+          fi
+
+          active_rules="$(gh api \
+            --method GET \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "/repos/${GITHUB_REPOSITORY}/rules/branches/${RELEASE_BRANCH}?per_page=100")"
+          printf '%s' "${active_rules}" | jq -e '
+            def has_rule($type): any(.[]; .type == $type);
+            has_rule("deletion") and
+            has_rule("non_fast_forward") and
+            any(.[];
+              .type == "pull_request" and
+              ((.parameters.required_approving_review_count // 0) >= 1) and
+              (.parameters.dismiss_stale_reviews_on_push == true) and
+              (.parameters.require_last_push_approval == true)
+            ) and
+            (
+              any(.[];
+                .type == "required_status_checks" and
+                ((.parameters.required_status_checks // []) | length) > 0 and
+                (.parameters.strict_required_status_checks_policy == true)
+              ) or
+              any(.[];
+                .type == "workflows" and
+                ((.parameters.workflows // []) | length) > 0
+              )
+            )
+          ' >/dev/null || {
+            echo "Protected branch rules changed while release admission was running; refusing promotion." >&2
+            exit 1
+          }
+
+          promotion_tags=("${IMAGE}:sha-${GITHUB_SHA}")
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            if [[ ! "${GITHUB_REF_NAME}" =~ ^v[A-Za-z0-9_][A-Za-z0-9_.-]{0,126}$ ]]; then
+              echo "Release tag is not a valid bounded OCI tag." >&2
+              exit 1
+            fi
+            promotion_tags+=("${IMAGE}:${GITHUB_REF_NAME}")
+          fi
+
+          declare -A existing_release_locators=()
+          for tag in "${promotion_tags[@]}"; do
+            if existing_manifest="$(docker buildx imagetools inspect "${tag}" 2>/dev/null)"; then
+              existing_digest="$(printf '%s\n' "${existing_manifest}" | awk '$1 == "Digest:" { print $2; exit }')"
+              if [[ "${existing_digest}" != "${IMAGE_DIGEST}" ]]; then
+                echo "Refusing to overwrite immutable release locator ${tag}." >&2
+                exit 1
+              fi
+              existing_release_locators["${tag}"]="present"
+            fi
+          done
+
+          for tag in "${promotion_tags[@]}"; do
+            if [[ "${existing_release_locators["${tag}"]:-}" == "present" ]]; then
+              continue
+            fi
+            docker buildx imagetools create --tag "${tag}" "${IMAGE}@${IMAGE_DIGEST}"
+            promoted_digest="$(docker buildx imagetools inspect "${tag}" | awk '$1 == "Digest:" { print $2; exit }')"
+            if [[ "${promoted_digest}" != "${IMAGE_DIGEST}" ]]; then
+              echo "Promotion changed the admitted digest for ${tag}." >&2
+              exit 1
+            fi
+          done
+
+          tags_json="$(printf '%s\n' "${promotion_tags[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+          certificate_identity="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/.github/workflows/release-images.yml@${GITHUB_REF}"
+          deployment_reference="${IMAGE}@${IMAGE_DIGEST}"
+          provenance_statement_sha256="$(sha256sum "${RUNNER_TEMP}/verified-release-provenance.json" | awk '{print $1}')"
+          jq -n \
+            --arg amd64_digest "${AMD64_DIGEST}" \
+            --arg arm64_digest "${ARM64_DIGEST}" \
+            --arg candidate_locator "${CANDIDATE_TAG}" \
+            --arg certificate_identity "${certificate_identity}" \
+            --arg cosign_version "${COSIGN_VERSION}" \
+            --arg deployment_reference "${deployment_reference}" \
+            --arg image "${IMAGE}" \
+            --arg digest "${IMAGE_DIGEST}" \
+            --arg predicate_type "${SLSA_PREDICATE_TYPE}" \
+            --arg provenance_statement_sha256 "${provenance_statement_sha256}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg source_revision "${GITHUB_SHA}" \
+            --arg source_ref "${GITHUB_REF}" \
+            --arg source_branch "${RELEASE_BRANCH}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}" \
+            --arg trivy_version "${TRIVY_VERSION}" \
+            --arg workflow_ref "${GITHUB_WORKFLOW_REF}" \
+            --argjson tags "${tags_json}" \
+            '{
+              schemaVersion: 2,
+              deploymentReference: $deployment_reference,
+              image: {
+                repository: $image,
+                indexDigest: $digest,
+                platformDigests: {
+                  "linux/amd64": $amd64_digest,
+                  "linux/arm64": $arm64_digest
+                }
+              },
+              source: {
+                repository: env.GITHUB_REPOSITORY,
+                branch: $source_branch,
+                revision: $source_revision,
+                ref: $source_ref
+              },
+              workflow: {
+                ref: $workflow_ref,
+                runId: $run_id,
+                runAttempt: $run_attempt,
+                runUrl: $run_url
+              },
+              admission: {
+                trivyVersion: $trivy_version,
+                cosignVersion: $cosign_version,
+                provenancePredicateType: $predicate_type,
+                provenanceStatementSha256: $provenance_statement_sha256,
+                certificateIdentity: $certificate_identity,
+                oidcIssuer: "https://token.actions.githubusercontent.com"
+              },
+              locators: ($tags | map({tag: ., observedDigest: $digest})),
+              candidate: {
+                locator: $candidate_locator,
+                policy: "quarantine-do-not-deploy"
+              },
+              immutableIdentityPolicy: "deploy-and-rollback-by-deploymentReference-only"
+            }' \
+            > "${RUNNER_TEMP}/release-promotion-receipt.json"
+          (
+            cd "${RUNNER_TEMP}"
+            sha256sum \
+              cosign-attestation-verification.json \
+              cosign-verification.json \
+              release-promotion-receipt.json \
+              verified-release-provenance.json \
+              > release-evidence.sha256
+          )
+
+          echo "### Admitted image" >> "${GITHUB_STEP_SUMMARY}"
+          echo '~~~text' >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE}@${IMAGE_DIGEST}" >> "${GITHUB_STEP_SUMMARY}"
+          echo '~~~' >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Retain promotion receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-promotion-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/release-promotion-receipt.json
+            ${{ runner.temp }}/release-evidence.sha256
+            ${{ runner.temp }}/cosign-verification.json
+            ${{ runner.temp }}/cosign-attestation-verification.json
+            ${{ runner.temp }}/verified-release-provenance.json
+          if-no-files-found: error
+          retention-days: 90
+
+  cleanup-failed-candidate:
+    name: Remove failed quarantined candidate
+    needs:
+      - prepare
+      - admit-and-promote
+    if: ${{ always() && needs.prepare.result == 'success' && needs['admit-and-promote'].result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CANDIDATE_TAG: ${{ needs.prepare.outputs.candidate_tag }}
+    steps:
+      - name: Delete only this run's candidate-only GHCR version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          package="${CANDIDATE_TAG#ghcr.io/${owner}/}"
+          package="${package%%:*}"
+          candidate_name="${CANDIDATE_TAG##*:}"
+          if [[ ! "${package}" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]] || \
+             [[ ! "${candidate_name}" =~ ^quarantine-do-not-deploy-[a-f0-9]{40}-[0-9]+-[0-9]+$ ]]; then
+            echo "Refusing cleanup because the candidate coordinates are malformed." >&2
+            exit 1
+          fi
+
+          owner_type="$(gh api \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "/users/${GITHUB_REPOSITORY_OWNER}" --jq '.type')"
+          case "${owner_type}" in
+            User) versions_endpoint="/users/${GITHUB_REPOSITORY_OWNER}/packages/container/${package}/versions" ;;
+            Organization) versions_endpoint="/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${package}/versions" ;;
+            *) echo "Unsupported package owner type: ${owner_type}" >&2; exit 1 ;;
+          esac
+
+          versions="$(gh api --paginate --slurp \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "${versions_endpoint}?per_page=100")"
+          candidate_record="$(printf '%s' "${versions}" | jq -cr --arg candidate "${candidate_name}" '
+            [add[] | select((.metadata.container.tags // []) | index($candidate))]
+            | if length == 0 then null elif length == 1 then .[0] else error("candidate tag is not unique") end
+          ')"
+          if [[ "${candidate_record}" == "null" ]]; then
+            echo "No candidate package version was published; cleanup is complete."
+            exit 0
+          fi
+
+          printf '%s' "${candidate_record}" | jq -e '
+            (.metadata.container.tags // []) as $tags
+            | ($tags | length) >= 1
+            and all($tags[]; startswith("quarantine-do-not-deploy-"))
+          ' >/dev/null || {
+            echo "Refusing to delete a candidate version that also has a release locator." >&2
+            exit 1
+          }
+          version_id="$(printf '%s' "${candidate_record}" | jq -er '.id | tostring')"
+          gh api --method DELETE \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2026-03-10" \
+            "${versions_endpoint}/${version_id}"
+          echo "Deleted failed candidate-only GHCR version ${version_id}."

@@ -1,16 +1,21 @@
 import { config as loadEnv } from "dotenv";
-import path from "node:path";
 import { z } from "zod";
 import { resolveOllamaBaseUrl } from "./llmRuntime.js";
+import { resolveRuntimeConfigFilePath } from "./runtimeConfigPath.js";
 
+const runtimeConfigFilePath = resolveRuntimeConfigFilePath(process.env.RUNTIME_CONFIG_FILE);
 if (process.env.SKIP_DOTENV_LOAD !== "true") {
-  loadEnv({ path: path.resolve(process.cwd(), ".env") });
+  loadEnv({ path: runtimeConfigFilePath });
 }
 
 const schema = z.object({
   APP_NAME: z.string().default("Daily EV News Agent (Node)"),
-  APP_HOST: z.string().default("0.0.0.0"),
+  APP_HOST: z.string().default("127.0.0.1"),
   APP_PORT: z.coerce.number().default(8000),
+  INTERNAL_METRICS_ENABLED: z.string().default("false"),
+  INTERNAL_METRICS_HOST: z.string().default("127.0.0.1"),
+  INTERNAL_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(9090),
+  APP_TRUST_PROXY_CIDRS_CSV: z.string().default(""),
   CORS_ALLOWED_ORIGINS_CSV: z.string().default("*"),
   SERVE_DASHBOARD_STATIC: z.string().default("true"),
   MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/daily_ev_news_agent?replicaSet=rs0"),
@@ -25,11 +30,17 @@ const schema = z.object({
   MONGODB_OBSERVABILITY_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).max(300000).default(30000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.string().default("verbose"),
+  RUNTIME_CONFIG_FILE: z.string().optional(),
+  RUNTIME_CONFIG_WRITABLE: z.string().default("true"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
 
   USER_AGENT: z.string().default("DailyEVNewsAgentNode/1.0 (+local-first)"),
-  REQUEST_TIMEOUT_SECONDS: z.coerce.number().default(25),
+  REQUEST_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(120).default(25),
   REQUEST_RATE_LIMIT_SECONDS: z.coerce.number().default(1.5),
+  JS_RENDER_MAX_REQUESTS: z.coerce.number().int().min(1).max(256).default(64),
+  JS_RENDER_MAX_TOTAL_BYTES: z.coerce.number().int().min(1024).max(100_000_000).default(20_000_000),
+  JS_RENDER_MAX_RESPONSE_BYTES: z.coerce.number().int().min(1024).max(10_000_000).default(5_000_000),
+  JS_RENDER_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(4),
 
   INGEST_LOOKBACK_DAYS: z.coerce.number().default(3),
   INGEST_SOURCE_CONCURRENCY: z.coerce.number().int().min(1).max(12).default(4),
@@ -50,7 +61,7 @@ const schema = z.object({
   ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
   ENRICH_CONCURRENCY: z.coerce.number().default(6),
   NEWS_ANALYSIS_AI_ENABLED: z.string().default("false"),
-  NEWS_ANALYSIS_AI_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(300).default(90),
+  NEWS_ANALYSIS_AI_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(90),
   NEWS_ANALYSIS_AI_MAX_INPUT_CHARS: z.coerce.number().int().min(500).max(20000).default(6000),
   PIPELINE_STALE_RUN_MINUTES: z.coerce.number().default(15),
 
@@ -99,14 +110,16 @@ const schema = z.object({
   LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
   LOCAL_LLM_MODEL: z.string().default("qwen3.8:latest"),
   LOCAL_LLM_API_KEY: z.string().optional(),
-  LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().default(300),
+  // Values above the gateway wall-clock ceiling remain parseable for backward
+  // compatibility, but the exported runtime value is clamped to 120 seconds.
+  LOCAL_LLM_TIMEOUT_SECONDS: z.coerce.number().int().min(1).max(600).default(120),
   XAI_API_KEY: z.string().optional(),
   XAI_BASE_URL: z.string().default("https://api.x.ai/v1"),
   XAI_MODEL: z.string().default("grok-4-0709"),
   DEDUP_AI_PROVIDER: z.enum(["none", "local", "openai", "ollama"]).default("none"),
   DEDUP_AI_MODEL: z.string().optional(),
   DEDUP_AI_ENDPOINT_URL: z.string().optional(),
-  DEDUP_AI_TIMEOUT_SECONDS: z.coerce.number().default(15),
+  DEDUP_AI_TIMEOUT_SECONDS: z.coerce.number().int().min(2).max(120).default(15),
   DEDUP_AI_MAX_TOKENS: z.coerce.number().default(260),
   DEDUP_AI_TEMPERATURE: z.coerce.number().default(0),
   DEDUP_AI_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.72),
@@ -146,17 +159,51 @@ const schema = z.object({
   INTERNAL_AUTH_PASSKEY_RP_NAME: z.string().default("Daily EV News Agent"),
   INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().default("http://localhost:8000"),
   INTERNAL_AUTH_PASSKEY_CHALLENGE_TTL_SECONDS: z.coerce.number().default(120),
+  INTERNAL_AUTH_PASSKEY_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
+  INTERNAL_AUTH_PASSKEY_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).max(500).default(30),
+  INTERNAL_AUTH_PASSKEY_RATE_LIMIT_BLOCK_SECONDS: z.coerce.number().int().min(10).max(86400).default(300),
+  X_OAUTH_CALLBACK_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
+  X_OAUTH_CALLBACK_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).max(500).default(20),
+  X_OAUTH_CALLBACK_RATE_LIMIT_BLOCK_SECONDS: z.coerce.number().int().min(10).max(86400).default(300),
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: z.string().default("true"),
   OAUTH2_DPOP_ENABLED: z.string().default("false"),
+  OAUTH2_PUBLIC_ORIGIN: z.string().optional(),
   OAUTH2_ISSUER_URL: z.string().optional(),
   OAUTH2_AUDIENCE: z.string().optional(),
   OAUTH2_REQUIRED_SCOPES_CSV: z.string().default(""),
+  OAUTH2_NEWS_WRITE_SCOPE: z.string().default("news:write"),
+  OAUTH2_SOURCES_MANAGE_SCOPE: z.string().default("sources:manage"),
+  OAUTH2_CPO_MANAGE_SCOPE: z.string().default("cpo:manage"),
+  OAUTH2_PIPELINE_OPERATE_SCOPE: z.string().default("pipeline:operate"),
+  OAUTH2_CATALOG_MANAGE_SCOPE: z.string().default("catalog:manage"),
+  OAUTH2_SCHEDULER_MANAGE_SCOPE: z.string().default("scheduler:manage"),
+  OAUTH2_SYSTEM_OPERATIONS_SCOPE: z.string().default("system:operations"),
+  OAUTH2_SYSTEM_CONFIG_SCOPE: z.string().default("system:config"),
+  OAUTH2_SYSTEM_SECRETS_SCOPE: z.string().default("system:secrets"),
   OAUTH2_JWKS_URI: z.string().optional(),
   OAUTH2_JWKS_JSON: z.string().optional(),
-  OAUTH2_BYPASS_PATHS_CSV: z.string().default("/health,/health/verbose"),
+  OAUTH2_BYPASS_PATHS_CSV: z.string().default("/health"),
   OAUTH2_CLOCK_SKEW_SECONDS: z.coerce.number().default(90),
   OAUTH2_DPOP_MAX_IAT_AGE_SECONDS: z.coerce.number().default(120),
   OAUTH2_DPOP_REPLAY_TTL_SECONDS: z.coerce.number().default(300),
+  // Legacy alias for OAUTH2_DPOP_REPLAY_MAX_PROOFS_PER_PRINCIPAL.
+  OAUTH2_DPOP_REPLAY_CACHE_MAX_ENTRIES: z.coerce.number().int().min(1).max(100_000).optional(),
+  OAUTH2_DPOP_REPLAY_MAX_PRINCIPALS: z.coerce.number().int().min(1).max(100_000).default(4_096),
+  OAUTH2_DPOP_REPLAY_MAX_KEYS_PER_PRINCIPAL: z.coerce.number().int().min(1).max(128).default(8),
+  OAUTH2_DPOP_REPLAY_MAX_PROOFS_PER_PRINCIPAL: z.coerce.number().int().min(1).max(100_000).default(256),
+  EDITORIAL_MCP_MAX_ACTIVE_SESSIONS: z.coerce.number().int().min(1).max(10_000).default(100),
+  EDITORIAL_MCP_MAX_SESSIONS_PER_PRINCIPAL: z.coerce.number().int().min(1).max(100).default(4),
+  EDITORIAL_MCP_MAX_IN_FLIGHT_REQUESTS_PER_SESSION: z.coerce.number().int().min(1).max(128).default(8),
+  EDITORIAL_MCP_MAX_IN_FLIGHT_REQUESTS_PER_PRINCIPAL: z.coerce.number().int().min(1).max(512).default(16),
+  EDITORIAL_MCP_SESSION_IDLE_TTL_SECONDS: z.coerce.number().int().min(30).max(86_400).default(900),
+  EDITORIAL_MCP_SESSION_ABSOLUTE_TTL_SECONDS: z.coerce.number().int().min(60).max(604_800).default(14_400),
+  EDITORIAL_MCP_SESSION_CLEANUP_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3_600).default(30),
+  EDITORIAL_MCP_INITIALIZE_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(3_600).default(60),
+  EDITORIAL_MCP_INITIALIZE_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).max(1_000).default(10),
+  EDITORIAL_MCP_INITIALIZE_RATE_LIMIT_BLOCK_SECONDS: z.coerce.number().int().min(10).max(86_400).default(300),
+  EDITORIAL_MCP_POST_INIT_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(3_600).default(60),
+  EDITORIAL_MCP_POST_INIT_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).max(10_000).default(120),
+  EDITORIAL_MCP_POST_INIT_RATE_LIMIT_BLOCK_SECONDS: z.coerce.number().int().min(10).max(86_400).default(60),
 
   CPO_CATALOG_CSV_PATH: z.string().default("./data/cpo/epdk_licenses_current.csv"),
   EPDK_STATION_API_BASE_URL: z.string().url().default("https://sarjtr.epdk.gov.tr/sarjet/api"),
@@ -242,6 +289,8 @@ const internalAuthRequirePrivateNetwork = parseBooleanFlag(parsed.INTERNAL_AUTH_
 const internalAuthPasskeyEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY_ENABLED, true);
 const internalAuthPasskeyBootstrapEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED, false);
 const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, true);
+const internalMetricsEnabled = parseBooleanFlag(parsed.INTERNAL_METRICS_ENABLED, false);
+const runtimeConfigWritable = parseBooleanFlag(parsed.RUNTIME_CONFIG_WRITABLE, true);
 const mongodbRequireReplicaSet = parseBooleanFlag(parsed.MONGODB_REQUIRE_REPLICA_SET, true);
 const mongodbAutoIndex = parseBooleanFlag(parsed.MONGODB_AUTO_INDEX, false);
 const oauth2DpopEnabled = parseBooleanFlag(parsed.OAUTH2_DPOP_ENABLED, false);
@@ -269,13 +318,20 @@ const ollamaBaseUrl = resolveOllamaBaseUrl({
 
 export const env = {
   ...parsed,
+  LOCAL_LLM_TIMEOUT_SECONDS: Math.min(parsed.LOCAL_LLM_TIMEOUT_SECONDS, 120),
+  RUNTIME_CONFIG_FILE: runtimeConfigFilePath,
+  RUNTIME_CONFIG_WRITABLE: runtimeConfigWritable,
   OLLAMA_BASE_URL: ollamaBaseUrl,
   LOG_LEVEL_RESOLVED: resolvedLogLevel,
   VERBOSE_LOGS: verboseLogs,
   CORS_ALLOWED_ORIGINS: parsed.CORS_ALLOWED_ORIGINS_CSV.split(",")
     .map((value) => value.trim())
     .filter(Boolean),
+  APP_TRUST_PROXY_CIDRS: parsed.APP_TRUST_PROXY_CIDRS_CSV.split(",")
+    .map((value) => value.trim())
+    .filter(Boolean),
   SERVE_DASHBOARD_STATIC: serveDashboardStatic,
+  INTERNAL_METRICS_ENABLED: internalMetricsEnabled,
   MONGODB_REQUIRE_REPLICA_SET: mongodbRequireReplicaSet,
   MONGODB_AUTO_INDEX: mongodbAutoIndex,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,

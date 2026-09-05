@@ -85,6 +85,20 @@ if grep -RniE '(supersecret|changeme|rootPassword:[[:space:]]+[^[:space:]]|admin
 fi
 
 grep -q 'release: kube-prometheus-stack' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'port: metrics' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'observability.daily-ev/scrape: "true"' "${ROOT_DIR}/deploy/k8s/api-service.yaml"
+grep -q 'name: metrics' "${ROOT_DIR}/deploy/k8s/api-service.yaml"
+grep -q 'targetPort: metrics' "${ROOT_DIR}/deploy/k8s/api-service.yaml"
+grep -q 'security.daily-ev-news.io/metrics: "true"' "${ROOT_DIR}/deploy/k8s/network-policy.yaml"
+grep -q 'port: 9090' "${ROOT_DIR}/deploy/k8s/network-policy.yaml"
+grep -q 'INTERNAL_METRICS_ENABLED: "true"' "${ROOT_DIR}/k8s/base/config-map.yaml"
+grep -q 'name: metrics' "${ROOT_DIR}/k8s/base/services.yaml"
+grep -q 'targetPort: metrics' "${ROOT_DIR}/k8s/base/services.yaml"
+grep -q 'containerPort: 9090' "${ROOT_DIR}/k8s/base/stateful-set.yaml"
+grep -q 'path: /ready' "${ROOT_DIR}/k8s/base/stateful-set.yaml"
+grep -q 'security.daily-ev-news.io/metrics: "true"' "${ROOT_DIR}/k8s/base/network-policy.yaml"
+grep -q 'container=~"api|app"' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'timeoutSeconds: 3' "${ROOT_DIR}/deploy/k8s/api-deployment.yaml"
 for reliability_alert in \
   DailyEvNewsMongoQueryLatencyHigh \
   DailyEvNewsMongoPoolSaturation \
@@ -93,17 +107,28 @@ for reliability_alert in \
   DailyEvNewsMongoReplicationLag \
   DailyEvNewsMongoTransactionAbortRate \
   DailyEvNewsOutboxDeliveryStalled \
-  DailyEvNewsDeadLetterOpen
+  DailyEvNewsDeadLetterOpen \
+  DailyEvNewsAuthorizationDenialSpike
 do
   grep -q "alert: ${reliability_alert}" "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 done
 grep -q 'owner: data-reliability' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 grep -q 'owner: platform-reliability' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'owner: security-operations' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 grep -q 'runbook_url: docs/RUNBOOK.md#database-and-delivery-alerts' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
+grep -q 'runbook_url: docs/RUNBOOK.md#security-denial-alerts' "${ROOT_DIR}/k8s/observability/app-observability.yaml"
 grep -q 'pod-security.kubernetes.io/enforce: privileged' "${ROOT_DIR}/k8s/observability/namespace.yaml"
+grep -q 'security.daily-ev-news.io/metrics: "true"' "${ROOT_DIR}/k8s/observability/namespace.yaml"
 grep -q 'readOnly: true' "${RENDER_DIR}/otel-collector.yaml"
 grep -q 'attributes/redact_spans' "${RENDER_DIR}/otel-collector.yaml"
 grep -q 'transform/redact' "${RENDER_DIR}/otel-collector.yaml"
+kubectl kustomize "${ROOT_DIR}/deploy/k8s" >"${RENDER_DIR}/production-api.yaml"
+grep -Eq 'name: daily-ev-news-config-[a-z0-9]+' "${RENDER_DIR}/production-api.yaml"
+grep -Eq 'name: daily-ev-news-secrets-[a-z0-9]+' "${RENDER_DIR}/production-api.yaml"
+if grep -Eq 'name: daily-ev-news-(config|secrets)$' "${RENDER_DIR}/production-api.yaml"; then
+  echo "Production ConfigMap/Secret references must be content hashed" >&2
+  exit 5
+fi
 kubectl kustomize "${ROOT_DIR}/k8s/observability/dashboards" >"${RENDER_DIR}/grafana-reports.yaml"
 grep -q 'Daily EV News Agent - Business Outcomes' "${RENDER_DIR}/grafana-reports.yaml"
 grep -q 'Daily EV News Agent - Technical Operations' "${RENDER_DIR}/grafana-reports.yaml"

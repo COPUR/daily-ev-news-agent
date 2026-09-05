@@ -5,6 +5,7 @@ import type {
   PasskeyAuthorization,
   PasskeyChallengeRecord,
   PasskeyRepositoryPort,
+  PasskeySessionAuthorization,
   WebAuthnPort,
 } from "./ports.js";
 
@@ -98,15 +99,20 @@ export class PasskeyAuthApplicationService {
 
   private async registrationAuthorization(
     context: PasskeyRequestContext,
-    authenticatedUsername?: string,
-  ): Promise<PasskeyAuthorization> {
+    authenticatedSession?: PasskeySessionAuthorization,
+  ): Promise<{
+    authorization: PasskeyAuthorization;
+    sessionSubject: string | null;
+    sessionJti: string | null;
+  }> {
     const credentialCount = await this.repository.countCredentials();
-    const normalizedSubject = String(authenticatedUsername || "").trim();
+    const normalizedSubject = String(authenticatedSession?.username || "").trim();
     if (normalizedSubject) {
       if (normalizedSubject !== this.policy.username) {
         throw new PasskeyAuthError(403, "passkey_subject_invalid", "Authenticated subject cannot manage this passkey account");
       }
-      return "session";
+      const sessionJti = requiredString(authenticatedSession?.jti, "session.jti", 256);
+      return { authorization: "session", sessionSubject: normalizedSubject, sessionJti };
     }
     if (credentialCount > 0 || !this.policy.bootstrapEnabled) {
       throw new PasskeyAuthError(401, "passkey_enrollment_requires_session", "An authenticated session is required to add a passkey");
@@ -114,7 +120,7 @@ export class PasskeyAuthApplicationService {
     if (!context.privateNetwork) {
       throw new PasskeyAuthError(403, "passkey_private_network_required", "First passkey enrollment requires a private or loopback network");
     }
-    return "bootstrap";
+    return { authorization: "bootstrap", sessionSubject: null, sessionJti: null };
   }
 
   async status(context: PasskeyRequestContext) {
@@ -133,9 +139,9 @@ export class PasskeyAuthApplicationService {
     };
   }
 
-  async createRegistrationOptions(context: PasskeyRequestContext, authenticatedUsername?: string) {
+  async createRegistrationOptions(context: PasskeyRequestContext, authenticatedSession?: PasskeySessionAuthorization) {
     const { origin, rpId } = this.resolveOrigin(context.origin);
-    const authorization = await this.registrationAuthorization(context, authenticatedUsername);
+    const authorization = await this.registrationAuthorization(context, authenticatedSession);
     const existingCredentials = await this.repository.listCredentialsByRpId(rpId);
     const existingUserHandle = await this.repository.findUserHandle(this.policy.username);
     const userHandle = existingUserHandle || randomBytes(32).toString("base64url");
@@ -155,7 +161,9 @@ export class PasskeyAuthApplicationService {
       rpId,
       username: this.policy.username,
       userHandle,
-      authorization,
+      authorization: authorization.authorization,
+      sessionSubject: authorization.sessionSubject,
+      sessionJti: authorization.sessionJti,
       expiresAt: new Date(Date.now() + this.policy.challengeTtlMs),
     };
     await this.repository.createChallenge(challenge);
@@ -166,6 +174,7 @@ export class PasskeyAuthApplicationService {
     challengeId: unknown;
     response: unknown;
     displayName?: unknown;
+    authenticatedSession?: PasskeySessionAuthorization;
   }) {
     const { origin } = this.resolveOrigin(input.origin);
     const challengeId = requiredString(input.challengeId, "challengeId", 128);
@@ -182,6 +191,20 @@ export class PasskeyAuthApplicationService {
       }
       if (await this.repository.countCredentials()) {
         throw new PasskeyAuthError(409, "passkey_bootstrap_already_claimed", "The first passkey has already been registered");
+      }
+    } else {
+      const sessionSubject = String(input.authenticatedSession?.username || "").trim();
+      const sessionJti = String(input.authenticatedSession?.jti || "").trim();
+      if (!sessionSubject || !sessionJti) {
+        throw new PasskeyAuthError(401, "passkey_registration_session_required", "An active session is required to complete passkey enrollment");
+      }
+      if (
+        !challenge.sessionSubject
+        || !challenge.sessionJti
+        || challenge.sessionSubject !== sessionSubject
+        || challenge.sessionJti !== sessionJti
+      ) {
+        throw new PasskeyAuthError(403, "passkey_registration_session_mismatch", "Passkey enrollment must be completed by the initiating session");
       }
     }
 
@@ -231,6 +254,8 @@ export class PasskeyAuthApplicationService {
       username: this.policy.username,
       userHandle: null,
       authorization: "session",
+      sessionSubject: null,
+      sessionJti: null,
       expiresAt: new Date(Date.now() + this.policy.challengeTtlMs),
     });
     return { challengeId, options: generated.options };
@@ -261,12 +286,27 @@ export class PasskeyAuthApplicationService {
     if (!verification.verified) {
       throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
     }
-    await this.repository.updateCredentialUsage(
+
+    // A zero-to-zero counter is valid for authenticators that do not implement
+    // signature counters. Once either side is non-zero, the counter must move
+    // strictly forward; the repository then compares-and-swaps the exact value
+    // that was verified so cloned/concurrent authenticators cannot both win.
+    if (
+      (credential.counter !== 0 || verification.newCounter !== 0)
+      && verification.newCounter <= credential.counter
+    ) {
+      throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
+    }
+    const usageUpdated = await this.repository.updateCredentialUsage(
       credential.credentialId,
+      credential.counter,
       verification.newCounter,
       verification.backedUp,
       new Date(),
     );
+    if (!usageUpdated) {
+      throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
+    }
     return { verified: true as const, username: credential.username };
   }
 }

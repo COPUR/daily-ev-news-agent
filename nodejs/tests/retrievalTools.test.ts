@@ -1,7 +1,111 @@
 import { describe, expect, it } from "vitest";
-import { extractReadableTextFromHtml, extractUrlsFromHtml, normalizeDomainInput } from "../src/services/retrievalTools.js";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  chromiumDenyEgressArgs,
+  extractReadableTextFromHtml,
+  extractUrlsFromHtml,
+  normalizeDomainInput,
+  RenderedFetchBudget,
+  renderedUpstreamHeaders,
+} from "../src/services/retrievalTools.js";
 
 describe("retrieval tools", () => {
+  it("routes browser egress through the pinned public HTTP transport", () => {
+    const source = fs.readFileSync(path.resolve("src/services/retrievalTools.ts"), "utf8");
+    expect(source).toContain("startDenyAllBrowserProxy()");
+    expect(source).toContain("args: chromiumDenyEgressArgs(denyProxy.url)");
+    expect(source).toContain('serviceWorkers: "block"');
+    expect(source).toContain('"RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"');
+    expect(source).toContain('context.routeWebSocket("**/*"');
+    expect(source).toContain("await secureGetBuffer({");
+    expect(source).toContain("renderedUpstreamHeaders(browserRequest.headers(), env.USER_AGENT)");
+    expect(source).toContain("authorizeUrl: authorizeNavigation ? authorizeByRobots : undefined");
+    expect(source).toContain('? "robots_disallowed"');
+    expect(source).toContain("signal: renderAbortController.signal");
+    expect(source).toContain("maxRequests: env.JS_RENDER_MAX_REQUESTS");
+    expect(source).not.toMatch(/\[\s*"user-agent"/i);
+    expect(source).not.toContain("await route.continue()");
+  });
+
+  it("forces Chromium through a deny proxy and disables direct DNS/UDP egress", () => {
+    const args = chromiumDenyEgressArgs("http://127.0.0.1:43123");
+    expect(args).toContain("--proxy-server=http://127.0.0.1:43123");
+    expect(args).toContain("--proxy-bypass-list=<-loopback>");
+    expect(args).toContain("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
+    expect(args).toContain("--disable-quic");
+    expect(args).toContain("--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+  });
+
+  it("replaces a page-controlled user-agent with the configured identity", () => {
+    expect(renderedUpstreamHeaders({
+      "user-agent": "Attacker-Controlled-UA/9.9",
+      accept: "text/html",
+      authorization: "Bearer must-not-forward",
+    }, "DailyEVNewsAgentNode/1.0")).toEqual({
+      "User-Agent": "DailyEVNewsAgentNode/1.0",
+      accept: "text/html",
+    });
+  });
+
+  it("bounds rendered request concurrency", async () => {
+    const budget = new RenderedFetchBudget({
+      maxRequests: 4,
+      maxTotalBytes: 8_192,
+      maxResponseBytes: 1_024,
+      maxConcurrency: 2,
+    });
+    const first = await budget.beginRequest();
+    const second = await budget.beginRequest();
+    let thirdResolved = false;
+    const thirdPromise = budget.beginRequest().then((permit) => {
+      thirdResolved = true;
+      return permit;
+    });
+    await Promise.resolve();
+    expect(thirdResolved).toBe(false);
+    first.complete(100);
+    const third = await thirdPromise;
+    expect(thirdResolved).toBe(true);
+    second.complete(100);
+    third.complete(100);
+  });
+
+  it("trips and rejects queued work when the render request budget is exceeded", async () => {
+    const exceeded: string[] = [];
+    const budget = new RenderedFetchBudget({
+      maxRequests: 2,
+      maxTotalBytes: 4_096,
+      maxResponseBytes: 1_024,
+      maxConcurrency: 1,
+      onExceeded: (reason) => exceeded.push(reason),
+    });
+    const first = await budget.beginRequest();
+    const queued = budget.beginRequest();
+    await expect(budget.beginRequest()).rejects.toThrow("js_render_request_budget_exceeded");
+    await expect(queued).rejects.toThrow("js_render_request_budget_exceeded");
+    expect(exceeded).toEqual(["js_render_request_budget_exceeded"]);
+    first.fail();
+  });
+
+  it("atomically reserves and enforces the aggregate rendered-byte budget", async () => {
+    const exceeded: string[] = [];
+    const budget = new RenderedFetchBudget({
+      maxRequests: 4,
+      maxTotalBytes: 2_048,
+      maxResponseBytes: 2_048,
+      maxConcurrency: 1,
+      onExceeded: (reason) => exceeded.push(reason),
+    });
+    const first = await budget.beginRequest();
+    expect(first.maxBytes).toBe(2_048);
+    first.complete(1_024);
+    const second = await budget.beginRequest();
+    expect(second.maxBytes).toBe(1_024);
+    second.complete(1_024);
+    await expect(budget.beginRequest()).rejects.toThrow("js_render_aggregate_byte_budget_exceeded");
+    expect(exceeded).toEqual(["js_render_aggregate_byte_budget_exceeded"]);
+  });
   it("normalizes plain domains with https", () => {
     expect(normalizeDomainInput("example.com")).toBe("https://example.com/");
     expect(normalizeDomainInput("https://example.com/path")).toBe("https://example.com/path");

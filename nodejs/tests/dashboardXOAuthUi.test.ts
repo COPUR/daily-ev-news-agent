@@ -50,13 +50,27 @@ describe("dashboard X OAuth2 setup", () => {
     expect(app).toContain('cleanPath === "/oauth/x/refresh"');
     expect(app).toContain('cleanPath === "/oauth/x/connection"');
     expect(app).not.toContain('cleanPath.startsWith("/oauth/x/")');
-    expect(app).toContain('headers.Authorization = `Bearer ${state.internalAuth.token}`');
+    expect(app).toContain('headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`');
+    expect(app).not.toContain('headers.Authorization = `Bearer ${state.internalAuth.token}`');
+    expect(app).toContain("trustedApiRequestUrl(trustedApiBase, normalizedPath)");
+    expect(app).not.toContain("dashboardApiBaseOverride");
   });
 
   it("keeps refresh tokens server-managed and out of forms and browser storage", () => {
     expect(html).not.toMatch(/<input[^>]+refreshToken/i);
     expect(app).not.toMatch(/localStorage\.setItem\([^\n]*refresh/i);
     expect(app).not.toMatch(/sessionStorage\.setItem\([^\n]*refresh/i);
+    expect(app).not.toContain("sessionStorage.setItem");
     expect(app).toContain("refreshTokenManaged");
+  });
+
+  it("allows only credential-free HTTP(S) targets in dashboard links", () => {
+    expect(app).toContain("function safeExternalHref(value)");
+    expect(app).toContain("!['http:', 'https:'].includes(parsed.protocol)");
+    expect(app).toContain("parsed.username || parsed.password");
+    expect(app).toContain("manualComposer.href = safeExternalHref(request.manualComposerUrl)");
+    expect(app).not.toMatch(
+      /href="\$\{escapeHtml\((?:article\.url|item\.url|link\.url|prepared\.xPostUrl|urlProbe)/,
+    );
   });
 });

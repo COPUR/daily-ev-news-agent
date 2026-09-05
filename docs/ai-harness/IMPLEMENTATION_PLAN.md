@@ -1,6 +1,6 @@
 # AI Harness Implementation Plan
 
-Status: active
+Status: implemented baseline; production cutovers remain
 
 ## Objective
 
@@ -11,12 +11,12 @@ approved article evidence. It cannot invoke tools or mutate external state.
 
 ## Current Observation
 
-| Area | Existing capability | Gap addressed by this plan |
+| Area | Existing capability | Remaining constraint or next gate |
 | --- | --- | --- |
 | Model boundary | `services/llmGateway` provides task-aware provider strategies and DLP policy audits. | Tool use remains denied until a dedicated audited adapter is introduced. |
-| Editorial safety | `editorial.recommendation.v1` frames source data as untrusted and validates JSON, URLs, and DLP. | Approved behavioural fixtures still need to cover the full safety matrix. |
+| Editorial safety | `editorial.recommendation.v1` frames source data as untrusted and validates JSON, URLs, and DLP; approved fixtures cover the documented safety matrix. | Semantic factuality remains an editorial-review responsibility. |
 | Workflow state | Pipeline runs, newsletter approval, publication reservations, and redacted harness runs are durable. | Shadow observations must remain bounded and cannot become approval or publishing inputs. |
-| Development controls | CI runs architecture, DDD, dependency, migration, tests, UAT, eventing, Docker, and CodeQL checks. | Controls need a concise agent guide, a fast local composite command, approved AI fixtures, and actionable task-level feedback. |
+| Development controls | CI runs architecture, DDD, dependency, migration, tests, UAT, eventing-topology, Docker, and CodeQL checks; the agent guide, fast sensor, and fixtures exist. | Extend deterministic sensors when a recurring uncovered boundary failure is found. |
 | Kubernetes | The local profile is non-root, read-only, and uses network policy. | The API pod retains broad HTTPS egress for ingestion; a future harness worker must be isolated. |
 | Inference | A local model compatibility service is available behind the LLM gateway. | Shared GPU inference needs an internal model plane only after measured demand. |
 
@@ -42,10 +42,10 @@ human review. Neither replaces the other.
 
 ### Phase 1: Tool-Free Foundation
 
-- Add `AGENTS.md`, the engineering-harness guide, and this plan/backlog.
-- Add a task-aware LLM gateway API. It accepts a capability policy and rejects
+- [x] Add `AGENTS.md`, the engineering-harness guide, and this plan/backlog.
+- [x] Add a task-aware LLM gateway API. It accepts a capability policy and rejects
   tool execution until a dedicated, audited tool adapter exists.
-- Implement `editorial.recommendation.v1` with a versioned output schema,
+- [x] Implement `editorial.recommendation.v1` with a versioned output schema,
   untrusted-source framing, exact source citations, DLP checks, and focused
   tests.
 
@@ -70,7 +70,7 @@ publishing state.
   numeric claims, malformed JSON, secret-like output, citation drift, Turkish
   output, and provider failure. Semantic factuality remains subject to editorial
   review rather than a claim of deterministic proof.
-- Make `test:harness` a CI gate and add harness metrics to the dashboard.
+- [x] Make `test:harness` a CI gate and add harness metrics to the dashboard.
 - Allow a validated draft to enter the existing newsletter approval workflow;
   retain explicit approval before publication.
 

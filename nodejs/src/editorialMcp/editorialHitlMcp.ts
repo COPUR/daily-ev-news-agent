@@ -21,8 +21,22 @@ import { EditorialSamplingRewriteAgent } from "./editorialSamplingRewriteAgent.j
 
 type EditorialMcpMode = "local_stdio" | "oauth_http";
 type ToolExtra = McpToolNotificationExtra & {
-  authInfo?: { scopes: string[]; extra?: Record<string, unknown> };
+  authInfo?: {
+    clientId: string;
+    scopes: string[];
+    expiresAt?: number;
+    extra?: Record<string, unknown>;
+  };
 };
+
+type InvocationAuthorization = Readonly<{
+  mode: EditorialMcpMode;
+  actor: string;
+  clientId: string;
+  subject: string;
+  requiredScope: string;
+  expiresAt: number;
+}>;
 
 export type EditorialHitlMcpOptions = {
   mode?: EditorialMcpMode;
@@ -101,23 +115,75 @@ function preview(value: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 3)}...`;
 }
 
-function invocationActor(
+function boundedAuthIdentity(value: unknown, name: string): string {
+  const normalized = String(value || "").trim();
+  if (!normalized || normalized.length > 256 || /[\u0000-\u001f\u007f]/.test(normalized)) {
+    throw new XApprovalValidationError(`Authenticated MCP ${name} is missing or invalid.`);
+  }
+  return normalized;
+}
+
+function assertUnexpired(expiresAt: number): void {
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() / 1000) {
+    throw new XApprovalValidationError("Authenticated MCP access token expired before action completion.");
+  }
+}
+
+function invocationAuthorization(
   options: EditorialHitlMcpOptions,
   extra: ToolExtra,
   requiredScope: "read" | "review" | "publish",
   localActor: string,
-): string {
-  if ((options.mode ?? "local_stdio") === "local_stdio") return localActor;
+): InvocationAuthorization {
+  const mode = options.mode ?? "local_stdio";
+  if (mode === "local_stdio") {
+    return Object.freeze({
+      mode,
+      actor: localActor,
+      clientId: "",
+      subject: "",
+      requiredScope: "",
+      expiresAt: Number.POSITIVE_INFINITY,
+    });
+  }
   const auth = extra.authInfo;
   const scope = options.scopes?.[requiredScope];
   if (!auth || !scope || !auth.scopes.includes(scope)) {
     throw new XApprovalValidationError(`Authenticated MCP identity lacks ${requiredScope} scope.`);
   }
-  const subject = String(auth.extra?.subject || "").trim();
+  const subject = boundedAuthIdentity(auth.extra?.subject, "subject");
+  const clientId = boundedAuthIdentity(auth.clientId, "client ID");
   if (!/^[a-zA-Z0-9._:@ -]{2,120}$/.test(subject)) {
     throw new XApprovalValidationError("Authenticated MCP subject is missing or invalid.");
   }
-  return `oauth:${subject}`.slice(0, 80);
+  const expiresAt = Number(auth.expiresAt);
+  assertUnexpired(expiresAt);
+  return Object.freeze({
+    mode,
+    actor: `oauth:${subject}`.slice(0, 80),
+    clientId,
+    subject,
+    requiredScope: scope,
+    expiresAt,
+  });
+}
+
+function assertInvocationAuthorizationActive(
+  authorization: InvocationAuthorization,
+  extra: ToolExtra,
+): void {
+  if (authorization.mode === "local_stdio") return;
+  const auth = extra.authInfo;
+  if (
+    !auth
+    || auth.clientId !== authorization.clientId
+    || auth.extra?.subject !== authorization.subject
+    || auth.expiresAt !== authorization.expiresAt
+    || !auth.scopes.includes(authorization.requiredScope)
+  ) {
+    throw new XApprovalValidationError("Authenticated MCP identity changed before action completion.");
+  }
+  assertUnexpired(authorization.expiresAt);
 }
 
 export function createEditorialHitlMcpServer(
@@ -143,7 +209,7 @@ export function createEditorialHitlMcpServer(
     return execute(async () => {
       notifier.assertActive();
       await notifier.checkpoint(15, "editorial.queue.started");
-      invocationActor(options, extra, "read", "codex-mcp-operator");
+      invocationAuthorization(options, extra, "read", "codex-mcp-operator");
       notifier.assertActive();
       await notifier.checkpoint(45, "editorial.queue.querying");
       const drafts = await service.list(args);
@@ -169,7 +235,8 @@ export function createEditorialHitlMcpServer(
       if (!server.server.getClientCapabilities()?.sampling) {
         throw new XApprovalValidationError("prepare_tesla_x_drafts requires an MCP client with Sampling capability.");
       }
-      const requestedBy = invocationActor(options, extra, "review", "codex-mcp-operator");
+      const authorization = invocationAuthorization(options, extra, "review", "codex-mcp-operator");
+      const requestedBy = authorization.actor;
       await notifier.checkpoint(10, "editorial.prepare.capability_checked");
       notifier.assertActive();
       await notifier.checkpoint(15, "editorial.prepare.querying");
@@ -177,9 +244,13 @@ export function createEditorialHitlMcpServer(
       let samplingEventCount = 0;
       const maximumSamplingEvents = args.maxItems * 4;
       const samplingRewriteAgent = new EditorialSamplingRewriteAgent(
-        (params, requestOptions) => server.server.createMessage(params, requestOptions),
+        (params, requestOptions) => server.server.createMessage(params, {
+          ...requestOptions,
+          relatedRequestId: extra.requestId,
+        }),
         {
           signal: extra.signal,
+          assertAuthorized: () => assertInvocationAuthorizationActive(authorization, extra),
           onPhase: async ({ phase, status }) => {
             notifier.assertActive();
             samplingEventCount += 1;
@@ -195,6 +266,7 @@ export function createEditorialHitlMcpServer(
         ...args,
         requestedBy,
       }, samplingRewriteAgent, { signal: extra.signal });
+      assertInvocationAuthorizationActive(authorization, extra);
       await notifier.checkpoint(95, "editorial.prepare.finalizing", {
         candidates: result.candidateCount,
         created: result.createdCount,
@@ -216,6 +288,11 @@ export function createEditorialHitlMcpServer(
   }, async ({ draftId }, extra) => {
     const notifier = createGuardedMcpToolNotifier(server, extra);
     try {
+      // Authorize before reading a draft or eliciting a human response. In
+      // local stdio mode the empty marker preserves the form-entered reviewer;
+      // OAuth mode returns the authoritative subject-bound actor.
+      const authorization = invocationAuthorization(options, extra, "review", "");
+      const authenticatedActor = authorization.actor;
       notifier.assertActive();
       await notifier.checkpoint(10, "editorial.review.started");
       const draft = await service.getDraft(draftId);
@@ -269,7 +346,13 @@ export function createEditorialHitlMcpServer(
           },
           required: ["reviewer", "decision", "confirmation"],
         },
-      }, { signal: extra.signal, timeout: 600_000, maxTotalTimeout: 600_000 });
+      }, {
+        signal: extra.signal,
+        timeout: 600_000,
+        maxTotalTimeout: 600_000,
+        relatedRequestId: extra.requestId,
+      });
+      assertInvocationAuthorizationActive(authorization, extra);
       if (elicitation.action !== "accept" || !elicitation.content) {
         await notifier.checkpoint(100, "editorial.review.completed");
         return success({ draft, reviewed: false, reason: elicitation.action });
@@ -279,10 +362,11 @@ export function createEditorialHitlMcpServer(
       const content = elicitation.content as Record<string, unknown>;
       const decision = content.decision === "approve" ? "approve" : content.decision === "reject" ? "reject" : null;
       if (!decision) throw new XApprovalValidationError("Human review returned an unsupported decision.");
+      assertInvocationAuthorizationActive(authorization, extra);
       const reviewed = await service.decide({
         draftId,
         decision,
-        reviewer: invocationActor(options, extra, "review", String(content.reviewer || "")),
+        reviewer: authenticatedActor || String(content.reviewer || ""),
         confirmation: String(content.confirmation || ""),
         note: content.note == null ? null : String(content.note),
       });
@@ -304,6 +388,11 @@ export function createEditorialHitlMcpServer(
   }, async ({ draftId }, extra) => {
     const notifier = createGuardedMcpToolNotifier(server, extra);
     try {
+      // Scope/identity checks precede draft disclosure and final-action
+      // elicitation, preventing read-only clients from triggering privileged
+      // prompts or learning privileged workflow state.
+      const authorization = invocationAuthorization(options, extra, "publish", "");
+      const authenticatedActor = authorization.actor;
       notifier.assertActive();
       await notifier.checkpoint(10, "editorial.publish.started");
       const draft = await service.getDraft(draftId);
@@ -348,7 +437,13 @@ export function createEditorialHitlMcpServer(
           },
           required: ["actor", "confirmation"],
         },
-      }, { signal: extra.signal, timeout: 600_000, maxTotalTimeout: 600_000 });
+      }, {
+        signal: extra.signal,
+        timeout: 600_000,
+        maxTotalTimeout: 600_000,
+        relatedRequestId: extra.requestId,
+      });
+      assertInvocationAuthorizationActive(authorization, extra);
       if (elicitation.action !== "accept" || !elicitation.content) {
         await notifier.checkpoint(100, "editorial.publish.completed");
         return success({ draft, published: false, alreadyPosted: false, reason: elicitation.action });
@@ -356,9 +451,10 @@ export function createEditorialHitlMcpServer(
       notifier.assertActive();
       await notifier.checkpoint(60, "editorial.publish.publishing");
       const content = elicitation.content as Record<string, unknown>;
+      assertInvocationAuthorizationActive(authorization, extra);
       const result = await service.publish({
         draftId,
-        actor: invocationActor(options, extra, "publish", String(content.actor || "")),
+        actor: authenticatedActor || String(content.actor || ""),
         confirmation: String(content.confirmation || ""),
       });
       await notifier.checkpoint(100, "editorial.publish.completed");

@@ -1,16 +1,21 @@
 import { createDpopProof } from "./dpop";
 import type { OAuthClient, TokenState } from "./oauthClient";
 
-const TOKEN_STORAGE_KEY = "daily_ev_ui.oauth_tokens.v1";
-
 export class ApiTokenManager {
   private oauth: OAuthClient;
+  private readonly apiOrigin: string;
   private state: TokenState | null;
   private resourceNonce = "";
+  private refreshPromise: Promise<string> | null = null;
 
-  constructor(oauth: OAuthClient) {
+  constructor(oauth: OAuthClient, apiBaseUrl: string) {
     this.oauth = oauth;
-    this.state = this.loadFromStorage();
+    const configuredApi = new URL(apiBaseUrl, window.location.origin);
+    if (!["http:", "https:"].includes(configuredApi.protocol) || configuredApi.username || configuredApi.password) {
+      throw new Error("Configured API URL is not eligible for authenticated requests.");
+    }
+    this.apiOrigin = configuredApi.origin;
+    this.state = null;
   }
 
   get tokenState(): TokenState | null {
@@ -19,11 +24,7 @@ export class ApiTokenManager {
 
   set tokenState(next: TokenState | null) {
     this.state = next;
-    if (!next) {
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-      return;
-    }
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(next));
+    if (!next) this.resourceNonce = "";
   }
 
   clear() {
@@ -37,6 +38,38 @@ export class ApiTokenManager {
     return true;
   }
 
+  private async refreshActiveToken(rejectedAccessToken?: string): Promise<string> {
+    const current = this.tokenState;
+    if (!current) {
+      throw new Error("No token session. Please login.");
+    }
+
+    // A concurrent request may already have rotated the access/refresh token.
+    if (rejectedAccessToken && current.accessToken !== rejectedAccessToken) {
+      return current.accessToken;
+    }
+
+    if (!current.refreshToken) {
+      throw new Error("Token expired and refresh token is missing. Please login again.");
+    }
+
+    if (this.refreshPromise) return this.refreshPromise;
+    const refreshState = current;
+    this.refreshPromise = (async () => {
+      const refreshed = await this.oauth.refreshToken(refreshState);
+      if (this.tokenState === refreshState || this.tokenState?.accessToken === refreshState.accessToken) {
+        this.tokenState = refreshed;
+      }
+      if (!this.tokenState) {
+        throw new Error("Token session ended while refresh was in progress.");
+      }
+      return this.tokenState.accessToken;
+    })().finally(() => {
+      this.refreshPromise = null;
+    });
+    return this.refreshPromise;
+  }
+
   async ensureActiveToken(minValiditySeconds = 45): Promise<string> {
     const current = this.tokenState;
     if (!current) {
@@ -47,23 +80,23 @@ export class ApiTokenManager {
     if (!expiresSoon) {
       return current.accessToken;
     }
-
-    if (!current.refreshToken) {
-      throw new Error("Token expired and refresh token is missing. Please login again.");
-    }
-
-    const refreshed = await this.oauth.refreshToken(current.refreshToken, current.keyPair);
-    this.tokenState = refreshed;
-    return refreshed.accessToken;
+    return this.refreshActiveToken(current.accessToken);
   }
 
-  async authorizeApiFetch(pathOrUrl: string, init?: RequestInit): Promise<Response> {
+  async authorizeApiFetch(
+    pathOrUrl: string,
+    init?: RequestInit,
+    options: { internalSessionToken?: string } = {},
+  ): Promise<Response> {
     const current = this.tokenState;
     if (!current) {
       throw new Error("No token session. Please login.");
     }
 
     const requestUrl = new URL(pathOrUrl, window.location.origin).toString();
+    if (new URL(requestUrl).origin !== this.apiOrigin) {
+      throw new Error("Refusing to send OAuth/DPoP credentials to an unconfigured API origin.");
+    }
     const send = async (accessToken: string, nonce?: string) => {
       const tokenState = this.tokenState;
       if (!tokenState) throw new Error("No token session. Please login.");
@@ -78,10 +111,18 @@ export class ApiTokenManager {
       const headers = new Headers(init?.headers || {});
       headers.set("Authorization", `DPoP ${accessToken}`);
       headers.set("DPoP", dpopProof);
+      const internalSessionToken = String(options.internalSessionToken || "").trim();
+      if (internalSessionToken) {
+        headers.set("X-Internal-Authorization", `Bearer ${internalSessionToken}`);
+      }
 
       return fetch(requestUrl, {
         ...init,
         headers,
+        redirect: "error",
+        credentials: "omit",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
       });
     };
 
@@ -95,22 +136,10 @@ export class ApiTokenManager {
     }
 
     if (response.status === 401 && this.tokenState?.refreshToken) {
-      accessToken = await this.ensureActiveToken(0);
+      accessToken = await this.refreshActiveToken(accessToken);
       response = await send(accessToken, this.resourceNonce || undefined);
     }
 
     return response;
-  }
-
-  private loadFromStorage(): TokenState | null {
-    const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as TokenState;
-      if (!parsed?.accessToken) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
   }
 }

@@ -88,6 +88,7 @@ export type McpToolSafeDetails = Partial<Record<
 
 export type McpToolNotificationExtra = {
   signal: AbortSignal;
+  requestId: string | number;
   sessionId?: string;
   _meta?: { progressToken?: string | number; [key: string]: unknown };
   sendNotification(notification: {

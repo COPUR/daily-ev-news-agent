@@ -15,7 +15,7 @@ import { createCpoPricingEngineRouter } from "./cpoPricingEngine.js";
 import { createEpdkStationsRouter } from "./epdkStations.js";
 import { createCatalogRouter } from "./catalog.js";
 import { createDedupEngineRouter } from "./dedupEngine.js";
-import { createHealthRouter } from "./health.js";
+import { createLivenessHealthRouter, createOperationalHealthRouter } from "./health.js";
 import { createLocalLlmRouter } from "./localLlm.js";
 import { createNewsletterRouter } from "./newsletter.js";
 import { createPipelineRouter } from "./pipeline.js";
@@ -24,7 +24,7 @@ import { createPostsRouter } from "./posts.js";
 import { createSourcesRouter } from "./sources.js";
 import { createScraperImprovementsRouter } from "./scraperImprovements.js";
 import { createSystemRouter } from "./system.js";
-import { createOAuthDpopAuthMiddleware } from "../security/oauthDpop.js";
+import { createOAuthDpopAuthMiddleware, createOAuthScopeAuthorizationMiddleware } from "../security/oauthDpop.js";
 import { parseBooleanQuery, sendError } from "./http.js";
 import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
 import { createXOAuthAdminRouter, createXOAuthCallbackRouter } from "./xOAuth.js";
@@ -32,6 +32,7 @@ import { createPasskeyAuthRouter } from "./passkeyAuth.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
 import { scraperImprovementApplication } from "../services/scraperImprovement/index.js";
 import { pendingArticleEnrichmentFilter } from "../infrastructure/mongodb/articleEnrichmentQuery.js";
+import { assertOperationalRoutesProtected } from "../security/operationalRoutePolicy.js";
 
 function parseArticle(article: Record<string, any>) {
   const { _id, embedding, variants, relatedLinks, ...publicArticle } = article;
@@ -79,12 +80,22 @@ async function loadArticleDetail(articleId: string) {
 }
 
 export function createApiRouter() {
+  assertOperationalRoutesProtected({
+    nodeEnv: env.NODE_ENV,
+    oauthDpopEnabled: env.OAUTH2_DPOP_ENABLED,
+    bypassPaths: env.OAUTH2_BYPASS_PATHS,
+  });
   const router = Router();
-  router.use(createHealthRouter());
-  router.use(createMetricsRouter());
+  // Only status-only liveness/readiness responses are public. Diagnostics and
+  // public-listener metrics are registered after both OAuth layers; cluster
+  // Prometheus uses the separately network-isolated metrics listener.
+  router.use(createLivenessHealthRouter());
   router.use(createPasskeyAuthRouter());
   router.use(createXOAuthCallbackRouter());
   router.use(createOAuthDpopAuthMiddleware());
+  router.use(createOAuthScopeAuthorizationMiddleware());
+  router.use(createOperationalHealthRouter());
+  router.use(createMetricsRouter());
   router.use(createXOAuthAdminRouter());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
   router.use("/epdk", createEpdkStationsRouter());

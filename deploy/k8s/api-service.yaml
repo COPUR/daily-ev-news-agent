@@ -3,6 +3,10 @@ kind: Service
 metadata:
   name: daily-ev-news-app
   namespace: daily-ev-news
+  labels:
+    app.kubernetes.io/name: daily-ev-news-agent
+    app.kubernetes.io/component: api
+    observability.daily-ev/scrape: "true"
 spec:
   selector:
     app: daily-ev-news-app
@@ -10,3 +14,6 @@ spec:
     - name: http
       port: 8000
       targetPort: 8000
+    - name: metrics
+      port: 9090
+      targetPort: metrics

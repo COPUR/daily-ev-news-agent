@@ -42,8 +42,10 @@ npm test
 npm run build
 ```
 
-`verify:fast` is the local engineering-harness check. CI remains the complete
-release gate and additionally runs UAT, eventing, container, and CodeQL checks.
+`verify:fast` is the local engineering-harness check. The reusable CI workflow is
+the implemented release-admission gate and additionally runs UAT, eventing, and
+container checks. CodeQL and secret scanning remain independently triggered
+workflows and are also reusable exact-revision release-admission gates.
 
 ## Change Checklist
 

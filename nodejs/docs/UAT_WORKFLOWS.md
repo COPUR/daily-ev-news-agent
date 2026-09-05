@@ -1,6 +1,7 @@
 # UAT: Documented Use Cases and Workflows
 
-This document consolidates the currently documented use cases/workflows and maps them to UAT coverage.
+This document consolidates the currently documented use cases/workflows through
+WF-24/UC9 and maps them to UAT coverage.
 
 ## 1) Documentation Sources Audited
 
@@ -29,6 +30,7 @@ This document consolidates the currently documented use cases/workflows and maps
 | UC6A | Editor | Approve and Post One News Item | Guarded rewrite + one `posted_news` ledger row |
 | UC7 | Editor | Manual Lifecycle Actions | Manual posted/delete/rollback |
 | UC8 | Scheduler | Scheduled Pipeline Execution | Automated daily run |
+| UC9 | Verified local operator | Preview, confirm, observe, or retry bounded pipeline ingestion through MCP | Transactional command receipt and attributable ingestion-only execution |
 
 ## 3) Documented Workflow Inventory
 
@@ -58,6 +60,7 @@ This document consolidates the currently documented use cases/workflows and maps
 | WF-21 | Release image workflow (multi-arch GHCR) | `docs/CI_CD.md`, `nodejs/docs/CI_CD.md` |
 | WF-22 | Deployment + backup + rollback | `nodejs/docs/DEPLOYMENT_GUIDE.md` |
 | WF-23 | Post-pull smoke checklist | `nodejs/docs/SMOKE_TEST.md` |
+| WF-24 | Governed local Pipeline Operations MCP | `docs/PIPELINE_OPERATIONS_MCP.md`, `docs/architecture/ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md` |
 
 ### 3.1 Sequence Diagram Coverage
 
@@ -74,11 +77,22 @@ Related workflows share a sequence diagram when they execute within the same par
 Automated script:
 - `nodejs/scripts/runUatWorkflows.mjs`
 
+The primary script covers UAT-001 through UAT-011. WF-24/UC9 uses the separate
+deterministic Pipeline Operations MCP suite so its mutation guardrails and durable
+command workflow remain explicit.
+
 Run:
 
 ```bash
 cd $REPO_ROOT/nodejs
 npm run test:uat
+```
+
+WF-24/UC9:
+
+```bash
+cd $REPO_ROOT/nodejs
+npm run test:uat:pipeline-operations
 ```
 
 Optional flags:
@@ -140,6 +154,7 @@ Generated report:
 | UAT-009 Runtime Config Update (No-op) | WF-18 |
 | UAT-010 Local LLM Workflow Surface | WF-19 |
 | UAT-011 Runbook/API Parity: Recover Route | WF-07 docs parity check |
+| UAT-012 Governed Pipeline Operations MCP | WF-24 / UC9 (`npm run test:uat:pipeline-operations`) |
 
 ## 5) Manual UAT (Credential/External/Operational)
 
@@ -147,7 +162,8 @@ The following remain manual (or environment-gated) by design:
 
 - WF-01, WF-02, WF-03: startup workflows on target host(s)
 - WF-06: source connector preview quality validation
-- WF-07: sync pipeline run path (`POST /pipeline/run`)
+- WF-07: governed pipeline prepare/confirm/accept path (including the
+  `POST /pipeline/run` compatibility alias)
 - WF-09: scheduler trigger validation at cron boundary
 - WF-14: refine quality checks across provider configurations
 - WF-15: authorize transition validation with citation constraints
@@ -159,5 +175,6 @@ The following remain manual (or environment-gated) by design:
 
 ## 6) Documentation Parity Note
 
-`POST /pipeline/runs/<run_id>/recover` is implemented in `nodejs/src/routes/pipeline.ts`.
-UAT case `UAT-011` validates route reachability by probing a non-existent run id.
+`POST /pipeline/runs/<run_id>/recover` is implemented in `nodejs/src/routes/pipeline.ts`
+as an authenticated, exact-confirmation `retry_failed_sources` command. Source
+IDs are derived by the application service from the persisted failed run.
