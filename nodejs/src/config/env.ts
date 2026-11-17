@@ -2,6 +2,7 @@ import { config as loadEnv } from "dotenv";
 import { z } from "zod";
 import { resolveOllamaBaseUrl } from "./llmRuntime.js";
 import { resolveRuntimeConfigFilePath } from "./runtimeConfigPath.js";
+import { DEFAULT_EXPECTED_X_USERNAME, normalizeExpectedXUsername } from "./xAccount.js";
 
 const runtimeConfigFilePath = resolveRuntimeConfigFilePath(process.env.RUNTIME_CONFIG_FILE);
 if (process.env.SKIP_DOTENV_LOAD !== "true") {
@@ -132,6 +133,7 @@ const schema = z.object({
   TWITTER_ACCESS_TOKEN: z.string().optional(),
   TWITTER_ACCESS_TOKEN_SECRET: z.string().optional(),
   TWITTER_POST_HANDLE: z.string().optional(),
+  EXPECTED_X_USERNAME: z.string().default(DEFAULT_EXPECTED_X_USERNAME),
   TWITTER_OAUTH2_CLIENT_ID: z.string().optional(),
   TWITTER_OAUTH2_CLIENT_SECRET: z.string().optional(),
   TWITTER_OAUTH2_REDIRECT_URI: z.string().default("http://127.0.0.1:8000/oauth/x/callback"),
@@ -318,6 +320,7 @@ const ollamaBaseUrl = resolveOllamaBaseUrl({
 
 export const env = {
   ...parsed,
+  EXPECTED_X_USERNAME: normalizeExpectedXUsername(parsed.EXPECTED_X_USERNAME),
   LOCAL_LLM_TIMEOUT_SECONDS: Math.min(parsed.LOCAL_LLM_TIMEOUT_SECONDS, 120),
   RUNTIME_CONFIG_FILE: runtimeConfigFilePath,
   RUNTIME_CONFIG_WRITABLE: runtimeConfigWritable,

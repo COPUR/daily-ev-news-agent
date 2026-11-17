@@ -33,11 +33,11 @@ Service -> Ledger : pending_approval -> approved|rejected
 
 Human -> Client : publish approved draft
 Client -> MCP : publish_tesla_x_draft(draftId)
-MCP -> Human : second form with full text, hash, @steerf0cus
+MCP -> Human : second form with full text, hash, @ev_news_editorial
 Human --> MCP : exact hash-bound publication phrase
 MCP -> Service : actor + confirmation
 Service -> XAdapter : account/scope/expiry preflight
-XAdapter --> Service : @steerf0cus ready
+XAdapter --> Service : @ev_news_editorial ready
 Service -> Ledger : approved|failed -> posting (conditional)
 note right of Service
   Exact stored text only.

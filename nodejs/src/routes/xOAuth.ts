@@ -1,5 +1,6 @@
 import { Router, type Request } from "express";
-import { EXPECTED_X_USERNAME, REQUIRED_X_OAUTH_SCOPES } from "../services/xOAuth/service.js";
+import { REQUIRED_X_OAUTH_SCOPES } from "../services/xOAuth/service.js";
+import { resolveExpectedXUsername } from "../config/xAccount.js";
 import { xOAuthService } from "../services/xOAuth/index.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
 import { xOAuthAudit } from "../infrastructure/observability/xOAuthAudit.js";
@@ -84,7 +85,7 @@ export function createXOAuthAdminRouter(
       await authorize(request);
       const result = await service.startConnection();
       xOAuthAudit.connectionStarted({
-        expectedUsername: EXPECTED_X_USERNAME,
+        expectedUsername: resolveExpectedXUsername(),
         scopeCount: REQUIRED_X_OAUTH_SCOPES.length,
         expiresAt: result.expiresAt,
       });

@@ -17,7 +17,7 @@ an editorial approval is not sufficient evidence for a public X side effect.
 2. Extend only `daily_ev_editorial_hitl` with `publish_tesla_x_draft`.
 3. Accept only `draftId` as the tool argument. Obtain publication actor and the
    immutable confirmation phrase from a second MCP form elicitation.
-4. Bind confirmation to draft ID, full content SHA-256, and `@steerf0cus`.
+4. Bind confirmation to draft ID, full content SHA-256, and the configured managed X account (`EXPECTED_X_USERNAME`, default `@ev_news_editorial`).
 5. Repeat X OAuth account, scope, and token-expiry preflight before mutation.
 6. Transition `approved|failed -> posting` with one conditional MongoDB update.
    Concurrent callers cannot both obtain publication authority.

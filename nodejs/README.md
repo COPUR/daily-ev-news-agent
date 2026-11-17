@@ -202,8 +202,8 @@ managed secret boundary.
 ## Managed X OAuth2 publishing
 
 The dashboard `Install > X account` step supports the official X OAuth 2.0
-Authorization Code flow with PKCE for the single managed account
-`@steerf0cus`.
+Authorization Code flow with PKCE for the single managed account configured via
+`EXPECTED_X_USERNAME` (default `@ev_news_editorial`).
 
 Configure the X developer application as follows:
 
@@ -223,9 +223,9 @@ Workflow:
 
 1. Authenticate in the dashboard `Administration` tab.
 2. Enter the OAuth2 Client ID and Client Secret under `Install > X account`.
-3. Select `Save app credentials`, then `Connect @steerf0cus with X`.
+3. Select `Save app credentials`, then `Connect @ev_news_editorial with X` (or the configured `EXPECTED_X_USERNAME`).
 4. Authorize the app on X. The callback calls `/2/users/me` and rejects any
-   account other than `@steerf0cus`.
+   account other than the configured `EXPECTED_X_USERNAME` (default `@ev_news_editorial`).
 5. The encrypted refresh token is used automatically near access-token expiry;
    an authenticated operator can also select `Refresh X access` without seeing
    or entering the refresh token.
@@ -466,7 +466,7 @@ dedup, Turkish localization, and daily-post drafting. The overlay enables:
 
 Structured Qwen calls use `think:false` and provider JSON Schema constraints to
 keep the final JSON channel bounded and parseable. Turkish newsletter and X
-drafting apply the versioned `steerf0cus-communication-v1` prompt policy. The
+drafting apply the versioned `editorial-communication-v1` prompt policy. The
 first local pass develops an engineering thesis; a second evidence-editor pass
 removes unsupported mechanisms and first-person claims. Newsletter formatting
 may use one final bounded repair pass only when deterministic validation rejects
@@ -502,7 +502,7 @@ Dashboard additions:
 
 Workflow:
 
-1. Open `Advanced > Newsletter Workspace` and confirm that the HITL X desk reports `@steerf0cus ready`.
+1. Open `Advanced > Newsletter Workspace` and confirm that the HITL X desk reports `@ev_news_editorial ready` (or the configured `EXPECTED_X_USERNAME`).
 2. Click `X taslağını hazırla`. The agent creates the final Turkish text and the service stores it as `posted_news.pending_approval`; X is not called.
 3. Inspect the exact text, model/mode metadata, source URL, and content fingerprint shown on the card.
 4. Click `Bu metni onayla ve X'te yayınla`. This second click is the explicit human publication decision bound to the stored row and content hash.
@@ -514,7 +514,7 @@ Guardrails:
 - Premium X drafts are bounded by `X_PREMIUM_POST_MAX_CHARACTERS` (default and hard maximum `1200`).
 - The source URL is optional in public text. If the model includes a URL, it must be the one approved source URL and may appear only once; the source remains mandatory in `posted_news` and the audit/review UI.
 - Qwen receives bounded title, summary, full text, extracted facts, and entities. It has no browser, shell, secret, or infrastructure tools; "research" means evidence analysis and cross-checking within that approved context.
-- The `steerf0cus-communication-v1` policy requires one engineering/system thesis, rejects generic PR phrases and unsupported first-person claims, and limits decorative emoji/hashtags.
+- The `editorial-communication-v1` policy requires one engineering/system thesis, rejects generic PR phrases and unsupported first-person claims, and limits decorative emoji/hashtags.
 - Secret-like literals, email addresses, and phone numbers block the side effect.
 - Image inputs require public HTTPS DNS resolution and reject private hosts, credentials, nonstandard ports, and signed/secret query parameters.
 - `posting` and `uncertain` documents cannot be retried automatically, preventing duplicate posts after ambiguous X timeouts.

@@ -24,7 +24,7 @@ describe("X publisher OAuth2 adapter selection", () => {
   it("publishes through the connected PKCE account before legacy credentials", async () => {
     const publish = vi.fn(async () => ({
       tweetId: "x-42",
-      url: "https://x.com/steerf0cus/status/x-42",
+      url: "https://x.com/ev_news_editorial/status/x-42",
       postedAt: "2026-08-08T18:00:00.000Z",
     }));
     oauthServiceFactory.mockReturnValue({ publish });

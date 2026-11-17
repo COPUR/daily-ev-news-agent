@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildTurkishLocalLlmPrompt, parseTurkishLocalLlmOutput } from "../src/services/articleVariants.js";
 
 describe("article variant local Turkish prompt", () => {
-  it("builds the strict steerF0cus Turkish EV briefing contract", () => {
+  it("builds the strict editorial Turkish EV briefing contract", () => {
     const prompt = buildTurkishLocalLlmPrompt({
       article: {
         title: "Tesla updates BMS strategy",

@@ -148,13 +148,13 @@ describe("XApprovalService", () => {
     const publishing = {
       preflight: vi.fn(async () => ({
         connected: true as const,
-        username: "steerf0cus",
+        username: "ev_news_editorial",
         scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
         accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
       })),
       post: vi.fn(async () => ({
         tweetId: "1900000000000000000",
-        url: "https://x.com/steerf0cus/status/1900000000000000000",
+        url: "https://x.com/ev_news_editorial/status/1900000000000000000",
         postedAt: now.toISOString(),
       })),
     };
@@ -179,7 +179,7 @@ describe("XApprovalService", () => {
     expect(repo.activateForPublishing).toHaveBeenCalledWith(expect.objectContaining({
       id: approved.id,
       contentHash: approved.contentHash,
-      account: "steerf0cus",
+      account: "ev_news_editorial",
       confirmationSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     }));
   });
@@ -204,7 +204,7 @@ describe("XApprovalService", () => {
     (repo.findById as ReturnType<typeof vi.fn>).mockResolvedValue(approved);
     publishing.preflight.mockResolvedValue({
       connected: true,
-      username: "steerf0cus",
+      username: "ev_news_editorial",
       scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
       accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
     });
@@ -236,7 +236,7 @@ describe("XApprovalService", () => {
       draftId: approved.id,
       actor: "local-human-reviewer",
       confirmation: xApprovalPublishConfirmationPhrase(approved),
-    })).rejects.toThrow(/@steerf0cus/i);
+    })).rejects.toThrow(/@ev_news_editorial/i);
     expect(repo.activateForPublishing).not.toHaveBeenCalled();
     expect(publishing.post).not.toHaveBeenCalled();
   });

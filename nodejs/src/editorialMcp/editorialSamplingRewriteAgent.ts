@@ -6,10 +6,10 @@ import type {
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { env } from "../config/env.js";
 import {
-  buildSteerf0cusXPostPrompt,
-  buildSteerf0cusXRevisionPrompt,
-  STEERF0CUS_COMMUNICATION_SKILL_VERSION,
-} from "../services/editorialStyle/steerf0cusCommunication.js";
+  buildEditorialXPostPrompt,
+  buildEditorialXRevisionPrompt,
+  EDITORIAL_COMMUNICATION_SKILL_VERSION,
+} from "../services/editorialStyle/editorialCommunication.js";
 import { containsPublishingSecret } from "../services/newsPublishing/guardrails.js";
 import type {
   ApprovedNewsContext,
@@ -137,7 +137,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
     const draft = await this.createMessage(samplingRequest({
       phase: "localization",
       temperature: 0.2,
-      prompt: buildSteerf0cusXPostPrompt({
+      prompt: buildEditorialXPostPrompt({
         ...evidence,
         language: context.language,
         editorialPersona: env.EDITORIAL_PERSONA,
@@ -157,7 +157,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
     const homologated = await this.createMessage(samplingRequest({
       phase: "homologation",
       temperature: 0.1,
-      prompt: buildSteerf0cusXRevisionPrompt({
+      prompt: buildEditorialXRevisionPrompt({
         ...evidence,
         candidate: draftText,
         language: context.language,
@@ -186,7 +186,7 @@ export class EditorialSamplingRewriteAgent implements XPostRewriteAgentPort {
       mode: "text",
       mediaUrl: null,
       audit: {
-        communication_skill_version: STEERF0CUS_COMMUNICATION_SKILL_VERSION,
+        communication_skill_version: EDITORIAL_COMMUNICATION_SKILL_VERSION,
         sampling_protocol: "sampling/createMessage",
         sampling_passes: 2,
         sampling_max_tokens_per_pass: EDITORIAL_MCP_SAMPLING_MAX_TOKENS,

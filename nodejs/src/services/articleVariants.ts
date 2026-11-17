@@ -2,12 +2,12 @@ import type { ArticleRecord } from "../domain/persistence.js";
 import { env } from "../config/env.js";
 import { llmGatewayService } from "./llmGateway/index.js";
 import {
-  buildSteerf0cusNewsletterPrompt,
-  buildSteerf0cusNewsletterRevisionPrompt,
-  parseSteerf0cusNewsletterOutput,
-  STEERF0CUS_NEWSLETTER_JSON_SCHEMA,
-  type Steerf0cusEvidence,
-} from "./editorialStyle/steerf0cusCommunication.js";
+  buildEditorialNewsletterPrompt,
+  buildEditorialNewsletterRevisionPrompt,
+  parseEditorialNewsletterOutput,
+  EDITORIAL_NEWSLETTER_JSON_SCHEMA,
+  type EditorialEvidence,
+} from "./editorialStyle/editorialCommunication.js";
 
 export type ArticleVariantOutput = {
   title: string;
@@ -73,7 +73,7 @@ function buildPrompt(args: {
 }): string {
   const target = String(args.targetLanguage || "tr").trim().toLowerCase();
   if (target === "tr") {
-    return buildSteerf0cusNewsletterPrompt({
+    return buildEditorialNewsletterPrompt({
       title: args.article.title,
       url: args.article.url,
       summary: args.article.summary,
@@ -127,7 +127,7 @@ function truncateText(value: string, max = 3200): string {
 export function buildTurkishLocalLlmPrompt(args: {
   article: Pick<ArticleRecord, "title" | "summary" | "fullText" | "url" | "extractedFacts" | "entities">;
 }): string {
-  return buildSteerf0cusNewsletterPrompt({
+  return buildEditorialNewsletterPrompt({
     title: args.article.title,
     url: args.article.url,
     summary: args.article.summary,
@@ -142,7 +142,7 @@ export function buildTurkishLocalLlmPrompt(args: {
 }
 
 export function parseTurkishLocalLlmOutput(raw: string, fallbackTitle: string, articleUrl: string): ArticleVariantOutput | null {
-  return parseSteerf0cusNewsletterOutput(raw, { title: fallbackTitle, url: articleUrl });
+  return parseEditorialNewsletterOutput(raw, { title: fallbackTitle, url: articleUrl });
 }
 
 export async function generateArticleVariant(args: {
@@ -203,7 +203,7 @@ export async function generateArticleVariant(args: {
         messages: [{ role: "user", content: activePrompt }],
         temperature: 0.6,
         maxTokens: 900,
-        jsonSchema: STEERF0CUS_NEWSLETTER_JSON_SCHEMA,
+        jsonSchema: EDITORIAL_NEWSLETTER_JSON_SCHEMA,
         timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
       });
       return {
@@ -249,7 +249,7 @@ export async function generateArticleVariant(args: {
   ].join("\n\n");
 
   const targetLanguage = String(args.targetLanguage || "").trim().toLowerCase();
-  const evidence: Steerf0cusEvidence = {
+  const evidence: EditorialEvidence = {
     title: args.article.title,
     url: args.article.url,
     summary: args.article.summary,
@@ -258,7 +258,7 @@ export async function generateArticleVariant(args: {
     entities: args.article.entities,
   };
   const parseForTarget = (raw: string) => targetLanguage === "tr"
-    ? parseSteerf0cusNewsletterOutput(raw, evidence)
+    ? parseEditorialNewsletterOutput(raw, evidence)
     : parseVariantJson(raw);
 
   const parseWithRetry = async (
@@ -317,7 +317,7 @@ export async function generateArticleVariant(args: {
       let candidateRaw = raw;
       let rewritePasses = 1;
       if (used === "local_llm" && targetLanguage === "tr") {
-        const revised = await tryProvider(used, buildSteerf0cusNewsletterRevisionPrompt({
+        const revised = await tryProvider(used, buildEditorialNewsletterRevisionPrompt({
           ...evidence,
           candidate: raw,
         }));
@@ -326,7 +326,7 @@ export async function generateArticleVariant(args: {
         rewritePasses = 2;
         if (!parseForTarget(candidateRaw)) {
           const repaired = await tryProvider(used, [
-            buildSteerf0cusNewsletterRevisionPrompt({ ...evidence, candidate: candidateRaw }),
+            buildEditorialNewsletterRevisionPrompt({ ...evidence, candidate: candidateRaw }),
             "Critical format correction: 'Neden önemli?' must contain exactly two separate sentences, each ending with a period. Keep exactly title and summary keys.",
           ].join("\n\n"));
           if (repaired.policyAudit) policyAudits.push(repaired.policyAudit);

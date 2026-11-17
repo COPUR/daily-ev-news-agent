@@ -15,7 +15,7 @@ recent new Tesla article
   -> posted_news(status=pending_approval)
   -> MCP review form elicitation
   -> posted_news(status=approved|rejected)
-  -> MCP publication form elicitation (exact text + SHA-256 + @steerf0cus)
+  -> MCP publication form elicitation (exact text + SHA-256 + configured @ev_news_editorial)
   -> OAuth account/scope/expiry preflight
   -> posted_news(status=posting)
   -> X create + verify
@@ -43,7 +43,7 @@ not persisted. A client without MCP form elicitation cannot approve a draft.
 
 The publication form displays the complete X text, account, source URL, and
 content SHA-256. It requires the exact phrase
-`PUBLISH_X|<draftId>|<contentHash>|@steerf0cus`. The application repeats OAuth
+`PUBLISH_X|<draftId>|<contentHash>|@<EXPECTED_X_USERNAME>` (defaulting to `@ev_news_editorial`). The application repeats OAuth
 account, scope, and expiry checks, then conditionally transitions only an
 `approved` or explicitly retryable `failed` row to `posting`. A model is never
 called after either human decision. `uncertain` delivery is not retried.
@@ -61,7 +61,7 @@ called after either human decision. `uncertain` delivery is not retried.
   entities, topic, language, and source URL.
 - Raw HTML, secrets, source configuration, X credentials, and shell/browser
   capabilities are excluded.
-- The versioned `steerf0cus-communication-v1` policy performs a sampled
+- The versioned `editorial-communication-v1` policy performs a sampled
   localization/translation draft followed by a sampled fail-closed
   evidence-editor homologation pass. Model-call amplification is capped at ten
   calls per tool invocation and no model is called after human approval.

@@ -23,7 +23,8 @@ describe("dashboard HITL X publishing desk", () => {
   });
 
   it("shows managed-account readiness and blocks unsafe delivery states", () => {
-    expect(app).toContain("@steerf0cus");
+    expect(app).toContain("ev_news_editorial");
+    expect(app).toContain("resolveHitlXAccount");
     expect(app).toContain('fetchJson("/oauth/x/status"');
     expect(app).toContain('["posting", "posted", "uncertain"]');
     expect(app).toContain("syncHitlPublishControls");

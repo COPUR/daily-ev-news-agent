@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { resolveExpectedXUsername } from "../../config/xAccount.js";
 import type {
   XOAuthConnection,
   XOAuthProviderPort,
@@ -8,7 +9,7 @@ import type {
 } from "./ports.js";
 import { isValidXOAuthClientId, normalizeXOAuthClientId } from "./clientIdPolicy.js";
 
-export const EXPECTED_X_USERNAME = "steerf0cus";
+export const EXPECTED_X_USERNAME = resolveExpectedXUsername();
 export const REQUIRED_X_OAUTH_SCOPES = [
   "tweet.read",
   "users.read",
@@ -92,9 +93,10 @@ function validateCallbackValue(value: unknown, label: string): string {
 }
 
 function assertExpectedAccount(account: { id: string; username: string }): void {
-  if (!account.id || account.username.toLowerCase() !== EXPECTED_X_USERNAME) {
+  const expectedUsername = resolveExpectedXUsername();
+  if (!account.id || account.username.toLowerCase() !== expectedUsername) {
     throw new XOAuthError(
-      `X account must be @${EXPECTED_X_USERNAME}`,
+      `X account must be @${expectedUsername}`,
       "x_account_mismatch",
       403,
     );
@@ -186,14 +188,14 @@ export class XOAuthService {
     const connection = await this.repository.loadConnection();
     return connection ? this.publicStatus(connection) : {
       connected: false as const,
-      expectedUsername: EXPECTED_X_USERNAME,
+      expectedUsername: resolveExpectedXUsername(),
       refreshTokenManaged: false,
     };
   }
 
   async disconnect() {
     await this.repository.disconnect(this.now());
-    return { connected: false as const, expectedUsername: EXPECTED_X_USERNAME };
+    return { connected: false as const, expectedUsername: resolveExpectedXUsername() };
   }
 
   async publish(text: string) {
@@ -223,7 +225,7 @@ export class XOAuthService {
     }
     return {
       tweetId: created.id,
-      url: `https://x.com/${EXPECTED_X_USERNAME}/status/${created.id}`,
+      url: `https://x.com/${resolveExpectedXUsername()}/status/${created.id}`,
       postedAt: this.now().toISOString(),
     };
   }
@@ -310,6 +312,7 @@ export class XOAuthService {
       connected: true as const,
       accountId: connection.accountId,
       username: connection.username,
+      expectedUsername: resolveExpectedXUsername(),
       scopes: [...connection.scopes],
       refreshTokenManaged: Boolean(connection.refreshToken),
       accessTokenExpiresAt: connection.accessTokenExpiresAt.toISOString(),

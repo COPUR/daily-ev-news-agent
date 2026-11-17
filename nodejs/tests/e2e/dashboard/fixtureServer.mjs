@@ -154,7 +154,8 @@ export async function startDashboardFixtureServer() {
     if (url.pathname === "/oauth/x/status") {
       return json(response, 200, {
         connected: true,
-        username: "steerf0cus",
+        username: "ev_news_editorial",
+        expectedUsername: "ev_news_editorial",
         scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
         accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
         refreshTokenManaged: true,
@@ -387,14 +388,14 @@ export async function startDashboardFixtureServer() {
         ...state.preparedXPost,
         status: "posted",
         xPostId: "x-e2e-1",
-        xPostUrl: "https://x.com/steerf0cus/status/x-e2e-1",
+        xPostUrl: "https://x.com/ev_news_editorial/status/x-e2e-1",
       };
       const news = state.newsletter.newsletter.news_collections[0].news[0];
       news.approval_status = "approved";
       news.x_post_status = "posted";
       news.posted_news_id = state.preparedXPost.id;
       return json(response, 200, {
-        humanApproval: { actor: "fixture-operator", account: "steerf0cus" },
+        humanApproval: { actor: "fixture-operator", account: "ev_news_editorial" },
         publication: { item: state.preparedXPost, alreadyPosted: false },
       });
     }

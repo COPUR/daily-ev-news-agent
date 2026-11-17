@@ -1,5 +1,5 @@
 import { env } from "../../config/env.js";
-import { hasInventedNumbers } from "../editorialStyle/steerf0cusCommunication.js";
+import { hasInventedNumbers } from "../editorialStyle/editorialCommunication.js";
 import { containsPublishingSecret } from "./guardrails.js";
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;

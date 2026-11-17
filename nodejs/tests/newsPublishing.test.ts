@@ -154,14 +154,14 @@ describe("NewsPublishingService", () => {
     const repo = repository();
     const publisher = { post: vi.fn(async () => {
       calls.push("publish");
-      return { tweetId: "x-42", url: "https://x.com/steerf0cus/status/x-42", postedAt: "2026-08-03T09:00:00.000Z" };
+      return { tweetId: "x-42", url: "https://x.com/ev_news_editorial/status/x-42", postedAt: "2026-08-03T09:00:00.000Z" };
     }) };
     const approval = { approveNewsItem: vi.fn(async () => { calls.push("approve"); }) };
     const preflight = { check: vi.fn(async () => {
       calls.push("preflight");
       return {
         connected: true as const,
-        username: "steerf0cus",
+        username: "ev_news_editorial",
         scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
         accessTokenExpiresAt: "2026-08-03T12:00:00.000Z",
       };
@@ -208,12 +208,12 @@ describe("NewsPublishingService", () => {
       id: preview.id,
       humanApproval: expect.objectContaining({
         actor: "editor-7",
-        account: "steerf0cus",
+        account: "ev_news_editorial",
         action: "approve_and_publish_x",
       }),
     }));
     expect(result.publication.item.status).toBe("posted");
-    expect(result.xPreflight.username).toBe("steerf0cus");
+    expect(result.xPreflight.username).toBe("ev_news_editorial");
   });
 
   it("rejects invalid prepared-draft confirmation, non-Turkish content, and account mismatch before approval", async () => {
@@ -252,7 +252,7 @@ describe("NewsPublishingService", () => {
     await expect(service.approveAndPublishNews({
       ...command,
       confirmation: hitlPreparedPublishConfirmation({ ...command, contentHash: "content-hash-1" }),
-    })).rejects.toThrow(/steerf0cus/i);
+    })).rejects.toThrow(/ev_news_editorial/i);
 
     expect(approval.approveNewsItem).not.toHaveBeenCalled();
     expect(publisher.post).not.toHaveBeenCalled();

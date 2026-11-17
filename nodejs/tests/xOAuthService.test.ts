@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   REQUIRED_X_OAUTH_SCOPES,
   XOAuthError,
@@ -47,7 +47,7 @@ function providerMock(): XOAuthProviderPort {
       scopes: [...REQUIRED_X_OAUTH_SCOPES],
       tokenType: "bearer",
     })),
-    getMe: vi.fn(async () => ({ id: "32391421", username: "steerf0cus" })),
+    getMe: vi.fn(async () => ({ id: "32391421", username: "ev_news_editorial" })),
     createPost: vi.fn(async () => ({ id: "post-42" })),
     getPost: vi.fn(async () => ({ id: "post-42" })),
   };
@@ -77,7 +77,12 @@ async function connect(service: XOAuthService) {
 }
 
 describe("XOAuthService", () => {
+  const previousExpectedXUsername = process.env.EXPECTED_X_USERNAME;
   beforeEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    if (previousExpectedXUsername === undefined) delete process.env.EXPECTED_X_USERNAME;
+    else process.env.EXPECTED_X_USERNAME = previousExpectedXUsername;
+  });
 
   it("creates a bounded PKCE attempt without persisting the plaintext state", async () => {
     const { service, repository, provider } = createService();
@@ -143,7 +148,7 @@ describe("XOAuthService", () => {
     expect(repository.saveConnection).not.toHaveBeenCalled();
   });
 
-  it("rejects any authenticated account other than steerf0cus", async () => {
+  it("rejects any authenticated account other than the configured expected X account", async () => {
     const repository = repositoryMock();
     const provider = providerMock();
     vi.mocked(provider.getMe).mockResolvedValue({ id: "other", username: "someone_else" });
@@ -169,7 +174,7 @@ describe("XOAuthService", () => {
     expect(provider.refreshAccessToken).toHaveBeenCalledWith(expect.objectContaining({ refreshToken: "refresh-1" }));
     expect(provider.getMe).toHaveBeenLastCalledWith("access-2");
     expect(provider.createPost).toHaveBeenCalledWith("access-2", "Onaylanmis Turkce haber");
-    expect(result).toEqual(expect.objectContaining({ tweetId: "post-42", url: "https://x.com/steerf0cus/status/post-42" }));
+    expect(result).toEqual(expect.objectContaining({ tweetId: "post-42", url: "https://x.com/ev_news_editorial/status/post-42" }));
   });
 
   it("returns only public managed-account metadata from the live preflight", async () => {
@@ -181,7 +186,8 @@ describe("XOAuthService", () => {
     expect(provider.getMe).toHaveBeenLastCalledWith("access-1");
     expect(result).toEqual(expect.objectContaining({
       connected: true,
-      username: "steerf0cus",
+      username: "ev_news_editorial",
+      expectedUsername: "ev_news_editorial",
       scopes: expect.arrayContaining(REQUIRED_X_OAUTH_SCOPES),
       refreshTokenManaged: true,
     }));
@@ -244,5 +250,25 @@ describe("XOAuthService", () => {
 
     await expect(service.publish("Onaylanmis Turkce haber"))
       .rejects.toSatisfy((error: unknown) => error instanceof XOAuthError && error.outcome === "uncertain");
+  });
+
+  it("uses EXPECTED_X_USERNAME when overridden in the environment", async () => {
+    process.env.EXPECTED_X_USERNAME = "@Editorial_Desk_TR";
+    const repository = repositoryMock();
+    const provider = providerMock();
+    vi.mocked(provider.getMe).mockResolvedValue({ id: "99", username: "editorial_desk_tr" });
+    const { service } = createService(repository, provider);
+
+    expect(await service.status()).toMatchObject({
+      connected: false,
+      expectedUsername: "editorial_desk_tr",
+    });
+
+    const connected = await connect(service);
+    expect(connected).toMatchObject({
+      connected: true,
+      username: "editorial_desk_tr",
+      expectedUsername: "editorial_desk_tr",
+    });
   });
 });

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { env } from "../../config/env.js";
+import { resolveExpectedXUsername } from "../../config/xAccount.js";
 import { XPublishError } from "../xPublishError.js";
 import type {
   HumanApprovalEvidence,
@@ -14,7 +15,7 @@ import { containsPublishingSecret } from "./guardrails.js";
 
 export class NewsPublishingError extends Error {}
 
-const EXPECTED_HITL_X_ACCOUNT = "steerf0cus";
+export const EXPECTED_HITL_X_ACCOUNT = resolveExpectedXUsername();
 const REQUIRED_HITL_X_SCOPES = ["tweet.read", "users.read", "tweet.write", "offline.access"];
 
 type HitlPublishIdentity = {
@@ -31,7 +32,7 @@ export function hitlPublishConfirmation(args: HitlPublishIdentity): string {
     String(args.collectionId || "").trim(),
     String(args.articleId || "").trim(),
     String(args.language || "").trim().toLowerCase(),
-    `@${EXPECTED_HITL_X_ACCOUNT}`,
+    `@${resolveExpectedXUsername()}`,
   ].join("|");
 }
 
@@ -47,7 +48,7 @@ export function hitlPreparedPublishConfirmation(args: HitlPublishIdentity & {
     String(args.language || "").trim().toLowerCase(),
     String(args.postedNewsId || "").trim(),
     String(args.contentHash || "").trim(),
-    `@${EXPECTED_HITL_X_ACCOUNT}`,
+    `@${resolveExpectedXUsername()}`,
   ].join("|");
 }
 
@@ -87,8 +88,9 @@ export class NewsPublishingService {
     const xPreflight = await this.hitl.preflight.check();
     const grantedScopes = new Set(xPreflight.scopes.map((scope) => String(scope).trim()));
     const missingScopes = REQUIRED_HITL_X_SCOPES.filter((scope) => !grantedScopes.has(scope));
-    if (!xPreflight.connected || xPreflight.username.toLowerCase() !== EXPECTED_HITL_X_ACCOUNT) {
-      throw new NewsPublishingError(`HITL publishing requires the managed @${EXPECTED_HITL_X_ACCOUNT} account`);
+    const expectedAccount = resolveExpectedXUsername();
+    if (!xPreflight.connected || xPreflight.username.toLowerCase() !== expectedAccount) {
+      throw new NewsPublishingError(`HITL publishing requires the managed @${expectedAccount} account`);
     }
     if (missingScopes.length) {
       throw new NewsPublishingError(`X publishing preflight is missing scopes: ${missingScopes.join(", ")}`);
@@ -269,10 +271,11 @@ export class NewsPublishingService {
     const hitl = this.hitl;
     if (!hitl) throw new NewsPublishingError("HITL publishing is not configured");
     const confirmedAt = (hitl.now?.() ?? new Date()).toISOString();
+    const expectedAccount = resolveExpectedXUsername();
     const humanApproval: HumanApprovalEvidence = {
       action: "approve_and_publish_x",
       actor,
-      account: EXPECTED_HITL_X_ACCOUNT,
+      account: expectedAccount,
       confirmedAt,
     };
     await hitl.approval.approveNewsItem({
@@ -281,7 +284,7 @@ export class NewsPublishingService {
       articleId: command.articleId,
       approved: true,
       actor,
-      note: `HITL prepared draft publish confirmed for @${EXPECTED_HITL_X_ACCOUNT} at ${confirmedAt}`,
+      note: `HITL prepared draft publish confirmed for @${expectedAccount} at ${confirmedAt}`,
     });
     const item = await this.repository.activateForPublishing({
       id: prepared.id,

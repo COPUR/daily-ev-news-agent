@@ -62,7 +62,7 @@ describe("newsletter router", () => {
         preview: { item: { id: "posted-42", contentHash: "hash-42", status: "pending_approval" } },
       })),
       approveAndPublishNews: vi.fn(async () => ({
-        humanApproval: { actor: "local-operator", account: "steerf0cus" },
+        humanApproval: { actor: "local-operator", account: "ev_news_editorial" },
         publication: { item: { id: "posted-42", status: "posted" }, alreadyPosted: false },
       })),
       listPostedNews: vi.fn(async () => ({ items: [], total: 0 })),
@@ -85,7 +85,7 @@ describe("newsletter router", () => {
         collectionId: "collection-1",
         language: "tr",
         postedNewsId: "posted-42",
-        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@ev_news_editorial`,
       });
 
     expect(prepare.status).toBe(200);
@@ -104,7 +104,7 @@ describe("newsletter router", () => {
       language: "tr",
       actor: "local-operator",
       postedNewsId: "posted-42",
-      confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+      confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@ev_news_editorial`,
     });
   });
 
@@ -160,7 +160,7 @@ describe("newsletter router", () => {
         collectionId: "collection-1",
         language: "tr",
         postedNewsId: "posted-42",
-        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@steerf0cus`,
+        confirmation: `PUBLISH_X|doc-1|collection-1|${articleId}|tr|posted-42|hash-42|@ev_news_editorial`,
       });
 
     expect(response.status).toBe(401);

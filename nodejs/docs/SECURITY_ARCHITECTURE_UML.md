@@ -32,8 +32,8 @@ boundary and is never stored beside ciphertext.
 - External publication requires server-side policy, deterministic dedupe, an
   attributable human approval, and durable outcome recording.
 - Dashboard one-click X publication is a single operator gesture but not a
-  collapsed trust boundary: the server performs live `@steerf0cus`
-  account/scope/token preflight, records approval evidence, reserves one
+  collapsed trust boundary: the server performs live `EXPECTED_X_USERNAME`
+  (default `@ev_news_editorial`) account/scope/token preflight, records approval evidence, reserves one
   `posted_news` identity, and verifies delivery as separate ordered steps.
   `posting` and `uncertain` outcomes disable blind retries.
 - The HITL desk exposes passkey unlock in context; a missing operator session

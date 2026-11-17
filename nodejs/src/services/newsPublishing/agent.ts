@@ -4,11 +4,11 @@ import { resolveValidatedMediaUrl } from "./mediaGuardrails.js";
 import type { ApprovedNewsContext, XPostRewriteAgentPort, XPostRewriteResult } from "./ports.js";
 import { containsPublishingSecret } from "./guardrails.js";
 import {
-  buildSteerf0cusXPostPrompt,
-  buildSteerf0cusXRevisionPrompt,
-  STEERF0CUS_COMMUNICATION_SKILL_VERSION,
-  steerf0cusXPostJsonSchema,
-} from "../editorialStyle/steerf0cusCommunication.js";
+  buildEditorialXPostPrompt,
+  buildEditorialXRevisionPrompt,
+  EDITORIAL_COMMUNICATION_SKILL_VERSION,
+  editorialXPostJsonSchema,
+} from "../editorialStyle/editorialCommunication.js";
 import { parseAndValidateXPost, XPostAgentError } from "./validation.js";
 
 export { parseAndValidateXPost, XPostAgentError } from "./validation.js";
@@ -99,7 +99,7 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
     }
 
     const mediaUrl = await resolveValidatedMediaUrl(context.rawPayload);
-    const userText = buildSteerf0cusXPostPrompt({
+    const userText = buildEditorialXPostPrompt({
       language: context.language,
       topic: safeInput.topic,
       title: safeInput.title,
@@ -136,14 +136,14 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
           messages: [
             {
               role: "system",
-              content: `You are a guarded EV engineering-analysis editor. Apply ${STEERF0CUS_COMMUNICATION_SKILL_VERSION}; evidence fidelity and the output contract are mandatory.`,
+              content: `You are a guarded EV engineering-analysis editor. Apply ${EDITORIAL_COMMUNICATION_SKILL_VERSION}; evidence fidelity and the output contract are mandatory.`,
             },
             { role: "user", content: userContent },
           ],
           temperature: 0.2,
           maxTokens: 900,
           format: "json",
-          jsonSchema: steerf0cusXPostJsonSchema(env.X_PREMIUM_POST_MAX_CHARACTERS),
+          jsonSchema: editorialXPostJsonSchema(env.X_PREMIUM_POST_MAX_CHARACTERS),
           thinking: false,
           timeoutMs: provider === "local" || provider === "ollama"
             ? env.LOCAL_LLM_TIMEOUT_SECONDS * 1000
@@ -161,7 +161,7 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
                 },
                 {
                   role: "user",
-                  content: buildSteerf0cusXRevisionPrompt({
+                  content: buildEditorialXRevisionPrompt({
                     title: safeInput.title,
                     summary: safeInput.summary,
                     fullText: safeInput.fullText,
@@ -177,7 +177,7 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
               temperature: 0.1,
               maxTokens: 900,
               format: "json",
-              jsonSchema: steerf0cusXPostJsonSchema(env.X_PREMIUM_POST_MAX_CHARACTERS),
+              jsonSchema: editorialXPostJsonSchema(env.X_PREMIUM_POST_MAX_CHARACTERS),
               thinking: false,
               timeoutMs: env.LOCAL_LLM_TIMEOUT_SECONDS * 1000,
             })
@@ -190,7 +190,7 @@ export class XPostRewriteAgent implements XPostRewriteAgentPort {
           mediaUrl: visionCapable ? mediaUrl : null,
           audit: {
             ...compactPolicyAudit(finalResponse.policyAudit),
-            communication_skill_version: STEERF0CUS_COMMUNICATION_SKILL_VERSION,
+            communication_skill_version: EDITORIAL_COMMUNICATION_SKILL_VERSION,
             rewrite_passes: provider === "local" || provider === "ollama" ? 2 : 1,
             draft_policy_audit: provider === "local" || provider === "ollama"
               ? compactPolicyAudit(response.policyAudit)

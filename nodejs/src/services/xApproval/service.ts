@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { env } from "../../config/env.js";
+import { resolveExpectedXUsername } from "../../config/xAccount.js";
 import type { XPostRewriteAgentPort } from "../newsPublishing/ports.js";
 import { containsPublishingSecret } from "../newsPublishing/guardrails.js";
 import { XPublishError } from "../xPublishError.js";
@@ -12,7 +13,7 @@ const MAX_HOURS = 72;
 const MAX_ITEMS = 5;
 const MAX_NOTE_CHARS = 500;
 const ACTOR_PATTERN = /^[a-zA-Z0-9._:@ -]+$/;
-const EXPECTED_X_ACCOUNT = "steerf0cus";
+export const EXPECTED_X_ACCOUNT = resolveExpectedXUsername();
 const REQUIRED_X_SCOPES = ["tweet.read", "users.read", "tweet.write", "offline.access"];
 
 export type XApprovalPrepareOptions = {
@@ -63,7 +64,7 @@ export function xApprovalConfirmationPhrase(draft: XApprovalDraft, decision: "ap
 }
 
 export function xApprovalPublishConfirmationPhrase(draft: XApprovalDraft): string {
-  return `PUBLISH_X|${draft.id}|${draft.contentHash}|@${EXPECTED_X_ACCOUNT}`;
+  return `PUBLISH_X|${draft.id}|${draft.contentHash}|@${resolveExpectedXUsername()}`;
 }
 
 function assertSafePost(draft: XApprovalDraft): void {
@@ -97,8 +98,9 @@ export class XApprovalService {
     const result = await this.publishing.preflight();
     const granted = new Set(result.scopes.map((scope) => String(scope).trim()));
     const missing = REQUIRED_X_SCOPES.filter((scope) => !granted.has(scope));
-    if (!result.connected || result.username.toLowerCase() !== EXPECTED_X_ACCOUNT) {
-      throw new XApprovalValidationError(`X publishing requires the managed @${EXPECTED_X_ACCOUNT} account.`);
+    const expectedAccount = resolveExpectedXUsername();
+    if (!result.connected || result.username.toLowerCase() !== expectedAccount) {
+      throw new XApprovalValidationError(`X publishing requires the managed @${expectedAccount} account.`);
     }
     if (missing.length) {
       throw new XApprovalValidationError(`X publishing preflight is missing scopes: ${missing.join(", ")}.`);
@@ -273,7 +275,7 @@ export class XApprovalService {
       id: draft.id,
       contentHash: draft.contentHash,
       actor: actor(input.actor, "local-human-publisher"),
-      account: EXPECTED_X_ACCOUNT,
+      account: resolveExpectedXUsername(),
       confirmedAt,
       confirmationSha256: crypto.createHash("sha256").update(input.confirmation).digest("hex"),
     });

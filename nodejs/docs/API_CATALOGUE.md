@@ -171,7 +171,7 @@ overlay enables it only for private/loopback access. Relevant configuration:
 | Method | Path | Protection | Purpose | Route module |
 | --- | --- | --- | --- | --- |
 | `POST` | `/oauth/x/connect` | Internal admin and DPoP when enabled | Create one encrypted, TTL-bound PKCE attempt and return the X authorization URL | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
-| `GET` | `/oauth/x/callback` | Public state/PKCE callback | Exchange code, call `/2/users/me`, enforce `@steerf0cus`, and persist encrypted token bundle | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+| `GET` | `/oauth/x/callback` | Public state/PKCE callback | Exchange code, call `/2/users/me`, enforce `EXPECTED_X_USERNAME` (default `@ev_news_editorial`), and persist encrypted token bundle | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
 | `GET` | `/oauth/x/status` | Internal admin and DPoP when enabled | Return sanitized account/scope/expiry metadata; never tokens | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
 | `POST` | `/oauth/x/refresh` | Internal admin and DPoP when enabled | Force an access-token refresh using the encrypted server-managed refresh token, revalidate `/2/users/me`, and return sanitized metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
 | `DELETE` | `/oauth/x/connection` | Internal admin and DPoP when enabled | Atomically delete token bundle and deactivate connection metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
@@ -319,7 +319,7 @@ operator session. Preparation performs account/scope/token preflight, creates
 the final text, and persists one language-independent `pending_approval`
 reservation without approving or publishing. The publish confirmation is bound
 to document, collection, article, language, `postedNewsId`, `contentHash`, and
-the managed `@steerf0cus` account. Publishing repeats preflight, records the
+the managed X account (`EXPECTED_X_USERNAME`, default `@ev_news_editorial`). Publishing repeats preflight, records the
 actor, and sends the exact stored text without another model call. `posting` and
 `uncertain` states block automatic retries. Sanitized preflight responses and
 `approvalHistory` never contain access or refresh tokens.

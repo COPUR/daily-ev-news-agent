@@ -83,13 +83,13 @@ describe("Editorial HITL MCP", () => {
     const publishing = {
       preflight: vi.fn(async () => ({
         connected: true as const,
-        username: "steerf0cus",
+        username: "ev_news_editorial",
         scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
         accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
       })),
       post: vi.fn(async () => ({
         tweetId: "1900000000000000000",
-        url: "https://x.com/steerf0cus/status/1900000000000000000",
+        url: "https://x.com/ev_news_editorial/status/1900000000000000000",
         postedAt: "2026-08-08T14:48:00.000Z",
       })),
     };
@@ -115,7 +115,7 @@ describe("Editorial HITL MCP", () => {
         action: "accept" as const,
         content: isPublish ? {
           actor: "human-publisher",
-          confirmation: `PUBLISH_X|${selected.id}|${selected.contentHash}|@steerf0cus`,
+          confirmation: `PUBLISH_X|${selected.id}|${selected.contentHash}|@ev_news_editorial`,
         } : {
           reviewer: "human-reviewer",
           decision: "approve",
@@ -214,7 +214,7 @@ describe("Editorial HITL MCP", () => {
     const publishing = {
       preflight: vi.fn(async () => ({
         connected: true as const,
-        username: "steerf0cus",
+        username: "ev_news_editorial",
         scopes: ["tweet.read", "users.read", "tweet.write", "offline.access"],
         accessTokenExpiresAt: "2026-08-08T16:48:00.000Z",
       })),
@@ -246,7 +246,7 @@ describe("Editorial HITL MCP", () => {
             }
           : {
               actor: "human-publisher",
-              confirmation: `PUBLISH_X|${draft.id}|${draft.contentHash}|@steerf0cus`,
+              confirmation: `PUBLISH_X|${draft.id}|${draft.contentHash}|@ev_news_editorial`,
             },
       };
     });

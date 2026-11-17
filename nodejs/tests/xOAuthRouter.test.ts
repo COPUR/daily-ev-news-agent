@@ -30,16 +30,16 @@ function serviceMock() {
       authorizationUrl: "https://x.com/i/oauth2/authorize?state=safe-state",
       expiresAt: "2026-08-08T18:10:00.000Z",
     })),
-    completeCallback: vi.fn(async () => ({ connected: true, username: "steerf0cus" })),
-    status: vi.fn(async () => ({ connected: true, username: "steerf0cus" })),
+    completeCallback: vi.fn(async () => ({ connected: true, username: "ev_news_editorial" })),
+    status: vi.fn(async () => ({ connected: true, username: "ev_news_editorial" })),
     refresh: vi.fn(async () => ({
       connected: true,
-      username: "steerf0cus",
+      username: "ev_news_editorial",
       refreshTokenManaged: true,
       accessTokenExpiresAt: "2026-08-08T20:00:00.000Z",
       refreshedAt: "2026-08-08T18:00:00.000Z",
     })),
-    disconnect: vi.fn(async () => ({ connected: false, expectedUsername: "steerf0cus" })),
+    disconnect: vi.fn(async () => ({ connected: false, expectedUsername: "ev_news_editorial" })),
   };
 }
 
@@ -62,7 +62,7 @@ describe("X OAuth routes", () => {
       state: "state-secret",
     });
     expect(auditMock.callbackCompleted).toHaveBeenCalledWith({
-      username: "steerf0cus",
+      username: "ev_news_editorial",
       scopeCount: 0,
       accessTokenExpiresAt: null,
     });
@@ -129,13 +129,13 @@ describe("X OAuth routes", () => {
     expect(disconnect.status).toBe(200);
     expect(authorize).toHaveBeenCalledTimes(4);
     expect(auditMock.connectionStarted).toHaveBeenCalledWith({
-      expectedUsername: "steerf0cus",
+      expectedUsername: "ev_news_editorial",
       scopeCount: 4,
       expiresAt: "2026-08-08T18:10:00.000Z",
     });
-    expect(auditMock.disconnected).toHaveBeenCalledWith("steerf0cus");
+    expect(auditMock.disconnected).toHaveBeenCalledWith("ev_news_editorial");
     expect(auditMock.tokenRefreshed).toHaveBeenCalledWith({
-      username: "steerf0cus",
+      username: "ev_news_editorial",
       accessTokenExpiresAt: "2026-08-08T20:00:00.000Z",
       refreshedAt: "2026-08-08T18:00:00.000Z",
     });

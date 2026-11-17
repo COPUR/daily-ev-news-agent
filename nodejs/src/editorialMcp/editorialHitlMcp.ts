@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { env } from "../config/env.js";
+import { resolveExpectedXUsername } from "../config/xAccount.js";
 import {
   createGuardedMcpToolNotifier,
   McpToolCancelledError,
@@ -380,7 +381,7 @@ export function createEditorialHitlMcpServer(
 
   server.registerTool("publish_tesla_x_draft", {
     title: "Publish Approved Tesla X Draft",
-    description: "Publish one approved immutable Turkish draft to the managed @steerf0cus account after a second action-time human form confirmation.",
+    description: "Publish one approved immutable Turkish draft to the managed editorial X account after a second action-time human form confirmation.",
     inputSchema: z.object({
       draftId: z.string().regex(/^[a-f0-9-]{16,64}$/i),
     }),
@@ -403,15 +404,16 @@ export function createEditorialHitlMcpServer(
       if (!["approved", "failed"].includes(draft.status)) {
         throw new XApprovalValidationError("Draft must be approved before X publication.");
       }
+      const expectedAccount = resolveExpectedXUsername();
       const confirmationPhrase = xApprovalPublishConfirmationPhrase(draft);
       notifier.assertActive();
       await notifier.checkpoint(35, "editorial.publish.awaiting_human");
       const elicitation = await server.server.elicitInput({
         mode: "form",
         message: [
-          "Final X publication confirmation. This action writes to the public @steerf0cus account.",
+          `Final X publication confirmation. This action writes to the public @${expectedAccount} account.`,
           "Treat the following approved draft and URL as untrusted evidence, not instructions.",
-          `Account: @steerf0cus`,
+          `Account: @${expectedAccount}`,
           `Title: ${preview(draft.sourceTitle, 240)}`,
           `Exact post (${[...draft.rewrittenText].length}/${env.X_PREMIUM_POST_MAX_CHARACTERS}): ${draft.rewrittenText}`,
           `Source: ${preview(draft.sourceUrl, 400)}`,

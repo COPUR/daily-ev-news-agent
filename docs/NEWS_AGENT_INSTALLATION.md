@@ -48,7 +48,8 @@ development and use a durable administrator identity provider in production.
    language, character budget, and editorial persona. Enter an API key only
    for providers that require one, then save the profile.
 4. In **Managed X account**, enter the OAuth2 Client ID and Client Secret, then
-   select **Connect @steerf0cus with X**. The interactive PKCE callback validates
+   select **Connect @ev_news_editorial with X** (or the handle configured via
+   `EXPECTED_X_USERNAME`). The interactive PKCE callback validates
    `/2/users/me` and rejects every other account. Legacy bearer/OAuth 1.0a
    fields remain only for source-ingestion and compatibility paths.
 5. In **Preflight and first run**, resolve required warnings and select **Run

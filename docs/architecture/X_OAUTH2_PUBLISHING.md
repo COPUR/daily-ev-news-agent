@@ -35,8 +35,8 @@ flowchart LR
 4. The callback atomically consumes the attempt before exchanging the code.
 5. The service requires `tweet.read`, `users.read`, `tweet.write`, and
    `offline.access`, then calls `/2/users/me`.
-6. The connection is rejected unless username is exactly `steerf0cus`
-   case-insensitively.
+6. The connection is rejected unless username matches `EXPECTED_X_USERNAME`
+   (default `ev_news_editorial`) case-insensitively.
 7. Access and refresh tokens are encrypted together as one runtime-secret
    bundle; metadata is updated in the same MongoDB transaction.
 
