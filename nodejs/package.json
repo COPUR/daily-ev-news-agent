@@ -98,7 +98,7 @@
     "jsdom": "^30.0.1",
     "kafkajs": "^2.2.4",
     "mongodb": "^7.5.0",
-    "mongoose": "^9.9.1",
+    "mongoose": "^9.11.4",
     "node-cron": "^4.6.0",
     "openai": "^7.3.0",
     "pino": "^10.3.1",
