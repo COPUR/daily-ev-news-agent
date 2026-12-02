@@ -1,6 +1,6 @@
 services:
   mongodb:
-    image: mongo:8.2.4
+    image: mongo:8.0.38
     container_name: daily-ev-news-mongodb
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
 
   mongodb-init:
-    image: mongo:8.2.4
+    image: mongo:8.0.38
     depends_on:
       mongodb:
         condition: service_healthy
