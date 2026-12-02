@@ -1,4 +1,4 @@
-FROM node:24.22.1-bookworm-slim AS build
+FROM node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c AS build
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ COPY scripts ./scripts
 RUN npm run build
 RUN npm prune --omit=dev --ignore-scripts
 
-FROM node:24.22.1-bookworm-slim
+FROM node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
 
 WORKDIR /app
 
