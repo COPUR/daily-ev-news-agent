@@ -21,7 +21,7 @@ spec:
                 exec redis-server --appendonly yes --save 60 1 --replicaof redis-0.redis 6379;
               fi
         - name: sentinel
-          image: redis:7.4-alpine
+          image: redis:8.4.0-alpine
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
