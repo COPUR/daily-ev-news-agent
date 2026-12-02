@@ -267,6 +267,7 @@ Allowed prefixes:
 - `refactor/<slug>`
 - `test/<slug>`
 - `codex/<slug>`
+- `cursor/<slug>`
 - `dependabot/<slug>`
 
 Slug format:

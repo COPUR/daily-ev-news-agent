@@ -29,6 +29,7 @@ const allowedPrefixes = [
   "refactor/",
   "test/",
   "codex/",
+  "cursor/",
   "dependabot/",
 ];
 
