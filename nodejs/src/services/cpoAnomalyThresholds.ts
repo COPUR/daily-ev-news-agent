@@ -295,7 +295,10 @@ export function deriveSnapshotConfidence(
     score -= 0.2;
   }
   const lines = Array.isArray(snapshot.lines) ? snapshot.lines : [];
-  if (lines.length === 0) {
+  const validLines = lines.filter(
+    (item) => Number.isFinite(Number(item?.unitPriceTlPerKwh)) && Number(item?.unitPriceTlPerKwh) > 0,
+  );
+  if (validLines.length === 0) {
     score -= 0.5;
   }
 

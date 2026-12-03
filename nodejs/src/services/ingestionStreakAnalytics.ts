@@ -22,7 +22,7 @@ const POLLED_SKIP_REASONS = new Set(["not_due", "backoff"]);
 const CLOSED_REASON_SET = new Set<string>(INGESTION_ZERO_STREAK_REASONS);
 
 const DISABLED_PATTERN =
-  /\b(?:disabled|unconfigured|robots?_?(?:denied|disallowed)|access_disabled|source_access_disabled|source_disabled|source_paused|connector\s+disabled|not\s+configured)\b/i;
+  /\b(?:disabled|unconfigured|robots?(?:_audit)?(?::[a-z0-9_-]+)*[_\s:-]*(?:denied|disallowed)|access_disabled|source_access_disabled|source_disabled|source_paused|connector\s+disabled|not\s+configured)\b/i;
 const RATE_LIMIT_PATTERN =
   /\b(?:rate[_\s-]?limit(?:ed)?|too\s+many\s+requests|429|retry[_\s-]?after|throttl(?:e|ed|ing)|quota[_\s-]?exceeded)\b/i;
 const TIMEOUT_PATTERN =

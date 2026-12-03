@@ -343,4 +343,133 @@ describe("cpoAnomalyThresholds", () => {
     expect(adapterEval.status).toBe("alert");
     expect(adapterEval.reasons.map((item) => item.code)).toEqual(["AC_PRICE_DELTA_EXCEEDED"]);
   });
+
+  it("penalizes snapshots with only invalid non-positive priced lines in derived confidence", () => {
+    // RED-first check: snapshot with only unitPriceTlPerKwh <= 0 has zero valid lines
+    const derived = deriveSnapshotConfidence({
+      sourceType: "official",
+      lines: [line("AC-01", 0, "ac"), line("DC-01", -3, "dc")],
+    });
+    expect(derived).toEqual({ confidence: 0.5, source: "derived" });
+  });
+
+  it("covers other connector anomalies, price drops, unmatched lines, invariant penalties, and sorting", () => {
+    const preResolved = resolveCpoAnomalyThresholds(
+      { historyWindowSize: 200 },
+      { [CPO_ANOMALY_ENV_KEYS.acDeltaPercentThreshold]: "", [CPO_ANOMALY_ENV_KEYS.historyWindowSize]: "0" },
+    );
+    expect(preResolved.historyWindowSize).toBe(100);
+    expect(preResolved.acDeltaPercentThreshold).toBe(DEFAULT_CPO_ANOMALY_THRESHOLDS.acDeltaPercentThreshold);
+
+    const historyInvalidFallback = resolveCpoAnomalyThresholds(
+      { historyWindowSize: 0 },
+      { [CPO_ANOMALY_ENV_KEYS.historyWindowSize]: "not-an-int" },
+    );
+    expect(historyInvalidFallback.historyWindowSize).toBe(DEFAULT_CPO_ANOMALY_THRESHOLDS.historyWindowSize);
+
+    const invariantConfidence = deriveSnapshotConfidence({
+      sourceType: "official",
+      lines: [line("AC-01", 10, "ac")],
+      invariantViolations: [
+        { code: "e1", severity: "error", message: "err", path: "lines[0]" },
+        { code: "w1", severity: "warning", message: "warn", path: "lines[0]" },
+      ],
+    });
+    expect(invariantConfidence).toEqual({ confidence: 0.65, source: "derived" });
+
+    expect(
+      deriveSnapshotConfidence({
+        sourceType: "official",
+        lines: [line("AC-01", 10, "ac")],
+        confidence: 0,
+      }),
+    ).toEqual({ confidence: 0, source: "explicit" });
+
+    const baseline = snapshot("othercpo", "snap-z1", "2026-09-01T10:00:00.000Z", [
+      line("OTH-01", 10, "other"),
+      line("DC-02", 20, "dc"),
+      line("DC-01", 20, "dc"),
+      line("ZERO-HIST", 0, "ac"),
+    ]);
+    const h2 = snapshot("othercpo", "snap-2", "2026-09-02T10:00:00.000Z", [line("OTH-01", 12, "other")]);
+    const h3 = snapshot("othercpo", "snap-3", "2026-09-03T10:00:00.000Z", [line("OTH-01", 14, "other")]);
+    const invalidDateHist = snapshot("othercpo", "snap-0", "invalid-date", [line("OTH-01", 9, "other")]);
+    const tieDateHistA = snapshot("othercpo", "snap-tie-a", "2026-09-01T10:00:00.000Z", [line("OTH-01", 10, "other")]);
+
+    const currentDropAndOther = snapshot("othercpo", "snap-4", "2026-09-04T10:00:00.000Z", [
+      line("OTH-01", 13, "other"),
+      { categoryName: "Diger", tariffCode: "OTH-01", connectorLabel: "B-Label", connectorType: "chademo" as any, unitPriceTlPerKwh: 13 },
+      { categoryName: "Diger", tariffCode: "OTH-01", connectorLabel: "A-Label", connectorType: "other", unitPriceTlPerKwh: 13 },
+      line("DC-02", 14, "dc"),
+      line("DC-01", 14, "dc"),
+      line("NEW-01", 11, "ac"),
+      line("ZERO-CURR", 0, "ac"),
+    ]);
+
+    const evaluated = evaluateCpoSnapshotAnomalies({
+      current: currentDropAndOther,
+      historicalSnapshots: [baseline, invalidDateHist, tieDateHistA],
+      thresholds: resolveCpoAnomalyThresholds({ minConfidenceFloor: 0 }),
+    });
+
+    expect(evaluated.status).toBe("alert");
+    expect(evaluated.baselineSnapshotId).toBe("snap-z1");
+    expect(evaluated.lowConfidenceReview).toBe(false);
+    expect(evaluated.summary.unmatchedCurrentLines).toBe(3);
+    expect(evaluated.reasons.map((r) => `${r.code}:${r.tariffCode}:${r.connectorLabel}`)).toEqual([
+      "ABSOLUTE_JUMP_EXCEEDED:DC-01:DC-01",
+      "ABSOLUTE_JUMP_EXCEEDED:DC-02:DC-02",
+      "DC_PRICE_DELTA_EXCEEDED:DC-01:DC-01",
+      "DC_PRICE_DELTA_EXCEEDED:DC-02:DC-02",
+      "OTHER_PRICE_DELTA_EXCEEDED:OTH-01:OTH-01",
+    ]);
+
+    // Test odd-length median (10, 12, 14 -> median 12) + unmatched line in median strategy + historyWindowSize bound
+    const medianOdd = evaluateCpoSnapshotAnomalies({
+      current: snapshot("othercpo", "snap-5", "2026-09-05T10:00:00.000Z", [
+        line("OTH-01", 15, "other"),
+        line("BRAND-NEW", 9, "ac"),
+      ]),
+      historicalSnapshots: [invalidDateHist, baseline, h2, h3],
+      thresholdOverrides: { historyWindowSize: 3 },
+      baselineStrategy: "median",
+    });
+    expect(medianOdd.historicalSnapshotCount).toBe(3);
+    expect(medianOdd.lineEvaluations.find((l) => l.tariffCode === "OTH-01")?.baselinePriceTlPerKwh).toBe(12);
+    expect(medianOdd.lineEvaluations.find((l) => l.tariffCode === "BRAND-NEW")?.historicalMedianTlPerKwh).toBeNull();
+
+    // No historical snapshots at all + adapter optional explicit confidence
+    const noHistory = evaluateCpoSnapshotAnomalies({
+      current: reviewResultToCpoAnomalySnapshot(
+        {
+          cpoKey: "solarsarj",
+          cpoName: "SolarSarj",
+          sourceType: "official",
+          pricingUrl: "https://solarsarj.org/fiyatlar",
+          fetchedAt: "invalid-current-date",
+          sourceUpdatedAt: null,
+          lines: [
+            {
+              categoryName: "AC Soket",
+              tariffCode: "AC-01",
+              connectorLabel: "AC-01",
+              connectorType: "ac",
+              unitPriceTlPerKwh: 10,
+              powerKwMin: null,
+              powerKwMax: null,
+              currency: "TRY",
+              unit: "TL/kWh",
+            },
+          ],
+          policy: { clauses: {} },
+          notes: [],
+          warnings: [],
+        },
+        { confidence: 0.9 },
+      ),
+    });
+    expect(noHistory.status).toBe("ok");
+    expect(noHistory.baselineSnapshotId).toBeNull();
+    expect(noHistory.confidence).toBe(0.9);
+  });
 });
