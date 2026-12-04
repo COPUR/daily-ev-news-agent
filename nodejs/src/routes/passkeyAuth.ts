@@ -16,13 +16,17 @@ import { auditUnexpectedPasskeyRouteFailure } from "../infrastructure/security/p
 import { sendError } from "./http.js";
 
 type PasskeyRouterDependencies = {
-  service: PasskeyAuthApplicationService;
+  getService: () => PasskeyAuthApplicationService;
   enabled: boolean;
   authorizeRequest(request: Request): Promise<InternalAuthContext>;
   issueSession(username: string, request: Request): Promise<InternalAuthAuthenticateResult>;
   isPrivateRequest(request: Request): boolean;
   assertStatusRequestAllowed(request: Request): void;
   assertCeremonyRequestAllowed(request: Request, ceremony: string): void;
+};
+
+type PasskeyRouterOverrides = Partial<PasskeyRouterDependencies> & {
+  service?: PasskeyAuthApplicationService;
 };
 
 let singleton: PasskeyAuthApplicationService | null = null;
@@ -140,10 +144,11 @@ function hasInternalSessionHeader(request: Request): boolean {
   return !env.OAUTH2_DPOP_ENABLED && /^Bearer\s+/i.test(String(request.headers.authorization || "").trim());
 }
 
-export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependencies> = {}) {
+export function createPasskeyAuthRouter(overrides: PasskeyRouterOverrides = {}) {
   const router = Router();
+  const getService = overrides.getService || (overrides.service ? () => overrides.service! : defaultService);
   const dependencies: PasskeyRouterDependencies = {
-    service: overrides.service || defaultService(),
+    getService,
     enabled: overrides.enabled ?? env.INTERNAL_AUTH_PASSKEY_ENABLED,
     authorizeRequest: overrides.authorizeRequest || ((request) => internalAuthBoundary().authorizeRequest(request)),
     issueSession: overrides.issueSession || ((username, request) => (
@@ -158,7 +163,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
     try {
       assertEnabled(dependencies);
       dependencies.assertStatusRequestAllowed(request);
-      reply.json(await dependencies.service.status({
+      reply.json(await dependencies.getService().status({
         origin: statusOrigin(request),
         privateNetwork: dependencies.isPrivateRequest(request),
       }));
@@ -172,7 +177,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
       assertEnabled(dependencies);
       dependencies.assertCeremonyRequestAllowed(request, "registration-options");
       const session = hasInternalSessionHeader(request) ? await dependencies.authorizeRequest(request) : undefined;
-      reply.json(await dependencies.service.createRegistrationOptions(
+      reply.json(await dependencies.getService().createRegistrationOptions(
         contextFor(request, dependencies),
         session ? { username: session.username, jti: session.jti } : undefined,
       ));
@@ -186,7 +191,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
       assertEnabled(dependencies);
       dependencies.assertCeremonyRequestAllowed(request, "registration-verify");
       const session = hasInternalSessionHeader(request) ? await dependencies.authorizeRequest(request) : undefined;
-      reply.json(await dependencies.service.verifyRegistration({
+      reply.json(await dependencies.getService().verifyRegistration({
         ...contextFor(request, dependencies),
         challengeId: request.body?.challengeId,
         response: request.body?.response,
@@ -202,7 +207,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
     try {
       assertEnabled(dependencies);
       dependencies.assertCeremonyRequestAllowed(request, "authentication-options");
-      reply.json(await dependencies.service.createAuthenticationOptions(contextFor(request, dependencies)));
+      reply.json(await dependencies.getService().createAuthenticationOptions(contextFor(request, dependencies)));
     } catch (error) {
       sendPasskeyRouteError(request, reply, error);
     }
@@ -212,7 +217,7 @@ export function createPasskeyAuthRouter(overrides: Partial<PasskeyRouterDependen
     try {
       assertEnabled(dependencies);
       dependencies.assertCeremonyRequestAllowed(request, "authentication-verify");
-      const verified = await dependencies.service.verifyAuthentication({
+      const verified = await dependencies.getService().verifyAuthentication({
         ...contextFor(request, dependencies),
         challengeId: request.body?.challengeId,
         response: request.body?.response,

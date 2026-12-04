@@ -102,11 +102,23 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
-          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0@sha256:02a0cc7939f5ed38f30f9bc714ef5f682d49baf9350c54acf302ce833087fe8a --replSet rs0 --bind_ip_all
+          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          ready=0
           for i in $(seq 1 60); do
-            if docker exec mongodb-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then break; fi
+            if docker exec mongodb-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! docker inspect -f '{{.State.Running}}' mongodb-ci | grep -q true; then
+              docker logs mongodb-ci || true
+              exit 1
+            fi
             sleep 1
           done
+          if [ "$ready" != 1 ]; then
+            docker logs mongodb-ci || true
+            exit 1
+          fi
           docker exec mongodb-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
           for i in $(seq 1 60); do
             if docker exec mongodb-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
@@ -147,6 +159,13 @@ jobs:
           UAT_ALLOW_CONFIG_MUTATION: "false"
         run: |
           set -euo pipefail
+
+          UAT_OPERATOR_PW="$(openssl rand -hex 24)"
+          export INTERNAL_AUTH_USERNAME="uat-ci-operator"
+          export INTERNAL_AUTH_PASSWORD="${UAT_OPERATOR_PW}"
+          export INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK="true"
+          export UAT_AUTH_USERNAME="uat-ci-operator"
+          export UAT_AUTH_PASSWORD="${UAT_OPERATOR_PW}"
 
           node scripts/mock-local-llm.mjs >/tmp/mock-llm.log 2>&1 &
           MOCK_PID=$!
@@ -270,6 +289,31 @@ jobs:
       - name: Start local Kafka
         run: npm run eventing:kafka:up
 
+      - name: Start MongoDB replica set
+        run: |
+          docker run --detach --name mongodb-eventing-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            if ! docker inspect -f '{{.State.Running}}' mongodb-eventing-ci | grep -q true; then
+              docker logs mongodb-eventing-ci || true
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            docker logs mongodb-eventing-ci || true
+            exit 1
+          fi
+          docker exec mongodb-eventing-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for i in $(seq 1 60); do
+            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            sleep 1
+          done
+
       - name: Initialize eventing stack
         run: npm run eventing:init
 
@@ -290,6 +334,10 @@ jobs:
       - name: Stop local Kafka
         if: always()
         run: npm run eventing:kafka:down
+
+      - name: Stop MongoDB replica set
+        if: always()
+        run: docker rm -f mongodb-eventing-ci || true
 
   docker-build:
     name: Docker Build

@@ -1,6 +1,6 @@
 services:
   mongodb:
-    image: mongo:8.0.38
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "127.0.0.1:27017:27017"
@@ -13,7 +13,7 @@ services:
       retries: 30
 
   mongodb-init:
-    image: mongo:8.0.38
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     depends_on:
       mongodb:
         condition: service_healthy
@@ -46,7 +46,7 @@ services:
     restart: unless-stopped
 
   llm-mock:
-    image: node:24.22.1-bookworm-slim
+    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
     container_name: daily-ev-news-llm-mock
     working_dir: /srv
     command: ["node", "/srv/mock-local-llm.mjs"]

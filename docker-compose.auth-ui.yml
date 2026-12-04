@@ -33,7 +33,7 @@ services:
       - ./deploy/keycloak/realm-daily-ev.json:/opt/keycloak/data/import/realm-daily-ev.json:ro
 
   ui:
-    image: node:24.22.1-bookworm-slim
+    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
     working_dir: /workspace/ui
     command: ["bash", "-lc", "npm install && npm run dev -- --host 0.0.0.0 --port 5173"]
     environment:

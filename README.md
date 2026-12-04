@@ -151,8 +151,8 @@ This starts two separate Dockerized services as one cluster:
 - `app` (Node API + dashboard)
 - `llm-gemma` (llama.cpp server with Turkish Gemma GGUF)
 
-Prerequisite: local GGUF model exists (default path):
-`$REPO_ROOT/nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf`
+Prerequisite: local GGUF model exists (default path, not committed):
+`nodejs/.runtime/models/ytu-ce-cosmos/Turkish-Gemma-9b-T1/gguf/model-q4_k_m.gguf`
 
 Boot all at once:
 
