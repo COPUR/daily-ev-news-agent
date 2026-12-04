@@ -250,4 +250,155 @@ describe("ingestionStreakAnalytics", () => {
     expect(batch.summary.topCauses[0]?.reason).toBe("RATE_LIMITED");
     expect(buildTopIngestionCauses(createEmptyReasonCounts())).toEqual([]);
   });
+
+  it("classifies scrape robots_audit disallowed warnings as DISABLED and covers status/text edge inputs", () => {
+    // RED-first check: scrape connector emits `robots_audit:*_disallowed:...`
+    expect(
+      classifyZeroIngestionReason({
+        warnings: ["robots_audit:list_disallowed:https://example.com/news"],
+        fetchedItems: 0,
+      }),
+    ).toBe("DISABLED");
+    expect(
+      classifyZeroIngestionReason({
+        warnings: ["robots_audit:article_disallowed:https://example.com/post"],
+      }),
+    ).toBe("DISABLED");
+
+    expect(classifyZeroIngestionReason({ statusCode: 401 })).toBe("BLOCKED_HTTP");
+    expect(classifyZeroIngestionReason({ statusCode: 406 })).toBe("BLOCKED_HTTP");
+    expect(classifyZeroIngestionReason({ statusCode: 451 })).toBe("BLOCKED_HTTP");
+    expect(classifyZeroIngestionReason({ statusCode: 408 })).toBe("TIMEOUT");
+    expect(classifyZeroIngestionReason({ errors: "ETIMEDOUT single string error" })).toBe("TIMEOUT");
+    expect(classifyZeroIngestionReason({ warnings: "empty result single string warning" })).toBe("PARSE_EMPTY");
+    expect(classifyZeroIngestionReason({ outcome: "failed", fetchedItems: 0 })).toBe("UNKNOWN");
+    expect(classifyZeroIngestionReason({ reason: "unmapped_custom_reason", fetchedItems: 0 })).toBe("UNKNOWN");
+    expect(classifyZeroIngestionReason({ fetchedItems: -1 })).toBe("UNKNOWN");
+  });
+
+  it("handles Date/string timestamps, clamp bounds, resetSource, tie-breaking, and full-active eviction", () => {
+    const tracker = new IngestionStreakTracker({
+      maxSources: Number.NaN,
+      maxHistoryPerSource: 0,
+      maxCounter: -10,
+      topCausesLimit: 99,
+      topSourcesLimit: 200,
+      now: () => new Date("invalid-clock"),
+    });
+    expect(tracker.getSummary().bounds).toEqual({
+      maxSources: 500,
+      maxHistoryPerSource: 1,
+      maxCounter: 1,
+    });
+
+    expect(() => tracker.record({ sourceId: "   ", acceptedItems: 0 })).toThrow(/sourceId is required/);
+
+    const withDates = tracker.record({
+      sourceId: "d1",
+      acceptedItems: 0,
+      statusCode: 403,
+      observedAt: new Date("2026-09-05T08:00:00.000Z"),
+    });
+    expect(withDates?.lastZeroAt).toBe("2026-09-05T08:00:00.000Z");
+
+    const withInvalidDates = tracker.record({
+      sourceId: "d1",
+      acceptedItems: 0,
+      statusCode: 408,
+      observedAt: new Date("invalid"),
+    });
+    expect(withInvalidDates?.lastEvaluatedAt).toBe("2026-09-05T08:00:00.000Z");
+
+    const withBlankDate = tracker.record({
+      sourceId: "d1",
+      acceptedItems: 1,
+      observedAt: "   ",
+    });
+    expect(withBlankDate?.activeStreak).toBe(0);
+    expect(withBlankDate?.lastAcceptedAt).toBeNull();
+
+    // Canonical tie-breaking when counts are equal (BLOCKED_HTTP comes before TIMEOUT)
+    const ties = buildTopIngestionCauses({
+      BLOCKED_HTTP: 2,
+      PARSE_EMPTY: 0,
+      RATE_LIMITED: 0,
+      TIMEOUT: 2,
+      DISABLED: 0,
+      UNKNOWN: 0,
+    }, 1);
+    expect(ties).toEqual([{ reason: "BLOCKED_HTTP", count: 2, share: 0.5 }]);
+
+    // Bounded capacity eviction when all sources are active + updating existing source does not evict
+    const capped = new IngestionStreakTracker({ maxSources: 2, ignorePolledSkips: false });
+    capped.record({ sourceId: "b", acceptedItems: 0, statusCode: 403 });
+    capped.record({ sourceId: "a", acceptedItems: 0, statusCode: 403 });
+    // Updating existing source at capacity must not evict
+    capped.record({ sourceId: "b", acceptedItems: 0, statusCode: 429 });
+    expect(capped.getSummary().evictedSourceCount).toBe(0);
+    // Adding third active source evicts oldest-sequence active source ("a")
+    capped.record({ sourceId: "c", acceptedItems: 0, skipReason: "not_due", skipped: true });
+    expect(capped.getSummary().evictedSourceCount).toBe(1);
+    expect(capped.getSource("a")).toBeNull();
+
+    // listSources & topStreakingSources sorting across equal streaks / maxStreak / sourceId
+    const sortedTracker = new IngestionStreakTracker();
+    sortedTracker.record({ sourceId: "z", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "m", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "m", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "k", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "k", acceptedItems: 2 });
+    sortedTracker.record({ sourceId: "k", acceptedItems: 0, statusCode: 403 });
+    // Now: m (active=2,max=2), k (active=1,max=1), z (active=1,max=1); make k have max=2
+    sortedTracker.record({ sourceId: "p", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "p", acceptedItems: 0, statusCode: 403 });
+    sortedTracker.record({ sourceId: "p", acceptedItems: 1 });
+    sortedTracker.record({ sourceId: "p", acceptedItems: 0, statusCode: 403 });
+
+    expect(sortedTracker.listSources().map((item) => item.sourceId)).toEqual(["m", "p", "k", "z"]);
+    expect(sortedTracker.getSummary().topStreakingSources.map((item) => item.sourceId)).toEqual(["m", "p", "k", "z"]);
+
+    expect(sortedTracker.resetSource("non-existent")).toBeNull();
+    const resetSnap = sortedTracker.resetSource("m", new Date("2026-09-05T15:00:00.000Z"));
+    expect(resetSnap).toMatchObject({
+      sourceId: "m",
+      activeStreak: 0,
+      maxStreak: 2,
+      lastZeroReason: null,
+      lastAcceptedAt: "2026-09-05T15:00:00.000Z",
+    });
+
+    // Run summary adapter handles skipDetails.warning, accessDecision, skipped=false override, and malformed rows
+    const runTracker = new IngestionStreakTracker();
+    const recorded = recordIngestionRunStreaks(runTracker, {
+      sources: [
+        { sourceId: "" },
+        {
+          sourceId: "unconf",
+          ingested: 0,
+          skipped: true,
+          skipReason: "unconfigured",
+          skipDetails: { warning: "Grok connector disabled" },
+        },
+        {
+          sourceId: "access-off",
+          ingested: 0,
+          skipped: true,
+          skipReason: "source_access_disabled",
+          accessDecision: { state: "disabled", reasonCode: "DISABLED" },
+        },
+        {
+          sourceId: "forced-not-due",
+          ingested: 0,
+          skipped: false,
+          skipReason: "not_due",
+          outcome: "failed",
+        },
+      ],
+    });
+    expect(recorded.map((item) => [item.sourceId, item.lastZeroReason])).toEqual([
+      ["unconf", "DISABLED"],
+      ["access-off", "DISABLED"],
+      ["forced-not-due", "UNKNOWN"],
+    ]);
+  });
 });
