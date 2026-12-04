@@ -21,6 +21,7 @@ const schema = z.object({
   SERVE_DASHBOARD_STATIC: z.string().default("true"),
   MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/daily_ev_news_agent?replicaSet=rs0"),
   MONGODB_REQUIRE_REPLICA_SET: z.string().default("true"),
+  MONGODB_REQUIRE_HA: z.string().default("false"),
   MONGODB_AUTO_INDEX: z.string().default("false"),
   MONGODB_MAX_POOL_SIZE: z.coerce.number().int().min(2).max(500).default(50),
   MONGODB_MIN_POOL_SIZE: z.coerce.number().int().min(0).max(100).default(5),
@@ -294,6 +295,7 @@ const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, tru
 const internalMetricsEnabled = parseBooleanFlag(parsed.INTERNAL_METRICS_ENABLED, false);
 const runtimeConfigWritable = parseBooleanFlag(parsed.RUNTIME_CONFIG_WRITABLE, true);
 const mongodbRequireReplicaSet = parseBooleanFlag(parsed.MONGODB_REQUIRE_REPLICA_SET, true);
+const mongodbRequireHa = parseBooleanFlag(parsed.MONGODB_REQUIRE_HA, false);
 const mongodbAutoIndex = parseBooleanFlag(parsed.MONGODB_AUTO_INDEX, false);
 const oauth2DpopEnabled = parseBooleanFlag(parsed.OAUTH2_DPOP_ENABLED, false);
 const cpoPipelineLockEnabled = parseBooleanFlag(parsed.CPO_PIPELINE_LOCK_ENABLED, true);
@@ -336,6 +338,7 @@ export const env = {
   SERVE_DASHBOARD_STATIC: serveDashboardStatic,
   INTERNAL_METRICS_ENABLED: internalMetricsEnabled,
   MONGODB_REQUIRE_REPLICA_SET: mongodbRequireReplicaSet,
+  MONGODB_REQUIRE_HA: mongodbRequireHa,
   MONGODB_AUTO_INDEX: mongodbAutoIndex,
   SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: secretsAuthEnabled,
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,

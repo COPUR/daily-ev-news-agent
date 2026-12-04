@@ -365,7 +365,8 @@ available.
 Detailed setup and failure codes are in
 [Pipeline Operations MCP](PIPELINE_OPERATIONS_MCP.md).
 
-## Operational checks
+- Operational checks:
+- MongoDB HA 3-member Compose & K8s drills: see [MongoDB HA Drills Runbook](runbooks/mongodb-ha-drills.md) (`./scripts/drill-mongo-ha.sh --mode compose`)
 - MongoDB reconciliation: `cd nodejs && npm run mongo:reconcile`
 - MongoDB query plans: `cd nodejs && npm run mongo:query-plans`
 - MongoDB distribution policy: `cd nodejs && npm run mongo:distribution-policy`

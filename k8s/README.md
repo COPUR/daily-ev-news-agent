@@ -92,6 +92,18 @@ Production requirements and failure behavior are defined in
 Set `K8S_OVERLAY=local-mock` for the lightweight profile without broker/cache
 services. MongoDB remains present because it is authoritative.
 
+Use `K8S_OVERLAY=local-mongo-ha` to deploy a 3-voting-member `rs0` replica set
+(`StatefulSet/mongodb` with `replicas: 3`, `PodDisruptionBudget` `minAvailable: 2`,
+`MONGODB_REQUIRE_HA=true`, and `w=majority&journal=true`):
+
+```bash
+K8S_OVERLAY=local-mongo-ha ./scripts/k8s-local-up.sh
+./scripts/drill-mongo-ha.sh --mode k8s
+```
+
+See [MongoDB HA Drills Runbook](../docs/runbooks/mongodb-ha-drills.md) for the
+full REL-001 failover, partition, restore, RPO/RTO, and lease drills.
+
 Use the Sentinel profile to run three Redis data pods with three colocated
 Sentinel processes and native master discovery in the Node Redis client:
 

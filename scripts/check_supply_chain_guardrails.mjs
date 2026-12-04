@@ -481,6 +481,7 @@ for (const dockerfile of dockerfiles) {
 
 const composeFiles = [
   path.join(root, "docker-compose.yml"),
+  path.join(root, "docker-compose.mongo-ha.yml"),
   path.join(root, "docker-compose.auth-ui.yml"),
   path.join(root, "docker-compose.cluster.yml"),
   path.join(root, "docker-compose.prod.yml"),

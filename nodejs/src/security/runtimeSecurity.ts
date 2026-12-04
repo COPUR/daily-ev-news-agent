@@ -1,4 +1,5 @@
 import net from "node:net";
+import { validateHaMongoUri } from "../infrastructure/mongodb/haTopology.js";
 import {
   normalizeIssuerBoundJwksUri,
   normalizeOAuthPublicOrigin,
@@ -145,16 +146,6 @@ function isValidScryptRecoveryHash(value: string): boolean {
     && decodedBase64Length(parts[2] || "") >= 32;
 }
 
-function isAuthenticatedMongoUri(value: string): boolean {
-  return /^mongodb(?:\+srv)?:\/\/[^/:@\s]+:[^@\s]+@/i.test(String(value || ""));
-}
-
-function isTlsMongoUri(value: string): boolean {
-  const uri = String(value || "").trim();
-  if (/^mongodb\+srv:\/\//i.test(uri)) return !/[?&](?:tls|ssl)=false(?:&|$)/i.test(uri);
-  return /[?&](?:tls|ssl)=true(?:&|$)/i.test(uri);
-}
-
 function isSecureRabbitMqUri(value: unknown): boolean {
   const raw = String(value || "").trim();
   if (!raw || hasDeploymentPlaceholder(raw) || /rejectUnauthorized\s*=\s*false/i.test(raw)) return false;
@@ -264,8 +255,14 @@ export function productionSecurityConfigurationErrors(config: RuntimeSecurityCon
   ) {
     errors.push("INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV must contain only exact non-loopback HTTPS origins");
   }
-  if (!isAuthenticatedMongoUri(config.MONGODB_URI)) errors.push("MONGODB_URI must include a database identity");
-  if (!isTlsMongoUri(config.MONGODB_URI)) errors.push("MONGODB_URI must require TLS");
+  const mongoValidation = validateHaMongoUri(config.MONGODB_URI, {
+    requireAuth: true,
+    requireTls: true,
+    minSeedHosts: 3,
+  });
+  for (const mongoError of mongoValidation.errors) {
+    errors.push(mongoError);
+  }
   if (String(config.INTERNAL_AUTH_PASSWORD || "").trim()) errors.push("INTERNAL_AUTH_PASSWORD plaintext mode is forbidden");
   const username = String(config.INTERNAL_AUTH_USERNAME || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/.test(username) || hasDeploymentPlaceholder(username)) {

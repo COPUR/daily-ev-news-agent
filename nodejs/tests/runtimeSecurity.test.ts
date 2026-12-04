@@ -19,7 +19,7 @@ const secureProductionConfig = {
   CORS_ALLOWED_ORIGINS: ["https://news.example.test"],
   APP_TRUST_PROXY_CIDRS: ["10.42.7.19/32"],
   SERVE_DASHBOARD_STATIC: false,
-  MONGODB_URI: "mongodb://news_user:secret@mongo.example.test/news?tls=true",
+  MONGODB_URI: "mongodb://news_user:secret@mongo-0.example.test:27017,mongo-1.example.test:27017,mongo-2.example.test:27017/news?replicaSet=rs0&tls=true&w=majority&journal=true",
   INTERNAL_AUTH_USERNAME: "platform-admin",
   INTERNAL_AUTH_PASSWORD_HASH: validScryptHash,
   INTERNAL_AUTH_JWT_SECRET: strongTestSecret,
@@ -247,6 +247,27 @@ describe("production runtime security policy", () => {
       ...secureProductionConfig,
       INTERNAL_AUTH_PASSWORD_HASH: "",
       INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: true,
+    })).toEqual([]);
+  });
+
+  it("enforces HA replica-set topology, majority write concern, and TLS on production MONGODB_URI", () => {
+    const errors = productionSecurityConfigurationErrors({
+      ...secureProductionConfig,
+      MONGODB_URI: "mongodb://news_user:secret@mongo-0.example.test:27017/news?directConnection=true&tls=true&w=1&j=false&retryWrites=false",
+    });
+
+    expect(errors).toEqual(expect.arrayContaining([
+      "MONGODB_URI must not enable directConnection=true in HA mode",
+      "MONGODB_URI must specify replicaSet for non-SRV replica set discovery",
+      "MONGODB_URI must list at least 3 seed hosts for non-SRV replica set discovery",
+      "MONGODB_URI must not weaken write concern below majority",
+      "MONGODB_URI must not disable journaled writes",
+      "MONGODB_URI must not disable retryWrites",
+    ]));
+
+    expect(productionSecurityConfigurationErrors({
+      ...secureProductionConfig,
+      MONGODB_URI: "mongodb+srv://news_user:secret@cluster0.example.test/news?w=majority&retryWrites=true",
     })).toEqual([]);
   });
 });
