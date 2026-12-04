@@ -27,9 +27,12 @@ flowchart LR
    retried without becoming authoritative.
 
 This gives restart recovery and correct transaction semantics on a local
-single-node cluster. It does not give database high availability. Production
-requires a three-member replica set or managed MongoDB across failure domains,
-TLS/authentication, least-privilege credentials, monitored replication lag,
-backups, and restore/failover drills. Application replicas may be increased only
-after scheduler and worker lease behavior is validated under pod and primary
-failover.
+single-node cluster. For multi-member HA verification, use `k8s/overlays/local-mongo-ha`
+(three voting `rs0` members, `PodDisruptionBudget` `minAvailable: 2`, and
+`MONGODB_REQUIRE_HA=true`) or `docker-compose.mongo-ha.yml` together with
+[MongoDB HA Drills Runbook](../runbooks/mongodb-ha-drills.md). Managed or
+multi-zone production still requires `REL-002` TLS/authentication,
+least-privilege credentials, monitored replication lag, scheduled off-cluster
+backups (`REL-003`), and target-environment restore/failover drills. Application
+replicas may be increased only after scheduler and worker lease behavior is
+validated under pod and primary failover.

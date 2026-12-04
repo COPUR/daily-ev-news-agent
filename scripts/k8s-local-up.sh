@@ -58,6 +58,9 @@ if ! kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" get secret daily-
   echo "[k8s] created daily-ev-news-secrets with a generated runtime encryption key"
 fi
 
+# Recreate immutable bootstrap Job cleanly when switching overlays or re-running init.
+kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" delete job mongodb-rs-init --ignore-not-found >/dev/null 2>&1 || true
+
 kubectl --context "${CONTEXT}" apply --kustomize "${OVERLAY_DIR}"
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" set image \
   statefulset/daily-ev-news-agent \
@@ -65,10 +68,10 @@ kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" set image \
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" set image \
   deployment/daily-ev-news-llm \
   mock-local-llm="${MOCK_LLM_DEPLOY_IMAGE}"
-kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/mongodb --timeout=240s
-kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/mongodb-rs-init --timeout=240s
+kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/mongodb --timeout=300s
+kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" wait --for=condition=complete job/mongodb-rs-init --timeout=300s
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status deployment/daily-ev-news-llm --timeout=180s
-if [[ "${OVERLAY}" == "local-reliability" || "${OVERLAY}" == "local-sentinel" ]]; then
+if [[ "${OVERLAY}" == "local-reliability" || "${OVERLAY}" == "local-sentinel" || "${OVERLAY}" == "local-mongo-ha" ]]; then
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/redis --timeout=180s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/redpanda --timeout=240s
   kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/rabbitmq --timeout=240s
@@ -85,6 +88,15 @@ if [[ "${OVERLAY}" == "local-sentinel" ]]; then
     exit 3
   fi
   echo "[k8s] Redis Sentinel master: ${SENTINEL_MASTER}"
+fi
+if [[ "${OVERLAY}" == "local-mongo-ha" ]]; then
+  HA_STATUS="$(kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" exec mongodb-0 -- \
+    mongosh --quiet --eval 'const st = rs.status(); const p = st.members.filter(m => m.stateStr === "PRIMARY" && m.health === 1).length; const s = st.members.filter(m => m.stateStr === "SECONDARY" && m.health === 1).length; print(p + ":" + s);')"
+  if [[ "${HA_STATUS}" != "1:2" ]]; then
+    echo "[k8s] MongoDB HA rs0 did not reach 1 PRIMARY and 2 SECONDARY members (got: ${HA_STATUS:-<empty>})" >&2
+    exit 4
+  fi
+  echo "[k8s] MongoDB HA rs0 healthy (PRIMARY:SECONDARY = ${HA_STATUS})"
 fi
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout restart statefulset/daily-ev-news-agent
 kubectl --context "${CONTEXT}" --namespace "${NAMESPACE}" rollout status statefulset/daily-ev-news-agent --timeout=240s

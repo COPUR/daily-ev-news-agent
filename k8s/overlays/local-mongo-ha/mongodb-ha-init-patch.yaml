@@ -1,0 +1,80 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mongodb-rs-init
+spec:
+  backoffLimit: 18
+  template:
+    spec:
+      containers:
+        - name: init
+          image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+          command:
+            - sh
+            - -c
+            - |
+              for host in mongodb-0.mongodb mongodb-1.mongodb mongodb-2.mongodb; do
+                until mongosh --host "${host}:27017" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; do
+                  sleep 2
+                done
+              done
+              mongosh --host mongodb-0.mongodb:27017 --quiet --eval '
+              const desired = [
+                { _id: 0, host: "mongodb-0.mongodb:27017", priority: 2, votes: 1 },
+                { _id: 1, host: "mongodb-1.mongodb:27017", priority: 1, votes: 1 },
+                { _id: 2, host: "mongodb-2.mongodb:27017", priority: 1, votes: 1 }
+              ];
+              function waitForPrimary(uri) {
+                for (let i = 0; i < 60; i++) {
+                  try {
+                    const c = new Mongo(uri);
+                    const hello = c.getDB("admin").runCommand({ hello: 1 });
+                    if (hello.isWritablePrimary) return c;
+                  } catch (e) {}
+                  sleep(1000);
+                }
+                throw new Error("Timed out waiting for writable primary");
+              }
+              let initialized = false;
+              try {
+                const st = rs.status();
+                if (st && st.ok === 1) initialized = true;
+              } catch (e) {}
+              if (!initialized) {
+                rs.initiate({ _id: "rs0", members: desired });
+              } else {
+                const primaryConn = waitForPrimary("mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:27017/admin?replicaSet=rs0");
+                const admin = primaryConn.getDB("admin");
+                for (const target of desired) {
+                  const cfg = admin.runCommand({ replSetGetConfig: 1 }).config;
+                  const exists = cfg.members.some((m) => m.host === target.host);
+                  if (!exists) {
+                    const nextId = cfg.members.reduce((max, m) => Math.max(max, m._id), -1) + 1;
+                    cfg.members.push({ _id: nextId, host: target.host, priority: target.priority, votes: target.votes });
+                    cfg.version += 1;
+                    // MongoDB 8 safe single-member incremental rs.reconfig
+                    const res = admin.runCommand({ replSetReconfig: cfg });
+                    if (!res.ok) throw new Error("rs.reconfig failed: " + tojson(res));
+                    sleep(2000);
+                  }
+                }
+              }
+              const primaryConn = waitForPrimary("mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:27017/admin?replicaSet=rs0");
+              const admin = primaryConn.getDB("admin");
+              admin.runCommand({
+                setDefaultRWConcern: 1,
+                defaultWriteConcern: { w: "majority", j: true },
+                defaultReadConcern: { level: "majority" }
+              });
+              for (let i = 0; i < 60; i++) {
+                const st = admin.runCommand({ replSetGetStatus: 1 });
+                const primaries = (st.members || []).filter((m) => m.stateStr === "PRIMARY" && m.health === 1).length;
+                const secondaries = (st.members || []).filter((m) => m.stateStr === "SECONDARY" && m.health === 1).length;
+                if (primaries === 1 && secondaries >= 2) {
+                  printjson({ ok: true, set: st.set, primaries, secondaries });
+                  quit(0);
+                }
+                sleep(1000);
+              }
+              throw new Error("Timed out waiting for 1 PRIMARY and 2 SECONDARY members");
+              '

@@ -1,0 +1,244 @@
+services:
+  mongodb-1:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    container_name: daily-ev-news-mongodb-1
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodb-ha-1-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mongodb-2:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    container_name: daily-ev-news-mongodb-2
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mongodb-ha-2-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mongodb-3:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    container_name: daily-ev-news-mongodb-3
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    ports:
+      - "127.0.0.1:27019:27017"
+    volumes:
+      - mongodb-ha-3-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mongodb-init:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    depends_on:
+      mongodb-1:
+        condition: service_healthy
+      mongodb-2:
+        condition: service_healthy
+      mongodb-3:
+        condition: service_healthy
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        mongosh --host mongodb-1:27017 --quiet --eval '
+        const desired = [
+          { _id: 0, host: "mongodb-1:27017", priority: 2, votes: 1 },
+          { _id: 1, host: "mongodb-2:27017", priority: 1, votes: 1 },
+          { _id: 2, host: "mongodb-3:27017", priority: 1, votes: 1 }
+        ];
+        function waitForPrimary(uri) {
+          for (let i = 0; i < 60; i++) {
+            try {
+              const c = new Mongo(uri);
+              const hello = c.getDB("admin").runCommand({ hello: 1 });
+              if (hello.isWritablePrimary) return c;
+            } catch (e) {}
+            sleep(1000);
+          }
+          throw new Error("Timed out waiting for writable primary");
+        }
+        let initialized = false;
+        try {
+          const s = rs.status();
+          if (s && s.ok === 1) initialized = true;
+        } catch (e) {}
+        if (!initialized) {
+          rs.initiate({ _id: "rs0", members: desired });
+        } else {
+          const primaryConn = waitForPrimary("mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/admin?replicaSet=rs0");
+          const admin = primaryConn.getDB("admin");
+          for (const target of desired) {
+            const cfg = admin.runCommand({ replSetGetConfig: 1 }).config;
+            const exists = cfg.members.some((m) => m.host === target.host);
+            if (!exists) {
+              const nextId = cfg.members.reduce((max, m) => Math.max(max, m._id), -1) + 1;
+              cfg.members.push({ _id: nextId, host: target.host, priority: target.priority, votes: target.votes });
+              cfg.version += 1;
+              // MongoDB 8 enforces adding at most one voting member per rs.reconfig
+              const res = admin.runCommand({ replSetReconfig: cfg });
+              if (!res.ok) throw new Error("rs.reconfig failed: " + tojson(res));
+              sleep(2000);
+            }
+          }
+        }
+        const primaryConn = waitForPrimary("mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/admin?replicaSet=rs0");
+        const admin = primaryConn.getDB("admin");
+        admin.runCommand({
+          setDefaultRWConcern: 1,
+          defaultWriteConcern: { w: "majority", j: true },
+          defaultReadConcern: { level: "majority" }
+        });
+        for (let i = 0; i < 60; i++) {
+          const st = admin.runCommand({ replSetGetStatus: 1 });
+          const primaries = (st.members || []).filter((m) => m.stateStr === "PRIMARY" && m.health === 1).length;
+          const secondaries = (st.members || []).filter((m) => m.stateStr === "SECONDARY" && m.health === 1).length;
+          if (primaries === 1 && secondaries >= 2) {
+            printjson({ ok: true, set: st.set, primaries, secondaries });
+            quit(0);
+          }
+          sleep(1000);
+        }
+        throw new Error("Timed out waiting for 1 PRIMARY and 2 SECONDARY members");
+        '
+
+  redpanda:
+    profiles: ["full"]
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7@sha256:f3049dcb004ce1ccc0a8b3dc3c7d6ca1f32cb4d6d1da98a47874457dd8cb9907
+    container_name: daily-ev-news-redpanda-ha
+    command:
+      - redpanda
+      - start
+      - --overprovisioned
+      - --smp
+      - "1"
+      - --memory
+      - 1G
+      - --reserve-memory
+      - 0M
+      - --node-id
+      - "0"
+      - --check=false
+      - --kafka-addr
+      - internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092,external://127.0.0.1:9092
+    ports:
+      - "127.0.0.1:9092:19092"
+    volumes:
+      - redpanda-ha-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --api-urls=localhost:9644 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redpanda-init:
+    profiles: ["full"]
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7@sha256:f3049dcb004ce1ccc0a8b3dc3c7d6ca1f32cb4d6d1da98a47874457dd8cb9907
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in \
+          catalog.product.changed \
+          news.raw.ingested \
+          ingestion.completed \
+          dedup.run.requested \
+          dedup.candidates.loaded \
+          dedup.clustering.completed \
+          dedup.persistence.completed \
+          dedup.run.completed \
+          dedup.run.failed \
+          pricing.scrape.requested \
+          pricing.scrape.completed \
+          pricing.scrape.failed \
+          pricing.aggregation.completed \
+          pricing.notification.created \
+          scraper.improvement.implementation.requested.v1 \
+          pipeline.operation.requested.v1
+        do
+          rpk topic create "$$topic" --brokers=redpanda:9092 --partitions=1 --replicas=1 || \
+            rpk topic describe "$$topic" --brokers=redpanda:9092 >/dev/null
+        done
+
+  llm-mock:
+    profiles: ["full"]
+    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    container_name: daily-ev-news-llm-mock-ha
+    working_dir: /srv
+    command: ["node", "/srv/mock-local-llm.mjs"]
+    environment:
+      MONGODB_URI: mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/daily_ev_news_agent?replicaSet=rs0&retryWrites=true&w=majority&journal=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
+      MONGODB_REQUIRE_HA: "true"
+      MOCK_LLM_HOST: 0.0.0.0
+      MOCK_LLM_PORT: 8081
+    volumes:
+      - ./nodejs/scripts/mock-local-llm.mjs:/srv/mock-local-llm.mjs:ro
+    ports:
+      - "127.0.0.1:8081:8081"
+    restart: unless-stopped
+
+  app:
+    profiles: ["full"]
+    build:
+      context: ./nodejs
+      dockerfile: Dockerfile
+    container_name: daily-ev-news-agent-node-ha
+    env_file:
+      - ./nodejs/.env
+    environment:
+      APP_HOST: 0.0.0.0
+      MONGODB_URI: mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/daily_ev_news_agent?replicaSet=rs0&retryWrites=true&w=majority&journal=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
+      MONGODB_REQUIRE_HA: "true"
+      EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
+      EVENT_BROKER_PROVIDER: kafka
+      EVENT_BROKER_ROUTING_MODE: policy
+      EVENT_BROKER_GUARDRAIL_MODE: strict
+      EVENT_BROKER_KAFKA_TOPICS_CSV: "*"
+      KAFKA_BROKERS_CSV: redpanda:9092
+      LOCAL_LLM_BASE_URL: http://llm-mock:8081
+      LOCAL_LLM_MODEL: local-model
+      OLLAMA_BASE_URL: http://llm-mock:8081
+      OLLAMA_MODEL: local-model
+    depends_on:
+      llm-mock:
+        condition: service_started
+      mongodb-init:
+        condition: service_completed_successfully
+      redpanda-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./nodejs/data:/app/data
+    restart: unless-stopped
+
+volumes:
+  mongodb-ha-1-data:
+  mongodb-ha-2-data:
+  mongodb-ha-3-data:
+  redpanda-ha-data:

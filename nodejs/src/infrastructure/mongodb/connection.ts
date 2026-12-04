@@ -9,6 +9,11 @@ import {
 import { logger } from "../../utils/logger.js";
 import { authoritativeMongoModels } from "./models.js";
 import { reconcileDuplicateActiveInternalAuthTokens } from "./internalAuthTokenReconciliation.js";
+import {
+  assertHaReplicaSetConnection,
+  buildMongoConnectOptions,
+  validateHaMongoUri,
+} from "./haTopology.js";
 
 let connectPromise: Promise<typeof mongoose> | null = null;
 let listenersInstalled = false;
@@ -104,30 +109,62 @@ function installMongoClientTelemetry(): void {
 export async function connectToDatabase(): Promise<Connection> {
   installConnectionListeners();
   if (mongoose.connection.readyState === 1) return mongoose.connection;
+  if (env.MONGODB_REQUIRE_HA) {
+    const uriCheck = validateHaMongoUri(env.MONGODB_URI, {
+      requireAuth: env.NODE_ENV === "production",
+      requireTls: env.NODE_ENV === "production",
+      minSeedHosts: 3,
+    });
+    if (!uriCheck.valid) {
+      throw new Error(`HA MongoDB URI rejected: ${uriCheck.errors.join("; ")}`);
+    }
+  }
   if (!connectPromise) {
-    connectPromise = mongoose.connect(env.MONGODB_URI, {
-      maxPoolSize: env.MONGODB_MAX_POOL_SIZE,
-      minPoolSize: env.MONGODB_MIN_POOL_SIZE,
-      serverSelectionTimeoutMS: env.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
-      socketTimeoutMS: env.MONGODB_SOCKET_TIMEOUT_MS,
-      maxIdleTimeMS: env.MONGODB_MAX_IDLE_TIME_MS,
-      autoIndex: env.MONGODB_AUTO_INDEX,
-      monitorCommands: true,
-      retryWrites: true,
-      family: 4,
-    }).catch((error) => {
+    connectPromise = mongoose.connect(
+      env.MONGODB_URI,
+      {
+        ...buildMongoConnectOptions({
+          maxPoolSize: env.MONGODB_MAX_POOL_SIZE,
+          minPoolSize: env.MONGODB_MIN_POOL_SIZE,
+          serverSelectionTimeoutMS: env.MONGODB_SERVER_SELECTION_TIMEOUT_MS,
+          socketTimeoutMS: env.MONGODB_SOCKET_TIMEOUT_MS,
+          maxIdleTimeMS: env.MONGODB_MAX_IDLE_TIME_MS,
+          autoIndex: env.MONGODB_AUTO_INDEX,
+        }),
+        monitorCommands: true,
+      },
+    ).catch((error) => {
       connectPromise = null;
       throw error;
     });
   }
   await connectPromise;
   installMongoClientTelemetry();
-  const hello = await mongoose.connection.db?.admin().command({ hello: 1 });
+  const admin = mongoose.connection.db?.admin();
+  const hello = await admin?.command({ hello: 1 });
   const isMongos = hello?.msg === "isdbgrid";
-  if (env.MONGODB_REQUIRE_REPLICA_SET && !hello?.setName && !isMongos) {
+  if ((env.MONGODB_REQUIRE_REPLICA_SET || env.MONGODB_REQUIRE_HA) && !hello?.setName && !isMongos) {
     await mongoose.disconnect();
     connectPromise = null;
     throw new Error("A MongoDB replica set or mongos endpoint is required for transactional persistence.");
+  }
+  if (env.MONGODB_REQUIRE_HA && !isMongos) {
+    try {
+      const [replStatus, replConfigWrap] = await Promise.all([
+        admin?.command({ replSetGetStatus: 1 }),
+        admin?.command({ replSetGetConfig: 1 }).catch(() => undefined),
+      ]);
+      assertHaReplicaSetConnection(
+        (hello || {}) as Record<string, unknown>,
+        replStatus as Record<string, unknown> | undefined,
+        replConfigWrap?.config as Record<string, unknown> | undefined,
+        { requireHa: true, expectedMinVotingMembers: 3 },
+      );
+    } catch (error) {
+      await mongoose.disconnect();
+      connectPromise = null;
+      throw error;
+    }
   }
   return mongoose.connection;
 }

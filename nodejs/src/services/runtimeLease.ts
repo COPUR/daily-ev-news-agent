@@ -21,7 +21,9 @@ function normalizeTtlMs(value: number): number {
   return Math.max(10_000, Math.min(Math.floor(parsed), 24 * 60 * 60 * 1000));
 }
 
-function leaseOwnerId(): string {
+function leaseOwnerId(override?: string): string {
+  const custom = String(override || "").trim();
+  if (custom) return custom;
   return `${process.env.HOSTNAME || os.hostname()}-${process.pid}`;
 }
 
@@ -39,10 +41,15 @@ export type RunWithRuntimeLeaseInput<T> = {
   leaseName: string;
   ttlMs: number;
   enabled?: boolean;
+  ownerId?: string;
   task: () => Promise<T>;
 };
 
-async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<{
+async function tryAcquireLease(
+  leaseNameRaw: string,
+  ttlMsRaw: number,
+  ownerIdOverride?: string,
+): Promise<{
   acquired: boolean;
   leaseName: string;
   ownerId: string;
@@ -51,7 +58,7 @@ async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<
 }> {
   const leaseName = normalizeLeaseName(leaseNameRaw);
   const ttlMs = normalizeTtlMs(ttlMsRaw);
-  const ownerId = leaseOwnerId();
+  const ownerId = leaseOwnerId(ownerIdOverride);
   const lockToken = crypto.randomUUID();
   const acquiredAt = new Date();
   const expiresAtDate = new Date(acquiredAt.getTime() + ttlMs);
@@ -59,7 +66,7 @@ async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<
     const lease = await RuntimeLeaseModel.findOneAndUpdate(
       { name: leaseName, $or: [{ expiresAt: { $lte: acquiredAt } }, { ownerId, lockToken }] },
       { $set: { ownerId, lockToken, acquiredAt, expiresAt: expiresAtDate, updatedAt: acquiredAt }, $setOnInsert: { name: leaseName } },
-      { upsert: true, returnDocument: "after" },
+      { upsert: true, returnDocument: "after", writeConcern: { w: "majority", j: true } },
     ).lean();
     if (lease) return { acquired: true, leaseName, ownerId, lockToken, expiresAt: expiresAtDate.toISOString() };
   } catch (error) {
@@ -78,7 +85,7 @@ async function tryAcquireLease(leaseNameRaw: string, ttlMsRaw: number): Promise<
 async function releaseLease(leaseNameRaw: string, lockToken: string | null) {
   if (!lockToken) return;
   const leaseName = normalizeLeaseName(leaseNameRaw);
-  await RuntimeLeaseModel.deleteOne({ name: leaseName, lockToken });
+  await RuntimeLeaseModel.deleteOne({ name: leaseName, lockToken }, { writeConcern: { w: "majority", j: true } });
 }
 
 export async function runWithRuntimeLease<T>(
@@ -93,7 +100,7 @@ export async function runWithRuntimeLease<T>(
     return {
       acquired: true,
       leaseName,
-      ownerId: leaseOwnerId(),
+      ownerId: leaseOwnerId(input.ownerId),
       lockToken: null,
       expiresAt: null,
       reason: "ok",
@@ -101,7 +108,7 @@ export async function runWithRuntimeLease<T>(
     };
   }
 
-  const lease = await tryAcquireLease(leaseName, ttlMs);
+  const lease = await tryAcquireLease(leaseName, ttlMs, input.ownerId);
   if (!lease.acquired) {
     logger.warn(
       {
