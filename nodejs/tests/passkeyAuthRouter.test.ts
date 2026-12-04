@@ -232,4 +232,43 @@ describe("passkey auth router", () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(sensitiveFailure);
     errorLog.mockRestore();
   });
+
+  it("defers default passkey policy validation until a passkey route is called", async () => {
+    const disabledApp = express();
+    disabledApp.use(createPasskeyAuthRouter({ enabled: false }));
+    await request(disabledApp)
+      .get("/auth/passkeys/status")
+      .set("Origin", "http://localhost:8000")
+      .expect(404)
+      .expect(({ body }) => expect(body.code).toBe("passkey_disabled"));
+
+    const unconfiguredApp = express();
+    unconfiguredApp.use(createPasskeyAuthRouter({ enabled: true }));
+    await request(unconfiguredApp)
+      .get("/auth/passkeys/status")
+      .set("Origin", "http://localhost:8000")
+      .expect(503)
+      .expect(({ body }) => expect(body.code).toBe("passkey_unconfigured"));
+
+    await request(unconfiguredApp)
+      .post("/auth/passkeys/authentication/options")
+      .set("Origin", "http://localhost:8000")
+      .send({})
+      .expect(503)
+      .expect(({ body }) => expect(body.code).toBe("passkey_unconfigured"));
+  });
+
+  it("rejects missing or malformed origins on passkey status", async () => {
+    const { app } = createHarness();
+    await request(app)
+      .get("/auth/passkeys/status")
+      .expect(400)
+      .expect(({ body }) => expect(body.code).toBe("passkey_origin_required"));
+
+    await request(app)
+      .get("/auth/passkeys/status")
+      .set("Referer", "not-a-valid-url")
+      .expect(400)
+      .expect(({ body }) => expect(body.code).toBe("passkey_origin_invalid"));
+  });
 });
