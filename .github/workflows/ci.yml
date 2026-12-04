@@ -160,6 +160,13 @@ jobs:
         run: |
           set -euo pipefail
 
+          UAT_OPERATOR_PW="$(openssl rand -hex 24)"
+          export INTERNAL_AUTH_USERNAME="uat-ci-operator"
+          export INTERNAL_AUTH_PASSWORD="${UAT_OPERATOR_PW}"
+          export INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK="true"
+          export UAT_AUTH_USERNAME="uat-ci-operator"
+          export UAT_AUTH_PASSWORD="${UAT_OPERATOR_PW}"
+
           node scripts/mock-local-llm.mjs >/tmp/mock-llm.log 2>&1 &
           MOCK_PID=$!
           npm run start >/tmp/app.log 2>&1 &

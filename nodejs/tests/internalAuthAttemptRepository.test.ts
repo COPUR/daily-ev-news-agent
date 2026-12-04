@@ -82,7 +82,7 @@ describe("MongoInternalAuthAttemptRepository", () => {
         }),
         { $unset: ["_requestWasBlocked", "_requestWindowExpired"] },
       ]),
-      { new: true, upsert: true, setDefaultsOnInsert: false },
+      { new: true, upsert: true, setDefaultsOnInsert: false, updatePipeline: true },
     );
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { _id: scopes.accountSource.id },
@@ -94,7 +94,7 @@ describe("MongoInternalAuthAttemptRepository", () => {
           }),
         }),
       ]),
-      { new: true, upsert: true, setDefaultsOnInsert: false },
+      { new: true, upsert: true, setDefaultsOnInsert: false, updatePipeline: true },
     );
     expect(findOneAndUpdate).toHaveBeenCalledTimes(2);
   });

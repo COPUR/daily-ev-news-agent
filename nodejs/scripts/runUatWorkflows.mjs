@@ -320,8 +320,8 @@ async function snapshotAndDisableSources() {
   }
 
   sourceStateSnapshot = response.json
-    .filter((item) => Number.isFinite(Number(item?.id)))
-    .map((item) => ({ id: Number(item.id), enabled: Boolean(item.enabled) }));
+    .map((item) => ({ id: String(item?.id || "").trim(), enabled: Boolean(item?.enabled) }))
+    .filter((item) => item.id.length > 0);
 
   let disabledCount = 0;
   for (const row of sourceStateSnapshot) {
@@ -376,7 +376,7 @@ async function runUat() {
 
   await runCase("UAT-002", "Source Management CRUD", async () => {
     const sourceName = `UAT RSS ${Date.now()}`;
-    let createdId = null;
+    let createdId = "";
     try {
       const created = await request("POST", "/sources", {
         body: {
@@ -389,8 +389,8 @@ async function runUat() {
           configJson: { url: "https://news.ycombinator.com/rss" },
         },
       });
-      createdId = Number(created.json?.id || 0);
-      assert(createdId > 0, "POST /sources did not return a valid source id");
+      createdId = String(created.json?.id || "").trim();
+      assert(createdId.length > 0, "POST /sources did not return a valid source id");
 
       const updated = await request("PUT", `/sources/${createdId}`, {
         body: {
@@ -408,7 +408,7 @@ async function runUat() {
 
       const list = await request("GET", "/sources");
       const items = Array.isArray(list.json) ? list.json : [];
-      assert(items.some((item) => Number(item?.id) === createdId), "Created source not found in GET /sources");
+      assert(items.some((item) => String(item?.id || "").trim() === createdId), "Created source not found in GET /sources");
 
       return { message: `Source CRUD passed for sourceId=${createdId}` };
     } finally {
@@ -419,46 +419,124 @@ async function runUat() {
   });
 
   await runCase("UAT-003", "Pipeline Async Run", async () => {
-    const preflight = await request("GET", "/pipeline/preflight");
-    assert(Array.isArray(preflight.json?.checks), "GET /pipeline/preflight did not return a cross-check list");
-    assert(preflight.json?.ready === true, `Pipeline preflight blocked UAT: ${JSON.stringify(preflight.json?.blockers || [])}`);
-    const kick = await request("POST", "/pipeline/run/async", {
-      body: { forcePost: false, outputLanguage: "en" },
-      expectedStatus: 202,
-    });
-    const runId = String(kick.json?.runId || "").trim();
-    assert(runId, "POST /pipeline/run/async did not return runId");
+    let tempSourceId = "";
+    try {
+      const list = await request("GET", "/sources");
+      const existingEnabled = (Array.isArray(list.json) ? list.json : [])
+        .filter((item) => item?.enabled === true)
+        .map((item) => String(item?.id || "").trim())
+        .filter(Boolean);
+      let sourceIds = existingEnabled.slice(0, 1);
 
-    let latest = null;
-    const started = Date.now();
-    while (Date.now() - started < pipelineTimeoutSec * 1000) {
-      const run = await request("GET", `/pipeline/runs/${runId}`, { expectedStatuses: [200, 404] });
-      if (run.status === 404) {
-        await sleep(2000);
-        continue;
+      if (!sourceIds.length) {
+        const created = await request("POST", "/sources", {
+          body: {
+            sourceType: "rss",
+            name: `UAT Pipeline RSS ${Date.now()}`,
+            enabled: true,
+            priority: 999,
+            pollingMinutes: 1440,
+            tagsJson: ["uat-pipeline"],
+            configJson: { url: "https://news.ycombinator.com/rss" },
+          },
+        });
+        tempSourceId = String(created.json?.id || "").trim();
+        assert(tempSourceId.length > 0, "POST /sources did not return a valid source id for UAT-003");
+        sourceIds = [tempSourceId];
       }
-      latest = run.json;
-      if (String(latest?.status || "").toLowerCase() !== "running") break;
-      await sleep(3000);
+
+      const preflight = await request("GET", "/pipeline/preflight");
+      assert(Array.isArray(preflight.json?.checks), "GET /pipeline/preflight did not return a cross-check list");
+      assert(preflight.json?.ready === true, `Pipeline preflight blocked UAT: ${JSON.stringify(preflight.json?.blockers || [])}`);
+
+      const idempotencyKey = `uat-trigger-${Date.now()}`;
+      const reason = "UAT async pipeline validation";
+      const prepared = await request("POST", "/pipeline/operations/prepare", {
+        body: {
+          operation: "trigger",
+          sourceIds,
+          idempotencyKey,
+          reason,
+        },
+        expectedStatuses: [200, 401, 403, 503],
+      });
+      if (isAuthGuardStatus(prepared.status)) {
+        const code = errorCodeOf(prepared);
+        if (prepared.status === 503 && code === "auth_unconfigured") {
+          return { status: "skip", message: "Pipeline trigger is gated, but internal auth is not configured in this runtime" };
+        }
+        if ((prepared.status === 401 || prepared.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+          return { status: "skip", message: "Pipeline trigger requires admin auth (set UAT_AUTH_USERNAME/UAT_AUTH_PASSWORD to validate)" };
+        }
+        throw new Error(`POST /pipeline/operations/prepare failed with HTTP ${prepared.status}: ${prepared.text}`);
+      }
+      const confirmation = String(prepared.json?.confirmationPhrase || "").trim();
+      assert(confirmation, "POST /pipeline/operations/prepare did not return confirmationPhrase");
+
+      const kick = await request("POST", "/pipeline/run/async", {
+        body: { sourceIds, idempotencyKey, reason, confirmation },
+        expectedStatus: 202,
+      });
+      const commandId = String(kick.json?.commandId || "").trim();
+      const runId = String(kick.json?.runId || "").trim();
+      assert(runId, "POST /pipeline/run/async did not return runId");
+
+      const outboxWarning = Array.isArray(preflight.json?.warnings)
+        && preflight.json.warnings.some((item) => String(item?.id || "") === "eventing.outbox_dispatcher");
+
+      let latest = null;
+      let lastCommandStatus = null;
+      const started = Date.now();
+      while (Date.now() - started < pipelineTimeoutSec * 1000) {
+        if (commandId) {
+          const cmd = await request("GET", `/pipeline/operations/${commandId}/status`, { expectedStatuses: [200, 404] });
+          if (cmd.status === 200) {
+            lastCommandStatus = cmd.json;
+          }
+        }
+        const run = await request("GET", `/pipeline/runs/${runId}`, { expectedStatuses: [200, 404] });
+        if (run.status === 404) {
+          if (
+            outboxWarning
+            && lastCommandStatus
+            && String(lastCommandStatus.status || "") === "accepted"
+            && ["pending", "processing"].includes(String(lastCommandStatus.deliveryStatus || ""))
+          ) {
+            return {
+              status: "warn",
+              message: `Pipeline command ${commandId} accepted in MongoDB outbox (deliveryStatus=${lastCommandStatus.deliveryStatus}; no broker connected in smoke runtime)`,
+            };
+          }
+          await sleep(2000);
+          continue;
+        }
+        latest = run.json;
+        if (String(latest?.status || "").toLowerCase() !== "running") break;
+        await sleep(3000);
+      }
+
+      assert(latest, "Pipeline run record did not appear before timeout");
+      const finalStatus = String(latest?.status || "").toLowerCase();
+      assert(finalStatus !== "running", `Pipeline run ${runId} remained in running state after ${pipelineTimeoutSec}s`);
+
+      const logs = await request("GET", `/pipeline/runs/${runId}/logs/page?limit=20`);
+      const logItems = Array.isArray(logs.json?.items) ? logs.json.items : [];
+      assert(logItems.length > 0, "Pipeline run has no logs");
+
+      await request("GET", `/pipeline/runs/${runId}/output`);
+
+      if (finalStatus === "success") {
+        return { message: `Pipeline run completed successfully (${runId})` };
+      }
+      return {
+        status: "warn",
+        message: `Pipeline run finished as ${finalStatus} (${runId}); workflow endpoints still functional`,
+      };
+    } finally {
+      if (tempSourceId) {
+        await request("DELETE", `/sources/${tempSourceId}`, { expectedStatuses: [200, 404] });
+      }
     }
-
-    assert(latest, "Pipeline run record did not appear before timeout");
-    const finalStatus = String(latest?.status || "").toLowerCase();
-    assert(finalStatus !== "running", `Pipeline run ${runId} remained in running state after ${pipelineTimeoutSec}s`);
-
-    const logs = await request("GET", `/pipeline/runs/${runId}/logs/page?limit=20`);
-    const logItems = Array.isArray(logs.json?.items) ? logs.json.items : [];
-    assert(logItems.length > 0, "Pipeline run has no logs");
-
-    await request("GET", `/pipeline/runs/${runId}/output`);
-
-    if (finalStatus === "success") {
-      return { message: `Pipeline run completed successfully (${runId})` };
-    }
-    return {
-      status: "warn",
-      message: `Pipeline run finished as ${finalStatus} (${runId}); workflow endpoints still functional`,
-    };
   });
 
   await runCase("UAT-004", "News and Cluster Browse", async () => {
@@ -470,12 +548,12 @@ async function runUat() {
       return { status: "warn", message: "No articles available to validate detail/cluster workflows" };
     }
 
-    const articleId = Number(items[0]?.id || 0);
-    assert(articleId > 0, "First article does not have a valid id");
+    const articleId = String(items[0]?.id || "").trim();
+    assert(articleId.length > 0, "First article does not have a valid id");
     await request("GET", `/articles/${articleId}`);
 
-    const clusterId = Number(items[0]?.clusterId || 0);
-    if (clusterId > 0) {
+    const clusterId = String(items[0]?.clusterId || "").trim();
+    if (clusterId) {
       await request("GET", `/clusters/${clusterId}`);
       return { message: `Validated article and cluster views (articleId=${articleId}, clusterId=${clusterId})` };
     }
@@ -681,8 +759,32 @@ async function runUat() {
 
   await runCase("UAT-011", "Runbook/API Parity: Recover Route", async () => {
     const response = await request("POST", "/pipeline/runs/uat-does-not-exist/recover", {
-      expectedStatuses: [200, 400, 404, 405],
+      body: {
+        idempotencyKey: `uat-recover-${Date.now()}`,
+        reason: "UAT recover parity check",
+      },
+      expectedStatuses: [200, 400, 401, 403, 404, 405, 409, 503],
     });
+    const code = errorCodeOf(response);
+    if (response.status === 503 && code === "pipeline_preflight_blocked") {
+      return { message: "Recover route reachable and enforced pipeline preflight gate (503 pipeline_preflight_blocked)" };
+    }
+    if (response.status === 409 && code) {
+      return { message: `Recover route reachable and enforced pipeline policy (${response.status} ${code})` };
+    }
+    if (isAuthGuardStatus(response.status)) {
+      if (response.status === 503 && code === "auth_unconfigured") {
+        return { status: "skip", message: "Recover route is gated, but internal auth is not configured in this runtime" };
+      }
+      if ((response.status === 401 || response.status === 403) && !runtimeBearerToken && !(authUsername && authPassword)) {
+        return { status: "skip", message: "Recover route requires admin auth (set UAT_AUTH_USERNAME/UAT_AUTH_PASSWORD to validate)" };
+      }
+      throw new Error(`POST /pipeline/runs/uat-does-not-exist/recover failed with HTTP ${response.status}: ${response.text}`);
+    }
+
+    if (response.status === 404 && code === "pipeline_run_not_found") {
+      return { message: "Recover route reachable and returned 404 pipeline_run_not_found for unknown runId" };
+    }
 
     if (response.status === 404 || response.status === 405) {
       if (strictDocParity) {

@@ -38,7 +38,7 @@ async function atomicUpsert(
   const update = () => InternalAuthAttemptStateModel.findOneAndUpdate(
     { _id: scope.id },
     pipeline,
-    { new: true, upsert: true, setDefaultsOnInsert: false },
+    { new: true, upsert: true, setDefaultsOnInsert: false, updatePipeline: true },
   ).lean() as Promise<Record<string, unknown> | null>;
 
   let row: Record<string, unknown> | null;
