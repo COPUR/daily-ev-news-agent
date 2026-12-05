@@ -1,0 +1,22 @@
+name: Test-First Evidence
+
+on:
+  pull_request:
+    branches: ["master", "main"]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: test-first-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test-first-evidence:
+    name: Test-First Evidence
+    permissions:
+      contents: read
+    uses: COPUR/fintechbankx-platform-delivery-iac-cicd-templates/.github/workflows/test-first-evidence.yml@c23da44285ef376cea0b9b9218dbf4dca2e76b8a
+    with:
+      platform-ref: c23da44285ef376cea0b9b9218dbf4dca2e76b8a

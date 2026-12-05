@@ -1,0 +1,22 @@
+name: Twelve-Factor Lint
+
+on:
+  pull_request:
+    branches: ["master", "main"]
+
+concurrency:
+  group: twelve-factor-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  twelve-factor-lint:
+    name: Twelve-Factor Lint
+    permissions:
+      contents: read
+    uses: COPUR/fintechbankx-platform-delivery-iac-cicd-templates/.github/workflows/twelve-factor-lint.yml@c23da44285ef376cea0b9b9218dbf4dca2e76b8a
+    with:
+      platform-ref: c23da44285ef376cea0b9b9218dbf4dca2e76b8a
+      baseline-file: .12f-baseline
