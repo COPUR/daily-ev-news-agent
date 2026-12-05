@@ -30,6 +30,7 @@ dist/
 coverage/
 nodejs/coverage/
 nodejs/reports/
+nodejs/artifacts/.passkey-virt*
 nodejs/.vitest/
 nodejs/.turbo/
 nodejs/.npm-cache/

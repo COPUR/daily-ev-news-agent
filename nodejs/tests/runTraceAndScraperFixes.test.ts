@@ -119,5 +119,6 @@ describe("Run d4e73249 trace & scraper regression guards", () => {
 
   it("(d) shows 'no new stories since the last run' in UI when < 5 new items skip Rank & Draft", () => {
     expect(appJs).toContain("no new stories since the last run");
+    expect(appJs).toContain("row.id ?? row._id");
   });
 });

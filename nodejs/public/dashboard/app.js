@@ -2176,14 +2176,14 @@ function renderRunsTable(page) {
             const duration = durationMs != null && Number.isFinite(durationMs) ? `${Math.round(durationMs / 100) / 10}s` : "";
             return `
               <tr>
-                <td class="mono"><code>${escapeHtml(String(row.id || "").slice(0, 12))}...</code></td>
+                <td class="mono"><code>${escapeHtml(String(row.id ?? row._id ?? "").slice(0, 12))}...</code></td>
                 <td><span class="status-chip status-${escapeHtml(String(row.status || ""))}">${escapeHtml(String(row.status || ""))}</span></td>
                 <td>${escapeHtml(startedAt)}</td>
                 <td>${escapeHtml(finishedAt)}</td>
                 <td class="mono">${escapeHtml(duration)}</td>
                 <td class="mono">${escapeHtml(String(ingested))}</td>
                 <td class="mono">${escapeHtml(String(errors))}</td>
-                <td><button type="button" data-inspect-run="${escapeHtml(String(row.id || ""))}">Inspect</button></td>
+                <td><button type="button" data-inspect-run="${escapeHtml(String(row.id ?? row._id ?? ""))}">Inspect</button></td>
               </tr>
             `;
           }).join("")}
@@ -4906,7 +4906,7 @@ function renderDebuggerEvidence() {
   const latestRun = state.debugger.latestRun;
   const logs = state.debugger.logs;
   const runSummary = latestRun
-    ? `<dl class="wizard-summary"><div><dt>Run</dt><dd class="mono">${escapeHtml(String(latestRun.id || ""))}</dd></div><div><dt>Status</dt><dd>${escapeHtml(String(latestRun.status || ""))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(formatDateTime(latestRun.startedAt))}</dd></div><div><dt>Errors</dt><dd>${escapeHtml(String(latestRun.errorsCount ?? 0))}</dd></div></dl>`
+    ? `<dl class="wizard-summary"><div><dt>Run</dt><dd class="mono">${escapeHtml(String(latestRun.id ?? latestRun._id ?? ""))}</dd></div><div><dt>Status</dt><dd>${escapeHtml(String(latestRun.status || ""))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(formatDateTime(latestRun.startedAt))}</dd></div><div><dt>Errors</dt><dd>${escapeHtml(String(latestRun.errorsCount ?? 0))}</dd></div></dl>`
     : `<p class="muted">No pipeline run recorded.</p>`;
   const logRows = logs.length
     ? `<div class="table"><table><thead><tr><th>time</th><th>level</th><th>step</th><th>message</th></tr></thead><tbody>${logs.map((log) => `
@@ -7140,18 +7140,22 @@ function syncHitlPublishControls() {
   const unlockButton = document.getElementById("nlHitlUnlockPasskey");
   const refreshTokenButton = document.getElementById("nlHitlRefreshToken");
   if (accountStatus) {
-    accountStatus.className = `nl-flag ${ready ? "ok" : "warn"}`;
+    const dryRun = isDryRunPublisherMode(status);
+    accountStatus.className = `nl-flag ${dryRun ? "warn" : ready ? "ok" : "warn"}`;
     accountStatus.textContent = state.xPublishing.loading
       ? "X preflight çalışıyor"
       : ready
-        ? `@${expectedAccount} hazır`
+        ? dryRun ? `DRY RUN · @${expectedAccount}` : `@${expectedAccount} hazır`
         : authRequired ? "Operatör kilidi gerekli" : "X yayını kilitli";
   }
   if (accountDetail) {
+    const dryRun = isDryRunPublisherMode(status);
     accountDetail.textContent = state.xPublishing.loading
       ? "Hesap, scope ve token süresi doğrulanıyor..."
       : ready
-        ? `Scope doğrulandı · access token ${formatDateTime(status.accessTokenExpiresAt)} tarihinde sona erecek · ${status.refreshTokenManaged ? "refresh token şifreli ve yönetiliyor" : "refresh token kullanılamıyor"}.`
+        ? dryRun
+          ? "DRY RUN modu aktif · Dış X API çağrısı yapılmaz; onay yalnızca yerel önizleme/makbuz kaydeder."
+          : `Scope doğrulandı · access token ${formatDateTime(status.accessTokenExpiresAt)} tarihinde sona erecek · ${status.refreshTokenManaged ? "refresh token şifreli ve yönetiliyor" : "refresh token kullanılamıyor"}.`
         : authRequired
           ? "Yayınlama preflight'ı için passkey ile kısa süreli operatör oturumu açın."
           : String(status?.error || `@${expectedAccount} OAuth bağlantısını ve operatör oturumunu doğrulayın.`);

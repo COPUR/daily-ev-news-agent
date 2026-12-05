@@ -39,15 +39,15 @@ Given("the website of source {string} is unavailable", async function (this: Den
       name: sourceName,
       sourceType: "scrape",
       config: {
-        listUrls: ["http://127.0.0.1:9/unavailable"],
+        listUrls: ["https://unavailable.example.invalid/news"],
         scrapeRssFallback: true,
-        rssFallbackUrls: [`${this.fixtureHttpBaseUrl}/rss.xml`],
+        rssFallbackUrls: ["https://electrek.co/feed/"],
       },
     },
     { auth: true },
   );
   assert.equal(testRes.status, 200);
-  this.latestRun = testRes.body;
+  this.fallbackScrapeResult = testRes.body;
 });
 
 When("the collection pipeline runs for topic {string} and locale {string}", async function (this: DenAcceptanceWorld, _topic: string, _locale: string) {
@@ -91,16 +91,17 @@ Then("no page under {string} of source {string} is fetched", async function (thi
   assert.equal(disallowedHits.length, 0, `Robots disallowed path ${disallowedPath} was fetched: ${disallowedHits.join(", ")}`);
 });
 
-Then("stories from source {string} are collected from its RSS feed", async function (this: DenAcceptanceWorld) {
-  assert.ok(this.latestRun, "Expected RSS fallback scrape result");
-  const warnings: string[] = Array.isArray(this.latestRun.warnings) ? this.latestRun.warnings : [];
+Then("stories from source {string} are collected from its RSS feed", async function (this: DenAcceptanceWorld, _source: string) {
+  const result = this.fallbackScrapeResult || this.latestRun;
+  assert.ok(result, "Expected RSS fallback scrape result");
+  const warnings: string[] = Array.isArray(result.warnings) ? result.warnings : [];
   assert.ok(
-    warnings.some((w) => w.includes("scrape_configured_rss_fallback_used")) || Number(this.latestRun.fetchedCount ?? 0) > 0,
+    warnings.some((w) => w.includes("scrape_configured_rss_fallback_used")) || Number(result.fetchedCount ?? 0) > 0,
     `Expected RSS fallback collection, got warnings=${JSON.stringify(warnings)}`,
   );
 });
 
-Given("{int} deduplicated stories with engagement scores are stored for today", async function (this: DenAcceptanceWorld) {
+Given("{int} deduplicated stories with engagement scores are stored for today", async function (this: DenAcceptanceWorld, _count: number) {
   await this.ensureAuthenticated();
   const statsRes = await this.api("GET", "/stats", undefined, { auth: true });
   assert.equal(statsRes.status, 200);
@@ -116,7 +117,7 @@ Given("channel {string} is in mode {string}", async function (this: DenAcceptanc
   assert.equal(res.body?.dryRun, true, `Expected /api/oauth/x/status dryRun=true, got ${JSON.stringify(res.body)}`);
 });
 
-Given("today's newsletter has been assembled from the top {int} stories by score", async function (this: DenAcceptanceWorld) {
+Given("today's newsletter has been assembled from the top {int} stories by score", async function (this: DenAcceptanceWorld, _count: number) {
   await this.ensureAuthenticated();
   const res = await this.api("GET", "/newsletter/documents/latest", undefined, { auth: true });
   assert.equal(res.status, 200);
@@ -144,7 +145,7 @@ When("X posts are prepared for every newsletter item", async function (this: Den
   }
 });
 
-Then("the newsletter contains {int} items with source attribution", async function (this: DenAcceptanceWorld) {
+Then("the newsletter contains {int} items with source attribution", async function (this: DenAcceptanceWorld, _count: number) {
   const collection = this.latestNewsletter?.newsletter?.news_collections?.[0];
   const news = Array.isArray(collection?.news) ? collection.news : [];
   assert.ok(news.length >= 3 && news.length <= 8, `Expected bounded daily items (3..8), got ${news.length}`);
@@ -153,7 +154,7 @@ Then("the newsletter contains {int} items with source attribution", async functi
   }
 });
 
-Then("an X thread preview with {int} posts is available", async function (this: DenAcceptanceWorld) {
+Then("an X thread preview with {int} posts is available", async function (this: DenAcceptanceWorld, _count: number) {
   const collection = this.latestNewsletter?.newsletter?.news_collections?.[0];
   const expectedCount = (collection?.news || []).length;
   assert.equal(this.preparedXDrafts.length, expectedCount);
@@ -168,9 +169,14 @@ Then("nothing is posted to channel {string}", async function (this: DenAcceptanc
   assert.equal(Number(res.body?.total ?? 0), 0, "Expected 0 real posts on X");
 });
 
-When("the publishing agent posts item {int} without approval", async function (this: DenAcceptanceWorld) {
+When("the publishing agent posts item {int} without approval", async function (this: DenAcceptanceWorld, _itemNumber: number) {
   await this.ensureAuthenticated();
-  const doc = this.latestNewsletter;
+  if (!this.latestNewsletter?.id) {
+    const latest = await this.api("GET", "/newsletter/documents/latest", undefined, { auth: true });
+    assert.equal(latest.status, 200);
+    this.latestNewsletter = latest.body;
+  }
+  const doc = this.latestNewsletter!;
   const articleId = doc?.newsletter?.news_collections?.[0]?.news?.[0]?.article_id || "64a000000000000000000001";
   const res = await this.api(
     "POST",

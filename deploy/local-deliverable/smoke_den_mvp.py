@@ -37,10 +37,21 @@ def topic_count(topic):
     except Exception as e:
         return -1
 
-# 0. Platform + dashboard UI
+# 0. Platform + dashboard UI + local OIDC issuer
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl): return None
+try:
+    _r0 = urllib.request.build_opener(_NoRedirect()).open(urllib.request.Request(BASE + "/"), timeout=15)
+    step("S0.0 root redirects same-origin to /dashboard/", False, f"unexpected HTTP {_r0.status}")
+except urllib.error.HTTPError as e:
+    _loc = str(e.headers.get("location", ""))
+    _ok0 = e.code in (301, 302, 307, 308) and (_loc.startswith("/dashboard/") or _loc.startswith(BASE + "/dashboard/"))
+    step("S0.0 root redirects same-origin to /dashboard/", _ok0, f"HTTP {e.code} Location={_loc}")
 s, b = call("GET", "/health", auth=False, base=BASE); step("S0.1 health endpoint", s == 200 and isinstance(b, dict) and b.get("status") == "ok", f"HTTP {s}")
 s, b = call("GET", "/dashboard/", auth=False, base=BASE)
 step("S0.2 dashboard UI page loads", s == 200 and "<html" in str(b).lower(), f"HTTP {s}, {len(str(b))} bytes")
+s, oidc = call("GET", "/.well-known/openid-configuration", auth=False); s2, jwks = call("GET", "/jwks.json", auth=False)
+step("S0.2b local OIDC issuer + JWKS endpoints ready", s == 200 and s2 == 200 and bool(isinstance(jwks, dict) and jwks.get("keys")), f"issuer={oidc.get('issuer') if isinstance(oidc, dict) else oidc}")
 s, b = call("POST", "/authenticate", {"username": creds["DEN_OPERATOR_USER"], "password": creds["DEN_OPERATOR_PASSWORD"]}, auth=False, origin=BASE)
 tok = b.get("token") if isinstance(b, dict) else None
 step("S0.3 operator login (same call the dashboard login makes)", s == 200 and tok, f"HTTP {s}")
@@ -58,10 +69,11 @@ step("S1.2 collection pipeline accepted for EV sources", s == 202 and r.get("run
 s2, r2 = call("POST", "/pipeline/run", run_body)
 step("S1.3 same request replayed with idempotency key returns original run", s2 == 202 and r2.get("idempotentReplay") is True and r2.get("runId") == r.get("runId"), f"replay={r2.get('idempotentReplay') if isinstance(r2, dict) else r2}")
 run = {}
-for _ in range(60):
-    s, run = call("GET", f"/pipeline/runs/{r.get('runId')}")
-    if run.get("status") not in ("running", "queued", None): break
-    time.sleep(5)
+if isinstance(r, dict) and r.get("runId"):
+    for _ in range(60):
+        s, run = call("GET", f"/pipeline/runs/{r.get('runId')}")
+        if run.get("status") not in ("running", "queued", None): break
+        time.sleep(5)
 step("S1.4 run finished successfully", run.get("status") in ("success", "partial"), f"status={run.get('status')} ingested={run.get('itemsIngested')} normalized={run.get('itemsNormalized')} duplicates={run.get('duplicatesCount')} errors={run.get('errorsCount')}")
 s, logs = call("GET", f"/pipeline/runs/{r.get('runId')}/logs/page?limit=100")
 steps_seen = {(i.get("step"), i.get("message", "").split(":")[0]) for i in (logs.get("items", []) if isinstance(logs, dict) else [])}

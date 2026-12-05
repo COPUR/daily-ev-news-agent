@@ -242,21 +242,26 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
       PipelineRunModel.countDocuments(),
     ]);
 
+    const normalizedRows = rows.map((row: any) => ({
+      ...row,
+      id: String(row?.id ?? row?._id ?? ""),
+    }));
+
     reply.json({
-      items: rows,
+      items: normalizedRows,
       total,
       limit,
       offset,
       sortBy,
       sortDir,
-      hasMore: offset + rows.length < total,
+      hasMore: offset + normalizedRows.length < total,
     });
   });
 
   router.get("/pipeline/runs/:runId", async (request, reply) => {
     const run = await PipelineRunModel.findById(request.params.runId).lean();
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-    reply.json(run);
+    reply.json({ ...run, id: String((run as any)?.id ?? (run as any)?._id ?? "") });
   });
 
   router.get("/pipeline/runs/:runId/trace", async (request, reply) => {

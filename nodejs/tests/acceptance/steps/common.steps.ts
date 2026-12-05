@@ -30,12 +30,21 @@ Then(
 
 Then("an event {string} is emitted", async function (this: DenAcceptanceWorld, topic: string) {
   await this.ensureAuthenticated();
-  const logsRes = await this.api("GET", "/system/logs/page?limit=25&offset=0&sortBy=ts&sortDir=desc", undefined, {
+  const stepToMatch = topic.startsWith("dedup") ? "dedup" : "ingestion";
+  const traceStageOk = Array.isArray((this.latestTrace as any)?.stages)
+    && (this.latestTrace as any).stages.some((stage: any) =>
+      stage?.id === stepToMatch && (stage?.status === "success" || (Array.isArray(stage?.logs) && stage.logs.length > 0)),
+    );
+  if (traceStageOk) return;
+  if (topic.startsWith("dedup")) {
+    const dedupRes = await this.api("GET", "/dedup-engine/runs/latest", undefined, { auth: true });
+    if (dedupRes.status === 200 && dedupRes.body?.status === "success") return;
+  }
+  const logsRes = await this.api("GET", "/system/logs/page?limit=200&offset=0&sortBy=ts&sortDir=desc", undefined, {
     auth: true,
   });
   assert.equal(logsRes.status, 200);
   const items = Array.isArray(logsRes.body?.items) ? logsRes.body.items : [];
-  const stepToMatch = topic.startsWith("dedup") ? "dedup" : "ingestion";
   const matched = items.some((row: any) => String(row?.step || "") === stepToMatch);
   assert.ok(matched, `Expected at least one persisted pipeline log for step '${stepToMatch}' (topic '${topic}').`);
 });

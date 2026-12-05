@@ -1,0 +1,24 @@
+
+> daily-ev-news-agent-node@0.1.0 test:e2e:playwright
+> node tests/e2e/playwrightRegression.mjs
+
+[STEP 1] Navigate to http://localhost:8000/
+[PASS] Same-origin redirect -> http://localhost:8000/dashboard/ (healthBadge="backend: ok")
+[STEP 2] Passkey sign-in in Administration tab
+[PASS] Signed in with persisted virtual WebAuthn passkey & unlocked session
+[PASS] Tab 5 (Administration): Access, Schedules, Runtime inspected cleanly
+[STEP 3] Inspect Install tab & wizard steps
+[PASS] Tab 1 (Install): 4-step wizard & dynamic origin verified
+[STEP 4] Operations tab & Run Pipeline / Run Trace modal
+[PASS] Tab 3 (Operations): pipeline trigger verified (promptSeen=false, policyGuard=true)
+[STEP 5] Debugger tab & baseline diagnostics
+[PASS] Tab 4 (Debugger): baseline, evidence, remediation steps verified
+[STEP 6] Advanced tabs + Run Trace modal
+[PASS] Tab 6 (Advanced): Overview/Run Trace Modal + subtabs verified
+[STEP 7] Review tab -> Newsletter draft edit & Save -> DRY RUN badge
+[PASS] Tab 2 (Review/Newsletter): draft edit+save restored & HITL badge="DRY RUN · @ev_news_editorial"
+[STEP 8] Axe accessibility checks & desktop/mobile responsive baselines
+[PASS] Axe accessibility: 0 critical/serious violations across primary views
+[PASS] Responsive overflow check: desktop=0px mobile=0px
+
+PLAYWRIGHT 6-TAB + AXE + RESPONSIVE REGRESSION: ALL PASS

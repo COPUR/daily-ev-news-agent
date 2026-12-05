@@ -40,9 +40,16 @@ function extractCitationTokens(text) {
 
 function buildDeterministicResponse(prompt, body) {
   const citations = extractCitationTokens(prompt);
-  const expectsJson = body?.format === "json" || /output\s+(?:only\s+)?strict\s+json/i.test(prompt);
+  const expectsJson = body?.format === "json" || /output\s+(?:only\s+)?strict\s+json|return\s+only\s+strict\s+json/i.test(prompt);
+  const isXPostTask = /\{\s*"text"\s*:\s*"\.\.\."\s*\}/i.test(prompt) || /\bPremium X\b/i.test(prompt);
   const isVariantTask = /\bkeys\b[^.\n]*\btitle\b[^.\n]*\bsummary\b/i.test(prompt);
   const isNewsletterRefine = /\bheadline\b/i.test(prompt) && /\bcontent_markdown\b/i.test(prompt) && /\bcontent_text\b/i.test(prompt);
+
+  if (expectsJson && isXPostTask) {
+    return JSON.stringify({
+      text: "Elektrikli arac sektorunde guncel teknik gelisme kaynak haber verileriyle ozetlendi. #EV",
+    });
+  }
 
   if (expectsJson && isNewsletterRefine) {
     const citationList = citations.length ? citations : ["A1"];

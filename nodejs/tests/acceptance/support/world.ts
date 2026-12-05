@@ -55,6 +55,7 @@ export function loadAcceptanceCredentials(): AcceptanceCredentials {
 let sharedLocalTargetServer: http.Server | null = null;
 let sharedLocalTargetBaseUrl = "";
 let sharedRobotHits: string[] = [];
+let sharedSessionToken: string | null = null;
 
 BeforeAll(async () => {
   fs.mkdirSync(path.resolve(process.cwd(), "reports"), { recursive: true });
@@ -101,6 +102,7 @@ export class DenAcceptanceWorld extends World {
   lastStatus: number | null = null;
   lastBody: unknown = null;
   latestRun: Record<string, any> | null = null;
+  fallbackScrapeResult: Record<string, any> | null = null;
   latestTrace: Record<string, any> | null = null;
   latestNewsletter: Record<string, any> | null = null;
   preparedXDrafts: Array<Record<string, any>> = [];
@@ -125,6 +127,10 @@ export class DenAcceptanceWorld extends World {
 
   async ensureAuthenticated(): Promise<string> {
     if (this.token) return this.token;
+    if (sharedSessionToken) {
+      this.token = sharedSessionToken;
+      return this.token;
+    }
     const creds = loadAcceptanceCredentials();
     const res = await this.api("POST", "/authenticate", {
       username: creds.user,
@@ -134,6 +140,7 @@ export class DenAcceptanceWorld extends World {
     const body = res.body as { token?: string };
     assert.ok(body?.token, "Missing Bearer JWT from /authenticate");
     this.token = body.token;
+    sharedSessionToken = body.token;
     return this.token;
   }
 

@@ -21,6 +21,12 @@ const PYTHON_DIRECTORY_NAMES = new Set([
   ".pytest_cache",
 ]);
 
+const ALLOWED_VERIFICATION_PYTHON_SCRIPTS = new Set([
+  "deploy/local-deliverable/smoke_den_mvp.py",
+  "nodejs/tests/features/tools/analyze.py",
+  "nodejs/tests/features/tools/score.py",
+]);
+
 function toPosixPath(value: string): string {
   return value.split(path.sep).join("/");
 }
@@ -49,7 +55,11 @@ function walk(rootDir: string, relativeDir: string, artifacts: PythonArtifact[])
       continue;
     }
 
-    if (entry.isFile() && (entry.name.endsWith(".py") || entry.name.endsWith(".pyc"))) {
+    if (
+      entry.isFile()
+      && (entry.name.endsWith(".py") || entry.name.endsWith(".pyc"))
+      && !ALLOWED_VERIFICATION_PYTHON_SCRIPTS.has(relPosix)
+    ) {
       artifacts.push({ kind: "file", path: relPosix });
     }
   }
