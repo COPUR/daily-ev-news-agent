@@ -1,0 +1,38 @@
+
+ RUN  v4.1.10 <REPO_ROOT>/nodejs
+      Coverage enabled with v8
+
+{"level":30,"time":"2026-12-05T19:29:22.832Z","username":"ali","authenticationMethod":"passkey","jti":"a3044ac7-19e8-42a3-abca-cfb15a06b1d2","expiresAt":"2026-12-05T22:29:22.000Z","clientIp":"<LOOPBACK_IP>","requestId":"84ea627e-0f9c-4bb9-bb3c-e7cb5af96756","userAgent":"unknown","msg":"internal_auth_authenticated"}
+{"level":30,"time":"2026-12-05T19:29:22.833Z","username":"den-test-operator","authenticationMethod":"password","jti":"40963694-e110-4124-a075-16806d4650a8","expiresAt":"2026-12-05T22:29:22.000Z","clientIp":"<LOOPBACK_IP>","requestId":"d1ad9508-6eee-4404-a391-cdf82a0ea20d","userAgent":"unknown","msg":"internal_auth_authenticated"}
+{"level":20,"time":"2026-12-05T19:29:22.833Z","username":"ali","jti":"a3044ac7-19e8-42a3-abca-cfb15a06b1d2","expiresAt":"2026-12-05T22:29:22.000Z","clientIp":"<LOOPBACK_IP>","requestId":"c6eef787-5c80-4b87-9ee2-fb034360b1a3","msg":"internal_auth_authorized"}
+{"level":20,"time":"2026-12-05T19:29:22.834Z","username":"den-test-operator","jti":"40963694-e110-4124-a075-16806d4650a8","expiresAt":"2026-12-05T22:29:22.000Z","clientIp":"<LOOPBACK_IP>","requestId":"cf15dd97-029b-4657-ad37-7d2e7bc47ee3","msg":"internal_auth_authorized"}
+{"level":30,"time":"2026-12-05T19:29:22.834Z","username":"den-test-operator","jti":"40963694-e110-4124-a075-16806d4650a8","clientIp":"<LOOPBACK_IP>","requestId":"cf15dd97-029b-4657-ad37-7d2e7bc47ee3","msg":"internal_auth_logout"}
+{"level":20,"time":"2026-12-05T19:29:22.834Z","username":"ali","jti":"a3044ac7-19e8-42a3-abca-cfb15a06b1d2","expiresAt":"2026-12-05T22:29:22.000Z","clientIp":"<LOOPBACK_IP>","requestId":"85f97e69-a5d3-4038-aa32-bff54aeb2ef0","msg":"internal_auth_authorized"}
+
+ Test Files  13 passed (13)
+      Tests  119 passed (119)
+   Start at  23:29:16
+   Duration  11.07s (transform 1.20s, setup 0ms, import 7.52s, tests 1.06s, environment 1ms)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   87.48 |    75.67 |    92.5 |   88.94 |                   
+ ...cture/webauthn |   52.17 |     37.5 |      50 |   52.38 |                   
+  ...thnAdapter.ts |   52.17 |     37.5 |      50 |   52.38 | 24-42,59-84,110   
+ routes            |   92.72 |    82.19 |    90.9 |   92.38 |                   
+  passkeyAuth.ts   |   92.72 |    82.19 |    90.9 |   92.38 | ...55,183,202,229 
+ services          |   90.82 |    75.36 |   95.45 |   93.81 |                   
+  internalAuth.ts  |    89.7 |       75 |   93.18 |   93.33 | ...04,619,623-634 
+  pipelineTrace.ts |   95.45 |    75.86 |     100 |   96.15 | 51-52             
+ ...es/passkeyAuth |   82.38 |    75.37 |     100 |   82.65 |                   
+  service.ts       |   81.76 |       75 |     100 |   82.03 | ...39,363-374,392 
+-------------------|---------|----------|---------|---------|-------------------
+
+=============================== Coverage summary ===============================
+Statements   : 87.48% ( 566/647 )
+Branches     : 75.67% ( 476/629 )
+Functions    : 92.5% ( 111/120 )
+Lines        : 88.94% ( 539/606 )
+================================================================================

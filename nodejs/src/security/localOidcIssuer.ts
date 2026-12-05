@@ -18,7 +18,7 @@ export type LocalOidcIssuer = {
   issueToken(args: { subject: string; scopes?: string[] }): Promise<string>;
 };
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]); // 12f-allow: loopback origin validator set
 
 export function isLoopbackOrigin(rawUrl: string): boolean {
   try {

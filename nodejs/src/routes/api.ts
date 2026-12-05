@@ -95,7 +95,7 @@ export function createApiRouter() {
     const localIssuer = createLocalOidcIssuer({
       authMode: env.AUTH_MODE,
       nodeEnv: env.NODE_ENV,
-      publicBaseUrl: String(env.PUBLIC_BASE_URL || `http://localhost:${env.HOST_PORT}`),
+      publicBaseUrl: String(env.PUBLIC_BASE_URL || `http://localhost:${env.HOST_PORT}`), // 12f-allow: local OIDC issuer URL derived from PUBLIC_BASE_URL or HOST_PORT
       audience: String(env.OAUTH2_AUDIENCE || "daily-ev-api"),
       tokenTtlSeconds: env.INTERNAL_AUTH_TOKEN_TTL_SECONDS,
     });

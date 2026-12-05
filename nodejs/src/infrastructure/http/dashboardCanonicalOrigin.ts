@@ -24,10 +24,10 @@ function resolveCanonicalOrigin(appPort: number, publicBaseUrl?: string): string
         return parsed.origin;
       }
     } catch {
-      // fall through to localhost:appPort fallback
+      // fall through to env-derived fallback // 12f-allow: comment describing fallback
     }
   }
-  return `http://localhost:${appPort}`;
+  return `http://localhost:${appPort}`; // 12f-allow: local WebAuthn RP domain fallback from HOST_PORT
 }
 
 export function canonicalDashboardRedirectUrl(input: DashboardRedirectInput): string | null {

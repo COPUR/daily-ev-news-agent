@@ -2,13 +2,13 @@
 > daily-ev-news-agent-node@0.1.0 test:e2e:api
 > node tests/e2e/apiRegressionLive.mjs
 
-[PASS] 1. Same-origin dashboard redirect stays on BASE_URL (36ms)
-[PASS] 2. Health, readiness, local OIDC discovery & JWKS endpoints (16ms)
-[PASS] 3. Unauthenticated admin & mutation routes fail closed (401 Bearer + passkey) (21ms)
-[PASS] 4. Unified Bearer authentication via /api/authenticate (267ms)
+[PASS] 1. Same-origin dashboard redirect stays on BASE_URL (84ms)
+[PASS] 2. Health, readiness, local OIDC discovery & JWKS endpoints (27ms)
+[PASS] 3. Unauthenticated admin & mutation routes fail closed (401 Bearer + passkey) (22ms)
+[PASS] 4. Unified Bearer authentication via /api/authenticate (261ms)
 [PASS] 5. Sources CRUD, toggle, list, and cleanup (authenticated) (65ms)
-[PASS] 6. Pipeline preflight, prepare (>15 sources cap), confirmation refusal & stage trace (74ms)
-[PASS] 7. Newsletter documents, citations, HITL safety (409) & X dry-run preview (42ms)
-[PASS] 8. Session revocation via /api/logout invalidates old Bearer token (16ms)
+[PASS] 6. Pipeline preflight, prepare (>15 sources cap), confirmation refusal & stage trace (102ms)
+[PASS] 7. Newsletter documents, citations, HITL safety (409) & X dry-run preview (88ms)
+[PASS] 8. Session revocation via /api/logout invalidates old Bearer token (19ms)
 
-LIVE API REGRESSION: 8/8 PASS against http://localhost:8000
+LIVE API REGRESSION: 8/8 PASS against http://<LOCALHOST>:<PORT>

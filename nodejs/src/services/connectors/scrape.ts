@@ -295,6 +295,8 @@ export async function fetchScrape(
     return false;
   };
 
+  const listPageFailures: string[] = [];
+
   for (const listUrl of listUrls.slice(0, 3)) {
     if (!(await canFetch(listUrl))) {
       warnings.push(`robots_audit:list_disallowed:${listUrl}`);
@@ -314,7 +316,7 @@ export async function fetchScrape(
     if (extracted.blocked) {
       warnings.push(`source_blocked:${listUrl}:${extracted.blockedReason ?? "unknown"}`);
       if (scrapeRssFallback && await tryConfiguredRssFallback(listUrl)) break;
-      errors.push(`Could not fetch list page: ${listUrl}`);
+      listPageFailures.push(listUrl);
       continue;
     }
 
@@ -373,7 +375,7 @@ export async function fetchScrape(
         return String(payload.listUrl ?? "") === listUrl && String(payload.via ?? "") === "rss_fallback";
       });
       if (!alreadyAddedFromRss) {
-        errors.push(`Could not fetch list page: ${listUrl}`);
+        listPageFailures.push(listUrl);
       }
       continue;
     }
@@ -457,6 +459,16 @@ export async function fetchScrape(
         summary: undefined,
         payload: { sourceName, listUrl },
       });
+    }
+  }
+
+  if (records.length === 0) {
+    for (const failedUrl of listPageFailures) {
+      errors.push(`Could not fetch list page: ${failedUrl}`);
+    }
+  } else {
+    for (const failedUrl of listPageFailures) {
+      warnings.push(`list_url_fallback_used:${failedUrl}`);
     }
   }
 

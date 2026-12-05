@@ -26,6 +26,9 @@ type RuntimeSecurityConfiguration = {
   INTERNAL_AUTH_USERNAME?: string;
   INTERNAL_AUTH_PASSWORD?: string;
   INTERNAL_AUTH_PASSWORD_HASH?: string;
+  INTERNAL_AUTH_TEST_USERNAME?: string;
+  INTERNAL_AUTH_TEST_PASSWORD?: string;
+  INTERNAL_AUTH_TEST_PASSWORD_HASH?: string;
   INTERNAL_AUTH_JWT_SECRET?: string;
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK?: boolean;
   INTERNAL_AUTH_PASSKEY_ENABLED?: boolean;
@@ -264,6 +267,9 @@ export function productionSecurityConfigurationErrors(config: RuntimeSecurityCon
     errors.push(mongoError);
   }
   if (String(config.INTERNAL_AUTH_PASSWORD || "").trim()) errors.push("INTERNAL_AUTH_PASSWORD plaintext mode is forbidden");
+  if (String(config.INTERNAL_AUTH_TEST_PASSWORD || "").trim()) {
+    errors.push("INTERNAL_AUTH_TEST_PASSWORD plaintext test operator mode is forbidden in production");
+  }
   const username = String(config.INTERNAL_AUTH_USERNAME || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/.test(username) || hasDeploymentPlaceholder(username)) {
     errors.push("INTERNAL_AUTH_USERNAME must be an explicit safe operator identity");

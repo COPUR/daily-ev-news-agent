@@ -152,6 +152,9 @@ const schema = z.object({
   INTERNAL_AUTH_USERNAME: z.string().optional(),
   INTERNAL_AUTH_PASSWORD: z.string().optional(),
   INTERNAL_AUTH_PASSWORD_HASH: z.string().optional(),
+  INTERNAL_AUTH_TEST_USERNAME: z.string().optional(),
+  INTERNAL_AUTH_TEST_PASSWORD: z.string().optional(),
+  INTERNAL_AUTH_TEST_PASSWORD_HASH: z.string().optional(),
   INTERNAL_AUTH_JWT_SECRET: z.string().optional(),
   INTERNAL_AUTH_TOKEN_TTL_SECONDS: z.coerce.number().default(10_800),
   INTERNAL_AUTH_MAX_FAILED_ATTEMPTS: z.coerce.number().default(5),
@@ -328,7 +331,7 @@ const ollamaBaseUrl = resolveOllamaBaseUrl({
 
 const publisherLiveEnabled = parseBooleanFlag(parsed.PUBLISHER_LIVE_ENABLED, false);
 const resolvedHostPort = parsed.HOST_PORT ?? parsed.APP_PORT;
-const resolvedPublicBaseUrl = String(parsed.PUBLIC_BASE_URL || `http://localhost:${resolvedHostPort}`)
+const resolvedPublicBaseUrl = String(parsed.PUBLIC_BASE_URL || `http://localhost:${resolvedHostPort}`) // 12f-allow: local PUBLIC_BASE_URL fallback from HOST_PORT
   .trim()
   .replace(/\/+$/, "");
 

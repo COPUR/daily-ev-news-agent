@@ -153,20 +153,29 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     }
 
     const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes, now, source.nextAttemptAt);
-    if (args.respectPolling && !dueInfo.due) {
-      const skipReason = source.nextAttemptAt && now.getTime() < source.nextAttemptAt.getTime() && Number(source.consecutiveFailures ?? 0) > 0
-        ? "backoff"
-        : "not_due";
+    const inActiveFailureBackoff = Boolean(
+      source.nextAttemptAt
+      && now.getTime() < source.nextAttemptAt.getTime()
+      && Number(source.consecutiveFailures ?? 0) > 0,
+    );
+    const shouldEnforceBackoffOnManual = inActiveFailureBackoff;
+    if ((args.respectPolling && !dueInfo.due) || (!args.respectPolling && shouldEnforceBackoffOnManual)) {
+      const skipReason = inActiveFailureBackoff ? "backoff" : "not_due";
       const lastFetched = source.lastFetchedAt?.toISOString() ?? "never";
       const nextDue = dueInfo.nextDue?.toISOString() ?? "unknown";
+      const pauseDetail = String(source.lastAttemptError || "source blocked or unreachable").trim();
+      const pausedReason = skipReason === "backoff" ? `source paused: ${pauseDetail}` : null;
       await args.logger.logStep({
         runId: args.runId,
         level: "info",
         step: "ingestion",
         sourceId: source.id,
-        message: `Source skipped (${skipReason === "backoff" ? "backoff" : "not due"}): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
+        message: skipReason === "backoff"
+          ? `Source skipped (backoff): ${source.name} (${pausedReason}, nextDueAt=${nextDue})`
+          : `Source skipped (not due): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
         payload: {
           skipReason,
+          ...(pausedReason ? { pausedReason } : {}),
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
           nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
@@ -183,6 +192,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         skipped: true,
         durationMs: Date.now() - started,
         skipReason,
+        ...(pausedReason ? { pausedReason } : {}),
         skipDetails: {
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
@@ -320,33 +330,42 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       }
     }
 
-    const isBlocked403 = result.records.length === 0 && (
+    const isBlockedSource = result.records.length === 0 && (
       result.warnings.some((warning) => /^source_blocked:.*:http_403\b/i.test(String(warning)))
+      || (!args.scrapeAdvisor && result.warnings.some((warning) => /^source_blocked:.*:status:403\b/i.test(String(warning))))
       || result.errors.some((error) => /\b403\b/i.test(String(error)))
     );
-    const effectiveErrors = isBlocked403 ? [] : result.errors;
+    const priorFailures = Math.max(0, Number(source.consecutiveFailures ?? 0));
+    const suppressRunErrors = isBlockedSource;
+    const effectiveErrors = suppressRunErrors ? [] : result.errors;
     errorsCount += effectiveErrors.length;
-    const sourceOutcome = isBlocked403
+    const sourceOutcome = suppressRunErrors
       ? "blocked"
       : effectiveErrors.length > 0
         ? (result.records.length > 0 ? "partial" : "failed")
         : "success";
-    const consecutiveFailures = (isBlocked403 || effectiveErrors.length > 0)
-      ? Math.max(0, Number(source.consecutiveFailures ?? 0)) + 1
+    const consecutiveFailures = (suppressRunErrors || effectiveErrors.length > 0)
+      ? priorFailures + 1
       : 0;
-    const retryMinutes = isBlocked403
+    const retryMinutes = suppressRunErrors
       ? Math.max(source.pollingMinutes > 0 ? source.pollingMinutes : 360, 720 * Math.min(consecutiveFailures, 4))
       : effectiveErrors.length > 0
         ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
         : Math.max(0, source.pollingMinutes);
     const nextAttemptAt = retryMinutes > 0 ? new Date(now.getTime() + retryMinutes * 60_000) : null;
+    const rawPauseReason = String(
+      result.warnings.find((w) => /^source_blocked:/i.test(String(w)))
+      || result.errors[0]
+      || "http_403",
+    ).slice(0, 1_000);
+    const pausedReason = suppressRunErrors ? `source paused: ${rawPauseReason}` : null;
     await args.persistence.recordSourceAttempt(source.id, {
       attemptedAt: now,
       nextAttemptAt,
       consecutiveFailures,
-      outcome: isBlocked403 ? "blocked" : (effectiveErrors.length > 0 ? "failed" : "success"),
-      error: isBlocked403
-        ? String(result.warnings.find((w) => /^source_blocked:/i.test(String(w))) || result.errors[0] || "http_403").slice(0, 1_000)
+      outcome: suppressRunErrors ? "blocked" : (effectiveErrors.length > 0 ? "failed" : "success"),
+      error: suppressRunErrors
+        ? rawPauseReason
         : effectiveErrors.length > 0 ? String(effectiveErrors[0]).slice(0, 1_000) : null,
     });
     let scrapeAdvisory: JsonRecord | null = null;
@@ -391,7 +410,8 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       ingestionWindow: window,
       warnings: result.warnings,
       errors: effectiveErrors,
-      blockedReasons: isBlocked403 ? result.errors : [],
+      blockedReasons: suppressRunErrors ? result.errors : [],
+      ...(pausedReason ? { pausedReason } : {}),
       skipped: false,
       durationMs: Date.now() - started,
       outcome: sourceOutcome,
@@ -432,14 +452,14 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         message: `[${source.name}] ${error}`,
       });
     }
-    if (isBlocked403) {
+    if (suppressRunErrors) {
       await args.logger.logStep({
         runId: args.runId,
         level: "warning",
         step: "ingestion",
         sourceId: source.id,
-        message: `[${source.name}] Source auto-backed off after HTTP 403 block (not counted as run error)`,
-        payload: { skipReason: "source_blocked_backoff", blocked: true, nextAttemptAt: nextAttemptAt?.toISOString() ?? null },
+        message: `[${source.name}] ${pausedReason} (auto-backed off, not counted as run error)`,
+        payload: { skipReason: "source_blocked_backoff", blocked: true, pausedReason, nextAttemptAt: nextAttemptAt?.toISOString() ?? null },
       });
     }
 

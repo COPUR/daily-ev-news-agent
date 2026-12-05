@@ -403,6 +403,16 @@
           </div>
           <p id="adminAuthPasskeyStatus" class="passkey-readiness" aria-live="polite"></p>
           <p id="adminAuthStatus" class="wizard-progress" aria-live="polite"></p>
+          <details id="passkeyRecoveryDetails" class="passkey-recovery-panel">
+            <summary>Owner enrollment (private network one-time code)</summary>
+            <p class="muted">Generate a one-time code with <code>node dist/scripts/createPasskeyEnrollmentCode.js</code> to unlock passkey enrollment from a fresh browser.</p>
+            <div class="setup-actions">
+              <label for="passkeyEnrollmentCodeInput">One-time enrollment code</label>
+              <input id="passkeyEnrollmentCodeInput" type="text" autocomplete="one-time-code" placeholder="DEN-XXXX-XXXX-XXXX" />
+              <button id="passkeyEnrollmentCodeBtn" type="button">Unlock enrollment</button>
+            </div>
+          </details>
+          <div id="adminPasskeyList" class="wizard-output" aria-live="polite"></div>
         </section>
 
         <section class="wizard-stage" data-admin-panel="scheduler" hidden>

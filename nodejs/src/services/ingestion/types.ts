@@ -11,6 +11,8 @@ export interface IngestionSource {
   lastAttemptAt?: Date | null;
   nextAttemptAt?: Date | null;
   consecutiveFailures?: number;
+  lastAttemptOutcome?: "success" | "failed" | "skipped" | "blocked" | null;
+  lastAttemptError?: string | null;
   config: JsonRecord;
 }
 

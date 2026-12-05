@@ -600,13 +600,13 @@ InternalAuthPasskeySchema.index(
 const InternalAuthPasskeyChallengeSchema = new Schema(
   {
     _id: { type: String, required: true, immutable: true },
-    ceremony: { type: String, enum: ["registration", "authentication"], required: true },
+    ceremony: { type: String, enum: ["registration", "authentication", "enrollment_code"], required: true },
     challenge: { type: String, required: true },
     origin: { type: String, required: true },
     rpId: { type: String, required: true },
     username: { type: String, required: true },
     userHandle: { type: String, default: null },
-    authorization: { type: String, enum: ["bootstrap", "session"], required: true },
+    authorization: { type: String, enum: ["bootstrap", "session", "enrollment_code"], required: true },
     sessionSubject: { type: String, default: null },
     sessionJti: { type: String, default: null },
     expiresAt: { type: Date, required: true },

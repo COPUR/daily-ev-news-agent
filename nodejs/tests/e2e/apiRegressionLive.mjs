@@ -2,9 +2,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-const baseUrl = String(process.env.BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
+const baseUrl = String(process.env.BASE_URL || "http://localhost:18000").replace(/\/+$/, "");
 
 function loadCredentials() {
+  const envTestUser = String(process.env.DEN_TEST_OPERATOR_USER || process.env.INTERNAL_AUTH_TEST_USERNAME || "").trim();
+  const envTestPass = String(process.env.DEN_TEST_OPERATOR_PASSWORD || process.env.INTERNAL_AUTH_TEST_PASSWORD || "").trim();
+  if (envTestUser && envTestPass) {
+    if (envTestUser.toLowerCase() === "ali") {
+      throw new Error("Refusing to run live API regression as owner 'ali'; use dedicated DEN_TEST_OPERATOR_USER");
+    }
+    return { username: envTestUser, password: envTestPass };
+  }
   const credFile = process.env.AUTH_USER_FILE || "";
   if (credFile && fs.existsSync(credFile)) {
     const raw = fs.readFileSync(credFile, "utf8");
@@ -13,16 +21,22 @@ function loadCredentials() {
       const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
       if (m) parsed[m[1]] = m[2].replace(/^['"]|['"]$/g, "");
     }
-    const user = parsed.DEN_OPERATOR_USER || parsed.username;
-    const pass = parsed.DEN_OPERATOR_PASSWORD || parsed.password;
+    const user = String(parsed.DEN_TEST_OPERATOR_USER || parsed.DEN_OPERATOR_USER || parsed.username || "").trim();
+    const pass = String(parsed.DEN_TEST_OPERATOR_PASSWORD || parsed.DEN_OPERATOR_PASSWORD || parsed.password || "").trim();
     if (user && pass) {
+      if (user.toLowerCase() === "ali") {
+        throw new Error("Refusing to run live API regression as owner 'ali'; configure DEN_TEST_OPERATOR_USER in AUTH_USER_FILE");
+      }
       return { username: user, password: pass };
     }
   }
-  const username = process.env.INTERNAL_AUTH_USERNAME || "admin";
-  const password = process.env.INTERNAL_AUTH_PASSWORD || "";
-  if (!password) {
-    throw new Error("Set AUTH_USER_FILE or INTERNAL_AUTH_PASSWORD to run live API regression");
+  const username = String(process.env.INTERNAL_AUTH_USERNAME || "").trim();
+  const password = String(process.env.INTERNAL_AUTH_PASSWORD || "").trim();
+  if (!username || !password) {
+    throw new Error("Set DEN_TEST_OPERATOR_USER/DEN_TEST_OPERATOR_PASSWORD or INTERNAL_AUTH_TEST_USERNAME/INTERNAL_AUTH_TEST_PASSWORD to run live API regression");
+  }
+  if (username.toLowerCase() === "ali") {
+    throw new Error("Refusing to run live API regression as owner 'ali'; use dedicated test operator identity");
   }
   return { username, password };
 }

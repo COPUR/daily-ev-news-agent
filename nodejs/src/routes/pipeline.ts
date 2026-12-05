@@ -5,7 +5,7 @@ import { env } from "../config/env.js";
 import { AiHarnessRunModel, ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
 import { inspectPipelinePreflight } from "../infrastructure/pipeline/pipelinePreflightAdapter.js";
 import type { PipelinePreflightResult } from "../services/pipelinePreflight.js";
-import { buildPipelineTrace } from "../services/pipelineTrace.js";
+import { buildPipelineTrace, resolveWallClockDurationMs } from "../services/pipelineTrace.js";
 import { redactHttpResponseEvidence } from "../infrastructure/http/responseRedaction.js";
 import { newsletterService } from "../services/newsletter/index.js";
 import { internalAuthBoundary } from "../services/internalAuthBoundary.js";
@@ -245,6 +245,7 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
     const normalizedRows = rows.map((row: any) => ({
       ...row,
       id: String(row?.id ?? row?._id ?? ""),
+      durationMs: resolveWallClockDurationMs(row),
     }));
 
     reply.json({
@@ -261,7 +262,11 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
   router.get("/pipeline/runs/:runId", async (request, reply) => {
     const run = await PipelineRunModel.findById(request.params.runId).lean();
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-    reply.json({ ...run, id: String((run as any)?.id ?? (run as any)?._id ?? "") });
+    reply.json({
+      ...run,
+      id: String((run as any)?.id ?? (run as any)?._id ?? ""),
+      durationMs: resolveWallClockDurationMs(run as Record<string, any>),
+    });
   });
 
   router.get("/pipeline/runs/:runId/trace", async (request, reply) => {
@@ -317,7 +322,7 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
     }
 
     reply.json({
-      run: { ...run, summary },
+      run: { ...run, durationMs: resolveWallClockDurationMs(run), summary },
       post,
       selectedArticles,
       newsletter,

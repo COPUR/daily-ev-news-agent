@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
-const baseUrl = String(process.env.BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
-const virtualCredFile = path.join(process.env.PLAYWRIGHT_STATE_DIR || os.tmpdir(), "daily-ev-news-agent-passkey-virt.json");
+const baseUrl = String(process.env.BASE_URL || "http://localhost:18000").replace(/\/+$/, "");
+const virtualCredFile = path.resolve("artifacts/.passkey-virt.json");
 const screenshotDir = path.resolve("reports/screenshots");
 
-function loadFallbackCredentials() {
+if (new URL(baseUrl).port === "8000" && process.env.ALLOW_PASSKEY_TEST_ON_8000 !== "true") {
+  throw new Error("Refusing to run Playwright virtual passkey regression against frozen :8000; target http://localhost:18000");
+}
+
+function loadOwnerSessionCredentialsForDisposableStack() {
   const credFile = process.env.AUTH_USER_FILE || "";
   if (credFile && fs.existsSync(credFile)) {
     const raw = fs.readFileSync(credFile, "utf8");
@@ -18,16 +21,18 @@ function loadFallbackCredentials() {
       const m = line.match(/^\s*([A-Za-z0-9_]+)\s*=\s*(.*)\s*$/);
       if (m) parsed[m[1]] = m[2].replace(/^['"]|['"]$/g, "");
     }
-    const user = parsed.DEN_OPERATOR_USER || parsed.username;
-    const pass = parsed.DEN_OPERATOR_PASSWORD || parsed.password;
-    if (user && pass) {
+    const user = String(parsed.DEN_OPERATOR_USER || parsed.username || "").trim();
+    const pass = String(parsed.DEN_OPERATOR_PASSWORD || parsed.password || "").trim();
+    if (user && pass && user.toLowerCase() !== "ali") {
       return { username: user, password: pass };
     }
   }
-  return {
-    username: process.env.INTERNAL_AUTH_USERNAME || "admin",
-    password: process.env.INTERNAL_AUTH_PASSWORD || "",
-  };
+  const username = String(process.env.INTERNAL_AUTH_USERNAME || "").trim();
+  const password = String(process.env.INTERNAL_AUTH_PASSWORD || "").trim();
+  if (!username || !password || username.toLowerCase() === "ali") {
+    return null;
+  }
+  return { username, password };
 }
 
 async function launchBrowser() {
@@ -97,6 +102,9 @@ async function run() {
     },
   });
 
+  let createdVirtualCredentialId = "";
+  let createdVirtualOriginSessionToken = "";
+
   try {
     // 1. Same-origin root redirect -> /dashboard/
     console.log(`[STEP 1] Navigate to ${baseUrl}/`);
@@ -109,7 +117,7 @@ async function run() {
     assert.ok(healthText.toLowerCase().includes("ok") || healthText.toLowerCase().includes("healthy"), `Unexpected health badge: ${healthText}`);
     console.log(`[PASS] Same-origin redirect -> ${page.url()} (healthBadge="${healthText.trim()}")`);
 
-    // 2. Passkey registration / sign-in in Administration tab
+    // 2. Passkey registration (authenticated session only — never claim bootstrap) / sign-in in Administration tab
     console.log("[STEP 2] Passkey sign-in in Administration tab");
     await page.click('nav.tab-nav button[data-tab="administration"]');
     await page.waitForSelector("#tab-administration.active");
@@ -126,32 +134,12 @@ async function run() {
       return r.json();
     });
 
-    if (passkeyStatusRes.bootstrapAvailable) {
-      await page.click("#adminAuthPasskeyRegisterBtn");
-      await page.waitForFunction(
-        () => {
-          const btn = document.getElementById("adminAuthPasskeyBtn");
-          const msg = (document.getElementById("adminAuthPasskeyStatus")?.textContent || "").toLowerCase();
-          return Boolean(btn && !btn.disabled && (msg.includes("ready") || msg.includes("created")));
-        },
-        undefined,
-        { timeout: 15_000 },
-      );
-      await page.click("#adminAuthPasskeyBtn");
-      await page.waitForFunction(
-        () => (document.getElementById("administrationStatus")?.textContent || "").toLowerCase().includes("authenticated"),
-        undefined,
-        { timeout: 15_000 },
-      );
-      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
-      if (credentials?.length) {
-        fs.mkdirSync(path.dirname(virtualCredFile), { recursive: true });
-        fs.writeFileSync(virtualCredFile, JSON.stringify({ rpId: landedUrl.hostname, credentials }, null, 2));
-      }
-      console.log("[PASS] Registered first passkey & authenticated via WebAuthn virtual authenticator");
-    } else if (fs.existsSync(virtualCredFile)) {
-      const saved = JSON.parse(fs.readFileSync(virtualCredFile, "utf8"));
-      for (const cred of saved.credentials || []) {
+    const savedVirtual = fs.existsSync(virtualCredFile)
+      ? JSON.parse(fs.readFileSync(virtualCredFile, "utf8"))
+      : null;
+
+    if (passkeyStatusRes.configuredCount > 0 && savedVirtual?.credentials?.length) {
+      for (const cred of savedVirtual.credentials) {
         await cdp.send("WebAuthn.addCredential", { authenticatorId, credential: cred });
       }
       await page.click("#adminAuthPasskeyBtn");
@@ -166,7 +154,110 @@ async function run() {
       }
       console.log("[PASS] Signed in with persisted virtual WebAuthn passkey & unlocked session");
     } else {
-      throw new Error("Passkeys already configured outside Playwright virtual authenticator; clear test passkeys or provide virtual credential file.");
+      // Never claim unauthenticated bootstrap! Authenticate first on disposable stack (or via DEN_ENROLLMENT_CODE)
+      // so the test credential is created with bootstrapCredential=false and clearly labeled.
+      let bearerToken = "";
+      const enrollmentCode = String(process.env.DEN_ENROLLMENT_CODE || "").trim();
+      if (enrollmentCode) {
+        const redeemRes = await fetch(`${baseUrl}/api/auth/passkeys/enrollment-code/redeem`, {
+          method: "POST",
+          headers: { "content-type": "application/json", Origin: baseUrl },
+          body: JSON.stringify({ code: enrollmentCode }),
+        });
+        assert.equal(redeemRes.status, 200, `Enrollment code redeem failed: ${redeemRes.status}`);
+        const redeemBody = await redeemRes.json();
+        bearerToken = String(redeemBody?.token || "");
+      } else {
+        const ownerCreds = loadOwnerSessionCredentialsForDisposableStack();
+        assert.ok(ownerCreds, "Set AUTH_USER_FILE (non-ali disposable stack) or DEN_ENROLLMENT_CODE to enroll Playwright Virtual Test Passkey without claiming bootstrap.");
+        const authRes = await fetch(`${baseUrl}/api/authenticate`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(ownerCreds),
+        });
+        assert.equal(authRes.status, 200, `Disposable stack auth failed: ${authRes.status}`);
+        const authBody = await authRes.json();
+        bearerToken = String(authBody?.token || "");
+      }
+      assert.ok(bearerToken, "Missing Bearer token for session-authenticated virtual passkey registration");
+      createdVirtualOriginSessionToken = bearerToken;
+
+      const createdId = await page.evaluate(async ({ token }) => {
+        const optsRes = await fetch("/api/auth/passkeys/registration/options", {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
+          body: "{}",
+        });
+        if (!optsRes.ok) throw new Error(`registration/options failed: ${optsRes.status}`);
+        const ceremony = await optsRes.json();
+        const b64ToBytes = (value) => {
+          const pad = "=".repeat((4 - (value.length % 4)) % 4);
+          const bin = atob(value.replace(/-/g, "+").replace(/_/g, "/") + pad);
+          return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+        };
+        const bytesToB64 = (buf) => {
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (const b of bytes) bin += String.fromCharCode(b);
+          return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+        };
+        const pk = {
+          ...ceremony.options,
+          challenge: b64ToBytes(ceremony.options.challenge),
+          user: { ...ceremony.options.user, id: b64ToBytes(ceremony.options.user.id) },
+          excludeCredentials: (ceremony.options.excludeCredentials || []).map((c) => ({ ...c, id: b64ToBytes(c.id) })),
+        };
+        const cred = await navigator.credentials.create({ publicKey: pk });
+        if (!cred) throw new Error("Virtual authenticator failed to create passkey");
+        const serialized = {
+          id: cred.id,
+          rawId: bytesToB64(cred.rawId),
+          type: cred.type,
+          response: {
+            clientDataJSON: bytesToB64(cred.response.clientDataJSON),
+            attestationObject: bytesToB64(cred.response.attestationObject),
+            transports: cred.response.getTransports ? cred.response.getTransports() : [],
+          },
+          clientExtensionResults: cred.getClientExtensionResults(),
+        };
+        const verifyRes = await fetch("/api/auth/passkeys/registration/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            challengeId: ceremony.challengeId,
+            response: serialized,
+            displayName: "Playwright Virtual Test Passkey",
+          }),
+        });
+        if (!verifyRes.ok) throw new Error(`registration/verify failed: ${verifyRes.status}`);
+        return serialized.id;
+      }, { token: bearerToken });
+
+      createdVirtualCredentialId = String(createdId || "");
+
+      // Logout the bootstrap-free setup token before signing in through the real UI Passkey button
+      await fetch(`${baseUrl}/api/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${bearerToken}` },
+      }).catch(() => null);
+      createdVirtualOriginSessionToken = "";
+
+      const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
+      if (credentials?.length) {
+        fs.mkdirSync(path.dirname(virtualCredFile), { recursive: true });
+        fs.writeFileSync(virtualCredFile, JSON.stringify({ rpId: landedUrl.hostname, credentials }, null, 2));
+      }
+
+      await page.reload({ waitUntil: "networkidle" });
+      await page.click('nav.tab-nav button[data-tab="administration"]');
+      await page.waitForSelector("#adminAuthPasskeyBtn:not([disabled])", { timeout: 10_000 });
+      await page.click("#adminAuthPasskeyBtn");
+      await page.waitForFunction(
+        () => (document.getElementById("administrationStatus")?.textContent || "").toLowerCase().includes("authenticated"),
+        undefined,
+        { timeout: 15_000 },
+      );
+      console.log("[PASS] Registered Playwright Virtual Test Passkey via authenticated session (non-bootstrap) & signed in via UI");
     }
 
     // Check Schedules & Runtime sub-steps inside Administration
@@ -372,6 +463,43 @@ async function run() {
 
     console.log("\nPLAYWRIGHT 6-TAB + AXE + RESPONSIVE REGRESSION: ALL PASS");
   } finally {
+    if (createdVirtualCredentialId && process.env.CLEANUP_VIRTUAL_PASSKEY !== "false") {
+      try {
+        const ownerCreds = loadOwnerSessionCredentialsForDisposableStack();
+        if (ownerCreds) {
+          const authRes = await fetch(`${baseUrl}/api/authenticate`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(ownerCreds),
+          });
+          if (authRes.ok) {
+            const authBody = await authRes.json();
+            const cleanupToken = String(authBody?.token || "");
+            if (cleanupToken) {
+              await fetch(`${baseUrl}/api/auth/passkeys/${encodeURIComponent(createdVirtualCredentialId)}`, {
+                method: "DELETE",
+                headers: { Authorization: `Bearer ${cleanupToken}` },
+              });
+              await fetch(`${baseUrl}/api/logout`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${cleanupToken}` },
+              }).catch(() => null);
+            }
+          }
+        }
+        if (fs.existsSync(virtualCredFile)) {
+          fs.rmSync(virtualCredFile, { force: true });
+        }
+      } catch {
+        // best-effort cleanup
+      }
+    }
+    if (createdVirtualOriginSessionToken) {
+      await fetch(`${baseUrl}/api/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${createdVirtualOriginSessionToken}` },
+      }).catch(() => null);
+    }
     await browser.close();
   }
 }

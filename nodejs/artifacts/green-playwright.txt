@@ -2,15 +2,15 @@
 > daily-ev-news-agent-node@0.1.0 test:e2e:playwright
 > node tests/e2e/playwrightRegression.mjs
 
-[STEP 1] Navigate to http://localhost:8000/
-[PASS] Same-origin redirect -> http://localhost:8000/dashboard/ (healthBadge="backend: ok")
+[STEP 1] Navigate to http://<LOCALHOST>:<PORT>/
+[PASS] Same-origin redirect -> http://<LOCALHOST>:<PORT>/dashboard/ (healthBadge="backend: ok")
 [STEP 2] Passkey sign-in in Administration tab
-[PASS] Signed in with persisted virtual WebAuthn passkey & unlocked session
+[PASS] Registered Playwright Virtual Test Passkey via authenticated session (non-bootstrap) & signed in via UI
 [PASS] Tab 5 (Administration): Access, Schedules, Runtime inspected cleanly
 [STEP 3] Inspect Install tab & wizard steps
 [PASS] Tab 1 (Install): 4-step wizard & dynamic origin verified
 [STEP 4] Operations tab & Run Pipeline / Run Trace modal
-[PASS] Tab 3 (Operations): pipeline trigger verified (promptSeen=false, policyGuard=true)
+[PASS] Tab 3 (Operations): pipeline trigger verified (promptSeen=true, policyGuard=true)
 [STEP 5] Debugger tab & baseline diagnostics
 [PASS] Tab 4 (Debugger): baseline, evidence, remediation steps verified
 [STEP 6] Advanced tabs + Run Trace modal

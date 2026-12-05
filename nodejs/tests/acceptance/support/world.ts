@@ -24,19 +24,23 @@ export type AcceptanceCredentials = {
 };
 
 export function loadAcceptanceCredentials(): AcceptanceCredentials {
-  const envUser = String(process.env.DEN_OPERATOR_USER || "").trim();
-  const envPass = String(process.env.DEN_OPERATOR_PASSWORD || "").trim();
+  const envUser = String(process.env.DEN_TEST_OPERATOR_USER || process.env.INTERNAL_AUTH_TEST_USERNAME || process.env.DEN_OPERATOR_USER || "").trim();
+  const envPass = String(process.env.DEN_TEST_OPERATOR_PASSWORD || process.env.INTERNAL_AUTH_TEST_PASSWORD || process.env.DEN_OPERATOR_PASSWORD || "").trim();
   if (envUser && envPass) {
+    if (envUser.toLowerCase() === "ali") {
+      throw new Error("Refusing to run BDD acceptance as owner 'ali'; configure DEN_TEST_OPERATOR_USER");
+    }
     return { user: envUser, pass: envPass };
   }
   const authFile = String(process.env.AUTH_USER_FILE || "").trim();
   if (!authFile) {
-    throw new Error("Set AUTH_USER_FILE (or DEN_OPERATOR_USER + DEN_OPERATOR_PASSWORD) for BDD execution.");
+    throw new Error("Set AUTH_USER_FILE (or DEN_TEST_OPERATOR_USER + DEN_TEST_OPERATOR_PASSWORD) for BDD execution.");
   }
   const raw = fs.readFileSync(authFile, "utf8");
   if (authFile.endsWith(".json")) {
     const parsed = JSON.parse(raw) as { user?: string; pass?: string };
     assert.ok(parsed.user && parsed.pass, `Invalid JSON credentials in ${authFile}`);
+    assert.notEqual(parsed.user.toLowerCase(), "ali", "Refusing to run BDD acceptance as owner 'ali'");
     return { user: parsed.user, pass: parsed.pass };
   }
   const map = new Map<string, string>();
@@ -46,9 +50,10 @@ export function loadAcceptanceCredentials(): AcceptanceCredentials {
       map.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
     }
   }
-  const user = map.get("DEN_OPERATOR_USER") || "";
-  const pass = map.get("DEN_OPERATOR_PASSWORD") || "";
-  assert.ok(user && pass, `Missing DEN_OPERATOR_USER/DEN_OPERATOR_PASSWORD in ${authFile}`);
+  const user = map.get("DEN_TEST_OPERATOR_USER") || map.get("DEN_OPERATOR_USER") || "";
+  const pass = map.get("DEN_TEST_OPERATOR_PASSWORD") || map.get("DEN_OPERATOR_PASSWORD") || "";
+  assert.ok(user && pass, `Missing DEN_TEST_OPERATOR_USER/DEN_TEST_OPERATOR_PASSWORD in ${authFile}`);
+  assert.notEqual(user.toLowerCase(), "ali", "Refusing to run BDD acceptance as owner 'ali'");
   return { user, pass };
 }
 
@@ -110,7 +115,7 @@ export class DenAcceptanceWorld extends World {
 
   constructor(options: IWorldOptions) {
     super(options);
-    this.baseUrl = String(process.env.BASE_URL || "http://localhost:8000").trim().replace(/\/+$/, "");
+    this.baseUrl = String(process.env.BASE_URL || "http://localhost:18000").trim().replace(/\/+$/, "");
   }
 
   get fixtureHttpBaseUrl(): string {

@@ -13,7 +13,7 @@ import { connectToDatabase, disconnectFromDatabase } from "./infrastructure/mong
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
-import { recoverStalePipelineRuns } from "./services/pipeline.js";
+import { recoverActiveRunsOnShutdown, recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
 import { NEWS_SOURCE_CATALOG, NEWS_SOURCE_CATALOG_VERSION } from "./services/newsSources/catalog.js";
 import { syncNewsSourceCatalog } from "./services/newsSources/sync.js";
@@ -243,7 +243,7 @@ async function bootstrap() {
     if (hydratedSecrets.loaded > 0 || hydratedSecrets.failed > 0) {
       logger.info(hydratedSecrets, "runtime_secret_bootstrap");
     }
-    const recovered = await recoverStalePipelineRuns();
+    const recovered = await recoverStalePipelineRuns({ includeRecent: true });
     if (recovered.recovered > 0) {
       logger.warn(recovered, "stale_pipeline_runs_recovered");
     }
@@ -298,6 +298,7 @@ async function shutdown() {
     });
     server = null;
   }
+  await recoverActiveRunsOnShutdown();
   await disconnectFromDatabase();
   await shutdownTelemetry();
 }

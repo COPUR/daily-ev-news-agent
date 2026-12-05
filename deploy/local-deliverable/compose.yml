@@ -69,7 +69,7 @@ services:
     restart: unless-stopped
   app:
     build: {context: ../../nodejs, dockerfile: Dockerfile}
-    image: deliverable-den-app:local
+    image: ${APP_IMAGE:-deliverable-den-app:local}
     env_file: [./app.env]
     environment:
       MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true

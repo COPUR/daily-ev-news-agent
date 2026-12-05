@@ -45,6 +45,24 @@ function safeAiRun(row: JsonRecord) {
   };
 }
 
+export function resolveWallClockDurationMs(run: JsonRecord): number | null {
+  const toMs = (value: unknown): number => {
+    if (value instanceof Date) return value.getTime();
+    if (!value) return Number.NaN;
+    return new Date(String(value)).getTime();
+  };
+  const startedMs = toMs(run.startedAt);
+  const finishedMs = toMs(run.finishedAt);
+  const wallClock = Number.isFinite(startedMs) && Number.isFinite(finishedMs)
+    ? Math.max(0, finishedMs - startedMs)
+    : null;
+  const stored = run.durationMs == null ? null : Number(run.durationMs);
+  if (wallClock != null && (stored == null || !Number.isFinite(stored) || (stored === 0 && wallClock > 0))) {
+    return wallClock;
+  }
+  return stored != null && Number.isFinite(stored) ? Math.max(0, stored) : wallClock;
+}
+
 export function buildPipelineTrace(args: {
   run: JsonRecord;
   logs: JsonRecord[];
@@ -108,6 +126,10 @@ export function buildPipelineTrace(args: {
 
   const summary = args.run.summary && typeof args.run.summary === "object" ? args.run.summary : {};
   const sources = Array.isArray(summary.sources) ? summary.sources : [];
+  const failure = summary.failure && typeof summary.failure === "object" && !Array.isArray(summary.failure)
+    ? redact(summary.failure)
+    : null;
+  const error = summary.error ? String(redact(summary.error)) : null;
   return {
     run: {
       id: runId,
@@ -115,9 +137,11 @@ export function buildPipelineTrace(args: {
       status: runStatus,
       startedAt: iso(args.run.startedAt),
       finishedAt: iso(args.run.finishedAt),
-      durationMs: args.run.durationMs == null ? null : Number(args.run.durationMs),
+      durationMs: resolveWallClockDurationMs(args.run),
       correlationId: String(args.run.correlationId || runId),
       traceId: args.run.traceId == null ? null : String(args.run.traceId),
+      error,
+      failure,
       counts: {
         ingested: Number(args.run.itemsIngested || 0),
         normalized: Number(args.run.itemsNormalized || 0),

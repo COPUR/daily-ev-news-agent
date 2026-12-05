@@ -1174,7 +1174,12 @@ function isInternalProtectedPath(pathname) {
     || cleanPath.startsWith("/sources/")
     || cleanPath === "/x/api-request"
     || cleanPath === "/auth/passkeys/registration/options"
-    || cleanPath === "/auth/passkeys/registration/verify";
+    || cleanPath === "/auth/passkeys/registration/verify"
+    || cleanPath === "/auth/passkeys"
+    || (cleanPath.startsWith("/auth/passkeys/")
+      && cleanPath !== "/auth/passkeys/status"
+      && !cleanPath.startsWith("/auth/passkeys/authentication/")
+      && cleanPath !== "/auth/passkeys/enrollment-code/redeem");
 }
 
 function renderInternalAuthStatus(message) {
@@ -1230,6 +1235,18 @@ function syncInternalAuthUi() {
       ? "Continue on localhost"
       : passkeyConfigured ? "Add another passkey" : "Create first passkey";
   });
+  const enrollmentCodeBtn = document.getElementById("passkeyEnrollmentCodeBtn");
+  enrollmentCodeBtn?.addEventListener("click", async () => {
+    try {
+      await redeemPasskeyEnrollmentCode();
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
+    } catch (error) {
+      const message = passkeyErrorMessage(error);
+      renderPasskeyReadiness(message, "error");
+      renderAdministrationAuthStatus(`Enrollment unlock failed: ${message}`);
+    }
+  });
+
   logoutButtons.forEach((button) => {
     button.disabled = !hasToken;
   });
@@ -1411,6 +1428,10 @@ async function refreshPasskeyStatus() {
 function passkeyErrorMessage(error) {
   if (error?.name === "NotAllowedError") return "Passkey prompt was cancelled or timed out.";
   if (error?.name === "InvalidStateError") return "This passkey is already registered on the authenticator.";
+  if (error?.apiCode === "passkey_counter_regression") {
+    return "This passkey could not be verified; it may be a copied authenticator. Use another passkey.";
+  }
+  if (error?.apiDetail) return String(error.apiDetail);
   return String(error instanceof Error ? error.message : error);
 }
 
@@ -1478,10 +1499,98 @@ async function registerPasskey() {
       }),
     });
     renderPasskeyReadiness("Passkey created. Use it to unlock the operator session.", "success");
+    await refreshAdminPasskeyList();
     return await refreshPasskeyStatus();
   } finally {
     state.passkeyAuth.busy = false;
     syncInternalAuthUi();
+  }
+}
+
+async function redeemPasskeyEnrollmentCode() {
+  if (state.passkeyAuth.canonicalUrl) {
+    window.location.assign(state.passkeyAuth.canonicalUrl);
+    return null;
+  }
+  const input = document.getElementById("passkeyEnrollmentCodeInput");
+  const code = String(input?.value || "").trim();
+  if (!code) throw new Error("Enter the one-time owner enrollment code.");
+  state.passkeyAuth.busy = true;
+  renderPasskeyReadiness("Verifying owner enrollment code...");
+  syncInternalAuthUi();
+  try {
+    const session = await fetchJson("/auth/passkeys/enrollment-code/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+      skipInternalAuth: true,
+    });
+    if (!session?.token) throw new Error("Enrollment code response is missing a session token.");
+    if (input) input.value = "";
+    setInternalAuthSession(session);
+    renderPasskeyReadiness("Owner enrollment unlocked. Add your passkey or manage credentials below.", "success");
+    await refreshPasskeyStatus();
+    await refreshAdminPasskeyList();
+    return session;
+  } finally {
+    state.passkeyAuth.busy = false;
+    syncInternalAuthUi();
+  }
+}
+
+async function refreshAdminPasskeyList() {
+  const root = document.getElementById("adminPasskeyList");
+  if (!root) return;
+  root.replaceChildren();
+  if (!hasActiveInternalAuthSession(state.internalAuth)) {
+    return;
+  }
+  try {
+    const res = await fetchJson("/auth/passkeys");
+    const items = Array.isArray(res?.items) ? res.items : [];
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No passkeys registered yet.";
+      root.append(empty);
+      return;
+    }
+    const list = document.createElement("ul");
+    list.className = "passkey-credential-list";
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.className = "passkey-credential-item";
+      const label = document.createElement("span");
+      const tags = [];
+      if (item.isTestCredential) tags.push("TEST");
+      if (item.bootstrapCredential) tags.push("bootstrap");
+      const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
+      label.textContent = `${item.displayName || "Passkey"}${suffix} (${item.rpId})`;
+      li.append(label);
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.textContent = "Remove";
+      removeBtn.dataset.removePasskeyId = String(item.credentialId || "");
+      removeBtn.addEventListener("click", async () => {
+        removeBtn.disabled = true;
+        try {
+          await fetchJson(`/auth/passkeys/${encodeURIComponent(String(item.credentialId || ""))}`, { method: "DELETE" });
+          await refreshPasskeyStatus();
+          await refreshAdminPasskeyList();
+        } catch (error) {
+          renderPasskeyReadiness(passkeyErrorMessage(error), "error");
+        } finally {
+          removeBtn.disabled = false;
+        }
+      });
+      li.append(removeBtn);
+      list.append(li);
+    }
+    root.append(list);
+  } catch (error) {
+    const err = document.createElement("p");
+    err.className = "muted";
+    err.textContent = `Unable to list passkeys: ${passkeyErrorMessage(error)}`;
+    root.append(err);
   }
 }
 
@@ -5070,10 +5179,11 @@ async function refreshAdministrationRuntime() {
 async function refreshAdministration() {
   syncInternalAuthUi();
   if (!state.internalAuth.token) {
+    await refreshAdminPasskeyList();
     setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
     return;
   }
-  await Promise.all([refreshAdministrationScheduler(), refreshAdministrationRuntime()]);
+  await Promise.all([refreshAdministrationScheduler(), refreshAdministrationRuntime(), refreshAdminPasskeyList()]);
   setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
 }
 
@@ -5332,6 +5442,18 @@ function bindAdminActions() {
         renderAdministrationAuthStatus(`Passkey enrollment failed: ${message}`);
       }
     });
+  });
+
+  const enrollmentCodeBtn = document.getElementById("passkeyEnrollmentCodeBtn");
+  enrollmentCodeBtn?.addEventListener("click", async () => {
+    try {
+      await redeemPasskeyEnrollmentCode();
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
+    } catch (error) {
+      const message = passkeyErrorMessage(error);
+      renderPasskeyReadiness(message, "error");
+      renderAdministrationAuthStatus(`Enrollment unlock failed: ${message}`);
+    }
   });
 
   logoutButtons.forEach((button) => {
@@ -7900,11 +8022,22 @@ function renderNewsletterEditor(doc) {
 }
 
 function escapeHtml(value) {
-  return String(value || "")
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function formatDurationMs(durationMs) {
+  if (durationMs == null || !Number.isFinite(Number(durationMs))) return "-";
+  const totalSec = Math.max(0, Math.round(Number(durationMs) / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
 }
 
 function safeExternalHref(value) {
@@ -8482,20 +8615,40 @@ async function followPipelineRun(runId) {
         ).toLowerCase() === "tr" ? "tr" : "en";
         const languageLabel = outputLanguage === "tr" ? "Turkish" : "English";
 
+        const summarySources = Array.isArray(persistedSummary?.sources) ? persistedSummary.sources : [];
+        const pausedOrErroredSources = summarySources.filter((src) => (
+          src && (src.pausedReason || src.outcome === "blocked" || (Array.isArray(src.errors) && src.errors.length > 0))
+        ));
+        const sourceNoticesHtml = pausedOrErroredSources.length
+          ? `<div class="nl-panel-soft">
+              <h5>Source notices</h5>
+              <ul class="nl-source-notices">
+                ${pausedOrErroredSources.map((src) => {
+                  const reason = src.pausedReason
+                    || (Array.isArray(src.errors) && src.errors[0])
+                    || (Array.isArray(src.blockedReasons) && src.blockedReasons[0])
+                    || "source paused: unavailable";
+                  return `<li><strong>${escapeHtml(src.sourceName || src.sourceId || "Source")}</strong>: ${escapeHtml(reason)}</li>`;
+                }).join("")}
+              </ul>
+            </div>`
+          : "";
+
         const summaryCard = `
           <div class="nl-panel-soft">
             <h5>Outcome</h5>
             <div class="nl-kv">
               <span>runId</span><code>${escapeHtml(runId)}</code>
               <span>status</span><span>${escapeHtml(String(summary.status || lastStatus))}</span>
-              <span>duration</span><span>${escapeHtml(summary.durationMs ?? "-")}</span>
-              <span>ingested</span><span>${escapeHtml(summary.itemsIngested ?? 0)}</span>
-              <span>normalized</span><span>${escapeHtml(summary.itemsNormalized ?? 0)}</span>
-              <span>duplicates</span><span>${escapeHtml(summary.duplicatesCount ?? 0)}</span>
-              <span>selected</span><span>${escapeHtml(summary.selectedCount ?? 0)}${Number(summary.selectedCount ?? 0) === 0 ? " (no new stories since the last run)" : ""}</span>
-              <span>errors</span><span>${escapeHtml(summary.errorsCount ?? 0)}</span>
+              <span>duration</span><span>${escapeHtml(formatDurationMs(summary.durationMs))}</span>
+              <span>ingested</span><span>${escapeHtml(Number(summary.itemsIngested ?? 0))}</span>
+              <span>normalized</span><span>${escapeHtml(Number(summary.itemsNormalized ?? 0))}</span>
+              <span>duplicates</span><span>${escapeHtml(Number(summary.duplicatesCount ?? 0))}</span>
+              <span>selected</span><span>${escapeHtml(Number(summary.selectedCount ?? 0))}${Number(summary.selectedCount ?? 0) === 0 ? " (no new stories since the last run)" : ""}</span>
+              <span>errors</span><span>${escapeHtml(Number(summary.errorsCount ?? 0))}</span>
               <span>post</span><span>${post ? escapeHtml(String(post.postDate || "")) : "-"}</span>
             </div>
+            ${sourceNoticesHtml}
           </div>
         `;
 

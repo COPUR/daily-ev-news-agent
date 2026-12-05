@@ -1,6 +1,10 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
-import { PasskeyCredentialConflictError } from "./ports.js";
+import {
+  PasskeyCounterRegressionError,
+  PasskeyCredentialConflictError,
+  PasskeyVerificationFailedError,
+} from "./ports.js";
 import type {
   PasskeyAuthorization,
   PasskeyChallengeRecord,
@@ -53,6 +57,16 @@ function normalizedDisplayName(value: unknown): string {
   return normalized || "Passkey";
 }
 
+function isTestCredentialName(displayName: string): boolean {
+  return /virtual|playwright|\btest\b/i.test(displayName);
+}
+
+function enrollmentCodeChallengeId(rawCode: string): string {
+  const normalized = rawCode.trim().toUpperCase().replace(/\s+/g, "");
+  const digest = createHash("sha256").update(normalized).digest("hex");
+  return `enrollment:${digest}`;
+}
+
 export class PasskeyAuthApplicationService {
   private readonly allowedOrigins: Set<string>;
 
@@ -65,6 +79,10 @@ export class PasskeyAuthApplicationService {
     if (!policy.username || !policy.rpName || this.allowedOrigins.size === 0) {
       throw new PasskeyAuthError(503, "passkey_unconfigured", "Passkey policy is incomplete");
     }
+  }
+
+  get ownerUsername(): string {
+    return this.policy.username;
   }
 
   private resolveOrigin(rawOrigin: unknown): { origin: string; rpId: string } {
@@ -208,12 +226,20 @@ export class PasskeyAuthApplicationService {
       }
     }
 
-    const verification = await this.webAuthn.verifyRegistration({
-      response: input.response,
-      expectedChallenge: challenge.challenge,
-      expectedOrigin: challenge.origin,
-      expectedRpId: challenge.rpId,
-    });
+    let verification;
+    try {
+      verification = await this.webAuthn.verifyRegistration({
+        response: input.response,
+        expectedChallenge: challenge.challenge,
+        expectedOrigin: challenge.origin,
+        expectedRpId: challenge.rpId,
+      });
+    } catch (error) {
+      if (error instanceof PasskeyVerificationFailedError) {
+        throw new PasskeyAuthError(401, "passkey_registration_failed", "Passkey registration verification failed");
+      }
+      throw error;
+    }
     if (!verification.verified || !verification.credential) {
       throw new PasskeyAuthError(401, "passkey_registration_failed", "Passkey registration verification failed");
     }
@@ -276,13 +302,28 @@ export class PasskeyAuthApplicationService {
     if (!credential || credential.rpId !== challenge.rpId || credential.username !== challenge.username) {
       throw new PasskeyAuthError(401, "passkey_credential_unknown", "Passkey credential is not registered");
     }
-    const verification = await this.webAuthn.verifyAuthentication({
-      response: input.response,
-      expectedChallenge: challenge.challenge,
-      expectedOrigin: challenge.origin,
-      expectedRpId: challenge.rpId,
-      credential,
-    });
+    let verification;
+    try {
+      verification = await this.webAuthn.verifyAuthentication({
+        response: input.response,
+        expectedChallenge: challenge.challenge,
+        expectedOrigin: challenge.origin,
+        expectedRpId: challenge.rpId,
+        credential,
+      });
+    } catch (error) {
+      if (error instanceof PasskeyCounterRegressionError) {
+        throw new PasskeyAuthError(
+          401,
+          "passkey_counter_regression",
+          "This passkey could not be verified; it may be a copied authenticator. Use another passkey.",
+        );
+      }
+      if (error instanceof PasskeyVerificationFailedError) {
+        throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
+      }
+      throw error;
+    }
     if (!verification.verified) {
       throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
     }
@@ -295,7 +336,11 @@ export class PasskeyAuthApplicationService {
       (credential.counter !== 0 || verification.newCounter !== 0)
       && verification.newCounter <= credential.counter
     ) {
-      throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
+      throw new PasskeyAuthError(
+        401,
+        "passkey_counter_regression",
+        "This passkey could not be verified; it may be a copied authenticator. Use another passkey.",
+      );
     }
     const usageUpdated = await this.repository.updateCredentialUsage(
       credential.credentialId,
@@ -308,5 +353,97 @@ export class PasskeyAuthApplicationService {
       throw new PasskeyAuthError(401, "passkey_authentication_failed", "Passkey authentication verification failed");
     }
     return { verified: true as const, username: credential.username };
+  }
+
+  async listCredentials() {
+    let rows;
+    if (this.repository.listCredentialsByUsername) {
+      rows = await this.repository.listCredentialsByUsername(this.policy.username);
+    } else {
+      const seen = new Set<string>();
+      const collected: Awaited<ReturnType<PasskeyRepositoryPort["listCredentialsByRpId"]>> = [];
+      for (const origin of this.allowedOrigins) {
+        const rpId = new URL(origin).hostname.replace(/^\[|\]$/g, "");
+        for (const item of await this.repository.listCredentialsByRpId(rpId)) {
+          if (item.username === this.policy.username && !seen.has(item.credentialId)) {
+            seen.add(item.credentialId);
+            collected.push(item);
+          }
+        }
+      }
+      rows = collected;
+    }
+    return rows.map((cred) => ({
+      credentialId: cred.credentialId,
+      displayName: cred.displayName,
+      rpId: cred.rpId,
+      deviceType: cred.deviceType,
+      backedUp: cred.backedUp,
+      bootstrapCredential: cred.bootstrapCredential,
+      isTestCredential: isTestCredentialName(cred.displayName),
+      createdAt: cred.createdAt.toISOString(),
+      lastUsedAt: cred.lastUsedAt ? cred.lastUsedAt.toISOString() : null,
+    }));
+  }
+
+  async deleteCredential(credentialIdRaw: unknown) {
+    const credentialId = requiredString(credentialIdRaw, "credentialId", 2048);
+    if (!this.repository.deleteCredential) {
+      throw new PasskeyAuthError(501, "passkey_delete_unsupported", "Passkey deletion is not supported");
+    }
+    const deleted = await this.repository.deleteCredential(credentialId, this.policy.username);
+    if (!deleted) {
+      throw new PasskeyAuthError(404, "passkey_credential_not_found", "Passkey credential not found");
+    }
+    const configuredCount = await this.repository.countCredentials();
+    return { deleted: true as const, configuredCount };
+  }
+
+  async createEnrollmentCode(input?: { origin?: unknown; ttlMinutes?: unknown }) {
+    const rawOrigin = input?.origin ?? [...this.allowedOrigins][0];
+    const { origin, rpId } = this.resolveOrigin(rawOrigin);
+    const ttlMinutes = Math.max(1, Math.min(Number(input?.ttlMinutes ?? 15) || 15, 60));
+    const hex = randomBytes(6).toString("hex").toUpperCase();
+    const code = `DEN-${hex.slice(0, 4)}-${hex.slice(4, 8)}-${hex.slice(8, 12)}`;
+    const expiresAt = new Date(Date.now() + ttlMinutes * 60_000);
+    await this.repository.createChallenge({
+      id: enrollmentCodeChallengeId(code),
+      ceremony: "enrollment_code",
+      challenge: "enrollment_code",
+      origin,
+      rpId,
+      username: this.policy.username,
+      userHandle: null,
+      authorization: "enrollment_code",
+      sessionSubject: null,
+      sessionJti: null,
+      expiresAt,
+    });
+    return { code, expiresAt: expiresAt.toISOString(), username: this.policy.username, origin };
+  }
+
+  async redeemEnrollmentCode(input: PasskeyRequestContext & { code: unknown }) {
+    this.resolveOrigin(input.origin);
+    if (!input.privateNetwork) {
+      throw new PasskeyAuthError(
+        403,
+        "passkey_private_network_required",
+        "Owner enrollment code redemption requires a private or loopback network",
+      );
+    }
+    const code = requiredString(input.code, "code", 128);
+    const challenge = await this.repository.consumeChallenge(
+      enrollmentCodeChallengeId(code),
+      "enrollment_code",
+      new Date(),
+    );
+    if (!challenge) {
+      throw new PasskeyAuthError(
+        401,
+        "passkey_enrollment_code_invalid",
+        "Enrollment code is invalid, expired, or already used",
+      );
+    }
+    return { verified: true as const, username: challenge.username };
   }
 }
