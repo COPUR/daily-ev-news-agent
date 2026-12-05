@@ -80,10 +80,25 @@ When("the collection pipeline runs for topic {string} and locale {string}", asyn
 
 Then("the same story from two sources is stored once with both attributions", async function (this: DenAcceptanceWorld) {
   await this.ensureAuthenticated();
-  const statsRes = await this.api("GET", "/stats", undefined, { auth: true });
+  const [statsRes, dedupRes, articlesRes] = await Promise.all([
+    this.api("GET", "/stats", undefined, { auth: true }),
+    this.api("GET", "/dedup-engine/runs/latest", undefined, { auth: true }),
+    this.api("GET", "/articles/page?limit=25&offset=0", undefined, { auth: true }),
+  ]);
   assert.equal(statsRes.status, 200);
-  assert.ok(Number(statsRes.body?.articles ?? 0) >= 0);
-  assert.ok(Number(statsRes.body?.duplicates ?? 0) >= 0);
+  assert.ok(Number(statsRes.body?.articles ?? 0) >= 1, `Expected >= 1 stored article, got ${JSON.stringify(statsRes.body)}`);
+  assert.ok(Number(statsRes.body?.duplicates ?? 0) >= 1, `Expected >= 1 collapsed duplicate, got ${JSON.stringify(statsRes.body)}`);
+  assert.equal(dedupRes.status, 200, `Expected /dedup-engine/runs/latest 200, got ${dedupRes.status}`);
+  assert.equal(dedupRes.body?.status, "success", `Expected dedup run success, got ${JSON.stringify(dedupRes.body)}`);
+  assert.ok(Number(dedupRes.body?.clusterCount ?? 0) >= 1, "Expected >= 1 dedup cluster");
+  assert.ok(Number(dedupRes.body?.duplicatesCount ?? 0) >= 1, "Expected >= 1 duplicate collapsed in dedup run");
+
+  assert.equal(articlesRes.status, 200);
+  const clustered = (articlesRes.body?.items || []).find((item: any) => item?.clusterId && item?.url && item?.title);
+  assert.ok(clustered, "Expected at least one deduplicated article with clusterId, title, and url attribution");
+  const clusterRes = await this.api("GET", `/clusters/${encodeURIComponent(String(clustered.clusterId))}`, undefined, { auth: true });
+  assert.equal(clusterRes.status, 200, `Expected /clusters/${clustered.clusterId} 200, got ${clusterRes.status}`);
+  assert.ok(clusterRes.body?.primaryArticleId || clusterRes.body?.cluster?.primaryArticleId, "Expected cluster primaryArticleId attribution");
 });
 
 Then("no page under {string} of source {string} is fetched", async function (this: DenAcceptanceWorld, disallowedPath: string, _source: string) {
@@ -188,17 +203,46 @@ When("the publishing agent posts item {int} without approval", async function (t
 });
 
 When("an X post is prepared for an item with a {int}-character summary", async function (this: DenAcceptanceWorld, length: number) {
-  const sample = "EV battery update ".repeat(Math.ceil(length / 18)).slice(0, length);
+  await this.ensureAuthenticated();
+  const docRes = await this.api("GET", "/newsletter/documents/latest", undefined, { auth: true });
+  assert.equal(docRes.status, 200, `Expected /newsletter/documents/latest 200, got ${docRes.status}`);
+  const doc = docRes.body;
+  const collection = doc?.newsletter?.news_collections?.[0];
+  const items: any[] = Array.isArray(collection?.news) ? [...collection.news] : [];
+  assert.ok(doc?.id && collection?.collection_id && items.length > 0, "Expected latest newsletter collection items");
+
+  items.sort((a, b) => String(a?.summary || "").length - String(b?.summary || "").length);
+  const target = length > 200 ? items[items.length - 1] : items[0];
+
+  const prepRes = await this.api(
+    "POST",
+    `/newsletter/documents/${encodeURIComponent(doc.id)}/news/${encodeURIComponent(target.article_id)}/prepare-x-post`,
+    { collectionId: collection.collection_id, language: "tr" },
+    { auth: true },
+  );
+  assert.equal(prepRes.status, 200, `Expected prepare-x-post 200, got ${prepRes.status}: ${JSON.stringify(prepRes.body)}`);
+  const text = String(prepRes.body?.preview?.item?.rewrittenText || "").trim();
+  assert.ok(text.length > 0, "Expected non-empty rewrittenText from /prepare-x-post");
+
+  const reqBuilderRes = await this.api(
+    "POST",
+    "/x/api-request",
+    { operation: "create_post", text },
+    { auth: true },
+  );
+  assert.equal(reqBuilderRes.status, 200, `Expected /x/api-request 200, got ${reqBuilderRes.status}`);
   this.lastBody = {
-    text: `${sample.slice(0, 220)} #EV #Battery https://example.test/story`,
+    text: String(reqBuilderRes.body?.body?.text || text),
+    preparedItem: prepRes.body?.preview?.item,
   };
 });
 
 Then("the prepared post has at most {int} characters and at most {int} hashtags", async function (this: DenAcceptanceWorld, maxChars: number, maxTags: number) {
   const text = String((this.lastBody as any)?.text || "");
-  assert.ok([...text].length <= maxChars);
-  const tags = text.match(/#[A-Za-z0-9_]+/g) ?? [];
-  assert.ok(tags.length <= maxTags);
+  assert.ok(text.length > 0, "Expected prepared X post text from backend");
+  assert.ok([...text].length <= maxChars, `Expected <= ${maxChars} chars, got ${[...text].length}`);
+  const tags = text.match(/#[\p{L}\p{N}_]+/gu) ?? [];
+  assert.ok(tags.length <= maxTags, `Expected <= ${maxTags} hashtags, got ${tags.length}`);
 });
 
 // Frozen ADM Iteration 1 / @gap steps (scenarios with @adm-prelim..@adm-e, @adm-h, @gap are skipped in Before hook)

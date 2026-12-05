@@ -6,7 +6,7 @@
 |---|---|---|---|---|---|---|---|---|
 | DEN | v0.1 | 3 | 2 | 2 | 100.0% | 75.0% | NOT MET | no |
 | DEN | v0.2 | 12 | 4 | 7 | 57.1% | 38.7% | NOT MET | no |
-| DEN | v0.3 | 19 | 7 | 7 | 57.1% | 31.1% | NOT MET | no |
+| DEN | v0.3 | 19 | 7 | 7 | 57.1% | 40.0% | NOT MET | no |
 
 Work order (lowest version to shippable first):
 - OPF: lowest non-shippable version = none (all shippable)
@@ -20,7 +20,7 @@ Score by TOGAF ADM phase (all versions):
 
 | Family | ADM phase | Scenarios | Passed | Weighted score |
 |---|---|---|---|---|
-| DEN | mvp | 7 | 5 | 77.8% |
+| DEN | mvp | 7 | 7 | 100.0% |
 | DEN | prelim | 1 | 0 | 0.0% |
 | DEN | a | 1 | 0 | 0.0% |
 | DEN | b | 2 | 0 | 0.0% |

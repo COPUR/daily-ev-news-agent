@@ -1,18 +1,18 @@
 # Local deliverable: EV News Agency MVP v0.1 (dry-run, no paid services)
 
-Smallest stack that runs the v0.1 journey end to end on a laptop: collect, normalize, enrich and dedup EV news from real RSS sources, then pick top stories into a cited daily newsletter. Publishing stays HITL-gated, and nothing is posted.
+Smallest stack that runs the v0.1 journey end to end on a laptop: collect, normalize, enrich and dedup EV news from real RSS/scrape sources, pick top stories into a cited daily newsletter, and prepare dry-run X post previews behind HITL approval. Nothing is posted externally (`PUBLISHER_MODE=dry-run`, `PUBLISHER_LIVE_ENABLED=false`).
 
-Containers: `app` (API + dashboard), `mongodb` (single-node replica set), `redpanda` (events), `llm-mock` (no paid LLM). About 0.6 GiB RAM total, with memory limits set per container.
+Containers (digest-pinned, `cpus` + `mem_limit` bounded): `app` (API, dashboard, built-in local RS256 OIDC issuer), `mongodb` (single-node replica set), `redpanda` (Kafka-compatible events), `llm-mock` (citation-preserving deterministic local LLM stand-in). About 0.4–0.6 GiB RAM total.
 
 ## Run
 
 ```bash
 cd deploy/local-deliverable
 ./make-env.sh                                   # random local secrets -> app.env, operator.credentials (git-ignored)
-docker compose -p deliverable-den -f compose.yml up -d --build
+docker compose -p deliverable-den -f compose.yml up -d --build --wait
 docker compose -p deliverable-den exec app node dist/scripts/syncNewsSourcesToMongo.js   # seed the source catalog (first run)
-docker compose -p deliverable-den exec app node dist/scripts/runPipelineOnce.js          # build today's newsletter (~5 min)
-open http://localhost:8000/dashboard/           # log in with operator.credentials
+docker compose -p deliverable-den exec app node dist/scripts/runPipelineOnce.js          # build today's newsletter (~4-5 min)
+open http://localhost:8000/dashboard/           # sign in via passkey (Administration) or operator.credentials (API)
 ```
 
 Stop: `docker compose -p deliverable-den -f compose.yml down`
@@ -31,17 +31,22 @@ Open **Administration -> Owner enrollment (private network one-time code)** in t
 
 ## Automated tests (isolated test identity, DEN-88)
 
-Automated scripts (`smoke_den_mvp.py`, `apiRegressionLive.mjs`, `playwrightRegression.mjs`) default to `http://localhost:18000` (`-p den-dev`) and authenticate using the dedicated `DEN_TEST_OPERATOR_USER` / `INTERNAL_AUTH_TEST_USERNAME` identity (never the owner account) so owner passkey sessions are never revoked.
+Automated scripts (`smoke_den_mvp.py`, `apiRegressionLive.mjs`, `playwrightRegression.mjs`) can target the deliverable stack (`http://localhost:8000`) or an isolated `-p den-dev` stack (`http://localhost:18000`) and authenticate using the dedicated `DEN_TEST_OPERATOR_USER` / `INTERNAL_AUTH_TEST_USERNAME` identity (or `AUTH_USER_FILE`) so owner passkey sessions are never revoked.
 
-## Smoke test (mirrors gherkin DEN 01 + 02 P0 scenarios)
+## Verification & Smoke Suites
 
 ```bash
-HOST_PORT=18000 BASE_URL=http://localhost:18000 python3 smoke_den_mvp.py http://localhost:18000
+# Python MVP smoke script (mirrors DEN 01 + 02 P0 scenarios; S2.4 X dry-run preview = 200 OK)
+BASE_URL=http://localhost:8000 python3 smoke_den_mvp.py http://localhost:8000
+
+# Real @cucumber/cucumber BDD suites (0 pending steps), live API regression, and 6-tab Playwright UI + Axe + responsive suite
+cd ../../nodejs
+BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd:smoke
+BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd
+BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:api
+BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:playwright
 ```
 
-Result on 5 Dec 2026: 18/19 PASS. The failing step is S2.4: `prepare-x-post` returns `503 x_oauth_not_connected`, because there is no X dry-run adapter yet (DEN-62).
-
-## Known gaps
-- No X dry-run preview without a connected X OAuth2 account (DEN-62).
-- The `approve-convert-tr` step needs a real local model (Ollama/Gemma). The mock's Turkish output fails citation readiness.
-- Stages 3-7 (video, Shorts, engagement, replies) live in the den-* services and are not part of this stack.
+- `PUBLISHER_MODE=dry-run` / `PUBLISHER_LIVE_ENABLED=false`: `prepare-x-post` and `approve-and-post-to-x` generate X previews and `{ mode: "dry-run", posted: false }` receipts without connected X OAuth credentials and display a visible `DRY RUN` badge in the dashboard HITL sidebar.
+- `llm-mock` preserves `[A1]..[An]` citations for Turkish newsletter refinement and returns schema-valid X post JSON; `approve-convert-tr` and `/refine` succeed against the mock LLM or an optional local Ollama instance.
+- Stages 3–7 (video, Shorts, engagement, comment replies) live in the `den-*` services and are outside this single-stack deliverable.

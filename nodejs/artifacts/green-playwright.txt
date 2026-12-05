@@ -2,8 +2,8 @@
 > daily-ev-news-agent-node@0.1.0 test:e2e:playwright
 > node tests/e2e/playwrightRegression.mjs
 
-[STEP 1] Navigate to http://<LOCALHOST>:<PORT>/
-[PASS] Same-origin redirect -> http://<LOCALHOST>:<PORT>/dashboard/ (healthBadge="backend: ok")
+[STEP 1] Navigate to http://localhost:18099/
+[PASS] Same-origin redirect -> http://localhost:18099/dashboard/ (healthBadge="backend: ok")
 [STEP 2] Passkey sign-in in Administration tab
 [PASS] Registered Playwright Virtual Test Passkey via authenticated session (non-bootstrap) & signed in via UI
 [PASS] Tab 5 (Administration): Access, Schedules, Runtime inspected cleanly

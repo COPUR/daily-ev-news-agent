@@ -5078,7 +5078,7 @@ function renderAdministrationScheduler(items) {
   root.innerHTML = `<div class="table"><table><thead><tr><th>job</th><th>cron (UTC)</th><th>enabled</th><th>last run</th><th>last error</th><th>actions</th></tr></thead><tbody>${items.map((item) => `
     <tr data-admin-scheduler-job="${escapeHtml(String(item.id || ""))}">
       <td><strong>${escapeHtml(String(item.label || item.id || ""))}</strong><div class="muted mono">${escapeHtml(String(item.id || ""))}</div></td>
-      <td><input data-admin-scheduler-expression value="${escapeHtml(String(item.expression || ""))}" /></td>
+      <td><input data-admin-scheduler-expression aria-label="Cron expression for ${escapeHtml(String(item.label || item.id || "scheduler job"))}" value="${escapeHtml(String(item.expression || ""))}" /></td>
       <td><label class="inline-check"><input type="checkbox" data-admin-scheduler-enabled ${item.enabled ? "checked" : ""} /> <span>${item.enabled ? "enabled" : "disabled"}</span></label></td>
       <td class="mono">${item.lastRunAt ? escapeHtml(formatDateTime(item.lastRunAt)) : "-"}</td>
       <td>${escapeHtml(truncateText(item.lastError || "-", 140))}</td>
