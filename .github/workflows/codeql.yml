@@ -21,7 +21,7 @@ permissions:
 jobs:
   capability:
     name: Code scanning availability
-    runs-on: [self-hosted, copur-free]
+    runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.probe.outputs.enabled }}
     permissions:
@@ -44,7 +44,7 @@ jobs:
     name: Analyze JavaScript and TypeScript
     needs: capability
     if: needs.capability.outputs.enabled == 'true'
-    runs-on: [self-hosted, copur-free]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       actions: read

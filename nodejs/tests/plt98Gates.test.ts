@@ -2,13 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizeOidcIssuer } from "../src/security/oidcSecurityPolicy.js";
-import { resolveJourneyBaseUrl } from "../scripts/journeySmoke.mjs";
+import {
+  createJourneyConsoleTracker,
+  isAllowedUnauthenticatedSecretsUrl,
+  resolveJourneyBaseUrl,
+} from "../scripts/journeySmoke.mjs";
 
 const REPO_ROOT = path.resolve(process.cwd(), "..");
 const TEMPLATES_SHA = "c23da44285ef376cea0b9b9218dbf4dca2e76b8a";
 
 describe("PLT-98 CI quality gates", () => {
-  it("wires all three reusable workflows SHA-pinned with read-only contents permission", () => {
+  it("wires all three reusable workflows SHA-pinned with read-only contents permission and vars.CI_RUNNER fallback", () => {
     for (const file of [
       ".github/workflows/twelve-factor-lint.yml",
       ".github/workflows/test-first-evidence.yml",
@@ -17,6 +21,7 @@ describe("PLT-98 CI quality gates", () => {
       const content = fs.readFileSync(path.join(REPO_ROOT, file), "utf8");
       expect(content).toContain("contents: read");
       expect(content).toContain(`@${TEMPLATES_SHA}`);
+      expect(content).toContain("runner: ${{ vars.CI_RUNNER || 'copur-free' }}");
     }
   });
 
@@ -40,6 +45,41 @@ describe("PLT-98 CI quality gates", () => {
     expect(compose).toContain("APP_HOST: 0.0.0.0");
     expect(compose).toContain("healthcheck:");
     expect(compose).toContain("http://127.0.0.1:8000/health");
+    expect((compose.match(/^\s{4}mem_limit:\s*\S+/gm) || []).length).toBe(5);
+
+    const baseline = fs.readFileSync(path.join(REPO_ROOT, ".12f-baseline"), "utf8");
+    expect(baseline).not.toContain("CHECK|COMPOSE_NO_MEM|nodejs/docker-compose.yml");
+  });
+
+  it("scopes unauthenticated 401 console suppression strictly to /system/secrets without sticky latching", () => {
+    expect(isAllowedUnauthenticatedSecretsUrl("http://localhost:8000/system/secrets")).toBe(true); // 12f-allow: unit test URL expectation
+    expect(isAllowedUnauthenticatedSecretsUrl("http://localhost:8000/system/secrets?view=1")).toBe(true); // 12f-allow: unit test URL expectation
+    expect(isAllowedUnauthenticatedSecretsUrl("http://localhost:8000/api/sources")).toBe(false); // 12f-allow: unit test URL expectation
+
+    const tracker = createJourneyConsoleTracker();
+    tracker.recordResponse(401, "http://localhost:8000/system/secrets"); // 12f-allow: unit test URL expectation
+    tracker.recordConsole(
+      "error",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "http://localhost:8000/system/secrets", // 12f-allow: unit test URL expectation
+    );
+    expect(tracker.consoleErrors).toEqual([]);
+
+    // Subsequent 401 from any other endpoint must NOT be suppressed by a sticky latch
+    tracker.recordResponse(401, "http://localhost:8000/sources/page"); // 12f-allow: unit test URL expectation
+    tracker.recordConsole(
+      "error",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+      "http://localhost:8000/sources/page", // 12f-allow: unit test URL expectation
+    );
+    expect(tracker.consoleErrors).toHaveLength(1);
+
+    // Even when locationUrl is empty, a consumed /system/secrets 401 must not suppress another 401
+    tracker.recordConsole(
+      "error",
+      "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    );
+    expect(tracker.consoleErrors).toHaveLength(2);
   });
 
   it("resolves journeySmoke base URL from BASE_URL or HOST_PORT", () => {
