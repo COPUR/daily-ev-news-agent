@@ -67,10 +67,11 @@ services:
       dockerfile: Dockerfile
     container_name: daily-ev-news-agent-node
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${HOST_PORT:-8000}:8000"
     env_file:
       - .env
     environment:
+      APP_HOST: 0.0.0.0
       MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
       MONGODB_REQUIRE_REPLICA_SET: "true"
       LOCAL_LLM_BASE_URL: http://llm-mock:8081
@@ -93,6 +94,11 @@ services:
         condition: service_completed_successfully
     volumes:
       - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
     restart: unless-stopped
 
 volumes:
