@@ -1,0 +1,57 @@
+
+ RUN  v4.1.10 <REPO_ROOT>/nodejs
+
+stdout | tests/den87MvpBugfixes.test.ts
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+ ❯ tests/den87MvpBugfixes.test.ts (12 tests | 2 failed | 10 skipped) 9ms
+       × DEN-91: pauses repeatedly-failing/blocked scrape sources across manual runs with source paused reason and errorsCount=0 6ms
+       × DEN-92: app.js escapeHtml preserves numeric 0 and Pipeline Summary formats 218737ms as 3m 39s 2ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/den87MvpBugfixes.test.ts > DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD) > DEN-91 & DEN-92: blocked/failing scrape source pause + Pipeline Summary zero counts and human wall-clock duration > DEN-91: pauses repeatedly-failing/blocked scrape sources across manual runs with source paused reason and errorsCount=0
+AssertionError: expected [ 'AVIA Newsroom' ] to have a length of +0 but got 1
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ tests/den87MvpBugfixes.test.ts:539:21
+    537|       });
+    538|
+    539|       expect(calls).toHaveLength(0);
+       |                     ^
+    540|       expect(result.errorsCount).toBe(0);
+    541|       expect(result.sources[0]).toMatchObject({
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  tests/den87MvpBugfixes.test.ts > DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD) > DEN-91 & DEN-92: blocked/failing scrape source pause + Pipeline Summary zero counts and human wall-clock duration > DEN-92: app.js escapeHtml preserves numeric 0 and Pipeline Summary formats 218737ms as 3m 39s
+AssertionError: expected undefined to be truthy
+
+- Expected:
+true
+
++ Received:
+undefined
+
+ ❯ tests/den87MvpBugfixes.test.ts:553:29
+    551|       expect(escMatch?.[0]).toBeTruthy();
+    552|       const fmtMatch = appJs.match(/function formatDurationMs\(duratio…
+    553|       expect(fmtMatch?.[0]).toBeTruthy();
+       |                             ^
+    554|       const escapeHtmlFn = new Function(`return (${escMatch![0]})`)();
+    555|       const formatDurationFn = new Function(`return (${fmtMatch![0]})`…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 10 skipped (12)
+   Start at  23:11:47
+   Duration  2.13s (transform 460ms, setup 0ms, import 2.00s, tests 9ms, environment 0ms)
+
+EXIT_CODE=1
