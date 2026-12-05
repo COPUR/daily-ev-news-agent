@@ -235,7 +235,9 @@ export async function fetchScrape(
   const linkLimit = Math.max(1, Math.min(Number(sourceConfig.linkLimit ?? 25), 100));
   const fallbackSelectors = Array.isArray(sourceConfig.fallbackSelectors)
     ? sourceConfig.fallbackSelectors.map(String).map((value: string) => value.trim()).filter(Boolean)
-    : ["article a[href]", "main a[href]", "a[href]"];
+    : selectors.length > 0
+      ? ["article a[href]"]
+      : ["article a[href]", "main a[href]"];
   const scrapeRssFallback = sourceConfig.scrapeRssFallback === undefined ? true : Boolean(sourceConfig.scrapeRssFallback);
   const rssFallbackUrls = Array.isArray(sourceConfig.rssFallbackUrls)
     ? [...new Set(sourceConfig.rssFallbackUrls.map(String).map((value: string) => value.trim()).filter(Boolean))].slice(0, 5)

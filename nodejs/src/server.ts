@@ -186,7 +186,7 @@ const apiRouter = createApiRouter();
 if (env.SERVE_DASHBOARD_STATIC) {
   // WebAuthn credentials and sessionStorage are origin-bound. Keep local UI
   // traffic on localhost while allowing X to call its registered loopback URI.
-  app.use(createDashboardCanonicalOriginMiddleware(env.APP_PORT));
+  app.use(createDashboardCanonicalOriginMiddleware(env.HOST_PORT, env.PUBLIC_BASE_URL));
   // Expose one locked browser dependency by exact route; never mount node_modules.
   mountDashboardVendorAssets(app);
   // Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.

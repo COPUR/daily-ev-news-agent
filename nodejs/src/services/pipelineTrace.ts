@@ -57,11 +57,19 @@ export function buildPipelineTrace(args: {
 
   const stages = PIPELINE_STAGES.map((stageId) => {
     const stageLogs = logs.filter((log) => String(log.step || "") === stageId);
-    const durationMs = stageLogs.reduce((sum, log) => sum + Math.max(0, Number(log.durationMs || 0)), 0);
+    const perSourceLogs = stageLogs.filter((log) => log.sourceId != null);
+    const summedSourceDurationMs = perSourceLogs.reduce((sum, log) => sum + Math.max(0, Number(log.durationMs || 0)), 0);
+    const wallClockLog = stageId === "ingestion"
+      ? stageLogs.find((log) => log.sourceId == null && /ingestion completed/i.test(String(log.message || "")))
+      : null;
+    const durationMs = wallClockLog && wallClockLog.durationMs != null
+      ? Math.max(0, Number(wallClockLog.durationMs))
+      : stageLogs.reduce((sum, log) => sum + Math.max(0, Number(log.durationMs || 0)), 0);
     return {
       id: stageId,
       status: stageStatus(stageLogs, runStatus),
       durationMs: durationMs || null,
+      ...(stageId === "ingestion" ? { summedSourceDurationMs: summedSourceDurationMs || null } : {}),
       logCount: stageLogs.length,
       warningCount: stageLogs.filter((log) => ["warning", "warn"].includes(String(log.level || "").toLowerCase())).length,
       errorCount: stageLogs.filter((log) => String(log.level || "").toLowerCase() === "error").length,

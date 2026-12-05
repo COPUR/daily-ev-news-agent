@@ -13,6 +13,12 @@ const schema = z.object({
   APP_NAME: z.string().default("Daily EV News Agent (Node)"),
   APP_HOST: z.string().default("127.0.0.1"),
   APP_PORT: z.coerce.number().default(8000),
+  HOST_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  PUBLIC_BASE_URL: z.string().optional(),
+  AUTH_MODE: z.enum(["legacy", "local-issuer", "oidc"]).default("local-issuer"),
+  PUBLISHER_MODE: z.enum(["dry-run", "live"]).default("dry-run"),
+  PUBLISHER_LIVE_ENABLED: z.string().default("false"),
+  PIPELINE_OPERATION_MAX_SOURCES: z.coerce.number().int().min(1).max(200).default(20),
   INTERNAL_METRICS_ENABLED: z.string().default("false"),
   INTERNAL_METRICS_HOST: z.string().default("127.0.0.1"),
   INTERNAL_METRICS_PORT: z.coerce.number().int().min(1024).max(65535).default(9090),
@@ -320,8 +326,17 @@ const ollamaBaseUrl = resolveOllamaBaseUrl({
   localLlmBaseUrl: parsed.LOCAL_LLM_BASE_URL,
 });
 
+const publisherLiveEnabled = parseBooleanFlag(parsed.PUBLISHER_LIVE_ENABLED, false);
+const resolvedHostPort = parsed.HOST_PORT ?? parsed.APP_PORT;
+const resolvedPublicBaseUrl = String(parsed.PUBLIC_BASE_URL || `http://localhost:${resolvedHostPort}`)
+  .trim()
+  .replace(/\/+$/, "");
+
 export const env = {
   ...parsed,
+  HOST_PORT: resolvedHostPort,
+  PUBLIC_BASE_URL: resolvedPublicBaseUrl,
+  PUBLISHER_LIVE_ENABLED: publisherLiveEnabled,
   EXPECTED_X_USERNAME: normalizeExpectedXUsername(parsed.EXPECTED_X_USERNAME),
   LOCAL_LLM_TIMEOUT_SECONDS: Math.min(parsed.LOCAL_LLM_TIMEOUT_SECONDS, 120),
   RUNTIME_CONFIG_FILE: runtimeConfigFilePath,

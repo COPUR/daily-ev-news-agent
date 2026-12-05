@@ -25,13 +25,46 @@ function readJsonBody(req) {
   });
 }
 
-function firstUserContent(messages) {
+function fullUserPrompt(messages) {
   if (!Array.isArray(messages)) return "";
-  const joined = messages
+  return messages
     .map((item) => (typeof item?.content === "string" ? item.content : ""))
-    .join(" ")
+    .join("\n")
     .trim();
-  return joined.slice(0, 200);
+}
+
+function extractCitationTokens(text) {
+  const matches = String(text || "").toUpperCase().match(/\[(A\d+)\]/g) ?? [];
+  return [...new Set(matches.map((token) => token.replace(/[[\]]/g, "")))];
+}
+
+function buildDeterministicResponse(prompt, body) {
+  const citations = extractCitationTokens(prompt);
+  const expectsJson = body?.format === "json" || /output\s+(?:only\s+)?strict\s+json/i.test(prompt);
+  const isVariantTask = /\bkeys\b[^.\n]*\btitle\b[^.\n]*\bsummary\b/i.test(prompt);
+  const isNewsletterRefine = /\bheadline\b/i.test(prompt) && /\bcontent_markdown\b/i.test(prompt) && /\bcontent_text\b/i.test(prompt);
+
+  if (expectsJson && isNewsletterRefine) {
+    const citationList = citations.length ? citations : ["A1"];
+    const lines = citationList.map((id) => `- [${id}] Elektrikli arac gelismesi [${id}] kaynak atfi ile ozetlendi.`);
+    const markdown = `# Gunluk Elektrikli Arac Bulteni\n\n${lines.join("\n")}`;
+    const text = `Gunluk Elektrikli Arac Bulteni\n\n${lines.join("\n")}`;
+    return JSON.stringify({
+      headline: "Gunluk Elektrikli Arac Bulteni",
+      content_markdown: markdown,
+      content_text: text,
+    });
+  }
+
+  if (expectsJson && isVariantTask) {
+    return JSON.stringify({
+      title: "Elektrikli arac sektorunde guncel gelisme",
+      summary: "Yerel model ozeti kaynak metne sadik kalarak hazirlandi.",
+    });
+  }
+
+  const citationSuffix = citations.length ? ` ${citations.map((id) => `[${id}]`).join(" ")}` : "";
+  return `mock-response: ${prompt.slice(0, 200)}${citationSuffix}`;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -54,8 +87,8 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && (url.pathname === "/v1/chat/completions" || url.pathname === "/api/chat")) {
     const body = await readJsonBody(req);
-    const content = firstUserContent(body?.messages) || "mock-response";
-    const responseText = `mock-response: ${content}`;
+    const prompt = fullUserPrompt(body?.messages) || "mock-response";
+    const responseText = buildDeterministicResponse(prompt, body);
 
     if (url.pathname === "/api/chat") {
       return sendJson(res, 200, {

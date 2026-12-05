@@ -320,23 +320,34 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       }
     }
 
-    errorsCount += result.errors.length;
-    const sourceOutcome = result.errors.length > 0
-      ? (result.records.length > 0 ? "partial" : "failed")
-      : "success";
-    const consecutiveFailures = result.errors.length > 0
+    const isBlocked403 = result.records.length === 0 && (
+      result.warnings.some((warning) => /^source_blocked:.*:http_403\b/i.test(String(warning)))
+      || result.errors.some((error) => /\b403\b/i.test(String(error)))
+    );
+    const effectiveErrors = isBlocked403 ? [] : result.errors;
+    errorsCount += effectiveErrors.length;
+    const sourceOutcome = isBlocked403
+      ? "blocked"
+      : effectiveErrors.length > 0
+        ? (result.records.length > 0 ? "partial" : "failed")
+        : "success";
+    const consecutiveFailures = (isBlocked403 || effectiveErrors.length > 0)
       ? Math.max(0, Number(source.consecutiveFailures ?? 0)) + 1
       : 0;
-    const retryMinutes = result.errors.length > 0
-      ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
-      : Math.max(0, source.pollingMinutes);
+    const retryMinutes = isBlocked403
+      ? Math.max(source.pollingMinutes > 0 ? source.pollingMinutes : 360, 720 * Math.min(consecutiveFailures, 4))
+      : effectiveErrors.length > 0
+        ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
+        : Math.max(0, source.pollingMinutes);
     const nextAttemptAt = retryMinutes > 0 ? new Date(now.getTime() + retryMinutes * 60_000) : null;
     await args.persistence.recordSourceAttempt(source.id, {
       attemptedAt: now,
       nextAttemptAt,
       consecutiveFailures,
-      outcome: result.errors.length > 0 ? "failed" : "success",
-      error: result.errors.length > 0 ? String(result.errors[0]).slice(0, 1_000) : null,
+      outcome: isBlocked403 ? "blocked" : (effectiveErrors.length > 0 ? "failed" : "success"),
+      error: isBlocked403
+        ? String(result.warnings.find((w) => /^source_blocked:/i.test(String(w))) || result.errors[0] || "http_403").slice(0, 1_000)
+        : effectiveErrors.length > 0 ? String(effectiveErrors[0]).slice(0, 1_000) : null,
     });
     let scrapeAdvisory: JsonRecord | null = null;
     const shouldRequestScrapeAdvice = Boolean(
@@ -379,7 +390,8 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       signalRejectedExamples,
       ingestionWindow: window,
       warnings: result.warnings,
-      errors: result.errors,
+      errors: effectiveErrors,
+      blockedReasons: isBlocked403 ? result.errors : [],
       skipped: false,
       durationMs: Date.now() - started,
       outcome: sourceOutcome,
@@ -411,13 +423,23 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       });
     }
 
-    for (const error of result.errors) {
+    for (const error of effectiveErrors) {
       await args.logger.logStep({
         runId: args.runId,
         level: "error",
         step: "ingestion",
         sourceId: source.id,
         message: `[${source.name}] ${error}`,
+      });
+    }
+    if (isBlocked403) {
+      await args.logger.logStep({
+        runId: args.runId,
+        level: "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `[${source.name}] Source auto-backed off after HTTP 403 block (not counted as run error)`,
+        payload: { skipReason: "source_blocked_backoff", blocked: true, nextAttemptAt: nextAttemptAt?.toISOString() ?? null },
       });
     }
 

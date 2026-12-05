@@ -31,7 +31,7 @@ const SourceSchema = new Schema(
     lastAttemptAt: { type: Date, default: null },
     nextAttemptAt: { type: Date, default: null },
     consecutiveFailures: { type: Number, default: 0, min: 0 },
-    lastAttemptOutcome: { type: String, enum: ["success", "failed", "skipped"], default: null },
+    lastAttemptOutcome: { type: String, enum: ["success", "failed", "skipped", "blocked"], default: null },
     lastAttemptError: { type: String, default: null },
   },
   { ...baseOptions, collection: "sources", timestamps: true },

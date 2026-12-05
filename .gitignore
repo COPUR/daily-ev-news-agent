@@ -29,6 +29,7 @@ node_modules/
 dist/
 coverage/
 nodejs/coverage/
+nodejs/reports/
 nodejs/.vitest/
 nodejs/.turbo/
 nodejs/.npm-cache/

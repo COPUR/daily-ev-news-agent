@@ -528,21 +528,37 @@ async function runPipelineExecution(
       outputLanguage = publishing.outputLanguage;
       editorialResult = publishing.reusedExistingPost ? "reused" : generatedPostId ? "generated" : "none";
       const rankingDurationMs = Date.now() - rankingStart;
-      observePipelineStage({ stage: "post_generation", outcome: "success", durationMs: rankingDurationMs });
-      await logStep({
-        runId,
-        level: "info",
-        step: "post_generation",
-        message: "Post generation completed",
-        durationMs: rankingDurationMs,
-        payload: {
-          selectedCount,
-          generatedPostId,
-          reusedExistingPost: publishing.reusedExistingPost,
-          generationProvider: publishing.generatedBy ?? (publishing.reusedExistingPost ? "existing" : null),
-          fallbackReason: publishing.fallbackReason ?? null,
-        },
-      });
+      if (selectedCount === 0 && !generatedPostId) {
+        observePipelineStage({ stage: "post_generation", outcome: "skipped", durationMs: rankingDurationMs });
+        await logStep({
+          runId,
+          level: "info",
+          step: "post_generation",
+          message: "Rank & Draft skipped: no new stories since the last run",
+          durationMs: rankingDurationMs,
+          payload: {
+            skipReason: "no_new_stories",
+            selectedCount: 0,
+            minimumRequired: env.DAILY_ITEMS_MIN,
+          },
+        });
+      } else {
+        observePipelineStage({ stage: "post_generation", outcome: "success", durationMs: rankingDurationMs });
+        await logStep({
+          runId,
+          level: "info",
+          step: "post_generation",
+          message: "Post generation completed",
+          durationMs: rankingDurationMs,
+          payload: {
+            selectedCount,
+            generatedPostId,
+            reusedExistingPost: publishing.reusedExistingPost,
+            generationProvider: publishing.generatedBy ?? (publishing.reusedExistingPost ? "existing" : null),
+            fallbackReason: publishing.fallbackReason ?? null,
+          },
+        });
+      }
     }
   } catch (error) {
     runFailure = pipelineFailure(error, activeStage, runId);

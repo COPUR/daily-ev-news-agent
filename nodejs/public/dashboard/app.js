@@ -475,7 +475,11 @@ async function loadSetupRuntimeConfig() {
   const connectBtn = document.getElementById("setupXConnectBtn");
   if (connectBtn) connectBtn.textContent = `Connect @${expectedHandle} with X`;
   setValue("setupXOAuthClientId", config.get("TWITTER_OAUTH2_CLIENT_ID") || "");
-  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || "http://127.0.0.1:8000/oauth/x/callback");
+  const defaultRedirectOrigin = typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+    ? window.location.origin
+    : "";
+  const derivedCallbackUri = defaultRedirectOrigin ? `${defaultRedirectOrigin}/oauth/x/callback` : "/oauth/x/callback";
+  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || derivedCallbackUri);
   syncSetupProviderFields();
 
   const providerReady = provider === "none" || !providerDetails.secretKey || secret.get(providerDetails.secretKey);
@@ -1166,6 +1170,9 @@ function isInternalProtectedPath(pathname) {
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
     || cleanPath === "/scheduler/jobs"
     || cleanPath.startsWith("/scheduler/jobs/")
+    || cleanPath === "/sources"
+    || cleanPath.startsWith("/sources/")
+    || cleanPath === "/x/api-request"
     || cleanPath === "/auth/passkeys/registration/options"
     || cleanPath === "/auth/passkeys/registration/verify";
 }
@@ -1499,7 +1506,10 @@ async function fetchJson(path, options = {}) {
   }
   const headers = { ...baseHeaders };
   if (protectedRequest && hasActiveInternalAuthSession(state.internalAuth)) {
-    headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+    if (state.authPolicy?.oauthDpopEnabled) {
+      headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    }
   }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
@@ -2236,16 +2246,25 @@ function renderRunTrace(trace, proposals) {
   if (!root) return;
   if (subtitle) subtitle.textContent = `${trace.run.status} · ${trace.run.id}`;
 
-  const timeline = (trace.stages || []).map((stage) => `
+  const timeline = (trace.stages || []).map((stage) => {
+    const skippedRankNote = stage.id === "post_generation" && stage.status === "skipped" && Number(trace?.run?.counts?.selected || 0) === 0
+      ? "<small class=\"muted\">no new stories since the last run</small>"
+      : "";
+    const durationMeta = stage.id === "ingestion" && stage.summedSourceDurationMs != null
+      ? `${stage.durationMs}ms wall-clock (sources summed: ${stage.summedSourceDurationMs}ms)`
+      : stage.durationMs == null ? "-" : `${stage.durationMs}ms`;
+    return `
     <article class="run-trace-stage trace-stage-${escapeHtml(stage.status)}">
       <div class="trace-stage-index">${escapeHtml(traceStageLabel(stage.id))}</div>
       <strong>${escapeHtml(stage.status)}</strong>
-      <span>${escapeHtml(stage.durationMs == null ? "-" : `${stage.durationMs}ms`)}</span>
+      <span>${escapeHtml(durationMeta)}</span>
+      ${skippedRankNote}
       <small>${escapeHtml(String(stage.logCount || 0))} logs · ${escapeHtml(String(stage.errorCount || 0))} errors</small>
       ${stage.logs?.length ? `<details><summary>Evidence</summary><div class="trace-log-list">${stage.logs.map((log) => `
         <div class="trace-log-row"><time>${escapeHtml(log.ts ? formatDateTime(log.ts) : "-")}</time><span class="status-chip">${escapeHtml(log.level)}</span><span>${escapeHtml(log.message)}</span>${log.sourceId ? `<code>${escapeHtml(log.sourceId)}</code>` : ""}</div>
       `).join("")}</div></details>` : ""}
-    </article>`).join("");
+    </article>`;
+  }).join("");
 
   const advisories = (trace.advisories || []).map((advisory, index) => {
     const proposal = proposals.find((item) => item.runId === trace.run.id && item.sourceId === advisory.sourceId);
@@ -6924,12 +6943,13 @@ function renderCompactHitlPublishing({
         <span>newsletter</span><code>${escapeHtml(context.documentId)}</code>
         <span>collection</span><code>${escapeHtml(context.collectionId)}</code>
         <span>editorial approval</span><span>${escapeHtml(context.approvalStatus || "pending")}</span>
-        <span>X preflight</span><span>${ready ? `@${escapeHtml(resolveHitlXAccount())} ready` : "locked or incomplete"}</span>
+        <span>X preflight</span><span>${isDryRunPublisherMode() ? `DRY RUN (@${escapeHtml(resolveHitlXAccount())} preview)` : ready ? `@${escapeHtml(resolveHitlXAccount())} ready` : "locked or incomplete"}</span>
       </div>
       ${prepared ? `
         <div class="nl-x-draft-preview">
           <div class="nl-x-draft-heading">
             <strong>Exact text awaiting approval</strong>
+            ${isDryRunPublisherMode() ? `<span class="nl-flag warn">DRY RUN · not posted</span>` : ""}
             <code>sha256:${escapeHtml(fingerprint)}</code>
           </div>
           <p>${escapeHtml(prepared.rewrittenText || "")}</p>
@@ -7092,13 +7112,19 @@ function buildHitlPublishConfirmation({
   ].join("|");
 }
 
+function isDryRunPublisherMode(status = state.xPublishing.status) {
+  if (!status) return false;
+  return Boolean(status.dryRun || status.publishMode === "dry-run" || status.mode === "dry-run");
+}
+
 function hitlXPublishingReady() {
   const status = state.xPublishing.status;
   const expectedAccount = resolveHitlXAccount(status);
   const scopes = new Set(Array.isArray(status?.scopes) ? status.scopes : []);
+  if (!hasActiveInternalAuthSession(state.internalAuth)) return false;
+  if (isDryRunPublisherMode(status)) return true;
   return Boolean(
-    hasActiveInternalAuthSession(state.internalAuth)
-    && status?.connected
+    status?.connected
     && String(status.username || "").toLowerCase() === expectedAccount
     && ["tweet.read", "users.read", "tweet.write", "offline.access"].every((scope) => scopes.has(scope)),
   );
@@ -7271,6 +7297,7 @@ function renderArticleTraceCards(news, variant) {
             <section class="nl-x-draft-preview" data-x-draft-preview="${articleId}">
               <div class="nl-x-draft-heading">
                 <strong>Onay bekleyen sabit X metni</strong>
+                ${isDryRunPublisherMode() ? `<span class="nl-flag warn">DRY RUN · not posted</span>` : ""}
                 <span class="nl-flag ${xPostStatus === "posted" ? "ok" : "warn"}">${escapeHtml(xPostStatus)}</span>
               </div>
               <p>${escapeHtml(preparedDraft.rewrittenText || "")}</p>
@@ -8461,7 +8488,7 @@ async function followPipelineRun(runId) {
               <span>ingested</span><span>${escapeHtml(summary.itemsIngested ?? 0)}</span>
               <span>normalized</span><span>${escapeHtml(summary.itemsNormalized ?? 0)}</span>
               <span>duplicates</span><span>${escapeHtml(summary.duplicatesCount ?? 0)}</span>
-              <span>selected</span><span>${escapeHtml(summary.selectedCount ?? 0)}</span>
+              <span>selected</span><span>${escapeHtml(summary.selectedCount ?? 0)}${Number(summary.selectedCount ?? 0) === 0 ? " (no new stories since the last run)" : ""}</span>
               <span>errors</span><span>${escapeHtml(summary.errorsCount ?? 0)}</span>
               <span>post</span><span>${post ? escapeHtml(String(post.postDate || "")) : "-"}</span>
             </div>

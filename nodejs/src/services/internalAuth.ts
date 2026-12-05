@@ -488,7 +488,13 @@ function verifyJwt(token: string, config: InternalAuthConfig): JwtPayload {
 function parseBearerValue(rawHeader: unknown, headerName: string): string {
   const authHeader = String(rawHeader ?? "");
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
-    throw new InternalAuthError(401, "auth_required", `${headerName}: Bearer token is required`);
+    throw new InternalAuthError(
+      401,
+      "auth_required",
+      headerName === "Authorization"
+        ? "Sign in with passkey or provide an Authorization: Bearer token"
+        : `${headerName}: Bearer token is required`,
+    );
   }
   const token = authHeader.slice("bearer ".length).trim();
   if (!token) {
@@ -497,7 +503,7 @@ function parseBearerValue(rawHeader: unknown, headerName: string): string {
   return token;
 }
 
-function parseInternalBearerToken(request: Request): string {
+export function parseInternalBearerToken(request: Request): string {
   const dedicatedHeader = request.headers["x-internal-authorization"];
   if (headerValue(dedicatedHeader)) {
     return parseBearerValue(dedicatedHeader, "X-Internal-Authorization");

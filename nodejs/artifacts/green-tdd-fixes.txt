@@ -1,0 +1,157 @@
+
+ RUN  v4.1.10 /Users/alicopur/grok-handover/deploy/daily-ev-news-agent/nodejs
+
+ ✓ tests/localAuthAndTwelveFactor.test.ts (5 tests) 215ms
+ ✓ tests/sourcesAuthBola.test.ts (2 tests) 1151ms
+     ✓ rejects unauthenticated source toggle, delete, create, update, and x api-request calls with 401  1137ms
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > throws auth_unconfigured when username is missing
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > throws auth_unconfigured when jwt secret is short
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > throws auth_unconfigured when both password and hash are missing
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > throws auth_unconfigured for unsupported password hash format
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > returns auth_bad_request when credentials are missing
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > clamps numeric auth policy values to safe bounds
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > locks authentication after repeated failures
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > authenticates with plaintext password and persists hashed token
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects public client IPs when private-network auth policy is enabled
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > allows public client IPs when private-network auth policy is disabled
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > ignores spoofed forwarded addresses from an untrusted peer
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > fails closed when private-network mode cannot verify a client address
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rate limits repeated authentication requests from the same client IP
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > enforces the account-wide request budget across rotating source IPs
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > resets rate-limit counters after the configured window elapses
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > logs unhandled errors from downstream auth dependencies
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > persists only opaque account/source keys and gives attempt state a bounded TTL
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > atomically locks the account across instances when failures rotate across source IPs
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > atomically locks the account across instances when failures rotate across source IPs
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > clears only the successful source bucket while preserving the global failure budget
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > maps arbitrary source IPs into at most 64 opaque persistence buckets
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > authenticates with sha256 hashed password
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > authenticates with scrypt hashed password
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > authenticates with scrypt hashed password
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > requires bearer token header
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > keeps the OAuth DPoP token and internal session in separate headers
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects empty bearer token
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects malformed jwt segments
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects signature mismatch
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects jwt header mismatch
+◇ injected env (0) from .env // tip: ◈ secrets for agents [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects malformed non-object jwt header and payload
+◇ injected env (0) from .env // tip: ◈ encrypted .env [www.dotenvx.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects tokens with missing claims
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects tokens with non-numeric iat/exp
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects issuer and audience mismatches
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects future iat and expired exp
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects inactive token records
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects subject mismatch and hash mismatch
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > rejects subject mismatch and hash mismatch
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > marks expired db records and rejects token
+◇ injected env (0) from .env // tip: ⌁ auth for agents [www.vestauth.com]
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > authorizes valid token and updates lastUsedAt
+◇ injected env (0) from .env // tip: ⌘ enable debugging { debug: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > logs out valid token by revoking active jti
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+stdout | tests/internalAuthUnit.test.ts > internalAuth service unit coverage > builds and validates password hashes
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+ ✓ tests/internalAuthUnit.test.ts (39 tests) 385ms
+ ✓ tests/turkishOllamaCitations.test.ts (1 test) 90ms
+stdout | tests/newsPublishing.test.ts
+◇ injected env (0) from .env // tip: ⌘ custom filepath { path: '/custom/path/.env' }
+
+ ✓ tests/newsPublishing.test.ts (10 tests) 17ms
+stdout | tests/runTraceAndScraperFixes.test.ts
+◇ injected env (0) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
+
+ ✓ tests/runTraceAndScraperFixes.test.ts (4 tests) 11ms
+ ✓ tests/pipelineOperationsService.test.ts (6 tests) 9ms
+stdout | tests/xDryRunPublisher.test.ts
+◇ injected env (0) from .env // tip: ⌘ suppress logs { quiet: true }
+
+ ✓ tests/xDryRunPublisher.test.ts (2 tests) 5ms
+ ✓ tests/dashboardXOAuthUi.test.ts (7 tests) 4ms
+ ✓ tests/pipelineTrace.test.ts (1 test) 4ms
+ ✓ tests/dashboardPasskeyAuthUi.test.ts (6 tests) 3ms
+ ✓ tests/dashboardCanonicalOrigin.test.ts (3 tests) 2ms
+
+ Test Files  12 passed (12)
+      Tests  86 passed (86)
+   Start at  21:45:34
+   Duration  4.15s (transform 302ms, setup 0ms, import 1.12s, tests 1.90s, environment 1ms)
+

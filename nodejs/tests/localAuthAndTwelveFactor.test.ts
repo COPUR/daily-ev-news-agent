@@ -91,7 +91,9 @@ describe("local auth unification and twelve-factor config derivation", () => {
 
     const app = express();
     app.use(localIssuerModule.createLocalOidcDiscoveryRouter(issuer));
-    const server = app.listen(0, "127.0.0.1");
+    const server = await new Promise<import("node:http").Server>((resolve) => {
+      const srv = app.listen(0, "127.0.0.1", () => resolve(srv));
+    });
     const addr = server.address() as any;
     const baseUrl = `http://127.0.0.1:${addr.port}`;
 

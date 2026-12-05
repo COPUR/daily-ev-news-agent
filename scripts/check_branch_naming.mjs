@@ -30,6 +30,7 @@ const allowedPrefixes = [
   "test/",
   "codex/",
   "dependabot/",
+  "deploy/",
 ];
 
 if (allowedExact.has(branch)) {

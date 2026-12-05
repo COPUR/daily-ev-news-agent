@@ -18,7 +18,7 @@ export interface IngestionSourceAttemptInput {
   attemptedAt: Date;
   nextAttemptAt: Date | null;
   consecutiveFailures: number;
-  outcome: "success" | "failed" | "skipped";
+  outcome: "success" | "failed" | "skipped" | "blocked";
   error: string | null;
 }
 
