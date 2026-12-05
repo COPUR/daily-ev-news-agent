@@ -103,4 +103,11 @@ describe("PLT-98 CI quality gates", () => {
       /must use HTTPS/i,
     );
   });
+
+  it("caps Node heap size via NODE_OPTIONS during Docker build to prevent OOM in 3g CI DinD", () => {
+    const dockerfile = fs.readFileSync(path.join(REPO_ROOT, "nodejs/Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(
+      /^RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build$/m,
+    );
+  });
 });
