@@ -19,4 +19,5 @@ jobs:
       contents: read
     uses: COPUR/fintechbankx-platform-delivery-iac-cicd-templates/.github/workflows/test-first-evidence.yml@c23da44285ef376cea0b9b9218dbf4dca2e76b8a
     with:
+      runner: copur-free
       platform-ref: c23da44285ef376cea0b9b9218dbf4dca2e76b8a

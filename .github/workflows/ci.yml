@@ -17,7 +17,7 @@ permissions:
 jobs:
   quality:
     name: Quality (Node 24 LTS)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 60
     env:
       MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_ci?replicaSet=rs0
@@ -232,7 +232,7 @@ jobs:
 
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 20
     defaults:
       run:
@@ -261,7 +261,7 @@ jobs:
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 25
     needs: quality
     defaults:
@@ -341,7 +341,7 @@ jobs:
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 20
     needs: quality
     steps:
@@ -374,7 +374,7 @@ jobs:
 
   docker-build:
     name: Docker Build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 25
     needs: [quality, eventing-smoke, keycloak-dpop-contract, mongo-ha-drill]
     steps:
@@ -386,7 +386,7 @@ jobs:
 
   compose-smoke:
     name: Compose Smoke
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, copur-free]
     timeout-minutes: 20
     needs: docker-build
     steps:
