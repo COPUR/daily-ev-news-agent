@@ -31,8 +31,8 @@ export function isLoopbackOrigin(rawUrl: string): boolean {
 
 export function createLocalOidcIssuer(config: LocalOidcIssuerConfig): LocalOidcIssuer {
   const issuerUrl = String(config.publicBaseUrl || "").trim().replace(/\/+$/, "");
-  if (config.authMode === "local-issuer" && config.nodeEnv === "production" && !isLoopbackOrigin(issuerUrl)) {
-    throw new Error("AUTH_MODE=local-issuer is forbidden in production with a non-loopback PUBLIC_BASE_URL");
+  if (config.authMode === "local-issuer" && config.nodeEnv === "production") {
+    throw new Error("AUTH_MODE=local-issuer is forbidden in production");
   }
 
   const keyPair = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });

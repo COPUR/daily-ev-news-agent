@@ -423,7 +423,7 @@ export class PasskeyAuthApplicationService {
   }
 
   async redeemEnrollmentCode(input: PasskeyRequestContext & { code: unknown }) {
-    this.resolveOrigin(input.origin);
+    const { origin } = this.resolveOrigin(input.origin);
     if (!input.privateNetwork) {
       throw new PasskeyAuthError(
         403,
@@ -437,7 +437,7 @@ export class PasskeyAuthApplicationService {
       "enrollment_code",
       new Date(),
     );
-    if (!challenge) {
+    if (!challenge || (challenge.origin && challenge.origin !== origin)) {
       throw new PasskeyAuthError(
         401,
         "passkey_enrollment_code_invalid",

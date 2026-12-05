@@ -1,10 +1,10 @@
 
-> daily-ev-news-agent-node@0.1.0 test:bdd:smoke
-> node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags "@mvp and (@smoke or @mvp-v0.1 or @mvp-v0.2) and not @adm-prelim and not @adm-a and not @adm-b and not @adm-c and not @adm-d and not @adm-e and not @adm-h and not @gap"
+> daily-ev-news-agent-node@0.1.0 test:bdd
+> node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags "@den"
 
-....................................
+.......................................................................-------..------..------..------..-----..-------..-----..-------..-------..----..-----..------...
 
 2 hooks (2 passed)
-4 scenarios (4 passed)
-34 steps (34 passed)
-0m 0.788s (0m 0.766s executing your code)
+20 scenarios (8 passed, 12 skipped)
+165 steps (94 passed, 71 skipped)
+2m 53.663s (2m 53.599s executing your code)

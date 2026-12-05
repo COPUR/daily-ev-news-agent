@@ -276,7 +276,13 @@ async function run() {
       await page.waitForSelector(`#tab-setup [data-install-panel="${step}"]:not([hidden])`);
     }
     const xRedirectVal = await page.inputValue("#setupXOAuthRedirectUri");
-    assert.ok(xRedirectVal === "" || xRedirectVal.startsWith(new URL(baseUrl).origin), `Unexpected baked redirect URI: ${xRedirectVal}`);
+    const baseParsed = new URL(baseUrl);
+    const redirectParsed = xRedirectVal ? new URL(xRedirectVal) : null;
+    const validRedirect =
+      !redirectParsed
+      || redirectParsed.origin === baseParsed.origin
+      || (redirectParsed.port === baseParsed.port && redirectParsed.hostname === "127.0.0.1"); // 12f-allow: loopback IP allowed for X OAuth callback on same port
+    assert.ok(validRedirect, `Unexpected baked redirect URI: ${xRedirectVal}`);
     console.log("[PASS] Tab 1 (Install): 4-step wizard & dynamic origin verified");
 
     // 4. Tab 3: Operations + Run Pipeline w/ Confirmation Phrase + Run Trace Modal

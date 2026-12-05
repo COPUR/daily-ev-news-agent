@@ -39,12 +39,13 @@ Automated scripts (`smoke_den_mvp.py`, `apiRegressionLive.mjs`, `playwrightRegre
 # Python MVP smoke script (mirrors DEN 01 + 02 P0 scenarios; S2.4 X dry-run preview = 200 OK)
 BASE_URL=http://localhost:8000 python3 smoke_den_mvp.py http://localhost:8000
 
-# Real @cucumber/cucumber BDD suites (0 pending steps), live API regression, and 6-tab Playwright UI + Axe + responsive suite
+# Real @cucumber/cucumber BDD & UI passkey journey suites (0 pending steps), live API regression, and 6-tab Playwright UI + Axe + responsive suite
 cd ../../nodejs
-BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd:smoke
-BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd
-BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:api
-BASE_URL=http://localhost:8000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:playwright
+BASE_URL=http://localhost:18000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:journey:ui
+BASE_URL=http://localhost:18000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd:smoke
+BASE_URL=http://localhost:18000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:bdd
+BASE_URL=http://localhost:18000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:api
+BASE_URL=http://localhost:18000 AUTH_USER_FILE=../deploy/local-deliverable/operator.credentials npm run test:e2e:playwright
 ```
 
 - `PUBLISHER_MODE=dry-run` / `PUBLISHER_LIVE_ENABLED=false`: `prepare-x-post` and `approve-and-post-to-x` generate X previews and `{ mode: "dry-run", posted: false }` receipts without connected X OAuth credentials and display a visible `DRY RUN` badge in the dashboard HITL sidebar.

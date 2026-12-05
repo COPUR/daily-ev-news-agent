@@ -143,7 +143,7 @@ const schema = z.object({
   EXPECTED_X_USERNAME: z.string().default(DEFAULT_EXPECTED_X_USERNAME),
   TWITTER_OAUTH2_CLIENT_ID: z.string().optional(),
   TWITTER_OAUTH2_CLIENT_SECRET: z.string().optional(),
-  TWITTER_OAUTH2_REDIRECT_URI: z.string().default("http://127.0.0.1:8000/oauth/x/callback"),
+  TWITTER_OAUTH2_REDIRECT_URI: z.string().optional(),
   TWITTER_OAUTH2_TOKEN_BUNDLE: z.string().optional(),
 
   SERPER_API_KEY: z.string().optional(),
@@ -169,7 +169,7 @@ const schema = z.object({
   INTERNAL_AUTH_PASSKEY_ENABLED: z.string().default("true"),
   INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: z.string().default("false"),
   INTERNAL_AUTH_PASSKEY_RP_NAME: z.string().default("Daily EV News Agent"),
-  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().default("http://localhost:8000"),
+  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().optional(),
   INTERNAL_AUTH_PASSKEY_CHALLENGE_TTL_SECONDS: z.coerce.number().default(120),
   INTERNAL_AUTH_PASSKEY_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(10).max(3600).default(60),
   INTERNAL_AUTH_PASSKEY_RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().min(1).max(500).default(30),
@@ -334,11 +334,19 @@ const resolvedHostPort = parsed.HOST_PORT ?? parsed.APP_PORT;
 const resolvedPublicBaseUrl = String(parsed.PUBLIC_BASE_URL || `http://localhost:${resolvedHostPort}`) // 12f-allow: local PUBLIC_BASE_URL fallback from HOST_PORT
   .trim()
   .replace(/\/+$/, "");
+const resolvedTwitterOAuth2RedirectUri = String(
+  parsed.TWITTER_OAUTH2_REDIRECT_URI || `http://127.0.0.1:${resolvedHostPort}/oauth/x/callback`, // 12f-allow: local X OAuth loopback callback derived from HOST_PORT
+).trim();
+const resolvedPasskeyAllowedOriginsCsv = String(
+  parsed.INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV || resolvedPublicBaseUrl,
+).trim();
 
 export const env = {
   ...parsed,
   HOST_PORT: resolvedHostPort,
   PUBLIC_BASE_URL: resolvedPublicBaseUrl,
+  TWITTER_OAUTH2_REDIRECT_URI: resolvedTwitterOAuth2RedirectUri,
+  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: resolvedPasskeyAllowedOriginsCsv,
   PUBLISHER_LIVE_ENABLED: publisherLiveEnabled,
   EXPECTED_X_USERNAME: normalizeExpectedXUsername(parsed.EXPECTED_X_USERNAME),
   LOCAL_LLM_TIMEOUT_SECONDS: Math.min(parsed.LOCAL_LLM_TIMEOUT_SECONDS, 120),
@@ -362,7 +370,7 @@ export const env = {
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: internalAuthRequirePrivateNetwork,
   INTERNAL_AUTH_PASSKEY_ENABLED: internalAuthPasskeyEnabled,
   INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: internalAuthPasskeyBootstrapEnabled,
-  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS: parsed.INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV.split(",")
+  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS: resolvedPasskeyAllowedOriginsCsv.split(",")
     .map((value) => value.trim().replace(/\/+$/, ""))
     .filter(Boolean),
   OAUTH2_DPOP_ENABLED: oauth2DpopEnabled,

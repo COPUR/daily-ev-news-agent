@@ -376,7 +376,7 @@ function loadConfig(): InternalAuthConfig {
   }
   const testOperator: InternalAuthCredentialAccount | null = (
     testUsername
-    && testUsername !== username
+    && testUsername.toLowerCase() !== username.toLowerCase()
     && (testPassword || testPasswordHash)
   )
     ? {

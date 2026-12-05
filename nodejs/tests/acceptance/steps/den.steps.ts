@@ -140,15 +140,21 @@ Given("today's newsletter has been assembled from the top {int} stories by score
   this.latestNewsletter = res.body;
 });
 
-When("X posts are prepared for every newsletter item", async function (this: DenAcceptanceWorld) {
-  await this.ensureAuthenticated();
-  const doc = this.latestNewsletter;
+async function prepareAllNewsletterXPosts(world: DenAcceptanceWorld) {
+  await world.ensureAuthenticated();
+  let doc = world.latestNewsletter;
+  if (!doc?.id) {
+    const latestRes = await world.api("GET", "/newsletter/documents/latest", undefined, { auth: true });
+    assert.equal(latestRes.status, 200, `Expected /newsletter/documents/latest 200, got ${latestRes.status}`);
+    doc = latestRes.body;
+    world.latestNewsletter = doc;
+  }
   assert.ok(doc?.id, "Missing latest newsletter document");
   const collection = doc.newsletter?.news_collections?.[0];
   assert.ok(collection?.collection_id, "Missing newsletter collection");
-  this.preparedXDrafts = [];
+  world.preparedXDrafts = [];
   for (const item of collection.news || []) {
-    const res = await this.api(
+    const res = await world.api(
       "POST",
       `/newsletter/documents/${encodeURIComponent(doc.id)}/news/${encodeURIComponent(item.article_id)}/prepare-x-post`,
       { collectionId: collection.collection_id, language: "tr" },
@@ -156,8 +162,16 @@ When("X posts are prepared for every newsletter item", async function (this: Den
     );
     assert.equal(res.status, 200, `Expected prepare-x-post 200, got ${res.status} (${JSON.stringify(res.body)})`);
     assert.ok(res.body?.preview?.item?.id, "Missing prepared preview item");
-    this.preparedXDrafts.push(res.body);
+    world.preparedXDrafts.push(res.body);
   }
+}
+
+Given("X posts have been prepared for every newsletter item", async function (this: DenAcceptanceWorld) {
+  await prepareAllNewsletterXPosts(this);
+});
+
+When("X posts are prepared for every newsletter item", async function (this: DenAcceptanceWorld) {
+  await prepareAllNewsletterXPosts(this);
 });
 
 Then("the newsletter contains {int} items with source attribution", async function (this: DenAcceptanceWorld, _count: number) {
@@ -247,7 +261,6 @@ Then("the prepared post has at most {int} characters and at most {int} hashtags"
 
 // Frozen ADM Iteration 1 / @gap steps (scenarios with @adm-prelim..@adm-e, @adm-h, @gap are skipped in Before hook)
 const FROZEN_ADM_PATTERNS = [
-  /^X posts have been prepared for every newsletter item$/,
   /^the owner approves item \d+ for publishing$/,
   /^an audit record is written for decision ".*"$/,
   /^main video ".*" with \d+ news segments has been rendered$/,
