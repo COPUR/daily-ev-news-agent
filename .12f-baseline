@@ -123,4 +123,3 @@ CHECK|COMPOSE_NO_MEM|docker-compose.cluster.yml
 CHECK|COMPOSE_NO_MEM|docker-compose.mongo-ha.yml
 CHECK|COMPOSE_NO_MEM|docker-compose.prod.yml
 CHECK|COMPOSE_NO_MEM|docker-compose.yml
-CHECK|COMPOSE_NO_MEM|nodejs/docker-compose.yml

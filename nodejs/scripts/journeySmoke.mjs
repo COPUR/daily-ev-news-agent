@@ -11,6 +11,53 @@ export function resolveJourneyBaseUrl(env = process.env) {
   return `http://localhost:${hostPort}`; // 12f-allow: smoke fallback to local loopback origin
 }
 
+export function isAllowedUnauthenticatedSecretsUrl(rawUrl) {
+  const value = String(rawUrl || "").trim();
+  if (!value) return false;
+  if (value.startsWith("/")) {
+    return value.split(/[?#]/, 1)[0] === "/system/secrets";
+  }
+  try {
+    return new URL(value).pathname === "/system/secrets";
+  } catch {
+    return false;
+  }
+}
+
+export function createJourneyConsoleTracker() {
+  const consoleErrors = [];
+  const serverErrors = [];
+  let pendingSecrets401s = 0;
+
+  return {
+    consoleErrors,
+    serverErrors,
+    recordResponse(status, url) {
+      if (status === 401 && isAllowedUnauthenticatedSecretsUrl(url)) {
+        pendingSecrets401s += 1;
+      }
+      if (status >= 500) {
+        serverErrors.push(`${status} ${url}`);
+      }
+    },
+    recordConsole(type, text, locationUrl = "") {
+      if (type !== "error") return;
+      if (/status of 401\b/i.test(text)) {
+        if (locationUrl) {
+          if (isAllowedUnauthenticatedSecretsUrl(locationUrl)) {
+            if (pendingSecrets401s > 0) pendingSecrets401s -= 1;
+            return;
+          }
+        } else if (pendingSecrets401s > 0) {
+          pendingSecrets401s -= 1;
+          return;
+        }
+      }
+      consoleErrors.push(text);
+    },
+  };
+}
+
 export async function runJourneySmoke(env = process.env) {
   const baseUrl = resolveJourneyBaseUrl(env);
   const expectedOrigin = new URL(baseUrl).origin;
@@ -18,9 +65,7 @@ export async function runJourneySmoke(env = process.env) {
 
   const browser = await chromium.launch({ headless: true });
   const pageErrors = [];
-  const consoleErrors = [];
-  const serverErrors = [];
-  let sawUnauthenticatedSecrets401 = false;
+  const tracker = createJourneyConsoleTracker();
 
   try {
     const context = await browser.newContext();
@@ -30,22 +75,10 @@ export async function runJourneySmoke(env = process.env) {
       pageErrors.push(error?.message || String(error));
     });
     page.on("response", (response) => {
-      const status = response.status();
-      const url = response.url();
-      if (status === 401 && url.includes("/system/secrets")) {
-        sawUnauthenticatedSecrets401 = true;
-      }
-      if (status >= 500) {
-        serverErrors.push(`${status} ${url}`);
-      }
+      tracker.recordResponse(response.status(), response.url());
     });
     page.on("console", (msg) => {
-      if (msg.type() !== "error") return;
-      const text = msg.text();
-      if (sawUnauthenticatedSecrets401 && /status of 401\b/i.test(text)) {
-        return;
-      }
-      consoleErrors.push(text);
+      tracker.recordConsole(msg.type(), msg.text(), msg.location()?.url || "");
     });
 
     const response = await page.goto(targetUrl, {
@@ -73,8 +106,8 @@ export async function runJourneySmoke(env = process.env) {
     );
 
     assert.deepEqual(pageErrors, [], `Unexpected pageerror(s): ${pageErrors.join("; ")}`);
-    assert.deepEqual(serverErrors, [], `Unexpected 5xx response(s): ${serverErrors.join("; ")}`);
-    assert.deepEqual(consoleErrors, [], `Unexpected console.error(s): ${consoleErrors.join("; ")}`);
+    assert.deepEqual(tracker.serverErrors, [], `Unexpected 5xx response(s): ${tracker.serverErrors.join("; ")}`);
+    assert.deepEqual(tracker.consoleErrors, [], `Unexpected console.error(s): ${tracker.consoleErrors.join("; ")}`);
 
     process.stdout.write(`journeySmoke PASS: ${page.url()} (HTTP 200, same-origin, dashboard rendered)\n`);
   } finally {
