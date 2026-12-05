@@ -1,5 +1,5 @@
 
- RUN  v4.1.10 /Users/alicopur/grok-handover/deploy/daily-ev-news-agent/nodejs
+ RUN  v4.1.10 <WORK_DIR>/daily-ev-news-agent/nodejs
 
  ✓ tests/localAuthAndTwelveFactor.test.ts (5 tests) 215ms
  ✓ tests/sourcesAuthBola.test.ts (2 tests) 1151ms

@@ -1,5 +1,5 @@
 
- RUN  v4.1.10 /Users/alicopur/grok-handover/deploy/daily-ev-news-agent/nodejs
+ RUN  v4.1.10 <WORK_DIR>/daily-ev-news-agent/nodejs
 
  ❯ tests/localAuthAndTwelveFactor.test.ts (5 tests | 5 failed) 158ms
      × tells unauthenticated dashboard callers to sign in with passkey instead of a misleading Bearer header error 138ms
@@ -1193,7 +1193,7 @@ PipelineOperationError: Enabled source count exceeds the manual-run limit; selec
 ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/12]⎯
 
  FAIL  tests/localAuthAndTwelveFactor.test.ts > local auth unification and twelve-factor config derivation > exposes local OIDC discovery and JWKS and verifies issued RS256 Bearer tokens via local issuer
-Error: Cannot find module '/src/security/localOidcIssuer.js' imported from /Users/alicopur/grok-handover/deploy/daily-ev-news-agent/nodejs/tests/localAuthAndTwelveFactor.test.ts
+Error: Cannot find module '/src/security/localOidcIssuer.js' imported from <WORK_DIR>/daily-ev-news-agent/nodejs/tests/localAuthAndTwelveFactor.test.ts
  ❯ tests/localAuthAndTwelveFactor.test.ts:84:31
      82|
      83|   it("exposes local OIDC discovery and JWKS and verifies issued RS256 …
