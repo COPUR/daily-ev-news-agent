@@ -4,6 +4,7 @@ export default {
     "tests/acceptance/support/world.ts",
     "tests/acceptance/steps/common.steps.ts",
     "tests/acceptance/steps/den.steps.ts",
+    "tests/acceptance/steps/den_ui_journey.steps.ts",
   ],
   format: [
     "progress",
