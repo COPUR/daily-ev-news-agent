@@ -4,7 +4,7 @@ Mirrors gherkin/den/01_collect_news.feature (P0 v0.1) and 02_newsletter_and_x_th
 (P0 v0.1 + P0 v0.2). Nothing is ever posted. Usage: python3 smoke_den_mvp.py [base_url]"""
 import json, os, subprocess, sys, time, urllib.request, urllib.error
 BASE = (sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BASE_URL", "http://localhost:18000")).rstrip("/")  # 12f-allow: local smoke script default isolated dev port
-COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT", "den-dev")
+COMPOSE_PROJECT = os.environ.get("COMPOSE_PROJECT", "deliverable-den")
 API = BASE + "/api"
 HERE = os.path.dirname(os.path.abspath(__file__))
 cred_path = os.environ.get("AUTH_USER_FILE", os.path.join(HERE, "operator.credentials"))

@@ -1,5 +1,7 @@
 # Local deliverable: EV News Agency MVP v0.1 (dry-run, no paid services)
 
+> **Milestone 1 (PR #21) Scope & Prerequisite:** PR #21 delivers the local Docker Compose stack, `make-env.sh`, `llm-mock`, and `smoke_den_mvp.py` harness. The full runtime endpoints (`/.well-known/openid-configuration`, `INTERNAL_AUTH_TEST_USERNAME`, `PUBLISHER_MODE=dry-run`, `createPasskeyEnrollmentCode.js`) and npm BDD/E2E/Playwright suites referenced below land in **Milestone 2 (PR #25, `feature/den-87-mvp-src-and-journey`)**; land PR #25 before running end-to-end verification on `master`.
+
 Smallest stack that runs the v0.1 journey end to end on a laptop: collect, normalize, enrich and dedup EV news from real RSS/scrape sources, pick top stories into a cited daily newsletter, and prepare dry-run X post previews behind HITL approval. Nothing is posted externally (`PUBLISHER_MODE=dry-run`, `PUBLISHER_LIVE_ENABLED=false`).
 
 Containers (digest-pinned, `cpus` + `mem_limit` bounded): `app` (API, dashboard, built-in local RS256 OIDC issuer), `mongodb` (single-node replica set), `redpanda` (Kafka-compatible events), `llm-mock` (citation-preserving deterministic local LLM stand-in). About 0.4–0.6 GiB RAM total.
@@ -37,7 +39,7 @@ Automated scripts (`smoke_den_mvp.py`, `apiRegressionLive.mjs`, `playwrightRegre
 
 ```bash
 # Python MVP smoke script (mirrors DEN 01 + 02 P0 scenarios; S2.4 X dry-run preview = 200 OK)
-BASE_URL=http://localhost:8000 python3 smoke_den_mvp.py http://localhost:8000
+BASE_URL=http://localhost:8000 COMPOSE_PROJECT=deliverable-den python3 smoke_den_mvp.py http://localhost:8000
 
 # Real @cucumber/cucumber BDD & UI passkey journey suites (0 pending steps), live API regression, and 6-tab Playwright UI + Axe + responsive suite
 cd ../../nodejs
