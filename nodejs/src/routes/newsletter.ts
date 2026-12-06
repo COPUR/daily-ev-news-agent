@@ -21,6 +21,8 @@ function parseSortBy(
 export type NewsletterRouterDependencies = {
   markSourcesFetchedForRun: (runId: string, reason: string) => Promise<unknown>;
   authorizeHitlPublish: (request: Request) => Promise<void>;
+  authorizeOperatorAccess?: (request: Request) => Promise<{ username: string; role: string }>;
+  authorizeOwnerAccess?: (request: Request) => Promise<{ username: string; role: string }>;
 };
 
 export function createNewsletterRouter(dependencies: NewsletterRouterDependencies) {
@@ -183,14 +185,24 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
   });
 
   router.post("/newsletter/documents/:documentId/post-to-x", async (request, reply) => {
-    reply.status(409).json({
-      code: "hitl_draft_required",
-      detail: "Bulk newsletter X publishing is disabled; prepare and approve each Turkish news post separately.",
-    });
+    try {
+      if (dependencies.authorizeOperatorAccess) {
+        await dependencies.authorizeOperatorAccess(request);
+      }
+      reply.status(409).json({
+        code: "hitl_draft_required",
+        detail: "Bulk newsletter X publishing is disabled; prepare and approve each Turkish news post separately.",
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.post("/newsletter/documents/:documentId/news/:articleId/approval", async (request, reply) => {
     try {
+      const ownerAuth = dependencies.authorizeOwnerAccess
+        ? await dependencies.authorizeOwnerAccess(request)
+        : null;
       const body = (request.body ?? {}) as any;
       if (typeof body.approved !== "boolean") {
         return reply.status(400).json({ detail: "approved must be a boolean" });
@@ -200,7 +212,7 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
         collectionId: String(body.collectionId || ""),
         articleId: String(request.params.articleId),
         approved: body.approved,
-        actor: request.oauth?.subject || "local-operator",
+        actor: ownerAuth?.username || request.oauth?.subject || "local-operator",
         note: body.note ? String(body.note) : null,
       }));
     } catch (error) {
@@ -209,22 +221,31 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
   });
 
   router.post("/newsletter/documents/:documentId/news/:articleId/post-to-x", async (request, reply) => {
-    reply.status(409).json({
-      code: "hitl_draft_required",
-      detail: "Direct X publishing is disabled; call prepare-x-post and then approve-and-post-to-x.",
-    });
+    try {
+      if (dependencies.authorizeOperatorAccess) {
+        await dependencies.authorizeOperatorAccess(request);
+      }
+      reply.status(409).json({
+        code: "hitl_draft_required",
+        detail: "Direct X publishing is disabled; call prepare-x-post and then approve-and-post-to-x.",
+      });
+    } catch (error) {
+      sendError(reply, error);
+    }
   });
 
   router.post("/newsletter/documents/:documentId/news/:articleId/approve-and-post-to-x", async (request, reply) => {
     try {
-      await dependencies.authorizeHitlPublish(request);
+      const ownerAuth = dependencies.authorizeOwnerAccess
+        ? await dependencies.authorizeOwnerAccess(request)
+        : (await dependencies.authorizeHitlPublish(request), null);
       const body = (request.body ?? {}) as any;
       reply.json(await newsPublishingService().approveAndPublishNews({
         documentId: request.params.documentId,
         collectionId: String(body.collectionId || ""),
         articleId: String(request.params.articleId),
         language: String(body.language || "tr"),
-        actor: request.oauth?.subject || "local-operator",
+        actor: ownerAuth?.username || request.oauth?.subject || "local-operator",
         postedNewsId: String(body.postedNewsId || ""),
         confirmation: String(body.confirmation || ""),
       }));
@@ -235,7 +256,11 @@ export function createNewsletterRouter(dependencies: NewsletterRouterDependencie
 
   router.post("/newsletter/documents/:documentId/news/:articleId/prepare-x-post", async (request, reply) => {
     try {
-      await dependencies.authorizeHitlPublish(request);
+      if (dependencies.authorizeOperatorAccess) {
+        await dependencies.authorizeOperatorAccess(request);
+      } else {
+        await dependencies.authorizeHitlPublish(request);
+      }
       const body = (request.body ?? {}) as any;
       reply.json(await newsPublishingService().prepareNewsForApproval({
         documentId: request.params.documentId,
