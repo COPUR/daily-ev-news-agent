@@ -256,7 +256,6 @@ jobs:
 
       - name: Cumulative BDD regression (@mvp or @mvp2)
         env:
-          MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_bdd_ci?replicaSet=rs0
           APP_PORT: "8005"
           HOST_PORT: "8005"
           SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: "false"
@@ -275,6 +274,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          export MONGODB_URI="mongodb://127.0.0.1:${MONGO_CI_PORT}/daily_ev_news_agent_bdd_ci?replicaSet=rs0&directConnection=true"
           CI_JWT_SECRET="$(openssl rand -hex 32)"
           CI_OWNER_PW="$(openssl rand -hex 24)"
           CI_OPERATOR_PW="$(openssl rand -hex 24)"
