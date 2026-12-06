@@ -1,0 +1,125 @@
+III/VII hardcoded localhost or loopback|Makefile:		if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then \
+III/VII hardcoded public ports in code|Makefile:		if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then \
+III/VII hardcoded localhost or loopback|Makefile:	curl -fsS http://127.0.0.1:8000/dashboard/ >/dev/null
+III/VII hardcoded public ports in code|Makefile:	curl -fsS http://127.0.0.1:8000/dashboard/ >/dev/null
+III/VII hardcoded localhost or loopback|.vscode/launch.json:      "url": "http://127.0.0.1:5173",
+III/VII hardcoded localhost or loopback|.vscode/tasks.json:      "args": ["--prefix", "${workspaceFolder}/ui", "run", "dev", "--", "--host", "127.0.0.1", "--strictPort"],
+III/VII hardcoded localhost or loopback|deploy/k8s/config.env:OLLAMA_BASE_URL=http://localhost:11434
+III/VII hardcoded localhost or loopback|deploy/k8s/configmap.yaml:  OLLAMA_BASE_URL: "http://localhost:11434"
+III/VII hardcoded localhost or loopback|deploy/k8s/configmap.yaml:  # The non-URL placeholder is rejected at startup; production HTTP/localhost is forbidden.
+III baked backing-service URLs|deploy/k8s/secret.example.yaml:  MONGODB_URI: "mongodb://daily_ev_news_app:REPLACE_ME@mongodb-0.mongo.example.test:27017,mongodb-1.mongo.example.test:27017,mongodb-2.mongo.example.test:27017/daily_ev_news_agent?replicaSet=rs0&tls=true&w=majority&journal=true&retryWrites=true"
+III baked backing-service URLs|deploy/k8s/secrets.env.example:MONGODB_URI=mongodb://daily_ev_news_app:REPLACE_ME@mongodb-0.mongo.example.test:27017,mongodb-1.mongo.example.test:27017,mongodb-2.mongo.example.test:27017/daily_ev_news_agent?replicaSet=rs0&tls=true&w=majority&journal=true&retryWrites=true
+III/VII hardcoded localhost or loopback|deploy/keycloak/realm-daily-ev.json:        "http://127.0.0.1:5173/",
+III/VII hardcoded localhost or loopback|deploy/keycloak/realm-daily-ev.json:        "http://localhost:5173/"
+III/VII hardcoded localhost or loopback|deploy/keycloak/realm-daily-ev.json:        "http://127.0.0.1:5173",
+III/VII hardcoded localhost or loopback|deploy/keycloak/realm-daily-ev.json:        "http://localhost:5173"
+III/VII hardcoded localhost or loopback|k8s/base/config-map.yaml:  CORS_ALLOWED_ORIGINS_CSV: http://localhost:8000,http://127.0.0.1:8000
+III/VII hardcoded public ports in code|k8s/base/config-map.yaml:  CORS_ALLOWED_ORIGINS_CSV: http://localhost:8000,http://127.0.0.1:8000
+III baked backing-service URLs|k8s/base/config-map.yaml:  MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0
+III/VII hardcoded localhost or loopback|k8s/base/config-map.yaml:  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: http://localhost:8000
+III/VII hardcoded public ports in code|k8s/base/config-map.yaml:  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: http://localhost:8000
+III/VII hardcoded localhost or loopback|k8s/base/config-map.yaml:  OAUTH2_PUBLIC_ORIGIN: "http://127.0.0.1:8000"
+III/VII hardcoded public ports in code|k8s/base/config-map.yaml:  OAUTH2_PUBLIC_ORIGIN: "http://127.0.0.1:8000"
+III baked backing-service URLs|k8s/overlays/local-mongo-ha/mongodb-ha-config-patch.yaml:  MONGODB_URI: mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:27017/daily_ev_news_agent?replicaSet=rs0&retryWrites=true&w=majority&journal=true
+III baked backing-service URLs|k8s/overlays/local-mongo-ha/mongodb-ha-init-patch.yaml:                const primaryConn = waitForPrimary("mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:27017/admin?replicaSet=rs0");
+III baked backing-service URLs|k8s/overlays/local-mongo-ha/mongodb-ha-init-patch.yaml:              const primaryConn = waitForPrimary("mongodb://mongodb-0.mongodb:27017,mongodb-1.mongodb:27017,mongodb-2.mongodb:27017/admin?replicaSet=rs0");
+III baked backing-service URLs|k8s/overlays/local-reliability/catalog-reliability-config.yaml:  RABBITMQ_URL: amqp://rabbitmq:5672
+III baked backing-service URLs|k8s/overlays/local-reliability/catalog-reliability-config.yaml:  CATALOG_REDIS_URL: redis://redis:6379
+III/VII hardcoded localhost or loopback|k8s/overlays/local-reliability/reliability-services.yaml:            exec: { command: ["rpk", "cluster", "health", "--api-urls=localhost:9644"] }
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/apiOriginPolicy.js:  return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/app.js:  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || "http://127.0.0.1:8000/oauth/x/callback");
+III/VII hardcoded public ports in code|nodejs/public/dashboard/app.js:  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || "http://127.0.0.1:8000/oauth/x/callback");
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/app.js:      ? "Continue on localhost"
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/app.js:  target.hostname = "localhost";
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/app.js:      "Passkeys require a domain host. Continue on localhost before creating or using a passkey.",
+III/VII hardcoded localhost or loopback|nodejs/public/dashboard/index.html:                  <input id="setupXOAuthRedirectUri" value="http://127.0.0.1:8000/oauth/x/callback" readonly aria-readonly="true" />
+III/VII hardcoded public ports in code|nodejs/public/dashboard/index.html:                  <input id="setupXOAuthRedirectUri" value="http://127.0.0.1:8000/oauth/x/callback" readonly aria-readonly="true" />
+III/VII hardcoded localhost or loopback|nodejs/scripts/eventing-local.mjs:    "PLAINTEXT://127.0.0.1:9092",
+III/VII hardcoded localhost or loopback|nodejs/scripts/local-runtime-env.mjs:    const endpoint = String(runtimeEnv.LOCAL_LLM_ENDPOINT || "http://127.0.0.1:11434").trim();
+III/VII hardcoded localhost or loopback|nodejs/scripts/local-runtime-env.mjs:      runtimeEnv.OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+III/VII hardcoded localhost or loopback|nodejs/scripts/local_turkish_gemma_t1.sh:  HOST           Server host (default: 127.0.0.1)
+III/VII hardcoded localhost or loopback|nodejs/scripts/local_turkish_gemma_t1.sh:HOST="${HOST:-127.0.0.1}"
+III/VII hardcoded localhost or loopback|nodejs/scripts/promptLocalAtlas.mjs:const DEFAULT_APP_BASE_URL = "http://127.0.0.1:8000";
+III/VII hardcoded public ports in code|nodejs/scripts/promptLocalAtlas.mjs:const DEFAULT_APP_BASE_URL = "http://127.0.0.1:8000";
+III/VII hardcoded localhost or loopback|nodejs/scripts/promptLocalAtlas.mjs:      "  --base-url <url>             API base URL (default: http://127.0.0.1:8000)",
+III/VII hardcoded public ports in code|nodejs/scripts/promptLocalAtlas.mjs:      "  --base-url <url>             API base URL (default: http://127.0.0.1:8000)",
+III/VII hardcoded localhost or loopback|nodejs/scripts/runUatWorkflows.mjs:const baseUrl = String(process.env.UAT_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+III/VII hardcoded public ports in code|nodejs/scripts/runUatWorkflows.mjs:const baseUrl = String(process.env.UAT_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
+III/VII hardcoded localhost or loopback|nodejs/scripts/runUatWorkflows.mjs:const mockLocalLlmHost = String(process.env.UAT_MOCK_LLM_HOST || "127.0.0.1").trim() || "127.0.0.1";
+III/VII hardcoded localhost or loopback|nodejs/scripts/verifyKeycloakDpopIntegration.ts:  if (parsed.protocol !== "http:" || !["127.0.0.1", "localhost", "::1"].includes(hostname)) {
+III/VII hardcoded localhost or loopback|nodejs/scripts/verifyKeycloakDpopIntegration.ts:    const server = app.listen(0, "127.0.0.1", () => resolve(server));
+III/VII hardcoded localhost or loopback|nodejs/scripts/verifyKeycloakDpopIntegration.ts:  const resourceOrigin = `http://127.0.0.1:${port}`;
+III/VII hardcoded localhost or loopback|nodejs/src/server.ts:  // traffic on localhost while allowing X to call its registered loopback URI.
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  APP_HOST: z.string().default("127.0.0.1"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  INTERNAL_METRICS_HOST: z.string().default("127.0.0.1"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/daily_ev_news_agent?replicaSet=rs0"),
+III baked backing-service URLs|nodejs/src/config/env.ts:  MONGODB_URI: z.string().default("mongodb://127.0.0.1:27017/daily_ev_news_agent?replicaSet=rs0"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  OLLAMA_BASE_URL: z.string().default("http://localhost:11434"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  // Also supports native Ollama base URLs (e.g. http://127.0.0.1:11434) via /api/chat fallback.
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  LOCAL_LLM_BASE_URL: z.string().default("http://127.0.0.1:11434"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  TWITTER_OAUTH2_REDIRECT_URI: z.string().default("http://127.0.0.1:8000/oauth/x/callback"),
+III/VII hardcoded public ports in code|nodejs/src/config/env.ts:  TWITTER_OAUTH2_REDIRECT_URI: z.string().default("http://127.0.0.1:8000/oauth/x/callback"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().default("http://localhost:8000"),
+III/VII hardcoded public ports in code|nodejs/src/config/env.ts:  INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: z.string().default("http://localhost:8000"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  KAFKA_BROKERS_CSV: z.string().default("127.0.0.1:9092"),
+III/VII hardcoded localhost or loopback|nodejs/src/config/env.ts:  RABBITMQ_URL: z.string().default("amqp://127.0.0.1:5672"),
+III baked backing-service URLs|nodejs/src/config/env.ts:  RABBITMQ_URL: z.string().default("amqp://127.0.0.1:5672"),
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/editorialHitlHttpRuntime.ts:  const requestedHost = String(process.env.EDITORIAL_MCP_HTTP_HOST || "127.0.0.1").trim();
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/editorialHitlHttpRuntime.ts:    String(process.env.EDITORIAL_MCP_PUBLIC_URL || `http://127.0.0.1:${port}/mcp`),
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/httpConfigPolicy.ts:  return ["127.0.0.1", "localhost", "[::1]"].includes(String(hostname || "").toLowerCase());
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/httpConfigPolicy.ts:  if (value === "localhost" || net.isIP(value) !== 0) return value;
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/httpConfigPolicy.ts:  throw new Error("EDITORIAL_MCP_HTTP_HOST must be localhost or a literal IP address.");
+III/VII hardcoded localhost or loopback|nodejs/src/editorialMcp/httpConfigPolicy.ts:  const bindIsLoopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+III/VII hardcoded localhost or loopback|nodejs/src/infrastructure/http/dashboardCanonicalOrigin.ts:  if (hostname !== "127.0.0.1" && hostname !== "::1") return null;
+III/VII hardcoded localhost or loopback|nodejs/src/infrastructure/http/dashboardCanonicalOrigin.ts:  return new URL(originalUrl, `http://localhost:${appPort}`).toString();
+III/VII hardcoded localhost or loopback|nodejs/src/infrastructure/http/epdkStationHttpAdapter.ts:  const isLoopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(url.hostname);
+III/VII hardcoded localhost or loopback|nodejs/src/infrastructure/http/epdkStationHttpAdapter.ts:    const isLoopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(parsedUrl.hostname);
+III/VII hardcoded localhost or loopback|nodejs/src/infrastructure/http/publicHttpClient.ts:  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
+III/VII hardcoded localhost or loopback|nodejs/src/security/runtimeSecurity.ts:  if (!["127.0.0.1", "::1", "0.0.0.0", "::"].includes(String(config.INTERNAL_METRICS_HOST || "").trim())) {
+III/VII hardcoded localhost or loopback|nodejs/src/services/internalAuth.ts:      clientIp: "127.0.0.1",
+III/VII hardcoded localhost or loopback|nodejs/src/services/retrievalTools.ts:    server.listen(0, "127.0.0.1", () => {
+III/VII hardcoded localhost or loopback|nodejs/src/services/retrievalTools.ts:    url: `http://127.0.0.1:${address.port}`,
+III/VII hardcoded localhost or loopback|nodejs/src/services/retrievalTools.ts:    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+III/VII hardcoded localhost or loopback|nodejs/src/services/llmGateway/limits.ts:    || hostname === "localhost"
+III/VII hardcoded localhost or loopback|nodejs/src/services/llmGateway/limits.ts:    || hostname.endsWith(".localhost")
+III/VII hardcoded localhost or loopback|nodejs/src/services/newsPublishing/mediaGuardrails.ts:  if (!hostname || hostname === "localhost" || hostname.endsWith(".local") || hostname.endsWith(".internal")) return null;
+III/VII hardcoded localhost or loopback|nodejs/src/services/passkeyAuth/service.ts:        "Passkeys require a domain host; use http://localhost for local access",
+III/VII hardcoded localhost or loopback|nodejs/src/services/passkeyAuth/service.ts:    const localhostDevelopmentOrigin = parsed.protocol === "http:" && rpId === "localhost";
+III/VII hardcoded localhost or loopback|nodejs/src/services/passkeyAuth/service.ts:    if (parsed.protocol !== "https:" && !localhostDevelopmentOrigin) {
+III/VII hardcoded localhost or loopback|nodejs/src/services/passkeyAuth/service.ts:      throw new PasskeyAuthError(403, "passkey_secure_origin_required", "Passkeys require HTTPS or http://localhost");
+III/VII hardcoded localhost or loopback|nodejs/src/services/xOAuth/service.ts:  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && parsed.hostname === "127.0.0.1")) {
+III/VII hardcoded localhost or loopback|nodejs/src/services/xOAuth/service.ts:    throw new XOAuthError("X OAuth2 redirect URI must use HTTPS or loopback 127.0.0.1", "invalid_x_redirect_uri", 503);
+III/VII hardcoded localhost or loopback|scripts/check_repo_hygiene.mjs:  "localhost",
+III/VII hardcoded localhost or loopback|scripts/check_supply_chain_guardrails.mjs:  '"http://127.0.0.1:18080/health"',
+III/VII hardcoded localhost or loopback|scripts/check_supply_chain_guardrails.mjs:  '"127.0.0.1:19090:9090"',
+III/VII hardcoded localhost or loopback|scripts/cluster-up.sh:wait_for_url "http://127.0.0.1:${LLM_HOST_PORT}/health" 180 "llm-gemma"
+III/VII hardcoded localhost or loopback|scripts/cluster-up.sh:wait_for_url "http://127.0.0.1:${APP_HOST_PORT}/health" 90 "app"
+III/VII hardcoded localhost or loopback|scripts/cluster-up.sh:echo "[cluster] app health: http://127.0.0.1:${APP_HOST_PORT}/health"
+III/VII hardcoded localhost or loopback|scripts/cluster-up.sh:echo "[cluster] dashboard:  http://127.0.0.1:${APP_HOST_PORT}/dashboard/"
+III/VII hardcoded localhost or loopback|scripts/cluster-up.sh:echo "[cluster] llm health: http://127.0.0.1:${LLM_HOST_PORT}/health"
+III/VII hardcoded localhost or loopback|scripts/codex-local-observer.sh:HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8000/health/verbose?probe=false}"
+III/VII hardcoded public ports in code|scripts/codex-local-observer.sh:HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8000/health/verbose?probe=false}"
+III/VII hardcoded localhost or loopback|scripts/codex-local-observer.sh:PROMETHEUS_URL="${PROMETHEUS_URL:-http://127.0.0.1:9090}"
+III baked backing-service URLs|scripts/drill-mongo-ha.sh:HA_URI="mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/${DRILL_DB}?replicaSet=rs0&retryWrites=true&w=majority&journal=true"
+III baked backing-service URLs|scripts/drill-mongo-ha.sh:RS_CLUSTER_URI="mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/?replicaSet=rs0&retryWrites=true&w=majority&journal=true"
+III baked backing-service URLs|scripts/drill-mongo-ha.sh:    -e "MONGODB_URI=mongodb://mongodb-1:27017,mongodb-2:27017,mongodb-3:27017/daily_ev_news_agent?replicaSet=rs0&retryWrites=true&w=majority&journal=true" \
+III/VII hardcoded public ports in code|scripts/k8s-local-up.sh:  kubectl --context ${CONTEXT} --namespace ${NAMESPACE} port-forward service/daily-ev-news-agent 8000:8000
+III/VII hardcoded localhost or loopback|scripts/mcp-business-intelligence.sh:export BUSINESS_MCP_MONGODB_URI="${BUSINESS_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III baked backing-service URLs|scripts/mcp-business-intelligence.sh:export BUSINESS_MCP_MONGODB_URI="${BUSINESS_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III/VII hardcoded localhost or loopback|scripts/mcp-editorial-hitl.sh:export EDITORIAL_MCP_MONGODB_URI="${EDITORIAL_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III baked backing-service URLs|scripts/mcp-editorial-hitl.sh:export EDITORIAL_MCP_MONGODB_URI="${EDITORIAL_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III/VII hardcoded localhost or loopback|scripts/mcp-pipeline-operations.sh:export PIPELINE_MCP_MONGODB_URI="${PIPELINE_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III baked backing-service URLs|scripts/mcp-pipeline-operations.sh:export PIPELINE_MCP_MONGODB_URI="${PIPELINE_MCP_MONGODB_URI:-mongodb://127.0.0.1:27018/daily_ev_news_agent?replicaSet=rs0&directConnection=true}"
+III/VII hardcoded localhost or loopback|scripts/observability-forward.sh:echo "Grafana:      http://127.0.0.1:3000"
+III/VII hardcoded public ports in code|scripts/observability-forward.sh:echo "Grafana:      http://127.0.0.1:3000"
+III/VII hardcoded localhost or loopback|scripts/observability-forward.sh:echo "Prometheus:   http://127.0.0.1:9090"
+III/VII hardcoded localhost or loopback|scripts/observability-forward.sh:echo "Alertmanager: http://127.0.0.1:9093"
+III/VII hardcoded localhost or loopback|scripts/run_keycloak_dpop_integration.sh:    KEYCLOAK_BASE_URL="http://127.0.0.1:$KEYCLOAK_HOST_PORT" \
+III/VII hardcoded public ports in code|scripts/verify_principles.mjs:    if (!content.includes("8000:8000")) {
+III/VII hardcoded localhost or loopback|ui/src/auth/config.ts:  const apiBaseUrl = normalizeUrl(import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000");
+III/VII hardcoded public ports in code|ui/src/auth/config.ts:  const apiBaseUrl = normalizeUrl(import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000");
+CHECK|COMPOSE_NO_MEM|docker-compose.auth-ui.yml
+CHECK|COMPOSE_NO_MEM|docker-compose.cluster.yml
+CHECK|COMPOSE_NO_MEM|docker-compose.mongo-ha.yml
+CHECK|COMPOSE_NO_MEM|docker-compose.prod.yml
+CHECK|COMPOSE_NO_MEM|docker-compose.yml

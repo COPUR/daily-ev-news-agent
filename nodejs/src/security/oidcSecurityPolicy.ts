@@ -21,7 +21,7 @@ type TransportPolicy = {
 
 function isLoopbackHostname(hostname: string): boolean {
   const value = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (value === "localhost" || value === "::1") return true;
+  if (value === "localhost" || value === "::1") return true; // 12f-allow: loopback hostname predicate
   if (!/^127(?:\.\d{1,3}){3}$/.test(value)) return false;
   return value.split(".").every((octet) => Number(octet) >= 0 && Number(octet) <= 255);
 }
