@@ -163,8 +163,9 @@ When("the collection pipeline runs for topic {string} and locale {string}", asyn
   const runsRes = await this.api("GET", "/pipeline/runs/page?limit=5&offset=0&sortBy=startedAt&sortDir=desc", undefined, { auth: true });
   assert.equal(runsRes.status, 200);
   const runs = Array.isArray(runsRes.body?.items) ? runsRes.body.items : [];
-  if (runs.length > 0 && runs[0]?.status === "success") {
-    this.latestRun = runs[0];
+  const completedRun = runs.find((r: any) => r?.status === "success");
+  if (completedRun) {
+    this.latestRun = completedRun;
     const traceRes = await this.api("GET", `/pipeline/runs/${encodeURIComponent(String(this.latestRun!.id || this.latestRun!._id))}/trace`, undefined, { auth: true });
     assert.equal(traceRes.status, 200);
     this.latestTrace = traceRes.body;

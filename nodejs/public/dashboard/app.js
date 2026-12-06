@@ -35,7 +35,7 @@ try {
   // ignore storage errors in privacy-restricted environments
 }
 
-const initialInternalAuth = { token: "", username: "", expiresAt: "" };
+const initialInternalAuth = { token: "", username: "", role: "", expiresAt: "" };
 const LOCAL_LLM_PROVIDER_DEFAULT_MODEL = {
   local: "qwen3.8:latest",
   huggingface: "ytu-ce-cosmos/Turkish-Llama-8b-Instruct-v0.1",
@@ -107,8 +107,10 @@ const state = {
   internalAuth: {
     token: initialInternalAuth.token,
     username: initialInternalAuth.username,
+    role: initialInternalAuth.role,
     expiresAt: initialInternalAuth.expiresAt,
   },
+  channels: [],
   passkeyAuth: {
     status: null,
     busy: false,
@@ -1160,12 +1162,15 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/oauth/x/connection"
     || cleanPath === "/logout"
     || cleanPath === "/business"
+    || cleanPath === "/channels"
+    || cleanPath.startsWith("/channels/")
     || cleanPath === "/auth/policy"
     || cleanPath === "/catalog"
     || cleanPath.startsWith("/catalog/")
     || cleanPath === "/pipeline/run"
     || cleanPath === "/pipeline/run/async"
     || cleanPath.startsWith("/pipeline/operations/")
+    || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approval"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/prepare-x-post"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
     || cleanPath === "/scheduler/jobs"
@@ -1268,12 +1273,13 @@ function syncInternalAuthUi() {
 function setInternalAuthSession(session) {
   state.internalAuth.token = String(session?.token || "");
   state.internalAuth.username = String(session?.username || "");
+  state.internalAuth.role = String(session?.role || "");
   state.internalAuth.expiresAt = String(session?.expiresAt || "");
   syncInternalAuthUi();
 }
 
 function clearInternalAuthSession() {
-  setInternalAuthSession({ token: "", username: "", expiresAt: "" });
+  setInternalAuthSession({ token: "", username: "", role: "", expiresAt: "" });
 }
 
 async function logoutInternalAuth() {
@@ -5445,6 +5451,32 @@ function bindAdminActions() {
     }
   });
 
+  const bearerLoginBtn = document.getElementById("adminBearerLoginBtn");
+  bearerLoginBtn?.addEventListener("click", async () => {
+    const usernameInput = document.getElementById("adminBearerUsername");
+    const passwordInput = document.getElementById("adminBearerPassword");
+    const username = String(usernameInput?.value || "").trim();
+    const password = String(passwordInput?.value || "");
+    if (!username || !password) {
+      renderAdministrationAuthStatus("Bearer sign-in requires both username and password.");
+      return;
+    }
+    try {
+      const session = await fetchJson("/api/authenticate", {
+        method: "POST",
+        skipInternalAuth: true,
+        body: JSON.stringify({ username, password }),
+      });
+      if (!session?.token) throw new Error("Authentication response missing Bearer token.");
+      if (passwordInput) passwordInput.value = "";
+      setInternalAuthSession({ ...session, username });
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration(), refreshChannelsStatus()]);
+    } catch (error) {
+      clearInternalAuthSession();
+      renderAdministrationAuthStatus(`Bearer sign-in failed: ${String(error instanceof Error ? error.message : error)}`);
+    }
+  });
+
   logoutButtons.forEach((button) => {
     button.addEventListener("click", async () => {
       button.disabled = true;
@@ -7224,8 +7256,16 @@ function buildHitlPublishConfirmation({
 }
 
 function isDryRunPublisherMode(status = state.xPublishing.status) {
-  if (!status) return false;
-  return Boolean(status.dryRun || status.publishMode === "dry-run" || status.mode === "dry-run");
+  if (status && (status.dryRun || status.publishMode === "dry-run" || status.mode === "dry-run")) {
+    return true;
+  }
+  const xChannel = Array.isArray(state.channels)
+    ? state.channels.find((entry) => String(entry?.platform || "").toLowerCase() === "x")
+    : null;
+  if (xChannel && String(xChannel.mode || "").toLowerCase() === "dry-run") {
+    return true;
+  }
+  return false;
 }
 
 function hitlXPublishingReady() {
@@ -7314,6 +7354,22 @@ function syncHitlPublishControls() {
               ? action === "prepare" ? "Prepare X approval draft" : "Approve and publish on X"
               : action === "prepare" ? "X taslağını hazırla" : "Bu metni onayla ve X'te yayınla";
   });
+
+  if (isDryRunPublisherMode(status)) {
+    document.querySelectorAll(".nl-x-draft-preview .nl-x-draft-heading").forEach((heading) => {
+      if (heading.querySelector("[data-dry-run-badge]") || /DRY RUN/i.test(heading.textContent || "")) return;
+      const badge = document.createElement("span");
+      badge.className = "nl-flag warn";
+      badge.setAttribute("data-dry-run-badge", "true");
+      badge.textContent = "DRY RUN · not posted";
+      const anchor = heading.querySelector("strong");
+      if (anchor?.nextSibling) {
+        heading.insertBefore(badge, anchor.nextSibling);
+      } else {
+        heading.appendChild(badge);
+      }
+    });
+  }
 }
 
 async function refreshHitlXPreflight(force = false) {
@@ -7359,6 +7415,43 @@ async function refreshHitlXAccessToken() {
     state.xPublishing.loading = false;
     syncHitlPublishControls();
   }
+}
+
+function renderChannelsPanelHtml() {
+  const rows = Array.isArray(state.channels) && state.channels.length
+    ? state.channels
+    : ["x", "youtube", "tiktok", "instagram"].map((platform) => ({ platform, mode: "dry-run" }));
+  const isOwner = state.internalAuth.role === "owner";
+  return rows.map((entry) => {
+    const platform = String(entry.platform || "x");
+    const mode = String(entry.mode || "dry-run");
+    const disabled = !isOwner || mode === "live";
+    return `
+      <div class="nl-channel-row" data-channel-row="${escapeHtml(platform)}">
+        <strong>${escapeHtml(platform)}</strong>
+        <span class="nl-flag ${mode === "live" ? "ok" : "warn"}" data-channel-mode="${escapeHtml(platform)}">${escapeHtml(mode)}</span>
+        <button type="button" data-channel-switch="${escapeHtml(platform)}" data-target-mode="live" ${disabled ? "disabled" : ""} title="${isOwner ? "Switch channel mode to live" : "Owner role required to switch channel live"}">Switch Live</button>
+      </div>
+    `;
+  }).join("");
+}
+
+async function refreshChannelsStatus() {
+  if (!hasActiveInternalAuthSession(state.internalAuth)) {
+    const panel = document.getElementById("nlChannelsPanel");
+    if (panel) panel.innerHTML = renderChannelsPanelHtml();
+    return;
+  }
+  try {
+    const data = await fetchJson("/channels");
+    if (Array.isArray(data?.channels)) {
+      state.channels = data.channels;
+    }
+  } catch {
+    // keep safe dry-run fallback display
+  }
+  const panel = document.getElementById("nlChannelsPanel");
+  if (panel) panel.innerHTML = renderChannelsPanelHtml();
 }
 
 function renderArticleTraceCards(news, variant) {
@@ -7412,7 +7505,7 @@ function renderArticleTraceCards(news, variant) {
             <section class="nl-x-draft-preview" data-x-draft-preview="${articleId}">
               <div class="nl-x-draft-heading">
                 <strong>Onay bekleyen sabit X metni</strong>
-                ${isDryRunPublisherMode() ? `<span class="nl-flag warn">DRY RUN · not posted</span>` : ""}
+                ${(isDryRunPublisherMode() || xPostStatus === "dry_run") ? `<span class="nl-flag warn" data-dry-run-badge="true">DRY RUN · ${xPostStatus === "dry_run" ? "receipt stored" : "not posted"}</span>` : ""}
                 <span class="nl-flag ${xPostStatus === "posted" ? "ok" : "warn"}">${escapeHtml(xPostStatus)}</span>
               </div>
               <p>${escapeHtml(preparedDraft.rewrittenText || "")}</p>
@@ -7584,6 +7677,7 @@ function renderNewsletterEditor(doc) {
               <button type="button" id="nlHitlRefreshPreflight">X preflight'ı yenile</button>
               <button type="button" id="nlHitlRefreshToken">Refresh token ile yenile</button>
             </div>
+            <div id="nlChannelsPanel" class="nl-channels-panel">${renderChannelsPanelHtml()}</div>
           </section>
 
           <section class="nl-panel">
@@ -7801,10 +7895,21 @@ function renderNewsletterEditor(doc) {
           });
           const publication = result.publication || {};
           const xUrl = publication.item?.xPostUrl || "";
-          if (publication.item) state.xPublishing.previewsByArticleId[articleId] = publication.item;
+          if (publication.item) {
+            state.xPublishing.previewsByArticleId[articleId] = publication.item;
+          } else if (result.dryRun || publication.dryRun) {
+            state.xPublishing.previewsByArticleId[articleId] = {
+              ...prepared,
+              status: "dry_run",
+              dryRunReceipt: result.receipt || publication.receipt || prepared.dryRunReceipt,
+            };
+          }
           setActionResult(publication.alreadyPosted
             ? "Bu haber daha önce yayınlandı; mükerrer X postu oluşturulmadı."
-            : `İnsan onayı kaydedildi ve haber X'te yayınlandı${xUrl ? `: ${xUrl}` : "."}`);
+            : result.dryRun || publication.dryRun
+              ? `DRY RUN: İnsan onayı kaydedildi (${escapeHtml(result.receipt?.id || publication.receipt?.id || "dryrun")}); gerçek X postu gönderilmedi.`
+              : `İnsan onayı kaydedildi ve haber X'te yayınlandı${xUrl ? `: ${xUrl}` : "."}`);
+          refreshTraceAndPreview();
           await refreshNewsletter();
         } catch (error) {
           if (isInternalAuthFailure(error)) {
@@ -8008,6 +8113,25 @@ function renderNewsletterEditor(doc) {
   refreshPostedNewsLedger();
   refreshVersionStudio();
   refreshHitlXPreflight();
+  const channelsPanel = document.getElementById("nlChannelsPanel");
+  if (channelsPanel) {
+    channelsPanel.addEventListener("click", async (event) => {
+      const btn = event.target?.closest?.("button[data-channel-switch]");
+      if (!btn || btn.disabled) return;
+      const platform = btn.getAttribute("data-channel-switch");
+      const mode = btn.getAttribute("data-target-mode") || "live";
+      try {
+        await fetchJson(`/channels/${encodeURIComponent(platform)}/switch`, {
+          method: "POST",
+          body: JSON.stringify({ mode, reason: "Operator dashboard owner channel switch" }),
+        });
+        await refreshChannelsStatus();
+      } catch (error) {
+        setActionResult(String(error), true);
+      }
+    });
+  }
+  refreshChannelsStatus();
 }
 
 function escapeHtml(value) {
@@ -8771,11 +8895,11 @@ async function followPipelineRun(runId) {
       if (label) label.textContent = "Pipeline running (waiting for backend...)";
       if (meta) meta.textContent = `backend/tracking error · runId=${runId}`;
 
-      const missingAcceptedRun = Number(error?.httpStatus) === 404 && consecutiveFailures >= 3;
+      const missingAcceptedRun = Number(error?.httpStatus) === 404 && consecutiveFailures >= 8;
       const trackingExhausted = consecutiveFailures >= 12;
       if (missingAcceptedRun || trackingExhausted) {
         const reason = missingAcceptedRun
-          ? "Accepted pipeline run cannot be found after three checks."
+          ? "Accepted pipeline run cannot be found after repeated checks."
           : "Pipeline tracking stopped after repeated backend failures.";
         appendPipelineLog(`ERROR: ${reason} runId=${runId} detail=${pipelineClientErrorDetail(error)}`);
         if (label) label.textContent = "Pipeline tracking failed";

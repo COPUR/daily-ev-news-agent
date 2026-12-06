@@ -5,6 +5,7 @@ export default {
     "tests/acceptance/steps/common.steps.ts",
     "tests/acceptance/steps/den.steps.ts",
     "tests/acceptance/steps/den_ui_journey.steps.ts",
+    "tests/acceptance/steps/den_j7_approve.steps.ts",
   ],
   format: [
     "progress",

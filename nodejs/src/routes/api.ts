@@ -18,6 +18,7 @@ import { createDedupEngineRouter } from "./dedupEngine.js";
 import { createLivenessHealthRouter, createOperationalHealthRouter } from "./health.js";
 import { createLocalLlmRouter } from "./localLlm.js";
 import { createNewsletterRouter } from "./newsletter.js";
+import { createChannelsRouter } from "./channels.js";
 import { createPipelineRouter } from "./pipeline.js";
 import { createPlatformAdminRouter } from "./platformAdmin.js";
 import { createPostsRouter } from "./posts.js";
@@ -115,9 +116,12 @@ export function createApiRouter() {
   router.use(createPlatformAdminRouter());
   router.use(createSourcesRouter());
   router.use(createScraperImprovementsRouter({ application: scraperImprovementApplication }));
+  router.use(createChannelsRouter());
   router.use(createNewsletterRouter({
     markSourcesFetchedForRun,
     authorizeHitlPublish: (request) => platformAdminService().authorizeSecretAdminAccess(request),
+    authorizeOperatorAccess: (request) => platformAdminService().authorizeOperatorAccess(request),
+    authorizeOwnerAccess: (request) => platformAdminService().authorizeOwnerAccess(request),
   }));
   router.use(createPipelineRouter());
   router.use(createSystemRouter());

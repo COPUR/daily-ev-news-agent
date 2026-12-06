@@ -17,8 +17,11 @@ type JwtHeader = {
   typ: "JWT";
 };
 
+export type InternalAuthRole = "owner" | "operator";
+
 type JwtPayload = {
   sub: string;
+  role?: InternalAuthRole;
   jti: string;
   iss: string;
   aud: string;
@@ -37,6 +40,7 @@ type InternalAuthConfig = {
   password: string | null;
   passwordHash: string | null;
   testOperator: InternalAuthCredentialAccount | null;
+  testOwner: InternalAuthCredentialAccount | null;
   jwtSecret: string;
   tokenTtlSeconds: number;
   maxFailedAttempts: number;
@@ -52,6 +56,7 @@ type InternalAuthConfig = {
 
 export type InternalAuthContext = {
   username: string;
+  role: InternalAuthRole;
   jti: string;
   issuedAt: string;
   expiresAt: string;
@@ -60,6 +65,7 @@ export type InternalAuthContext = {
 export type InternalAuthAuthenticateResult = {
   token: string;
   tokenType: "Bearer";
+  role: InternalAuthRole;
   expiresInSeconds: number;
   issuedAt: string;
   expiresAt: string;
@@ -343,6 +349,9 @@ function loadConfig(): InternalAuthConfig {
   const testUsername = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_USERNAME) : "";
   const testPassword = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_PASSWORD) : "";
   const testPasswordHash = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_PASSWORD_HASH) : "";
+  const testOwnerUsername = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_OWNER_USERNAME) : "";
+  const testOwnerPassword = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_OWNER_PASSWORD) : "";
+  const testOwnerPasswordHash = env.NODE_ENV !== "production" ? safeString((env as any).INTERNAL_AUTH_TEST_OWNER_PASSWORD_HASH) : "";
   const jwtSecret = safeString(env.INTERNAL_AUTH_JWT_SECRET);
   const issuer = safeString(env.INTERNAL_AUTH_ISSUER) || "daily-ev-news-agent.internal";
   const audience = safeString(env.INTERNAL_AUTH_AUDIENCE) || "internal-api";
@@ -385,12 +394,25 @@ function loadConfig(): InternalAuthConfig {
         passwordHash: testPasswordHash || null,
       }
     : null;
+  const testOwner: InternalAuthCredentialAccount | null = (
+    testOwnerUsername
+    && testOwnerUsername.toLowerCase() !== username.toLowerCase()
+    && testOwnerUsername.toLowerCase() !== testUsername.toLowerCase()
+    && (testOwnerPassword || testOwnerPasswordHash)
+  )
+    ? {
+        username: testOwnerUsername,
+        password: testOwnerPassword || null,
+        passwordHash: testOwnerPasswordHash || null,
+      }
+    : null;
 
   return {
     username,
     password: password || null,
     passwordHash: passwordHash || null,
     testOperator,
+    testOwner,
     jwtSecret,
     tokenTtlSeconds,
     maxFailedAttempts,
@@ -463,6 +485,16 @@ function signJwt(payload: JwtPayload, secret: string): string {
   return `${signingInput}.${signature}`;
 }
 
+function resolveSubjectRole(subjectUsername: string, config: InternalAuthConfig): InternalAuthRole {
+  if (
+    config.testOperator
+    && safeEqualString(subjectUsername.toLowerCase(), config.testOperator.username.toLowerCase())
+  ) {
+    return "operator";
+  }
+  return "owner";
+}
+
 function verifyJwt(token: string, config: InternalAuthConfig): JwtPayload {
   const parts = token.split(".");
   if (parts.length !== 3) {
@@ -484,8 +516,11 @@ function verifyJwt(token: string, config: InternalAuthConfig): JwtPayload {
   }
 
   const payloadObj = parseJsonObject(b64urlDecode(payloadPart), "payload");
+  const sub = safeString(payloadObj.sub);
+  const rawRole = safeString(payloadObj.role);
   const payload: JwtPayload = {
-    sub: safeString(payloadObj.sub),
+    sub,
+    role: rawRole === "operator" || rawRole === "owner" ? rawRole : resolveSubjectRole(sub, config),
     jti: safeString(payloadObj.jti),
     iss: safeString(payloadObj.iss),
     aud: safeString(payloadObj.aud),
@@ -555,12 +590,15 @@ async function issueAuthenticatedSession(
   metadata: RequestMetadata,
   authenticationMethod: "password" | "passkey",
   subjectUsername: string = config.username,
+  subjectRole?: InternalAuthRole,
 ): Promise<InternalAuthAuthenticateResult> {
+  const role: InternalAuthRole = subjectRole ?? resolveSubjectRole(subjectUsername, config);
   const now = new Date();
   const iat = currentUnix();
   const exp = iat + config.tokenTtlSeconds;
   const payload: JwtPayload = {
     sub: subjectUsername,
+    role,
     jti: randomUUID(),
     iss: config.issuer,
     aud: config.audience,
@@ -580,6 +618,7 @@ async function issueAuthenticatedSession(
   logger.info(
     {
       username: subjectUsername,
+      role,
       authenticationMethod,
       jti: payload.jti,
       expiresAt: new Date(exp * 1000).toISOString(),
@@ -593,6 +632,7 @@ async function issueAuthenticatedSession(
   return {
     token,
     tokenType: "Bearer",
+    role,
     expiresInSeconds: config.tokenTtlSeconds,
     issuedAt: new Date(iat * 1000).toISOString(),
     expiresAt: new Date(exp * 1000).toISOString(),
@@ -651,9 +691,15 @@ async function authenticateWithRepository(
     const isTestOperator = Boolean(
       config.testOperator && normalizedUser && safeEqualString(normalizedUser, config.testOperator.username),
     );
+    const isTestOwner = Boolean(
+      config.testOwner && normalizedUser && safeEqualString(normalizedUser, config.testOwner.username),
+    );
     const targetAccount: InternalAuthCredentialAccount = isTestOperator
       ? config.testOperator!
-      : { username: config.username, password: config.password, passwordHash: config.passwordHash };
+      : isTestOwner
+        ? config.testOwner!
+        : { username: config.username, password: config.password, passwordHash: config.passwordHash };
+    const targetRole: InternalAuthRole = isTestOperator ? "operator" : "owner";
 
     const guard = await enforceRequestRateLimit(attemptRepository, config, metadata, targetAccount.username);
 
@@ -700,7 +746,7 @@ async function authenticateWithRepository(
       expiresAt: attemptStateExpiresAt(config, new Date(Date.now())),
     });
 
-    return await issueAuthenticatedSession(repository, config, metadata, "password", targetAccount.username);
+    return await issueAuthenticatedSession(repository, config, metadata, "password", targetAccount.username, targetRole);
   } catch (error) {
     if (error instanceof InternalAuthError) {
       const logPayload = {
@@ -774,6 +820,7 @@ async function authorizeToken(
 
   return {
     username: record.username,
+    role: payload.role ?? resolveSubjectRole(record.username, config),
     jti: record.jti,
     issuedAt: record.issuedAt.toISOString(),
     expiresAt: record.expiresAt.toISOString(),

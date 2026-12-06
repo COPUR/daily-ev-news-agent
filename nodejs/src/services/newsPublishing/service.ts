@@ -83,11 +83,13 @@ export class NewsPublishingService {
       preflight: XPublishingPreflightPort;
       now?: () => Date;
       publisherMode?: "dry-run" | "live";
+      resolvePublisherMode?: () => Promise<"dry-run" | "live">;
       publisherLiveEnabled?: boolean;
     },
   ) {}
 
-  private effectivePublisherMode(): "dry-run" | "live" {
+  private async effectivePublisherMode(): Promise<"dry-run" | "live"> {
+    if (this.hitl?.resolvePublisherMode) return this.hitl.resolvePublisherMode();
     if (this.hitl?.publisherMode) return this.hitl.publisherMode;
     return String(process.env.PUBLISHER_MODE || "").trim().toLowerCase() === "dry-run" ? "dry-run" : "live";
   }
@@ -95,7 +97,7 @@ export class NewsPublishingService {
   private async checkHitlPreflight(): Promise<XPublishingPreflight> {
     if (!this.hitl) throw new NewsPublishingError("HITL publishing is not configured");
     const expectedAccount = resolveExpectedXUsername();
-    if (this.effectivePublisherMode() === "dry-run") {
+    if ((await this.effectivePublisherMode()) === "dry-run") {
       return {
         connected: true,
         mode: "dry-run",
@@ -332,7 +334,7 @@ export class NewsPublishingService {
       humanApproval,
     });
     assertSafePost(item.rewrittenText, item.sourceUrl);
-    if (this.effectivePublisherMode() === "dry-run") {
+    if ((await this.effectivePublisherMode()) === "dry-run") {
       const receipt: DryRunPublishReceipt = {
         mode: "dry-run",
         posted: false,
@@ -342,7 +344,7 @@ export class NewsPublishingService {
         ts: confirmedAt,
       };
       const dryRunItem = this.repository.markDryRun
-        ? await this.repository.markDryRun(item.id, receipt)
+        ? await this.repository.markDryRun(item.id, receipt, humanApproval)
         : { ...item, status: "dry_run", xPostId: receipt.id, postedAt: new Date(receipt.ts) };
       return {
         humanApproval,

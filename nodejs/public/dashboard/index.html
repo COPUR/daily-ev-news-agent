@@ -412,6 +412,16 @@
               <button id="passkeyEnrollmentCodeBtn" type="button">Unlock enrollment</button>
             </div>
           </details>
+          <details id="operatorBearerAuthDetails" class="passkey-recovery-panel">
+            <summary>Operator / Owner Bearer session (private network)</summary>
+            <div class="setup-actions">
+              <label for="adminBearerUsername">Username</label>
+              <input id="adminBearerUsername" type="text" autocomplete="username" placeholder="operator or owner" />
+              <label for="adminBearerPassword">Password</label>
+              <input id="adminBearerPassword" type="password" autocomplete="current-password" />
+              <button id="adminBearerLoginBtn" type="button">Sign in with Bearer</button>
+            </div>
+          </details>
           <div id="adminPasskeyList" class="wizard-output" aria-live="polite"></div>
         </section>
 
