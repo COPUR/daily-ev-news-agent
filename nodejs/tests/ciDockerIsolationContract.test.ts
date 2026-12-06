@@ -59,4 +59,29 @@ describe("CI Docker isolation and dynamic port contract", () => {
     expect(script).toContain("PLAINTEXT://127.0.0.1:${KAFKA_PORT}");
     expect(script).not.toContain('"PLAINTEXT://127.0.0.1:9092"');
   });
+
+  it("caps TypeScript 7 (tsgo) memory in build script, Dockerfile, and CI for 3g DinD runners", () => {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, "nodejs", "package.json"), "utf8"),
+    ) as { scripts?: Record<string, string> };
+    expect(pkg.scripts?.build).toContain("tsc -p tsconfig.json");
+    expect(pkg.scripts?.build).toContain("--singleThreaded");
+
+    const dockerfile = fs.readFileSync(path.join(repoRoot, "nodejs", "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("ENV GOMEMLIMIT=1024MiB");
+    expect(dockerfile).toMatch(/^RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build$/m);
+
+    const raw = fs.readFileSync(ciWorkflowPath, "utf8");
+    const doc = parseDocument(raw).toJS() as {
+      jobs?: Record<string, { steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }> }>;
+    };
+    const qualityBuild = (doc.jobs?.quality?.steps ?? []).find((step) => step.name === "Build");
+    expect(qualityBuild?.env?.GOMEMLIMIT).toBe("1024MiB");
+
+    const haRun = (doc.jobs?.["mongo-ha-drill"]?.steps ?? []).find(
+      (step) => step.name === "Run live 3-member MongoDB HA drills",
+    );
+    expect(haRun?.run).toContain("down -v");
+    expect(haRun?.run).toContain("docker rm -f");
+  });
 });

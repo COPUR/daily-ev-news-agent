@@ -19,7 +19,7 @@
     "mcp:pipeline-operations": "tsx src/pipelineMcp/pipelineOperationsServer.ts",
     "mcp:pipeline-operations:guardrails": "node ../scripts/check_pipeline_operations_mcp_guardrails.mjs",
     "smoke:mcp:pipeline-operations": "node scripts/smokePipelineOperationsMcp.mjs",
-    "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json",
+    "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json --singleThreaded",
     "start": "node scripts/start-local.mjs",
     "test": "vitest run",
     "test:journey:ui": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@DEN-J1\"",
