@@ -116,17 +116,13 @@ jobs:
         run: |
           set -euo pipefail
           MONGO_CI_CONTAINER="mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          MONGO_CI_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "MONGO_CI_CONTAINER=${MONGO_CI_CONTAINER}" >> "$GITHUB_ENV"
           docker rm -f "${MONGO_CI_CONTAINER}" mongodb-ci >/dev/null 2>&1 || true
-          docker run --detach --name "${MONGO_CI_CONTAINER}" --publish 127.0.0.1::27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
-          MONGO_CI_PORT="$(docker port "${MONGO_CI_CONTAINER}" 27017/tcp | head -n1 | sed 's/.*://')"
-          if [ -z "${MONGO_CI_PORT}" ]; then
-            docker logs "${MONGO_CI_CONTAINER}" || true
-            exit 1
-          fi
+          docker run --detach --name "${MONGO_CI_CONTAINER}" --publish "127.0.0.1:${MONGO_CI_PORT}:${MONGO_CI_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_CI_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
-            if docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
@@ -140,9 +136,9 @@ jobs:
             docker logs "${MONGO_CI_CONTAINER}" || true
             exit 1
           fi
-          docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_CI_PORT}\"}]})"
+          docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_CI_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
           echo "MONGO_CI_PORT=${MONGO_CI_PORT}" >> "$GITHUB_ENV"
@@ -367,9 +363,10 @@ jobs:
         run: npm run test:keycloak-dpop-contract
 
       - name: Verify real DPoP token and project middleware
-        env:
-          KEYCLOAK_HOST_PORT: "18080"
-        run: npm run test:integration:keycloak-dpop
+        run: |
+          set -euo pipefail
+          KEYCLOAK_HOST_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          KEYCLOAK_HOST_PORT="${KEYCLOAK_HOST_PORT}" npm run test:integration:keycloak-dpop
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
@@ -417,17 +414,13 @@ jobs:
         run: |
           set -euo pipefail
           MONGO_EVENTING_CONTAINER="mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          MONGO_EVENTING_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "MONGO_EVENTING_CONTAINER=${MONGO_EVENTING_CONTAINER}" >> "$GITHUB_ENV"
           docker rm -f "${MONGO_EVENTING_CONTAINER}" mongodb-eventing-ci >/dev/null 2>&1 || true
-          docker run --detach --name "${MONGO_EVENTING_CONTAINER}" --publish 127.0.0.1::27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
-          MONGO_EVENTING_PORT="$(docker port "${MONGO_EVENTING_CONTAINER}" 27017/tcp | head -n1 | sed 's/.*://')"
-          if [ -z "${MONGO_EVENTING_PORT}" ]; then
-            docker logs "${MONGO_EVENTING_CONTAINER}" || true
-            exit 1
-          fi
+          docker run --detach --name "${MONGO_EVENTING_CONTAINER}" --publish "127.0.0.1:${MONGO_EVENTING_PORT}:${MONGO_EVENTING_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_EVENTING_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
-            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
@@ -441,9 +434,9 @@ jobs:
             docker logs "${MONGO_EVENTING_CONTAINER}" || true
             exit 1
           fi
-          docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_EVENTING_PORT}\"}]})"
+          docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_EVENTING_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
           MONGO_URI_VALUE="mongodb://127.0.0.1:${MONGO_EVENTING_PORT}/daily_ev_news_agent?replicaSet=rs0&directConnection=true"
