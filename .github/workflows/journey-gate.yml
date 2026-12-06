@@ -1,0 +1,38 @@
+name: Journey Gate
+
+on:
+  pull_request:
+    branches: ["master", "main"]
+    paths:
+      - "**/Dockerfile*"
+      - "**/*compose*.yml"
+      - "**/*compose*.yaml"
+      - "**/.env.example"
+      - "deploy/**"
+      - "e2e/**"
+      - "nodejs/src/auth/**"
+      - "nodejs/src/config/**"
+      - "nodejs/src/server.ts"
+      - "nodejs/public/dashboard/**"
+      - ".github/workflows/journey-gate.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: journey-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  journey-gate:
+    name: Journey Gate
+    permissions:
+      contents: read
+    uses: COPUR/fintechbankx-platform-delivery-iac-cicd-templates/.github/workflows/journey-gate.yml@c23da44285ef376cea0b9b9218dbf4dca2e76b8a
+    with:
+      runner: ${{ vars.CI_RUNNER || 'copur-free' }}
+      compose-file: docker-compose.yml
+      env-example: .env.example
+      journey-command: node scripts/journeySmoke.mjs
+      working-directory: nodejs
