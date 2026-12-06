@@ -17,7 +17,7 @@ permissions:
 jobs:
   quality:
     name: Quality (Node 24 LTS)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 60
     env:
       MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_ci?replicaSet=rs0
@@ -34,6 +34,19 @@ jobs:
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
         with:
           version: v4.2.4
+
+      - name: Install kubectl (checksum verified, runner arch)
+        env:
+          KUBECTL_VERSION: v1.37.3
+        run: |
+          set -euo pipefail
+          if command -v kubectl >/dev/null 2>&1; then kubectl version --client; exit 0; fi
+          case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+          base="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}"
+          curl -sSfL -o "${RUNNER_TEMP}/kubectl" "${base}/kubectl"
+          echo "$(curl -sSfL "${base}/kubectl.sha256")  ${RUNNER_TEMP}/kubectl" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/kubectl"
+          echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -102,6 +115,7 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
+          docker rm -f mongodb-ci >/dev/null 2>&1 || true
           docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
@@ -230,9 +244,13 @@ jobs:
             nodejs/.runtime/uat-workflows-report.json
             nodejs/.runtime/*.log
 
+      - name: Stop MongoDB replica set
+        if: always()
+        run: docker rm -f mongodb-ci || true
+
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 20
     defaults:
       run:
@@ -261,7 +279,7 @@ jobs:
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 25
     needs: quality
     defaults:
@@ -291,6 +309,7 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
+          docker rm -f mongodb-eventing-ci >/dev/null 2>&1 || true
           docker run --detach --name mongodb-eventing-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
@@ -341,7 +360,7 @@ jobs:
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 20
     needs: quality
     steps:
@@ -359,6 +378,19 @@ jobs:
         working-directory: nodejs
         run: npm ci --no-audit --no-fund
 
+      - name: Install kubectl (checksum verified, runner arch)
+        env:
+          KUBECTL_VERSION: v1.37.3
+        run: |
+          set -euo pipefail
+          if command -v kubectl >/dev/null 2>&1; then kubectl version --client; exit 0; fi
+          case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; *) arch=amd64 ;; esac
+          base="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}"
+          curl -sSfL -o "${RUNNER_TEMP}/kubectl" "${base}/kubectl"
+          echo "$(curl -sSfL "${base}/kubectl.sha256")  ${RUNNER_TEMP}/kubectl" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/kubectl"
+          echo "${RUNNER_TEMP}" >> "$GITHUB_PATH"
+
       - name: Validate Compose HA and Kustomize manifests
         run: |
           docker compose -f docker-compose.mongo-ha.yml config >/dev/null
@@ -374,7 +406,7 @@ jobs:
 
   docker-build:
     name: Docker Build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 25
     needs: [quality, eventing-smoke, keycloak-dpop-contract, mongo-ha-drill]
     steps:
@@ -386,7 +418,7 @@ jobs:
 
   compose-smoke:
     name: Compose Smoke
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 20
     needs: docker-build
     steps:
