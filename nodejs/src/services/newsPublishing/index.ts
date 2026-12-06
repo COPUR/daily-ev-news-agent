@@ -6,6 +6,7 @@ import { NewsPublishingService } from "./service.js";
 import { newsPublishingAudit } from "../../adapters/newsPublishingAudit.js";
 import { newsletterService } from "../newsletter/index.js";
 import { xOAuthService } from "../xOAuth/index.js";
+import { channelModeService } from "../channels/index.js";
 
 let singleton: NewsPublishingService | null = null;
 
@@ -23,6 +24,7 @@ export function newsPublishingService(): NewsPublishingService {
         },
         preflight: { check: () => xOAuthService().preflight() },
         publisherMode: env.PUBLISHER_MODE,
+        resolvePublisherMode: () => channelModeService().getChannelMode("x"),
         publisherLiveEnabled: env.PUBLISHER_LIVE_ENABLED,
       },
     );

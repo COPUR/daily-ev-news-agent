@@ -53,8 +53,21 @@ export class PlatformAdminApplicationService {
     return {
       status: "ok" as const,
       message: "secured business endpoint reached",
+      role: token.role,
       token,
     };
+  }
+
+  async authorizeOperatorAccess(request: Request) {
+    return this.authPort.authorizeRequest(request);
+  }
+
+  async authorizeOwnerAccess(request: Request) {
+    const context = await this.authPort.authorizeRequest(request);
+    if (context.role !== "owner") {
+      throw createPlatformError(403, "owner_role_required", "Owner role is required for this action");
+    }
+    return context;
   }
 
   listSchedulerJobsOverview() {

@@ -439,6 +439,11 @@ const PostedNewsSchema = new Schema(
     agentAudit: { type: Schema.Types.Mixed, default: null },
     status: { type: String, default: "posting" },
     workflowKind: { type: String, default: "newsletter_publish" },
+    approvalStatus: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
+    approvedBy: { type: String, default: null },
+    approvedAt: { type: Date, default: null },
+    channel: { type: String, default: "x" },
+    dryRunReceipt: { type: Schema.Types.Mixed, default: null },
     approvalHistory: { type: [Schema.Types.Mixed], default: [] },
     xPostId: { type: String, default: null },
     xPostUrl: { type: String, default: null },
@@ -1203,6 +1208,32 @@ const DataMigrationRunSchema = new Schema(
 );
 DataMigrationRunSchema.index({ startedAt: -1, id: 1 });
 
+const ChannelConfigSchema = new Schema(
+  {
+    _id: { type: String, required: true, enum: ["x", "youtube", "tiktok", "instagram"] },
+    mode: { type: String, enum: ["dry-run", "live"], required: true, default: "dry-run" },
+    version: { type: Number, required: true, default: 0 },
+    updatedBy: { type: String, default: null },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  { ...baseOptions, collection: "channel_configs", timestamps: false },
+);
+
+const ChannelModeAuditSchema = new Schema(
+  {
+    auditId: { type: String, required: true, unique: true, immutable: true },
+    channel: { type: String, required: true, enum: ["x", "youtube", "tiktok", "instagram"], immutable: true },
+    fromMode: { type: String, enum: ["dry-run", "live"], required: true, immutable: true },
+    toMode: { type: String, enum: ["dry-run", "live"], required: true, immutable: true },
+    actor: { type: String, required: true, immutable: true },
+    role: { type: String, required: true, immutable: true },
+    reason: { type: String, default: null, immutable: true },
+    occurredAt: { type: Date, required: true, immutable: true },
+  },
+  { ...baseOptions, collection: "channel_mode_audit", timestamps: false },
+);
+ChannelModeAuditSchema.index({ channel: 1, occurredAt: -1, auditId: 1 });
+
 export const SourceModel = mongoose.models.Source || mongoose.model("Source", SourceSchema);
 export const RawItemModel = mongoose.models.RawItem || mongoose.model("RawItem", RawItemSchema);
 export const ArticleModel = mongoose.models.Article || mongoose.model("Article", ArticleSchema);
@@ -1257,6 +1288,8 @@ export const CpoPriceComparisonModel = mongoose.models.CpoPriceComparison || mon
 export const CpoComparisonLineModel = mongoose.models.CpoComparisonLine || mongoose.model("CpoComparisonLine", CpoComparisonLineSchema);
 export const CpoNotificationModel = mongoose.models.CpoNotification || mongoose.model("CpoNotification", CpoNotificationSchema);
 export const DataMigrationRunModel = mongoose.models.DataMigrationRun || mongoose.model("DataMigrationRun", DataMigrationRunSchema);
+export const ChannelConfigModel = mongoose.models.ChannelConfig || mongoose.model("ChannelConfig", ChannelConfigSchema);
+export const ChannelModeAuditModel = mongoose.models.ChannelModeAudit || mongoose.model("ChannelModeAudit", ChannelModeAuditSchema);
 
 export const authoritativeMongoModels = [
   SourceModel,
@@ -1307,4 +1340,6 @@ export const authoritativeMongoModels = [
   CpoComparisonLineModel,
   CpoNotificationModel,
   DataMigrationRunModel,
+  ChannelConfigModel,
+  ChannelModeAuditModel,
 ];

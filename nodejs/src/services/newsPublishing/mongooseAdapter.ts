@@ -23,6 +23,11 @@ function toRecord(value: unknown): PostedNewsRecord {
     contentHash: String(row.contentHash || ""),
     mediaUrl: row.mediaUrl == null ? null : String(row.mediaUrl), agentProvider: String(row.agentProvider),
     agentModel: String(row.agentModel), agentMode: String(row.agentMode), status: String(row.status),
+    approvalStatus: row.approvalStatus ? String(row.approvalStatus) : undefined,
+    approvedBy: row.approvedBy == null ? null : String(row.approvedBy),
+    approvedAt: row.approvedAt instanceof Date ? row.approvedAt : null,
+    channel: row.channel ? String(row.channel) : "x",
+    dryRunReceipt: row.dryRunReceipt && typeof row.dryRunReceipt === "object" ? row.dryRunReceipt as DryRunPublishReceipt : null,
     xPostId: row.xPostId == null ? null : String(row.xPostId), xPostUrl: row.xPostUrl == null ? null : String(row.xPostUrl),
     postedAt: row.postedAt instanceof Date ? row.postedAt : null,
     approvalHistory: Array.isArray(row.approvalHistory) ? row.approvalHistory as any : [],
@@ -172,8 +177,22 @@ export class MongooseNewsPublishingRepository implements NewsPublishingRepositor
     return record;
   }
 
-  async markDryRun(id: string, receipt: DryRunPublishReceipt): Promise<PostedNewsRecord> {
-    const record = await this.update(id, { status: "dry_run", xPostId: receipt.id, xPostUrl: null, postedAt: new Date(receipt.ts), lastError: null });
+  async markDryRun(id: string, receipt: DryRunPublishReceipt, approval?: HumanApprovalEvidence): Promise<PostedNewsRecord> {
+    const update: Record<string, unknown> = {
+      status: "dry_run",
+      approvalStatus: "approved",
+      channel: "x",
+      dryRunReceipt: receipt,
+      xPostId: receipt.id,
+      xPostUrl: null,
+      postedAt: new Date(receipt.ts),
+      lastError: null,
+    };
+    if (approval?.actor) {
+      update.approvedBy = approval.actor;
+      update.approvedAt = new Date(approval.confirmedAt || receipt.ts);
+    }
+    const record = await this.update(id, update);
     await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "dry_run", postedNewsId: record.id });
     return record;
   }

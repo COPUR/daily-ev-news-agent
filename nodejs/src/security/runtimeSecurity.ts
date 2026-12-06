@@ -30,6 +30,9 @@ type RuntimeSecurityConfiguration = {
   INTERNAL_AUTH_TEST_USERNAME?: string;
   INTERNAL_AUTH_TEST_PASSWORD?: string;
   INTERNAL_AUTH_TEST_PASSWORD_HASH?: string;
+  INTERNAL_AUTH_TEST_OWNER_USERNAME?: string;
+  INTERNAL_AUTH_TEST_OWNER_PASSWORD?: string;
+  INTERNAL_AUTH_TEST_OWNER_PASSWORD_HASH?: string;
   INTERNAL_AUTH_JWT_SECRET?: string;
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK?: boolean;
   INTERNAL_AUTH_PASSKEY_ENABLED?: boolean;
@@ -276,6 +279,12 @@ export function productionSecurityConfigurationErrors(config: RuntimeSecurityCon
   }
   if (String(config.INTERNAL_AUTH_TEST_PASSWORD_HASH || "").trim()) {
     errors.push("INTERNAL_AUTH_TEST_PASSWORD_HASH test operator mode is forbidden in production");
+  }
+  if (String(config.INTERNAL_AUTH_TEST_OWNER_USERNAME || "").trim() || String(config.INTERNAL_AUTH_TEST_OWNER_PASSWORD || "").trim()) {
+    errors.push("INTERNAL_AUTH_TEST_OWNER plaintext test owner mode is forbidden in production");
+  }
+  if (String(config.INTERNAL_AUTH_TEST_OWNER_PASSWORD_HASH || "").trim()) {
+    errors.push("INTERNAL_AUTH_TEST_OWNER_PASSWORD_HASH test owner mode is forbidden in production");
   }
   const username = String(config.INTERNAL_AUTH_USERNAME || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/.test(username) || hasDeploymentPlaceholder(username)) {
