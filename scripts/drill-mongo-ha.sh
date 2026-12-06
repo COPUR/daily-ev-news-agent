@@ -364,7 +364,7 @@ docker cp "$("${COMPOSE_CMD[@]}" ps -q mongodb-1):/tmp/ha-dump" "${DUMP_DIR}/ha-
   );
 " >/dev/null
 docker rm -f "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
-docker run -d --name "${RESTORE_CONTAINER}" --network "${COMPOSE_NETWORK}" "${MONGO_PINNED_IMAGE}" mongod --bind_ip_all >/dev/null
+docker run -d --memory 512m --name "${RESTORE_CONTAINER}" --network "${COMPOSE_NETWORK}" "${MONGO_PINNED_IMAGE}" mongod --bind_ip_all --wiredTigerCacheSizeGB 0.25 >/dev/null
 for _ in $(seq 1 30); do
   if docker exec "${RESTORE_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
     break

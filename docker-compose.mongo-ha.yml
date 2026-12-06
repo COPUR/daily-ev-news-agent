@@ -2,7 +2,8 @@ services:
   mongodb-1:
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: daily-ev-news-mongodb-1
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    mem_limit: 512m
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017", "--wiredTigerCacheSizeGB", "0.25"]
     ports:
       - "127.0.0.1:27017:27017"
     volumes:
@@ -17,7 +18,8 @@ services:
   mongodb-2:
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: daily-ev-news-mongodb-2
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    mem_limit: 512m
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017", "--wiredTigerCacheSizeGB", "0.25"]
     ports:
       - "127.0.0.1:27018:27017"
     volumes:
@@ -32,7 +34,8 @@ services:
   mongodb-3:
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: daily-ev-news-mongodb-3
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017"]
+    mem_limit: 512m
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--port", "27017", "--wiredTigerCacheSizeGB", "0.25"]
     ports:
       - "127.0.0.1:27019:27017"
     volumes:

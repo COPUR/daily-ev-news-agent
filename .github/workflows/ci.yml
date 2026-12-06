@@ -165,6 +165,7 @@ jobs:
       - name: Build
         env:
           NODE_OPTIONS: --max-old-space-size=1024
+          GOMEMLIMIT: 1024MiB
         run: npm run build
 
       - name: UAT workflow smoke
@@ -439,7 +440,12 @@ jobs:
           ./scripts/drill-mongo-ha.sh --dry-run
 
       - name: Run live 3-member MongoDB HA drills
-        run: ./scripts/drill-mongo-ha.sh --mode compose
+        env:
+          GOMEMLIMIT: 1024MiB
+        run: |
+          docker compose -f docker-compose.mongo-ha.yml down -v >/dev/null 2>&1 || true
+          docker rm -f daily-ev-news-mongodb-1 daily-ev-news-mongodb-2 daily-ev-news-mongodb-3 >/dev/null 2>&1 || true
+          ./scripts/drill-mongo-ha.sh --mode compose
 
       - name: Stop MongoDB HA stack
         if: always()
