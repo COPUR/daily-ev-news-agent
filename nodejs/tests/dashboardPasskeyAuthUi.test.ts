@@ -28,8 +28,7 @@ describe("dashboard passkey operator access", () => {
     expect(app).toContain("sessionStorage.removeItem(LEGACY_INTERNAL_AUTH_SESSION_KEY)");
   });
 
-  it("uses the unified Authorization Bearer header for operator boundaries and preserves DPoP header compatibility", () => {
-    expect(app).toContain("headers.Authorization = `Bearer ${state.internalAuth.token}`");
+  it("uses the dedicated internal-session header for every legacy operator boundary", () => {
     expect(app).toContain('headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`');
     expect(app).toContain('cleanPath === "/logout"');
     expect(app).toContain('cleanPath.startsWith("/pipeline/operations/")');

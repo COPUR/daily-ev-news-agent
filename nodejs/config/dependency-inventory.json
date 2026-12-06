@@ -255,22 +255,6 @@
   ],
   "devDependencies": [
     {
-      "name": "@axe-core/playwright",
-      "owner": "qa",
-      "usage": [
-        "tests/e2e/playwrightRegression.mjs"
-      ],
-      "rationale": "Automated WCAG/axe-core accessibility verification across dashboard Playwright journeys."
-    },
-    {
-      "name": "@cucumber/cucumber",
-      "owner": "qa",
-      "usage": [
-        "tests/acceptance/**/*.ts"
-      ],
-      "rationale": "Executable Gherkin BDD acceptance runner with zero-stub step definitions."
-    },
-    {
       "name": "@types/amqplib",
       "owner": "eventing",
       "usage": [

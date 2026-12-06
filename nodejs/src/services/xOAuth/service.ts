@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { env } from "../../config/env.js";
 import { resolveExpectedXUsername } from "../../config/xAccount.js";
 import type {
   XOAuthConnection,
@@ -191,8 +190,6 @@ export class XOAuthService {
       connected: false as const,
       expectedUsername: resolveExpectedXUsername(),
       refreshTokenManaged: false,
-      publishMode: env.PUBLISHER_MODE,
-      dryRun: env.PUBLISHER_MODE === "dry-run",
     };
   }
 

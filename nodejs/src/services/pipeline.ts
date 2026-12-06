@@ -31,7 +31,6 @@ import { formatError } from "../utils/errors.js";
 type IngestionLifecycleEventTopic = "news.raw.ingested" | "ingestion.completed";
 
 const INGESTION_EVENT_CONTRACT_VERSION = 1;
-const activeRunStartedAtById = new Map<string, Date>();
 
 function sanitizeEventPrefixToken(raw: unknown): string {
   const normalized = String(raw || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
@@ -157,8 +156,6 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
             lastAttemptAt: source.lastAttemptAt,
             nextAttemptAt: source.nextAttemptAt,
             consecutiveFailures: source.consecutiveFailures,
-            lastAttemptOutcome: source.lastAttemptOutcome ?? null,
-            lastAttemptError: source.lastAttemptError ?? null,
             config: source.config && typeof source.config === "object" ? source.config as Record<string, unknown> : {},
           };
         });
@@ -394,7 +391,6 @@ async function runPipelineExecution(
     correlationId: runId,
     traceId: traceContext?.traceId ?? null,
   });
-  activeRunStartedAtById.set(runId, startedAt);
   options.onAccepted?.();
 
   let ingest = { itemsIngested: 0, errorsCount: 0, sources: [] as JsonRecord[], sourceIdsForDue: [] as string[] };
@@ -532,37 +528,21 @@ async function runPipelineExecution(
       outputLanguage = publishing.outputLanguage;
       editorialResult = publishing.reusedExistingPost ? "reused" : generatedPostId ? "generated" : "none";
       const rankingDurationMs = Date.now() - rankingStart;
-      if (selectedCount === 0 && !generatedPostId) {
-        observePipelineStage({ stage: "post_generation", outcome: "skipped", durationMs: rankingDurationMs });
-        await logStep({
-          runId,
-          level: "info",
-          step: "post_generation",
-          message: "Rank & Draft skipped: no new stories since the last run",
-          durationMs: rankingDurationMs,
-          payload: {
-            skipReason: "no_new_stories",
-            selectedCount: 0,
-            minimumRequired: env.DAILY_ITEMS_MIN,
-          },
-        });
-      } else {
-        observePipelineStage({ stage: "post_generation", outcome: "success", durationMs: rankingDurationMs });
-        await logStep({
-          runId,
-          level: "info",
-          step: "post_generation",
-          message: "Post generation completed",
-          durationMs: rankingDurationMs,
-          payload: {
-            selectedCount,
-            generatedPostId,
-            reusedExistingPost: publishing.reusedExistingPost,
-            generationProvider: publishing.generatedBy ?? (publishing.reusedExistingPost ? "existing" : null),
-            fallbackReason: publishing.fallbackReason ?? null,
-          },
-        });
-      }
+      observePipelineStage({ stage: "post_generation", outcome: "success", durationMs: rankingDurationMs });
+      await logStep({
+        runId,
+        level: "info",
+        step: "post_generation",
+        message: "Post generation completed",
+        durationMs: rankingDurationMs,
+        payload: {
+          selectedCount,
+          generatedPostId,
+          reusedExistingPost: publishing.reusedExistingPost,
+          generationProvider: publishing.generatedBy ?? (publishing.reusedExistingPost ? "existing" : null),
+          fallbackReason: publishing.fallbackReason ?? null,
+        },
+      });
     }
   } catch (error) {
     runFailure = pipelineFailure(error, activeStage, runId);
@@ -575,8 +555,6 @@ async function runPipelineExecution(
       message: `Pipeline failed during ${activeStage}`,
       payload: { failure: runFailure },
     });
-  } finally {
-    activeRunStartedAtById.delete(runId);
   }
 
   // For scheduled runs, keep polling cadence autonomous by marking sources fetched
@@ -598,7 +576,7 @@ async function runPipelineExecution(
 
   const finishedAt = new Date();
   const status = derivePipelineRunStatus(runError, ingest.errorsCount);
-  const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
+  const durationMs = finishedAt.getTime() - startedAt.getTime();
   await PipelineRunModel.updateOne({ _id: runId }, { $set: {
       status,
       finishedAt,
@@ -670,18 +648,11 @@ async function markUnexpectedAsyncPipelineFailure(runId: string, trigger: RunTri
   logger.error({ runId, trigger, failure }, "pipeline_async_execution_unhandled_failure");
   const finishedAt = new Date();
   try {
-    const trackedStart = activeRunStartedAtById.get(runId);
-    const existing = trackedStart
-      ? { startedAt: trackedStart }
-      : await PipelineRunModel.findById(runId).select({ startedAt: 1 }).lean() as { startedAt?: Date } | null;
-    const startedMs = existing?.startedAt ? new Date(existing.startedAt).getTime() : finishedAt.getTime();
-    const durationMs = Number.isFinite(startedMs) ? Math.max(0, finishedAt.getTime() - startedMs) : 0;
     const update = await PipelineRunModel.updateOne(
       { _id: runId, status: RunStatus.running },
       { $set: {
           status: RunStatus.failed,
           finishedAt,
-          durationMs,
           errorsCount: 1,
           summary: { error: failure.message, failure },
         } },
@@ -692,7 +663,6 @@ async function markUnexpectedAsyncPipelineFailure(runId: string, trigger: RunTri
         level: "error",
         step: "finalization",
         message: "Pipeline stopped after an unexpected asynchronous failure",
-        durationMs,
         payload: { failure },
       });
     }
@@ -701,8 +671,6 @@ async function markUnexpectedAsyncPipelineFailure(runId: string, trigger: RunTri
       { runId, trigger, failure, persistenceError: formatError(persistenceError) },
       "pipeline_async_failure_persistence_failed",
     );
-  } finally {
-    activeRunStartedAtById.delete(runId);
   }
 }
 
@@ -781,77 +749,10 @@ export async function markSourcesFetchedForRun(runId: string, reason: string) {
   return { updated: result.modifiedCount, sourceIds, dueAt: dueAt.toISOString() };
 }
 
-export async function recoverActiveRunsOnShutdown() {
-  const runIds = [...activeRunStartedAtById.keys()];
-  if (!runIds.length) return { recovered: 0, runIds: [] as string[] };
-  const finishedAt = new Date();
-  const recoveredIds: string[] = [];
-  for (const runId of runIds) {
-    const startedAt = activeRunStartedAtById.get(runId) ?? finishedAt;
-    const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
-    const failure = {
-      code: "pipeline_interrupted_on_shutdown",
-      name: "PipelineInterruptedError",
-      message: "Pipeline interrupted (process shutdown/restart) before completion.",
-      stage: "run",
-      runId,
-      correlationId: runId,
-      occurredAt: finishedAt.toISOString(),
-    };
-    const [itemsIngested, itemsNormalized, selectedCount] = await Promise.all([
-      RawItemModel.countDocuments({ runId }),
-      ArticleModel.countDocuments({ ingestionRunId: runId }),
-      ArticleModel.countDocuments({ ingestionRunId: runId, status: ArticleStatus.selected }),
-    ]);
-    const update = await PipelineRunModel.updateOne(
-      { _id: runId, status: RunStatus.running },
-      { $set: {
-          status: RunStatus.failed,
-          finishedAt,
-          durationMs,
-          itemsIngested,
-          itemsNormalized,
-          selectedCount,
-          errorsCount: 1,
-          summary: {
-            error: failure.message,
-            failure,
-            recoveredAt: finishedAt.toISOString(),
-            recoveryReason: "interrupted_on_shutdown",
-          },
-        } },
-    );
-    if (update.modifiedCount > 0) {
-      await PipelineLogModel.create({
-        runId,
-        level: "error",
-        step: "run",
-        message: "Run marked failed on graceful process shutdown.",
-        durationMs,
-        payload: {
-          failureCode: failure.code,
-          recoveryReason: "interrupted_on_shutdown",
-          recoveredAt: finishedAt.toISOString(),
-          itemsIngested,
-          itemsNormalized,
-          selectedCount,
-        },
-      });
-      recoveredIds.push(runId);
-    }
-    activeRunStartedAtById.delete(runId);
-  }
-  return { recovered: recoveredIds.length, runIds: recoveredIds };
-}
-
-export async function recoverStalePipelineRuns(args?: { staleMinutes?: number; includeRecent?: boolean }) {
+export async function recoverStalePipelineRuns(args?: { staleMinutes?: number }) {
   const staleMinutes = Math.max(1, Math.min(Number(args?.staleMinutes ?? env.PIPELINE_STALE_RUN_MINUTES), 24 * 60));
-  const includeRecent = Boolean(args?.includeRecent);
   const cutoff = new Date(Date.now() - staleMinutes * 60_000);
-  const filter = includeRecent
-    ? { status: RunStatus.running }
-    : { status: RunStatus.running, startedAt: { $lt: cutoff } };
-  const staleRuns = await PipelineRunModel.find(filter)
+  const staleRuns = await PipelineRunModel.find({ status: RunStatus.running, startedAt: { $lt: cutoff } })
     .select({ _id: 1, startedAt: 1, errorsCount: 1, summary: 1 }).lean() as Array<Record<string, any>>;
 
   if (!staleRuns.length) {
@@ -868,32 +769,18 @@ export async function recoverStalePipelineRuns(args?: { staleMinutes?: number; i
       ArticleModel.countDocuments({ ingestionRunId: stale._id, status: ArticleStatus.selected }),
     ]);
 
-    const startedMs = stale.startedAt ? new Date(stale.startedAt).getTime() : finishedAt.getTime();
-    const durationMs = Number.isFinite(startedMs) ? Math.max(0, finishedAt.getTime() - startedMs) : 0;
-    const failureCode = includeRecent ? "pipeline_interrupted_on_restart" : "pipeline_stale_running_run";
-    const recoveryReason = includeRecent ? "interrupted_on_restart" : "stale_running_run";
-    const failure = {
-      code: failureCode,
-      name: "PipelineInterruptedError",
-      message: "Pipeline interrupted (process restart/shutdown) before completion.",
-      stage: "run",
-      runId: String(stale._id),
-      correlationId: String(stale._id),
-      occurredAt: finishedAt.toISOString(),
-    };
     const existingSummary = stale.summary && typeof stale.summary === "object" ? stale.summary as Record<string, unknown> : {};
     const summary = {
       ...existingSummary,
-      error: failure.message,
-      failure,
+      error: "Pipeline interrupted (process restart/shutdown) before completion.",
       recoveredAt: finishedAt.toISOString(),
-      recoveryReason,
+      recoveryReason: "stale_running_run",
     };
 
     await PipelineRunModel.updateOne({ _id: stale._id, status: RunStatus.running }, { $set: {
         status: RunStatus.failed,
         finishedAt,
-        durationMs,
+        durationMs: Math.max(0, finishedAt.getTime() - stale.startedAt.getTime()),
         itemsIngested,
         itemsNormalized,
         selectedCount,
@@ -904,11 +791,9 @@ export async function recoverStalePipelineRuns(args?: { staleMinutes?: number; i
 
     await PipelineLogModel.create({
         runId: stale._id, level: "error", step: "run",
-        message: "Run auto-recovered as failed after process restart or stale running state detected on startup.",
-        durationMs,
+        message: "Run auto-recovered as failed after stale running state detected on startup.",
         payload: {
-          failureCode,
-          recoveryReason,
+          recoveryReason: "stale_running_run",
           staleMinutes,
           recoveredAt: finishedAt.toISOString(),
           itemsIngested,

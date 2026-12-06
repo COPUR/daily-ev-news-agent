@@ -13,7 +13,7 @@ import { connectToDatabase, disconnectFromDatabase } from "./infrastructure/mong
 import { startScheduler, stopScheduler } from "./services/scheduler.js";
 import { formatError } from "./utils/errors.js";
 import { redactSensitive } from "./utils/redact.js";
-import { recoverActiveRunsOnShutdown, recoverStalePipelineRuns } from "./services/pipeline.js";
+import { recoverStalePipelineRuns } from "./services/pipeline.js";
 import { hydrateRuntimeSecretsFromDb } from "./services/runtimeAdmin.js";
 import { NEWS_SOURCE_CATALOG, NEWS_SOURCE_CATALOG_VERSION } from "./services/newsSources/catalog.js";
 import { syncNewsSourceCatalog } from "./services/newsSources/sync.js";
@@ -186,7 +186,7 @@ const apiRouter = createApiRouter();
 if (env.SERVE_DASHBOARD_STATIC) {
   // WebAuthn credentials and sessionStorage are origin-bound. Keep local UI
   // traffic on localhost while allowing X to call its registered loopback URI.
-  app.use(createDashboardCanonicalOriginMiddleware(env.HOST_PORT, env.PUBLIC_BASE_URL));
+  app.use(createDashboardCanonicalOriginMiddleware(env.APP_PORT));
   // Expose one locked browser dependency by exact route; never mount node_modules.
   mountDashboardVendorAssets(app);
   // Serve dashboard/assets from both root and /api prefixes to support reverse-proxy pathing.
@@ -243,7 +243,7 @@ async function bootstrap() {
     if (hydratedSecrets.loaded > 0 || hydratedSecrets.failed > 0) {
       logger.info(hydratedSecrets, "runtime_secret_bootstrap");
     }
-    const recovered = await recoverStalePipelineRuns({ includeRecent: true });
+    const recovered = await recoverStalePipelineRuns();
     if (recovered.recovered > 0) {
       logger.warn(recovered, "stale_pipeline_runs_recovered");
     }
@@ -298,7 +298,6 @@ async function shutdown() {
     });
     server = null;
   }
-  await recoverActiveRunsOnShutdown();
   await disconnectFromDatabase();
   await shutdownTelemetry();
 }

@@ -153,29 +153,20 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     }
 
     const dueInfo = sourceIsDue(source.lastFetchedAt, source.pollingMinutes, now, source.nextAttemptAt);
-    const inActiveFailureBackoff = Boolean(
-      source.nextAttemptAt
-      && now.getTime() < source.nextAttemptAt.getTime()
-      && Number(source.consecutiveFailures ?? 0) > 0,
-    );
-    const shouldEnforceBackoffOnManual = inActiveFailureBackoff;
-    if ((args.respectPolling && !dueInfo.due) || (!args.respectPolling && shouldEnforceBackoffOnManual)) {
-      const skipReason = inActiveFailureBackoff ? "backoff" : "not_due";
+    if (args.respectPolling && !dueInfo.due) {
+      const skipReason = source.nextAttemptAt && now.getTime() < source.nextAttemptAt.getTime() && Number(source.consecutiveFailures ?? 0) > 0
+        ? "backoff"
+        : "not_due";
       const lastFetched = source.lastFetchedAt?.toISOString() ?? "never";
       const nextDue = dueInfo.nextDue?.toISOString() ?? "unknown";
-      const pauseDetail = String(source.lastAttemptError || "source blocked or unreachable").trim();
-      const pausedReason = skipReason === "backoff" ? `source paused: ${pauseDetail}` : null;
       await args.logger.logStep({
         runId: args.runId,
         level: "info",
         step: "ingestion",
         sourceId: source.id,
-        message: skipReason === "backoff"
-          ? `Source skipped (backoff): ${source.name} (${pausedReason}, nextDueAt=${nextDue})`
-          : `Source skipped (not due): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
+        message: `Source skipped (${skipReason === "backoff" ? "backoff" : "not due"}): ${source.name} (polling=${source.pollingMinutes}m, lastFetchedAt=${lastFetched}, nextDueAt=${nextDue})`,
         payload: {
           skipReason,
-          ...(pausedReason ? { pausedReason } : {}),
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
           nextDueAt: dueInfo.nextDue?.toISOString() ?? null,
@@ -192,7 +183,6 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         skipped: true,
         durationMs: Date.now() - started,
         skipReason,
-        ...(pausedReason ? { pausedReason } : {}),
         skipDetails: {
           pollingMinutes: source.pollingMinutes,
           lastFetchedAt: source.lastFetchedAt?.toISOString() ?? null,
@@ -330,43 +320,23 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       }
     }
 
-    const isBlockedSource = result.records.length === 0 && (
-      result.warnings.some((warning) => /^source_blocked:.*:http_403\b/i.test(String(warning)))
-      || (!args.scrapeAdvisor && result.warnings.some((warning) => /^source_blocked:.*:status:403\b/i.test(String(warning))))
-      || result.errors.some((error) => /\b403\b/i.test(String(error)))
-    );
-    const priorFailures = Math.max(0, Number(source.consecutiveFailures ?? 0));
-    const suppressRunErrors = isBlockedSource;
-    const effectiveErrors = suppressRunErrors ? [] : result.errors;
-    errorsCount += effectiveErrors.length;
-    const sourceOutcome = suppressRunErrors
-      ? "blocked"
-      : effectiveErrors.length > 0
-        ? (result.records.length > 0 ? "partial" : "failed")
-        : "success";
-    const consecutiveFailures = (suppressRunErrors || effectiveErrors.length > 0)
-      ? priorFailures + 1
+    errorsCount += result.errors.length;
+    const sourceOutcome = result.errors.length > 0
+      ? (result.records.length > 0 ? "partial" : "failed")
+      : "success";
+    const consecutiveFailures = result.errors.length > 0
+      ? Math.max(0, Number(source.consecutiveFailures ?? 0)) + 1
       : 0;
-    const retryMinutes = suppressRunErrors
-      ? Math.max(source.pollingMinutes > 0 ? source.pollingMinutes : 360, 720 * Math.min(consecutiveFailures, 4))
-      : effectiveErrors.length > 0
-        ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
-        : Math.max(0, source.pollingMinutes);
+    const retryMinutes = result.errors.length > 0
+      ? sourceFailureBackoffMinutes(consecutiveFailures, source.pollingMinutes)
+      : Math.max(0, source.pollingMinutes);
     const nextAttemptAt = retryMinutes > 0 ? new Date(now.getTime() + retryMinutes * 60_000) : null;
-    const rawPauseReason = String(
-      result.warnings.find((w) => /^source_blocked:/i.test(String(w)))
-      || result.errors[0]
-      || "http_403",
-    ).slice(0, 1_000);
-    const pausedReason = suppressRunErrors ? `source paused: ${rawPauseReason}` : null;
     await args.persistence.recordSourceAttempt(source.id, {
       attemptedAt: now,
       nextAttemptAt,
       consecutiveFailures,
-      outcome: suppressRunErrors ? "blocked" : (effectiveErrors.length > 0 ? "failed" : "success"),
-      error: suppressRunErrors
-        ? rawPauseReason
-        : effectiveErrors.length > 0 ? String(effectiveErrors[0]).slice(0, 1_000) : null,
+      outcome: result.errors.length > 0 ? "failed" : "success",
+      error: result.errors.length > 0 ? String(result.errors[0]).slice(0, 1_000) : null,
     });
     let scrapeAdvisory: JsonRecord | null = null;
     const shouldRequestScrapeAdvice = Boolean(
@@ -409,9 +379,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       signalRejectedExamples,
       ingestionWindow: window,
       warnings: result.warnings,
-      errors: effectiveErrors,
-      blockedReasons: suppressRunErrors ? result.errors : [],
-      ...(pausedReason ? { pausedReason } : {}),
+      errors: result.errors,
       skipped: false,
       durationMs: Date.now() - started,
       outcome: sourceOutcome,
@@ -443,23 +411,13 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       });
     }
 
-    for (const error of effectiveErrors) {
+    for (const error of result.errors) {
       await args.logger.logStep({
         runId: args.runId,
         level: "error",
         step: "ingestion",
         sourceId: source.id,
         message: `[${source.name}] ${error}`,
-      });
-    }
-    if (suppressRunErrors) {
-      await args.logger.logStep({
-        runId: args.runId,
-        level: "warning",
-        step: "ingestion",
-        sourceId: source.id,
-        message: `[${source.name}] ${pausedReason} (auto-backed off, not counted as run error)`,
-        payload: { skipReason: "source_blocked_backoff", blocked: true, pausedReason, nextAttemptAt: nextAttemptAt?.toISOString() ?? null },
       });
     }
 

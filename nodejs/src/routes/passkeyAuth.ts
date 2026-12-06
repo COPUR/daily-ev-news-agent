@@ -159,50 +159,6 @@ export function createPasskeyAuthRouter(overrides: PasskeyRouterOverrides = {}) 
     assertCeremonyRequestAllowed: overrides.assertCeremonyRequestAllowed || assertDefaultCeremonyRequestAllowed,
   };
 
-  router.get("/auth/passkeys", async (request, reply) => {
-    try {
-      assertEnabled(dependencies);
-      const session = await dependencies.authorizeRequest(request);
-      const service = dependencies.getService();
-      if (session.username !== service.ownerUsername) {
-        throw routeError(403, "passkey_subject_invalid", "Authenticated subject cannot manage passkeys");
-      }
-      const items = await service.listCredentials();
-      reply.json({ items, configuredCount: items.length });
-    } catch (error) {
-      sendPasskeyRouteError(request, reply, error);
-    }
-  });
-
-  router.delete("/auth/passkeys/:credentialId", async (request, reply) => {
-    try {
-      assertEnabled(dependencies);
-      const session = await dependencies.authorizeRequest(request);
-      const service = dependencies.getService();
-      if (session.username !== service.ownerUsername) {
-        throw routeError(403, "passkey_subject_invalid", "Authenticated subject cannot manage passkeys");
-      }
-      reply.json(await service.deleteCredential(request.params.credentialId));
-    } catch (error) {
-      sendPasskeyRouteError(request, reply, error);
-    }
-  });
-
-  router.post("/auth/passkeys/enrollment-code/redeem", async (request, reply) => {
-    try {
-      assertEnabled(dependencies);
-      dependencies.assertCeremonyRequestAllowed(request, "enrollment-code-redeem");
-      const redeemed = await dependencies.getService().redeemEnrollmentCode({
-        ...contextFor(request, dependencies),
-        code: request.body?.code,
-      });
-      const session = await dependencies.issueSession(redeemed.username, request);
-      reply.json({ ...redeemed, ...session, username: redeemed.username });
-    } catch (error) {
-      sendPasskeyRouteError(request, reply, error);
-    }
-  });
-
   router.get("/auth/passkeys/status", async (request, reply) => {
     try {
       assertEnabled(dependencies);

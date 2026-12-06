@@ -8,11 +8,7 @@ import {
   type Base64URLString,
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
-import {
-  PasskeyCounterRegressionError,
-  PasskeyVerificationFailedError,
-  type WebAuthnPort,
-} from "../../services/passkeyAuth/ports.js";
+import type { WebAuthnPort } from "../../services/passkeyAuth/ports.js";
 
 function transports(values: string[]): AuthenticatorTransportFuture[] {
   const allowed = new Set(["ble", "cable", "hybrid", "internal", "nfc", "smart-card", "usb"]);
@@ -43,19 +39,14 @@ export class SimpleWebAuthnAdapter implements WebAuthnPort {
   }
 
   async verifyRegistration(input: Parameters<WebAuthnPort["verifyRegistration"]>[0]) {
-    let verification;
-    try {
-      verification = await verifyRegistrationResponse({
-        response: input.response as RegistrationResponseJSON,
-        expectedChallenge: input.expectedChallenge,
-        expectedOrigin: input.expectedOrigin,
-        expectedRPID: input.expectedRpId,
-        requireUserPresence: true,
-        requireUserVerification: true,
-      });
-    } catch {
-      throw new PasskeyVerificationFailedError("Passkey registration verification failed");
-    }
+    const verification = await verifyRegistrationResponse({
+      response: input.response as RegistrationResponseJSON,
+      expectedChallenge: input.expectedChallenge,
+      expectedOrigin: input.expectedOrigin,
+      expectedRPID: input.expectedRpId,
+      requireUserPresence: true,
+      requireUserVerification: true,
+    });
     if (!verification.verified) return { verified: false, credential: null };
     const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
     return {
@@ -85,28 +76,19 @@ export class SimpleWebAuthnAdapter implements WebAuthnPort {
   }
 
   async verifyAuthentication(input: Parameters<WebAuthnPort["verifyAuthentication"]>[0]) {
-    let verification;
-    try {
-      verification = await verifyAuthenticationResponse({
-        response: input.response as AuthenticationResponseJSON,
-        expectedChallenge: input.expectedChallenge,
-        expectedOrigin: input.expectedOrigin,
-        expectedRPID: input.expectedRpId,
-        requireUserVerification: true,
-        credential: {
-          id: input.credential.credentialId as Base64URLString,
-          publicKey: new Uint8Array(input.credential.publicKey),
-          counter: input.credential.counter,
-          transports: transports(input.credential.transports),
-        },
-      });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (/counter value .* lower than expected/i.test(msg)) {
-        throw new PasskeyCounterRegressionError();
-      }
-      throw new PasskeyVerificationFailedError("Passkey authentication verification failed");
-    }
+    const verification = await verifyAuthenticationResponse({
+      response: input.response as AuthenticationResponseJSON,
+      expectedChallenge: input.expectedChallenge,
+      expectedOrigin: input.expectedOrigin,
+      expectedRPID: input.expectedRpId,
+      requireUserVerification: true,
+      credential: {
+        id: input.credential.credentialId as Base64URLString,
+        publicKey: new Uint8Array(input.credential.publicKey),
+        counter: input.credential.counter,
+        transports: transports(input.credential.transports),
+      },
+    });
     return {
       verified: verification.verified,
       newCounter: verification.authenticationInfo.newCounter,

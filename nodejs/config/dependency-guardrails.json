@@ -34,8 +34,6 @@
     "zod"
   ],
   "allowedDevDependencies": [
-    "@axe-core/playwright",
-    "@cucumber/cucumber",
     "@types/amqplib",
     "@types/cors",
     "@types/express",

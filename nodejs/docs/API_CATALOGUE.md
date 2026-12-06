@@ -119,9 +119,6 @@ configuration. OAuth2/DPoP enforcement still applies when that mode is enabled.
 
 | Method | Path | Protection | Purpose | Route module |
 | --- | --- | --- | --- | --- |
-| `GET` | `/auth/passkeys` | Active internal owner session | List registered passkey metadata (labeling virtual/test credentials; no public key bytes) | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
-| `DELETE` | `/auth/passkeys/:credentialId` | Active internal owner session | Remove a registered passkey credential by ID | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
-| `POST` | `/auth/passkeys/enrollment-code/redeem` | Private/loopback network + single-use SHA-256 hashed enrollment code + rate limit | Redeem a one-time owner enrollment code to unlock an owner session | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `GET` | `/auth/passkeys/status` | Exact allowed browser origin | Return credential count and local bootstrap availability without credential material | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/registration/options` | Local bootstrap for the first credential; active internal session thereafter | Create a one-use registration challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/registration/verify` | Challenge, exact origin/RP ID, user verification, and the same still-active subject/JTI for non-bootstrap enrollment | Verify attestation and persist only the public credential, counter, transports, and opaque user handle | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |

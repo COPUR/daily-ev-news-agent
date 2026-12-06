@@ -1,4 +1,3 @@
-import { env } from "../../config/env.js";
 import { postToX } from "../xPublisher.js";
 import { XPostRewriteAgent } from "./agent.js";
 import { MongooseNewsPublishingRepository } from "./mongooseAdapter.js";
@@ -22,8 +21,6 @@ export function newsPublishingService(): NewsPublishingService {
           },
         },
         preflight: { check: () => xOAuthService().preflight() },
-        publisherMode: env.PUBLISHER_MODE,
-        publisherLiveEnabled: env.PUBLISHER_LIVE_ENABLED,
       },
     );
   }

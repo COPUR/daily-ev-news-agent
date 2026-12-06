@@ -16,7 +16,6 @@ import { normalizeXHandle } from "../utils/x.js";
 import { buildXApiV2Request } from "../services/xApiV2.js";
 import { sendError } from "./http.js";
 import { summarizeSourceHealthLogs, type SourceHealthLog } from "../services/newsSources/health.js";
-import { platformAdminService } from "../services/platformAdmin/index.js";
 
 function parseSortDir(value: unknown): SortOrder {
   const raw = String(value ?? "").trim().toLowerCase();
@@ -57,12 +56,8 @@ function assertNoSecretsInJson(value: unknown, label: string) {
 
 export function createSourcesRouter() {
   const router = Router();
-  const authorizeSourceMutation = (request: Parameters<typeof router.use>[0] extends never ? never : any) =>
-    platformAdminService().authorizeSecretAdminAccess(request);
-
-  router.post("/x/api-request", async (request, reply) => {
+  router.post("/x/api-request", (request, reply) => {
     try {
-      await authorizeSourceMutation(request);
       reply.json(buildXApiV2Request((request.body ?? {}) as any));
     } catch (error) {
       sendError(reply, error);
@@ -175,7 +170,6 @@ export function createSourcesRouter() {
 
   router.post("/sources/test-scrape", async (request, reply) => {
     try {
-      await authorizeSourceMutation(request);
       const body = (request.body || {}) as Record<string, unknown>;
       const sourceId = String(body.sourceId ?? "");
       const existing = mongoose.isValidObjectId(sourceId)
@@ -263,7 +257,6 @@ export function createSourcesRouter() {
 
   router.post("/sources", async (request, reply) => {
     try {
-      await authorizeSourceMutation(request);
       const payload = request.body as any;
       const existing = await SourceModel.exists({ name: payload.name });
       if (existing) {
@@ -292,7 +285,6 @@ export function createSourcesRouter() {
 
   router.put("/sources/:sourceId", async (request, reply) => {
     try {
-      await authorizeSourceMutation(request);
       const sourceId = String(request.params.sourceId);
       const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
       if (!source) {
@@ -452,36 +444,26 @@ export function createSourcesRouter() {
   });
 
   router.post("/sources/:sourceId/toggle", async (request, reply) => {
-    try {
-      await authorizeSourceMutation(request);
-      const sourceId = String(request.params.sourceId);
-      const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
-      if (!source) {
-        return reply.status(404).json({ detail: "Source not found" });
-      }
-
-      const enabled = ["true", "1", "yes"].includes(String(request.query.enabled ?? "").toLowerCase());
-      const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: { enabled } }, { returnDocument: "after" }).lean();
-      reply.json(parseSource(updated));
-    } catch (error) {
-      sendError(reply, error);
+    const sourceId = String(request.params.sourceId);
+    const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
+    if (!source) {
+      return reply.status(404).json({ detail: "Source not found" });
     }
+
+    const enabled = ["true", "1", "yes"].includes(String(request.query.enabled ?? "").toLowerCase());
+    const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: { enabled } }, { returnDocument: "after" }).lean();
+    reply.json(parseSource(updated));
   });
 
   router.delete("/sources/:sourceId", async (request, reply) => {
-    try {
-      await authorizeSourceMutation(request);
-      const sourceId = String(request.params.sourceId);
-      const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
-      if (!source) {
-        return reply.status(404).json({ detail: "Source not found" });
-      }
-
-      await SourceModel.deleteOne({ _id: sourceId });
-      reply.json({ deleted: true, sourceId });
-    } catch (error) {
-      sendError(reply, error);
+    const sourceId = String(request.params.sourceId);
+    const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() : null;
+    if (!source) {
+      return reply.status(404).json({ detail: "Source not found" });
     }
+
+    await SourceModel.deleteOne({ _id: sourceId });
+    reply.json({ deleted: true, sourceId });
   });
 
   return router;

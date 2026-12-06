@@ -1,5 +1,5 @@
-export type PasskeyCeremony = "registration" | "authentication" | "enrollment_code";
-export type PasskeyAuthorization = "bootstrap" | "session" | "enrollment_code";
+export type PasskeyCeremony = "registration" | "authentication";
+export type PasskeyAuthorization = "bootstrap" | "session";
 
 export type PasskeySessionAuthorization = {
   username: string;
@@ -10,20 +10,6 @@ export class PasskeyCredentialConflictError extends Error {
   constructor() {
     super("Passkey credential already exists");
     this.name = "PasskeyCredentialConflictError";
-  }
-}
-
-export class PasskeyCounterRegressionError extends Error {
-  constructor(message = "Passkey signature counter did not advance") {
-    super(message);
-    this.name = "PasskeyCounterRegressionError";
-  }
-}
-
-export class PasskeyVerificationFailedError extends Error {
-  constructor(message = "Passkey verification failed") {
-    super(message);
-    this.name = "PasskeyVerificationFailedError";
   }
 }
 
@@ -61,10 +47,8 @@ export interface PasskeyRepositoryPort {
   countCredentials(): Promise<number>;
   findUserHandle(username: string): Promise<string | null>;
   listCredentialsByRpId(rpId: string): Promise<PasskeyCredentialRecord[]>;
-  listCredentialsByUsername?(username: string): Promise<PasskeyCredentialRecord[]>;
   findCredential(credentialId: string): Promise<PasskeyCredentialRecord | null>;
   createCredential(credential: PasskeyCredentialRecord): Promise<void>;
-  deleteCredential?(credentialId: string, username: string): Promise<boolean>;
   updateCredentialUsage(
     credentialId: string,
     expectedCounter: number,

@@ -379,7 +379,7 @@ export class MongoPipelineOperationsRepository implements PipelineOperationsRepo
     }).select({ commandId: 1, runId: 1, eventId: 1 }).sort({ acceptedAt: 1, commandId: 1 }).limit(20).lean();
     let reconciled = 0;
     for (const item of active) {
-      const run = await PipelineRunModel.findById(item.runId).select({ status: 1, traceId: 1, "summary.failure.code": 1 }).lean();
+      const run = await PipelineRunModel.findById(item.runId).select({ status: 1, traceId: 1 }).lean();
       if (!run) {
         const delivery = await EventOutboxModel.findOne({ eventId: item.eventId }).select({ status: 1 }).lean();
         if ((delivery as any)?.status !== "dead") continue;
@@ -393,9 +393,8 @@ export class MongoPipelineOperationsRepository implements PipelineOperationsRepo
             ? "partial"
             : "failed";
       const terminal = nextStatus !== "running";
-      const explicitFailureCode = runStatus === "failed" ? (run as any)?.summary?.failure?.code : null;
       const reasonCode = run
-        ? (explicitFailureCode ? String(explicitFailureCode) : `pipeline_run_${runStatus}`)
+        ? `pipeline_run_${runStatus}`
         : "pipeline_outbox_dead";
       const changed = await withMongoTransaction(async (session) => {
         const command = await PipelineOperationCommandModel.findOne({

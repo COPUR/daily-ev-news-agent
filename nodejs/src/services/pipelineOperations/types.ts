@@ -5,11 +5,6 @@ export const PIPELINE_OPERATION_MAX_SOURCES = 20;
 export const PIPELINE_OPERATION_COOLDOWN_SECONDS = 300;
 export const PIPELINE_OPERATION_RATE_LIMIT_PER_HOUR = 6;
 
-export function getPipelineOperationMaxSources(): number {
-  const parsed = Number(process.env.PIPELINE_OPERATION_MAX_SOURCES ?? PIPELINE_OPERATION_MAX_SOURCES);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 200 ? parsed : PIPELINE_OPERATION_MAX_SOURCES;
-}
-
 export type PipelineOperation = "trigger" | "retry_failed_sources";
 export type PipelineOperationCommandStatus =
   | "accepted"

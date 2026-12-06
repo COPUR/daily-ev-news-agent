@@ -8,7 +8,6 @@ import {
 
 type RuntimeSecurityConfiguration = {
   NODE_ENV: string;
-  AUTH_MODE?: string;
   APP_PORT?: number;
   INTERNAL_METRICS_ENABLED?: boolean;
   INTERNAL_METRICS_HOST?: string;
@@ -27,9 +26,6 @@ type RuntimeSecurityConfiguration = {
   INTERNAL_AUTH_USERNAME?: string;
   INTERNAL_AUTH_PASSWORD?: string;
   INTERNAL_AUTH_PASSWORD_HASH?: string;
-  INTERNAL_AUTH_TEST_USERNAME?: string;
-  INTERNAL_AUTH_TEST_PASSWORD?: string;
-  INTERNAL_AUTH_TEST_PASSWORD_HASH?: string;
   INTERNAL_AUTH_JWT_SECRET?: string;
   INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK?: boolean;
   INTERNAL_AUTH_PASSKEY_ENABLED?: boolean;
@@ -267,16 +263,7 @@ export function productionSecurityConfigurationErrors(config: RuntimeSecurityCon
   for (const mongoError of mongoValidation.errors) {
     errors.push(mongoError);
   }
-  if (String(config.AUTH_MODE || "").trim().toLowerCase() === "local-issuer") {
-    errors.push("AUTH_MODE=local-issuer is forbidden in production");
-  }
   if (String(config.INTERNAL_AUTH_PASSWORD || "").trim()) errors.push("INTERNAL_AUTH_PASSWORD plaintext mode is forbidden");
-  if (String(config.INTERNAL_AUTH_TEST_PASSWORD || "").trim()) {
-    errors.push("INTERNAL_AUTH_TEST_PASSWORD plaintext test operator mode is forbidden in production");
-  }
-  if (String(config.INTERNAL_AUTH_TEST_PASSWORD_HASH || "").trim()) {
-    errors.push("INTERNAL_AUTH_TEST_PASSWORD_HASH test operator mode is forbidden in production");
-  }
   const username = String(config.INTERNAL_AUTH_USERNAME || "").trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/.test(username) || hasDeploymentPlaceholder(username)) {
     errors.push("INTERNAL_AUTH_USERNAME must be an explicit safe operator identity");

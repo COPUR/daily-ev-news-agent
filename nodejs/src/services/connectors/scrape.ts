@@ -235,9 +235,7 @@ export async function fetchScrape(
   const linkLimit = Math.max(1, Math.min(Number(sourceConfig.linkLimit ?? 25), 100));
   const fallbackSelectors = Array.isArray(sourceConfig.fallbackSelectors)
     ? sourceConfig.fallbackSelectors.map(String).map((value: string) => value.trim()).filter(Boolean)
-    : selectors.length > 0
-      ? ["article a[href]"]
-      : ["article a[href]", "main a[href]"];
+    : ["article a[href]", "main a[href]", "a[href]"];
   const scrapeRssFallback = sourceConfig.scrapeRssFallback === undefined ? true : Boolean(sourceConfig.scrapeRssFallback);
   const rssFallbackUrls = Array.isArray(sourceConfig.rssFallbackUrls)
     ? [...new Set(sourceConfig.rssFallbackUrls.map(String).map((value: string) => value.trim()).filter(Boolean))].slice(0, 5)
@@ -295,8 +293,6 @@ export async function fetchScrape(
     return false;
   };
 
-  const listPageFailures: string[] = [];
-
   for (const listUrl of listUrls.slice(0, 3)) {
     if (!(await canFetch(listUrl))) {
       warnings.push(`robots_audit:list_disallowed:${listUrl}`);
@@ -316,7 +312,7 @@ export async function fetchScrape(
     if (extracted.blocked) {
       warnings.push(`source_blocked:${listUrl}:${extracted.blockedReason ?? "unknown"}`);
       if (scrapeRssFallback && await tryConfiguredRssFallback(listUrl)) break;
-      listPageFailures.push(listUrl);
+      errors.push(`Could not fetch list page: ${listUrl}`);
       continue;
     }
 
@@ -375,7 +371,7 @@ export async function fetchScrape(
         return String(payload.listUrl ?? "") === listUrl && String(payload.via ?? "") === "rss_fallback";
       });
       if (!alreadyAddedFromRss) {
-        listPageFailures.push(listUrl);
+        errors.push(`Could not fetch list page: ${listUrl}`);
       }
       continue;
     }
@@ -459,16 +455,6 @@ export async function fetchScrape(
         summary: undefined,
         payload: { sourceName, listUrl },
       });
-    }
-  }
-
-  if (records.length === 0) {
-    for (const failedUrl of listPageFailures) {
-      errors.push(`Could not fetch list page: ${failedUrl}`);
-    }
-  } else {
-    for (const failedUrl of listPageFailures) {
-      warnings.push(`list_url_fallback_used:${failedUrl}`);
     }
   }
 
