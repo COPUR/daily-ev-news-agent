@@ -8895,11 +8895,11 @@ async function followPipelineRun(runId) {
       if (label) label.textContent = "Pipeline running (waiting for backend...)";
       if (meta) meta.textContent = `backend/tracking error · runId=${runId}`;
 
-      const missingAcceptedRun = Number(error?.httpStatus) === 404 && consecutiveFailures >= 3;
+      const missingAcceptedRun = Number(error?.httpStatus) === 404 && consecutiveFailures >= 8;
       const trackingExhausted = consecutiveFailures >= 12;
       if (missingAcceptedRun || trackingExhausted) {
         const reason = missingAcceptedRun
-          ? "Accepted pipeline run cannot be found after three checks."
+          ? "Accepted pipeline run cannot be found after repeated checks."
           : "Pipeline tracking stopped after repeated backend failures.";
         appendPipelineLog(`ERROR: ${reason} runId=${runId} detail=${pipelineClientErrorDetail(error)}`);
         if (label) label.textContent = "Pipeline tracking failed";

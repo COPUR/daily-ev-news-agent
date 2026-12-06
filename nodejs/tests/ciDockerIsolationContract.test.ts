@@ -84,4 +84,23 @@ describe("CI Docker isolation and dynamic port contract", () => {
     expect(haRun?.run).toContain("down -v");
     expect(haRun?.run).toContain("docker rm -f");
   });
+
+  it("provisions and cleans up an ephemeral Kafka broker for Cumulative BDD regression", () => {
+    const raw = fs.readFileSync(ciWorkflowPath, "utf8");
+    const doc = parseDocument(raw).toJS() as {
+      jobs?: Record<string, { steps?: Array<{ name?: string; if?: string; run?: string }> }>;
+    };
+    const qualitySteps = doc.jobs?.quality?.steps ?? [];
+    const bddStep = qualitySteps.find((step) => step.name === "Cumulative BDD regression (@mvp or @mvp2)");
+    const stopKafkaBdd = qualitySteps.find((step) => step.name === "Stop cumulative BDD Kafka");
+
+    expect(bddStep?.run).toContain("EVENTING_KAFKA_CONTAINER");
+    expect(bddStep?.run).toContain("EVENTING_KAFKA_PORT");
+    expect(bddStep?.run).toContain("EVENTING_KAFKA_MEMORY");
+    expect(bddStep?.run).toContain("KAFKA_BROKERS_CSV");
+    expect(bddStep?.run).toContain("eventing:kafka:up");
+    expect(bddStep?.run).toContain("pipeline.operation.requested.v1");
+    expect(stopKafkaBdd?.if).toBe("always()");
+    expect(stopKafkaBdd?.run).toContain("docker rm -f");
+  });
 });
