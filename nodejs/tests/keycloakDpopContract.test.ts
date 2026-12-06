@@ -136,4 +136,16 @@ describe("local Keycloak DPoP contract", () => {
     expect(compose).not.toMatch(/^\s+KEYCLOAK_ADMIN(?:_PASSWORD)?:/m);
     expect(compose).not.toMatch(/^\s+-\s*["']?8080:8080/m);
   });
+
+  it("tunes ephemeral integration Postgres against DinD fsync stalls without altering dev compose", () => {
+    const runnerScript = fs.readFileSync(
+      path.join(repositoryRoot, "scripts/run_keycloak_dpop_integration.sh"),
+      "utf8",
+    );
+    expect(runnerScript).toContain("fsync=off");
+    expect(runnerScript).toContain("synchronous_commit=off");
+    expect(runnerScript).toContain("full_page_writes=off");
+    expect(runnerScript).toContain("mem_limit: 1280m");
+    expect(runnerScript).toContain("rm -f");
+  });
 });
