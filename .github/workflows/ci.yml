@@ -20,7 +20,6 @@ jobs:
     runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 60
     env:
-      MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_ci?replicaSet=rs0
       MONGODB_REQUIRE_REPLICA_SET: "true"
       MONGODB_AUTO_INDEX: "false"
     defaults:
@@ -115,29 +114,39 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
-          docker rm -f mongodb-ci >/dev/null 2>&1 || true
-          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          set -euo pipefail
+          MONGO_CI_CONTAINER="mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          echo "MONGO_CI_CONTAINER=${MONGO_CI_CONTAINER}" >> "$GITHUB_ENV"
+          docker rm -f "${MONGO_CI_CONTAINER}" mongodb-ci >/dev/null 2>&1 || true
+          docker run --detach --name "${MONGO_CI_CONTAINER}" --publish 127.0.0.1::27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          MONGO_CI_PORT="$(docker port "${MONGO_CI_CONTAINER}" 27017/tcp | head -n1 | sed 's/.*://')"
+          if [ -z "${MONGO_CI_PORT}" ]; then
+            docker logs "${MONGO_CI_CONTAINER}" || true
+            exit 1
+          fi
           ready=0
           for i in $(seq 1 60); do
-            if docker exec mongodb-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
-            if ! docker inspect -f '{{.State.Running}}' mongodb-ci | grep -q true; then
-              docker logs mongodb-ci || true
+            if ! docker inspect -f '{{.State.Running}}' "${MONGO_CI_CONTAINER}" | grep -q true; then
+              docker logs "${MONGO_CI_CONTAINER}" || true
               exit 1
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
-            docker logs mongodb-ci || true
+            docker logs "${MONGO_CI_CONTAINER}" || true
             exit 1
           fi
-          docker exec mongodb-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_CI_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec mongodb-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
+          echo "MONGO_CI_PORT=${MONGO_CI_PORT}" >> "$GITHUB_ENV"
+          echo "MONGODB_URI=mongodb://127.0.0.1:${MONGO_CI_PORT}/daily_ev_news_agent_ci?replicaSet=rs0&directConnection=true" >> "$GITHUB_ENV"
 
       - name: Create MongoDB indexes and reconcile
         run: |
@@ -331,7 +340,7 @@ jobs:
 
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f mongodb-ci || true
+        run: docker rm -f "${MONGO_CI_CONTAINER:-}" "mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-ci >/dev/null 2>&1 || true
 
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
@@ -390,33 +399,57 @@ jobs:
           sed -i 's/^EVENT_BROKER_GUARDRAIL_MODE=.*/EVENT_BROKER_GUARDRAIL_MODE=strict/' .env
 
       - name: Start local Kafka
-        run: npm run eventing:kafka:up
+        run: |
+          set -euo pipefail
+          EVENTING_KAFKA_CONTAINER="daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}"
+          EVENTING_KAFKA_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          echo "EVENTING_KAFKA_CONTAINER=${EVENTING_KAFKA_CONTAINER}" >> "$GITHUB_ENV"
+          echo "EVENTING_KAFKA_PORT=${EVENTING_KAFKA_PORT}" >> "$GITHUB_ENV"
+          docker rm -f "${EVENTING_KAFKA_CONTAINER}" daily-ev-kafka >/dev/null 2>&1 || true
+          if grep -q '^KAFKA_BROKERS_CSV=' .env; then
+            sed -i "s|^KAFKA_BROKERS_CSV=.*|KAFKA_BROKERS_CSV=127.0.0.1:${EVENTING_KAFKA_PORT}|" .env
+          else
+            echo "KAFKA_BROKERS_CSV=127.0.0.1:${EVENTING_KAFKA_PORT}" >> .env
+          fi
+          EVENTING_KAFKA_CONTAINER="${EVENTING_KAFKA_CONTAINER}" EVENTING_KAFKA_PORT="${EVENTING_KAFKA_PORT}" npm run eventing:kafka:up
 
       - name: Start MongoDB replica set
         run: |
-          docker rm -f mongodb-eventing-ci >/dev/null 2>&1 || true
-          docker run --detach --name mongodb-eventing-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          set -euo pipefail
+          MONGO_EVENTING_CONTAINER="mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          echo "MONGO_EVENTING_CONTAINER=${MONGO_EVENTING_CONTAINER}" >> "$GITHUB_ENV"
+          docker rm -f "${MONGO_EVENTING_CONTAINER}" mongodb-eventing-ci >/dev/null 2>&1 || true
+          docker run --detach --name "${MONGO_EVENTING_CONTAINER}" --publish 127.0.0.1::27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          MONGO_EVENTING_PORT="$(docker port "${MONGO_EVENTING_CONTAINER}" 27017/tcp | head -n1 | sed 's/.*://')"
+          if [ -z "${MONGO_EVENTING_PORT}" ]; then
+            docker logs "${MONGO_EVENTING_CONTAINER}" || true
+            exit 1
+          fi
           ready=0
           for i in $(seq 1 60); do
-            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
-            if ! docker inspect -f '{{.State.Running}}' mongodb-eventing-ci | grep -q true; then
-              docker logs mongodb-eventing-ci || true
+            if ! docker inspect -f '{{.State.Running}}' "${MONGO_EVENTING_CONTAINER}" | grep -q true; then
+              docker logs "${MONGO_EVENTING_CONTAINER}" || true
               exit 1
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
-            docker logs mongodb-eventing-ci || true
+            docker logs "${MONGO_EVENTING_CONTAINER}" || true
             exit 1
           fi
-          docker exec mongodb-eventing-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_EVENTING_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
+          MONGO_URI_VALUE="mongodb://127.0.0.1:${MONGO_EVENTING_PORT}/daily_ev_news_agent?replicaSet=rs0&directConnection=true"
+          echo "MONGODB_URI=${MONGO_URI_VALUE}" >> "$GITHUB_ENV"
+          echo "MONGODB_REQUIRE_REPLICA_SET=true" >> "$GITHUB_ENV"
+          sed -i "s|^MONGODB_URI=.*|MONGODB_URI=${MONGO_URI_VALUE}|" .env
 
       - name: Initialize eventing stack
         run: npm run eventing:init
@@ -437,11 +470,13 @@ jobs:
 
       - name: Stop local Kafka
         if: always()
-        run: npm run eventing:kafka:down
+        run: |
+          npm run eventing:kafka:down || true
+          docker rm -f "${EVENTING_KAFKA_CONTAINER:-}" "daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-kafka >/dev/null 2>&1 || true
 
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f mongodb-eventing-ci || true
+        run: docker rm -f "${MONGO_EVENTING_CONTAINER:-}" "mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-eventing-ci >/dev/null 2>&1 || true
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)

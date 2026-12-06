@@ -118,7 +118,7 @@ function startKafka() {
     "--kafka-addr",
     "PLAINTEXT://0.0.0.0:9092",
     "--advertise-kafka-addr",
-    "PLAINTEXT://127.0.0.1:9092",
+    `PLAINTEXT://127.0.0.1:${KAFKA_PORT}`,
   ];
   const started = run("docker", args);
   requireOk(started, "failed to start kafka container");
