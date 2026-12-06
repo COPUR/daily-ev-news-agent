@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_RE = /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|bearer[_-]?token|token|secret|password)($|_)/i;
-const KNOWN_TOKEN_RE = /(hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
+const KNOWN_TOKEN_RE = /(?<![A-Za-z0-9-])(?:hf_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})/;
 const JWT_RE = /[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}/;
 const BASE64ISH_RE = /[A-Za-z0-9%+/_=-]{48,}/;
 

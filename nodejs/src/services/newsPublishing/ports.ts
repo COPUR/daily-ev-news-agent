@@ -35,6 +35,17 @@ export type XPublishingPreflight = {
   username: string;
   scopes: string[];
   accessTokenExpiresAt: string;
+  mode?: "dry-run" | "live";
+  dryRun?: boolean;
+};
+
+export type DryRunPublishReceipt = {
+  mode: "dry-run";
+  posted: false;
+  id: string;
+  rendered: string;
+  wouldPostTo: string;
+  ts: string;
 };
 
 export type PostedNewsRecord = {

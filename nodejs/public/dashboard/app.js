@@ -475,7 +475,11 @@ async function loadSetupRuntimeConfig() {
   const connectBtn = document.getElementById("setupXConnectBtn");
   if (connectBtn) connectBtn.textContent = `Connect @${expectedHandle} with X`;
   setValue("setupXOAuthClientId", config.get("TWITTER_OAUTH2_CLIENT_ID") || "");
-  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || "http://127.0.0.1:8000/oauth/x/callback");
+  const defaultRedirectOrigin = typeof window !== "undefined" && window.location?.origin && window.location.origin !== "null"
+    ? window.location.origin
+    : "";
+  const derivedCallbackUri = defaultRedirectOrigin ? `${defaultRedirectOrigin}/oauth/x/callback` : "/oauth/x/callback";
+  setValue("setupXOAuthRedirectUri", config.get("TWITTER_OAUTH2_REDIRECT_URI") || derivedCallbackUri);
   syncSetupProviderFields();
 
   const providerReady = provider === "none" || !providerDetails.secretKey || secret.get(providerDetails.secretKey);
@@ -1166,8 +1170,16 @@ function isInternalProtectedPath(pathname) {
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
     || cleanPath === "/scheduler/jobs"
     || cleanPath.startsWith("/scheduler/jobs/")
+    || cleanPath === "/sources"
+    || cleanPath.startsWith("/sources/")
+    || cleanPath === "/x/api-request"
     || cleanPath === "/auth/passkeys/registration/options"
-    || cleanPath === "/auth/passkeys/registration/verify";
+    || cleanPath === "/auth/passkeys/registration/verify"
+    || cleanPath === "/auth/passkeys"
+    || (cleanPath.startsWith("/auth/passkeys/")
+      && cleanPath !== "/auth/passkeys/status"
+      && !cleanPath.startsWith("/auth/passkeys/authentication/")
+      && cleanPath !== "/auth/passkeys/enrollment-code/redeem");
 }
 
 function renderInternalAuthStatus(message) {
@@ -1223,6 +1235,18 @@ function syncInternalAuthUi() {
       ? "Continue on localhost"
       : passkeyConfigured ? "Add another passkey" : "Create first passkey";
   });
+  const enrollmentCodeBtn = document.getElementById("passkeyEnrollmentCodeBtn");
+  enrollmentCodeBtn?.addEventListener("click", async () => {
+    try {
+      await redeemPasskeyEnrollmentCode();
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
+    } catch (error) {
+      const message = passkeyErrorMessage(error);
+      renderPasskeyReadiness(message, "error");
+      renderAdministrationAuthStatus(`Enrollment unlock failed: ${message}`);
+    }
+  });
+
   logoutButtons.forEach((button) => {
     button.disabled = !hasToken;
   });
@@ -1404,6 +1428,10 @@ async function refreshPasskeyStatus() {
 function passkeyErrorMessage(error) {
   if (error?.name === "NotAllowedError") return "Passkey prompt was cancelled or timed out.";
   if (error?.name === "InvalidStateError") return "This passkey is already registered on the authenticator.";
+  if (error?.apiCode === "passkey_counter_regression") {
+    return "This passkey could not be verified; it may be a copied authenticator. Use another passkey.";
+  }
+  if (error?.apiDetail) return String(error.apiDetail);
   return String(error instanceof Error ? error.message : error);
 }
 
@@ -1471,10 +1499,98 @@ async function registerPasskey() {
       }),
     });
     renderPasskeyReadiness("Passkey created. Use it to unlock the operator session.", "success");
+    await refreshAdminPasskeyList();
     return await refreshPasskeyStatus();
   } finally {
     state.passkeyAuth.busy = false;
     syncInternalAuthUi();
+  }
+}
+
+async function redeemPasskeyEnrollmentCode() {
+  if (state.passkeyAuth.canonicalUrl) {
+    window.location.assign(state.passkeyAuth.canonicalUrl);
+    return null;
+  }
+  const input = document.getElementById("passkeyEnrollmentCodeInput");
+  const code = String(input?.value || "").trim();
+  if (!code) throw new Error("Enter the one-time owner enrollment code.");
+  state.passkeyAuth.busy = true;
+  renderPasskeyReadiness("Verifying owner enrollment code...");
+  syncInternalAuthUi();
+  try {
+    const session = await fetchJson("/auth/passkeys/enrollment-code/redeem", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+      skipInternalAuth: true,
+    });
+    if (!session?.token) throw new Error("Enrollment code response is missing a session token.");
+    if (input) input.value = "";
+    setInternalAuthSession(session);
+    renderPasskeyReadiness("Owner enrollment unlocked. Add your passkey or manage credentials below.", "success");
+    await refreshPasskeyStatus();
+    await refreshAdminPasskeyList();
+    return session;
+  } finally {
+    state.passkeyAuth.busy = false;
+    syncInternalAuthUi();
+  }
+}
+
+async function refreshAdminPasskeyList() {
+  const root = document.getElementById("adminPasskeyList");
+  if (!root) return;
+  root.replaceChildren();
+  if (!hasActiveInternalAuthSession(state.internalAuth)) {
+    return;
+  }
+  try {
+    const res = await fetchJson("/auth/passkeys");
+    const items = Array.isArray(res?.items) ? res.items : [];
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No passkeys registered yet.";
+      root.append(empty);
+      return;
+    }
+    const list = document.createElement("ul");
+    list.className = "passkey-credential-list";
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.className = "passkey-credential-item";
+      const label = document.createElement("span");
+      const tags = [];
+      if (item.isTestCredential) tags.push("TEST");
+      if (item.bootstrapCredential) tags.push("bootstrap");
+      const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
+      label.textContent = `${item.displayName || "Passkey"}${suffix} (${item.rpId})`;
+      li.append(label);
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.textContent = "Remove";
+      removeBtn.dataset.removePasskeyId = String(item.credentialId || "");
+      removeBtn.addEventListener("click", async () => {
+        removeBtn.disabled = true;
+        try {
+          await fetchJson(`/auth/passkeys/${encodeURIComponent(String(item.credentialId || ""))}`, { method: "DELETE" });
+          await refreshPasskeyStatus();
+          await refreshAdminPasskeyList();
+        } catch (error) {
+          renderPasskeyReadiness(passkeyErrorMessage(error), "error");
+        } finally {
+          removeBtn.disabled = false;
+        }
+      });
+      li.append(removeBtn);
+      list.append(li);
+    }
+    root.append(list);
+  } catch (error) {
+    const err = document.createElement("p");
+    err.className = "muted";
+    err.textContent = `Unable to list passkeys: ${passkeyErrorMessage(error)}`;
+    root.append(err);
   }
 }
 
@@ -1499,7 +1615,10 @@ async function fetchJson(path, options = {}) {
   }
   const headers = { ...baseHeaders };
   if (protectedRequest && hasActiveInternalAuthSession(state.internalAuth)) {
-    headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+    if (state.authPolicy?.oauthDpopEnabled) {
+      headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    }
   }
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), Number(timeoutMs) || 30_000);
@@ -2166,14 +2285,14 @@ function renderRunsTable(page) {
             const duration = durationMs != null && Number.isFinite(durationMs) ? `${Math.round(durationMs / 100) / 10}s` : "";
             return `
               <tr>
-                <td class="mono"><code>${escapeHtml(String(row.id || "").slice(0, 12))}...</code></td>
+                <td class="mono"><code>${escapeHtml(String(row.id ?? row._id ?? "").slice(0, 12))}...</code></td>
                 <td><span class="status-chip status-${escapeHtml(String(row.status || ""))}">${escapeHtml(String(row.status || ""))}</span></td>
                 <td>${escapeHtml(startedAt)}</td>
                 <td>${escapeHtml(finishedAt)}</td>
                 <td class="mono">${escapeHtml(duration)}</td>
                 <td class="mono">${escapeHtml(String(ingested))}</td>
                 <td class="mono">${escapeHtml(String(errors))}</td>
-                <td><button type="button" data-inspect-run="${escapeHtml(String(row.id || ""))}">Inspect</button></td>
+                <td><button type="button" data-inspect-run="${escapeHtml(String(row.id ?? row._id ?? ""))}">Inspect</button></td>
               </tr>
             `;
           }).join("")}
@@ -2236,16 +2355,25 @@ function renderRunTrace(trace, proposals) {
   if (!root) return;
   if (subtitle) subtitle.textContent = `${trace.run.status} · ${trace.run.id}`;
 
-  const timeline = (trace.stages || []).map((stage) => `
+  const timeline = (trace.stages || []).map((stage) => {
+    const skippedRankNote = stage.id === "post_generation" && stage.status === "skipped" && Number(trace?.run?.counts?.selected || 0) === 0
+      ? "<small class=\"muted\">no new stories since the last run</small>"
+      : "";
+    const durationMeta = stage.id === "ingestion" && stage.summedSourceDurationMs != null
+      ? `${stage.durationMs}ms wall-clock (sources summed: ${stage.summedSourceDurationMs}ms)`
+      : stage.durationMs == null ? "-" : `${stage.durationMs}ms`;
+    return `
     <article class="run-trace-stage trace-stage-${escapeHtml(stage.status)}">
       <div class="trace-stage-index">${escapeHtml(traceStageLabel(stage.id))}</div>
       <strong>${escapeHtml(stage.status)}</strong>
-      <span>${escapeHtml(stage.durationMs == null ? "-" : `${stage.durationMs}ms`)}</span>
+      <span>${escapeHtml(durationMeta)}</span>
+      ${skippedRankNote}
       <small>${escapeHtml(String(stage.logCount || 0))} logs · ${escapeHtml(String(stage.errorCount || 0))} errors</small>
       ${stage.logs?.length ? `<details><summary>Evidence</summary><div class="trace-log-list">${stage.logs.map((log) => `
         <div class="trace-log-row"><time>${escapeHtml(log.ts ? formatDateTime(log.ts) : "-")}</time><span class="status-chip">${escapeHtml(log.level)}</span><span>${escapeHtml(log.message)}</span>${log.sourceId ? `<code>${escapeHtml(log.sourceId)}</code>` : ""}</div>
       `).join("")}</div></details>` : ""}
-    </article>`).join("");
+    </article>`;
+  }).join("");
 
   const advisories = (trace.advisories || []).map((advisory, index) => {
     const proposal = proposals.find((item) => item.runId === trace.run.id && item.sourceId === advisory.sourceId);
@@ -4887,7 +5015,7 @@ function renderDebuggerEvidence() {
   const latestRun = state.debugger.latestRun;
   const logs = state.debugger.logs;
   const runSummary = latestRun
-    ? `<dl class="wizard-summary"><div><dt>Run</dt><dd class="mono">${escapeHtml(String(latestRun.id || ""))}</dd></div><div><dt>Status</dt><dd>${escapeHtml(String(latestRun.status || ""))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(formatDateTime(latestRun.startedAt))}</dd></div><div><dt>Errors</dt><dd>${escapeHtml(String(latestRun.errorsCount ?? 0))}</dd></div></dl>`
+    ? `<dl class="wizard-summary"><div><dt>Run</dt><dd class="mono">${escapeHtml(String(latestRun.id ?? latestRun._id ?? ""))}</dd></div><div><dt>Status</dt><dd>${escapeHtml(String(latestRun.status || ""))}</dd></div><div><dt>Started</dt><dd>${escapeHtml(formatDateTime(latestRun.startedAt))}</dd></div><div><dt>Errors</dt><dd>${escapeHtml(String(latestRun.errorsCount ?? 0))}</dd></div></dl>`
     : `<p class="muted">No pipeline run recorded.</p>`;
   const logRows = logs.length
     ? `<div class="table"><table><thead><tr><th>time</th><th>level</th><th>step</th><th>message</th></tr></thead><tbody>${logs.map((log) => `
@@ -4950,7 +5078,7 @@ function renderAdministrationScheduler(items) {
   root.innerHTML = `<div class="table"><table><thead><tr><th>job</th><th>cron (UTC)</th><th>enabled</th><th>last run</th><th>last error</th><th>actions</th></tr></thead><tbody>${items.map((item) => `
     <tr data-admin-scheduler-job="${escapeHtml(String(item.id || ""))}">
       <td><strong>${escapeHtml(String(item.label || item.id || ""))}</strong><div class="muted mono">${escapeHtml(String(item.id || ""))}</div></td>
-      <td><input data-admin-scheduler-expression value="${escapeHtml(String(item.expression || ""))}" /></td>
+      <td><input data-admin-scheduler-expression aria-label="Cron expression for ${escapeHtml(String(item.label || item.id || "scheduler job"))}" value="${escapeHtml(String(item.expression || ""))}" /></td>
       <td><label class="inline-check"><input type="checkbox" data-admin-scheduler-enabled ${item.enabled ? "checked" : ""} /> <span>${item.enabled ? "enabled" : "disabled"}</span></label></td>
       <td class="mono">${item.lastRunAt ? escapeHtml(formatDateTime(item.lastRunAt)) : "-"}</td>
       <td>${escapeHtml(truncateText(item.lastError || "-", 140))}</td>
@@ -5051,10 +5179,11 @@ async function refreshAdministrationRuntime() {
 async function refreshAdministration() {
   syncInternalAuthUi();
   if (!state.internalAuth.token) {
+    await refreshAdminPasskeyList();
     setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
     return;
   }
-  await Promise.all([refreshAdministrationScheduler(), refreshAdministrationRuntime()]);
+  await Promise.all([refreshAdministrationScheduler(), refreshAdministrationRuntime(), refreshAdminPasskeyList()]);
   setWizardStep("administration", ADMINISTRATION_WIZARD_STEPS, state.administration.step);
 }
 
@@ -5313,6 +5442,18 @@ function bindAdminActions() {
         renderAdministrationAuthStatus(`Passkey enrollment failed: ${message}`);
       }
     });
+  });
+
+  const enrollmentCodeBtn = document.getElementById("passkeyEnrollmentCodeBtn");
+  enrollmentCodeBtn?.addEventListener("click", async () => {
+    try {
+      await redeemPasskeyEnrollmentCode();
+      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
+    } catch (error) {
+      const message = passkeyErrorMessage(error);
+      renderPasskeyReadiness(message, "error");
+      renderAdministrationAuthStatus(`Enrollment unlock failed: ${message}`);
+    }
   });
 
   logoutButtons.forEach((button) => {
@@ -6924,12 +7065,13 @@ function renderCompactHitlPublishing({
         <span>newsletter</span><code>${escapeHtml(context.documentId)}</code>
         <span>collection</span><code>${escapeHtml(context.collectionId)}</code>
         <span>editorial approval</span><span>${escapeHtml(context.approvalStatus || "pending")}</span>
-        <span>X preflight</span><span>${ready ? `@${escapeHtml(resolveHitlXAccount())} ready` : "locked or incomplete"}</span>
+        <span>X preflight</span><span>${isDryRunPublisherMode() ? `DRY RUN (@${escapeHtml(resolveHitlXAccount())} preview)` : ready ? `@${escapeHtml(resolveHitlXAccount())} ready` : "locked or incomplete"}</span>
       </div>
       ${prepared ? `
         <div class="nl-x-draft-preview">
           <div class="nl-x-draft-heading">
             <strong>Exact text awaiting approval</strong>
+            ${isDryRunPublisherMode() ? `<span class="nl-flag warn">DRY RUN · not posted</span>` : ""}
             <code>sha256:${escapeHtml(fingerprint)}</code>
           </div>
           <p>${escapeHtml(prepared.rewrittenText || "")}</p>
@@ -7092,13 +7234,19 @@ function buildHitlPublishConfirmation({
   ].join("|");
 }
 
+function isDryRunPublisherMode(status = state.xPublishing.status) {
+  if (!status) return false;
+  return Boolean(status.dryRun || status.publishMode === "dry-run" || status.mode === "dry-run");
+}
+
 function hitlXPublishingReady() {
   const status = state.xPublishing.status;
   const expectedAccount = resolveHitlXAccount(status);
   const scopes = new Set(Array.isArray(status?.scopes) ? status.scopes : []);
+  if (!hasActiveInternalAuthSession(state.internalAuth)) return false;
+  if (isDryRunPublisherMode(status)) return true;
   return Boolean(
-    hasActiveInternalAuthSession(state.internalAuth)
-    && status?.connected
+    status?.connected
     && String(status.username || "").toLowerCase() === expectedAccount
     && ["tweet.read", "users.read", "tweet.write", "offline.access"].every((scope) => scopes.has(scope)),
   );
@@ -7114,18 +7262,22 @@ function syncHitlPublishControls() {
   const unlockButton = document.getElementById("nlHitlUnlockPasskey");
   const refreshTokenButton = document.getElementById("nlHitlRefreshToken");
   if (accountStatus) {
-    accountStatus.className = `nl-flag ${ready ? "ok" : "warn"}`;
+    const dryRun = isDryRunPublisherMode(status);
+    accountStatus.className = `nl-flag ${dryRun ? "warn" : ready ? "ok" : "warn"}`;
     accountStatus.textContent = state.xPublishing.loading
       ? "X preflight çalışıyor"
       : ready
-        ? `@${expectedAccount} hazır`
+        ? dryRun ? `DRY RUN · @${expectedAccount}` : `@${expectedAccount} hazır`
         : authRequired ? "Operatör kilidi gerekli" : "X yayını kilitli";
   }
   if (accountDetail) {
+    const dryRun = isDryRunPublisherMode(status);
     accountDetail.textContent = state.xPublishing.loading
       ? "Hesap, scope ve token süresi doğrulanıyor..."
       : ready
-        ? `Scope doğrulandı · access token ${formatDateTime(status.accessTokenExpiresAt)} tarihinde sona erecek · ${status.refreshTokenManaged ? "refresh token şifreli ve yönetiliyor" : "refresh token kullanılamıyor"}.`
+        ? dryRun
+          ? "DRY RUN modu aktif · Dış X API çağrısı yapılmaz; onay yalnızca yerel önizleme/makbuz kaydeder."
+          : `Scope doğrulandı · access token ${formatDateTime(status.accessTokenExpiresAt)} tarihinde sona erecek · ${status.refreshTokenManaged ? "refresh token şifreli ve yönetiliyor" : "refresh token kullanılamıyor"}.`
         : authRequired
           ? "Yayınlama preflight'ı için passkey ile kısa süreli operatör oturumu açın."
           : String(status?.error || `@${expectedAccount} OAuth bağlantısını ve operatör oturumunu doğrulayın.`);
@@ -7271,6 +7423,7 @@ function renderArticleTraceCards(news, variant) {
             <section class="nl-x-draft-preview" data-x-draft-preview="${articleId}">
               <div class="nl-x-draft-heading">
                 <strong>Onay bekleyen sabit X metni</strong>
+                ${isDryRunPublisherMode() ? `<span class="nl-flag warn">DRY RUN · not posted</span>` : ""}
                 <span class="nl-flag ${xPostStatus === "posted" ? "ok" : "warn"}">${escapeHtml(xPostStatus)}</span>
               </div>
               <p>${escapeHtml(preparedDraft.rewrittenText || "")}</p>
@@ -7869,11 +8022,22 @@ function renderNewsletterEditor(doc) {
 }
 
 function escapeHtml(value) {
-  return String(value || "")
+  return String(value ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function formatDurationMs(durationMs) {
+  if (durationMs == null || !Number.isFinite(Number(durationMs))) return "-";
+  const totalSec = Math.max(0, Math.round(Number(durationMs) / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
 }
 
 function safeExternalHref(value) {
@@ -8451,20 +8615,40 @@ async function followPipelineRun(runId) {
         ).toLowerCase() === "tr" ? "tr" : "en";
         const languageLabel = outputLanguage === "tr" ? "Turkish" : "English";
 
+        const summarySources = Array.isArray(persistedSummary?.sources) ? persistedSummary.sources : [];
+        const pausedOrErroredSources = summarySources.filter((src) => (
+          src && (src.pausedReason || src.outcome === "blocked" || (Array.isArray(src.errors) && src.errors.length > 0))
+        ));
+        const sourceNoticesHtml = pausedOrErroredSources.length
+          ? `<div class="nl-panel-soft">
+              <h5>Source notices</h5>
+              <ul class="nl-source-notices">
+                ${pausedOrErroredSources.map((src) => {
+                  const reason = src.pausedReason
+                    || (Array.isArray(src.errors) && src.errors[0])
+                    || (Array.isArray(src.blockedReasons) && src.blockedReasons[0])
+                    || "source paused: unavailable";
+                  return `<li><strong>${escapeHtml(src.sourceName || src.sourceId || "Source")}</strong>: ${escapeHtml(reason)}</li>`;
+                }).join("")}
+              </ul>
+            </div>`
+          : "";
+
         const summaryCard = `
           <div class="nl-panel-soft">
             <h5>Outcome</h5>
             <div class="nl-kv">
               <span>runId</span><code>${escapeHtml(runId)}</code>
               <span>status</span><span>${escapeHtml(String(summary.status || lastStatus))}</span>
-              <span>duration</span><span>${escapeHtml(summary.durationMs ?? "-")}</span>
-              <span>ingested</span><span>${escapeHtml(summary.itemsIngested ?? 0)}</span>
-              <span>normalized</span><span>${escapeHtml(summary.itemsNormalized ?? 0)}</span>
-              <span>duplicates</span><span>${escapeHtml(summary.duplicatesCount ?? 0)}</span>
-              <span>selected</span><span>${escapeHtml(summary.selectedCount ?? 0)}</span>
-              <span>errors</span><span>${escapeHtml(summary.errorsCount ?? 0)}</span>
+              <span>duration</span><span>${escapeHtml(formatDurationMs(summary.durationMs))}</span>
+              <span>ingested</span><span>${escapeHtml(Number(summary.itemsIngested ?? 0))}</span>
+              <span>normalized</span><span>${escapeHtml(Number(summary.itemsNormalized ?? 0))}</span>
+              <span>duplicates</span><span>${escapeHtml(Number(summary.duplicatesCount ?? 0))}</span>
+              <span>selected</span><span>${escapeHtml(Number(summary.selectedCount ?? 0))}${Number(summary.selectedCount ?? 0) === 0 ? " (no new stories since the last run)" : ""}</span>
+              <span>errors</span><span>${escapeHtml(Number(summary.errorsCount ?? 0))}</span>
               <span>post</span><span>${post ? escapeHtml(String(post.postDate || "")) : "-"}</span>
             </div>
+            ${sourceNoticesHtml}
           </div>
         `;
 
