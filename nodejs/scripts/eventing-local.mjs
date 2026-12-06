@@ -11,6 +11,7 @@ const PROJECT_ROOT = path.resolve(__dirname, "..");
 const CONTAINER_NAME = process.env.EVENTING_KAFKA_CONTAINER || "daily-ev-kafka";
 const IMAGE = process.env.EVENTING_KAFKA_IMAGE || "docker.redpanda.com/redpandadata/redpanda:v24.3.7";
 const KAFKA_PORT = process.env.EVENTING_KAFKA_PORT || "9092";
+const KAFKA_MEMORY = process.env.EVENTING_KAFKA_MEMORY || "1G";
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -109,7 +110,7 @@ function startKafka() {
     "--smp",
     "1",
     "--memory",
-    "1G",
+    KAFKA_MEMORY,
     "--reserve-memory",
     "0M",
     "--node-id",

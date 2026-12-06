@@ -36,7 +36,16 @@ export KEYCLOAK_HOST_PORT
 
 PROJECT_SUFFIX="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(6).toString("hex"))')"
 COMPOSE_PROJECT="daily-ev-dpop-$PROJECT_SUFFIX"
-COMPOSE=(docker compose --project-name "$COMPOSE_PROJECT" --file "$COMPOSE_FILE")
+OVERRIDE_FILE="$(mktemp "${TMPDIR:-/tmp}/keycloak-dpop-override.XXXXXX.yml")"
+cat >"$OVERRIDE_FILE" <<'YAML'
+services:
+  keycloak-db:
+    mem_limit: 384m
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+  keycloak:
+    mem_limit: 1280m
+YAML
+COMPOSE=(docker compose --project-name "$COMPOSE_PROJECT" --file "$COMPOSE_FILE" --file "$OVERRIDE_FILE")
 
 cleanup() {
   local status=$?
@@ -45,6 +54,7 @@ cleanup() {
     "${COMPOSE[@]}" logs --no-color --tail 200 keycloak >&2 || true
   fi
   "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  rm -f "$OVERRIDE_FILE" >/dev/null 2>&1 || true
   unset KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN_PASSWORD
   exit "$status"
 }
