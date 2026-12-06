@@ -158,6 +158,8 @@ jobs:
         run: npm run test:tdd:services
 
       - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=1536
         run: npm run build
 
       - name: UAT workflow smoke
@@ -187,12 +189,23 @@ jobs:
           APP_PID=$!
 
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "--- app log tail (rc=${rc}) ---"
+              tail -n 200 /tmp/app.log || true
+              echo "--- mock llm log tail ---"
+              tail -n 200 /tmp/mock-llm.log || true
+            fi
             kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App process exited prematurely during UAT smoke startup"
               break
             fi
             sleep 2
