@@ -203,7 +203,6 @@ jobs:
               tail -n 200 /tmp/mock-llm.log || true
             fi
             kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
-            docker rm -f "${BDD_KAFKA_CONTAINER}" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
@@ -313,7 +312,7 @@ jobs:
               tail -n 200 /tmp/mock-llm-bdd.log || true
             fi
             kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
-            docker rm -f "${BDD_KAFKA_CONTAINER}" >/dev/null 2>&1 || true
+            docker rm -f "${BDD_KAFKA_CONTAINER:-}" >/dev/null 2>&1 || true
           }
           trap cleanup_bdd EXIT
 
