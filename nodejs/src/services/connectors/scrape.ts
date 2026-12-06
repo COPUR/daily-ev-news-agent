@@ -210,10 +210,20 @@ async function resolvePublishedAtFromArticleUrl(args: { url: string; jsRender?: 
   };
 }
 
+export interface FetchScrapeDeps {
+  canFetch?: (url: string) => Promise<boolean>;
+  retrieveUrls?: typeof urlRetrievalTool;
+  fetchRssFn?: typeof fetchRss;
+}
+
 export async function fetchScrape(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
+  deps?: FetchScrapeDeps,
 ): Promise<ConnectorResult> {
+  const checkCanFetch = deps?.canFetch ?? canFetch;
+  const retrieveUrls = deps?.retrieveUrls ?? urlRetrievalTool;
+  const runFetchRss = deps?.fetchRssFn ?? fetchRss;
   const configuredListUrls = Array.isArray(sourceConfig.listUrls) ? sourceConfig.listUrls.map(String) : [];
   const selector = String(sourceConfig.articleLinkSelector ?? "").trim();
   const selectors = Array.isArray(sourceConfig.articleLinkSelectors)
@@ -265,11 +275,11 @@ export async function fetchScrape(
     for (const fallbackUrl of rssFallbackUrls) {
       if (attemptedRssFallbackUrls.has(fallbackUrl)) continue;
       attemptedRssFallbackUrls.add(fallbackUrl);
-      if (!(await canFetch(fallbackUrl))) {
+      if (!(await checkCanFetch(fallbackUrl))) {
         warnings.push(`robots_audit:rss_fallback_disallowed:${fallbackUrl}`);
         continue;
       }
-      const feedResult = await fetchRss({ url: fallbackUrl }, sourceName);
+      const feedResult = await runFetchRss({ url: fallbackUrl }, sourceName);
       for (const text of feedResult.warnings) {
         warnings.push(`scrape_configured_rss_fallback:${listUrl}:${text}`);
       }
@@ -298,12 +308,12 @@ export async function fetchScrape(
   const listPageFailures: string[] = [];
 
   for (const listUrl of listUrls.slice(0, 3)) {
-    if (!(await canFetch(listUrl))) {
+    if (!(await checkCanFetch(listUrl))) {
       warnings.push(`robots_audit:list_disallowed:${listUrl}`);
       continue;
     }
 
-    const extracted = await urlRetrievalTool({
+    const extracted = await retrieveUrls({
       query: listUrl,
       selectors: selectors.length ? selectors : undefined,
       jsRender,
@@ -343,7 +353,7 @@ export async function fetchScrape(
     if (!responseLinks.length && scrapeRssFallback && extracted.html) {
         const feedCandidates = discoverFeedCandidatesFromHtml(extracted.html, extracted.url);
         for (const feedUrl of feedCandidates) {
-          const feedResult = await fetchRss({ url: feedUrl }, sourceName);
+          const feedResult = await runFetchRss({ url: feedUrl }, sourceName);
           for (const text of feedResult.warnings) {
             warnings.push(`scrape_rss_fallback:${listUrl}:${text}`);
           }

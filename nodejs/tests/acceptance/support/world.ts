@@ -59,7 +59,10 @@ export function loadAcceptanceCredentials(): AcceptanceCredentials {
 
 let sharedLocalTargetServer: http.Server | null = null;
 let sharedLocalTargetBaseUrl = "";
+let sharedRobotsTxtHits: string[] = [];
 let sharedRobotHits: string[] = [];
+let sharedUnavailableHits: string[] = [];
+let sharedRssHits: string[] = [];
 let sharedSessionToken: string | null = null;
 
 BeforeAll(async () => {
@@ -67,6 +70,7 @@ BeforeAll(async () => {
   sharedLocalTargetServer = http.createServer((req, res) => {
     const urlPath = String(req.url || "/");
     if (urlPath === "/robots.txt") {
+      sharedRobotsTxtHits.push(urlPath);
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
       res.end("User-agent: *\nDisallow: /private\n");
       return;
@@ -77,7 +81,14 @@ BeforeAll(async () => {
       res.end("<html><body><a href='/private/secret'>Secret</a></body></html>");
       return;
     }
+    if (urlPath === "/unavailable") {
+      sharedUnavailableHits.push(urlPath);
+      res.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
+      res.end("Service Unavailable");
+      return;
+    }
     if (urlPath === "/rss.xml") {
+      sharedRssHits.push(urlPath);
       res.writeHead(200, { "content-type": "application/rss+xml; charset=utf-8" });
       res.end(`<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>EV Feed</title><item><title>BYD Solid State Trial</title><link>${sharedLocalTargetBaseUrl}/public/story-1</link><pubDate>${new Date().toUTCString()}</pubDate><description>Battery milestone.</description></item></channel></rss>`);
       return;
@@ -107,6 +118,7 @@ export class DenAcceptanceWorld extends World {
   lastStatus: number | null = null;
   lastBody: unknown = null;
   latestRun: Record<string, any> | null = null;
+  robotsScrapeResult: Record<string, any> | null = null;
   fallbackScrapeResult: Record<string, any> | null = null;
   latestTrace: Record<string, any> | null = null;
   latestNewsletter: Record<string, any> | null = null;
@@ -122,12 +134,27 @@ export class DenAcceptanceWorld extends World {
     return sharedLocalTargetBaseUrl;
   }
 
+  get recordedRobotsTxtHits(): string[] {
+    return [...sharedRobotsTxtHits];
+  }
+
   get recordedPrivateHits(): string[] {
     return [...sharedRobotHits];
   }
 
+  get recordedUnavailableHits(): string[] {
+    return [...sharedUnavailableHits];
+  }
+
+  get recordedRssHits(): string[] {
+    return [...sharedRssHits];
+  }
+
   resetPrivateHits(): void {
+    sharedRobotsTxtHits = [];
     sharedRobotHits = [];
+    sharedUnavailableHits = [];
+    sharedRssHits = [];
   }
 
   async ensureAuthenticated(): Promise<string> {
@@ -193,6 +220,8 @@ Before(async function (this: DenAcceptanceWorld, { pickle }) {
   this.lastStatus = null;
   this.lastBody = null;
   this.latestRun = null;
+  this.robotsScrapeResult = null;
+  this.fallbackScrapeResult = null;
   this.latestTrace = null;
   this.latestNewsletter = null;
   this.preparedXDrafts = [];

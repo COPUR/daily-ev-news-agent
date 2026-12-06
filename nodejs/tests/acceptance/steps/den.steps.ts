@@ -1,6 +1,76 @@
 import assert from "node:assert/strict";
 import { Given, Then, When } from "@cucumber/cucumber";
+import { RobotsService } from "../../../src/infrastructure/robots/robotsService.js";
+import { parseRssPayload } from "../../../src/services/connectors/rss.js";
+import { fetchScrape, type FetchScrapeDeps } from "../../../src/services/connectors/scrape.js";
+import { extractUrlsFromHtml } from "../../../src/services/retrievalTools.js";
 import type { DenAcceptanceWorld } from "../support/world.js";
+
+function createLocalFixtureDeps(baseUrl: string): FetchScrapeDeps {
+  const localRobots = new RobotsService({
+    userAgent: "DEN-BDD-Crawler/1.0",
+    timeoutMs: 5_000,
+    fetchText: async (args) => {
+      assert.ok(args.url.startsWith(baseUrl), `Expected local fixture URL under ${baseUrl}, got ${args.url}`);
+      const res = await fetch(args.url, { headers: args.headers });
+      return {
+        requestedUrl: args.url,
+        finalUrl: res.url || args.url,
+        statusCode: res.status,
+        body: await res.text(),
+        contentType: res.headers.get("content-type") || "",
+      };
+    },
+  });
+
+  return {
+    canFetch: async (targetUrl: string) => (await localRobots.canFetch(targetUrl)).allowed,
+    retrieveUrls: async (args) => {
+      assert.ok(args.query.startsWith(baseUrl), `Expected local fixture URL under ${baseUrl}, got ${args.query}`);
+      const res = await fetch(args.query);
+      if (!res.ok) {
+        return {
+          response: [],
+          url: res.url || args.query,
+          html: null,
+          blocked: true,
+          blockedReason: `http_${res.status}`,
+        };
+      }
+      const html = await res.text();
+      return {
+        response: extractUrlsFromHtml({
+          html,
+          baseUrl: res.url || args.query,
+          selectors: args.selectors,
+          sameDomainOnly: args.sameDomainOnly,
+          allowPatterns: args.allowPatterns,
+          denyPatterns: args.denyPatterns,
+          limit: args.limit,
+        }),
+        url: res.url || args.query,
+        html,
+        blocked: false,
+        blockedReason: null,
+      };
+    },
+    fetchRssFn: async (sourceConfig, sourceName) => {
+      const feedUrl = String(sourceConfig.url ?? "");
+      assert.ok(feedUrl.startsWith(baseUrl), `Expected local fixture RSS URL under ${baseUrl}, got ${feedUrl}`);
+      const decision = await localRobots.canFetch(feedUrl);
+      if (!decision.allowed) {
+        return { records: [], warnings: [], errors: [`RSS fetch blocked by robots: ${feedUrl}`] };
+      }
+      const res = await fetch(feedUrl);
+      if (!res.ok) {
+        return { records: [], warnings: [], errors: [`RSS HTTP ${res.status}`] };
+      }
+      const xml = await res.text();
+      const records = await parseRssPayload(xml, sourceName, sourceConfig.itemLimit);
+      return { records, warnings: [], errors: [] };
+    },
+  };
+}
 
 Given("sources {string} are registered with test content", async function (this: DenAcceptanceWorld, sourcesCsv: string) {
   await this.ensureAuthenticated();
@@ -28,6 +98,23 @@ Given("source {string} disallows path {string} for crawlers", async function (th
     { auth: true },
   );
   assert.equal(testRes.status, 200, `Expected /sources/test-scrape 200, got ${testRes.status}`);
+  assert.equal(Number(testRes.body?.fetchedCount ?? -1), 0, `Expected live API SSRF guard to fetch 0 loopback items, got ${JSON.stringify(testRes.body)}`);
+  const apiErrors: string[] = Array.isArray(testRes.body?.errors) ? testRes.body.errors : [];
+  assert.ok(
+    apiErrors.some((e) => e.includes("Could not fetch list page:")),
+    `Expected live API SSRF/fetch failure error on loopback URL, got ${JSON.stringify(testRes.body)}`,
+  );
+
+  this.robotsScrapeResult = await fetchScrape(
+    {
+      listUrls: [`${this.fixtureHttpBaseUrl}${disallowedPath}`],
+      articleLinkSelectors: ["a[href]"],
+      sameDomainOnly: true,
+      scrapeRssFallback: false,
+    },
+    sourceName,
+    createLocalFixtureDeps(this.fixtureHttpBaseUrl),
+  );
 });
 
 Given("the website of source {string} is unavailable", async function (this: DenAcceptanceWorld, sourceName: string) {
@@ -47,7 +134,28 @@ Given("the website of source {string} is unavailable", async function (this: Den
     { auth: true },
   );
   assert.equal(testRes.status, 200);
-  this.fallbackScrapeResult = testRes.body;
+  assert.equal(Number(testRes.body?.fetchedCount ?? -1), 0, `Expected live API SSRF guard to fetch 0 loopback items, got ${JSON.stringify(testRes.body)}`);
+  const apiErrors: string[] = Array.isArray(testRes.body?.errors) ? testRes.body.errors : [];
+  assert.ok(
+    apiErrors.some((e) => e.includes("private or reserved network") || e.includes("Could not fetch list page:")),
+    `Expected live API SSRF error on loopback URL, got ${JSON.stringify(testRes.body)}`,
+  );
+
+  const scrapeResult = await fetchScrape(
+    {
+      listUrls: [`${this.fixtureHttpBaseUrl}/unavailable`],
+      scrapeRssFallback: true,
+      rssFallbackUrls: [`${this.fixtureHttpBaseUrl}/rss.xml`],
+    },
+    sourceName,
+    createLocalFixtureDeps(this.fixtureHttpBaseUrl),
+  );
+  this.fallbackScrapeResult = {
+    warnings: scrapeResult.warnings,
+    errors: scrapeResult.errors,
+    records: scrapeResult.records,
+    fetchedCount: scrapeResult.records.length,
+  };
 });
 
 When("the collection pipeline runs for topic {string} and locale {string}", async function (this: DenAcceptanceWorld, _topic: string, _locale: string) {
@@ -80,6 +188,10 @@ When("the collection pipeline runs for topic {string} and locale {string}", asyn
   let terminalTrace: any = null;
   for (let attempt = 0; attempt < 60; attempt += 1) {
     const traceRes = await this.api("GET", `/pipeline/runs/${encodeURIComponent(runId)}/trace`, undefined, { auth: true });
+    if (traceRes.status === 404) {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      continue;
+    }
     assert.equal(traceRes.status, 200);
     const traceStatus = String(traceRes.body?.run?.status || traceRes.body?.status || "");
     if (traceStatus === "success" || traceStatus === "failed") {
@@ -118,18 +230,27 @@ Then("the same story from two sources is stored once with both attributions", as
 });
 
 Then("no page under {string} of source {string} is fetched", async function (this: DenAcceptanceWorld, disallowedPath: string, _source: string) {
+  assert.ok(this.recordedRobotsTxtHits.length >= 1, "Expected fixture /robots.txt to be fetched by RobotsService");
+  const robotsWarnings: string[] = Array.isArray(this.robotsScrapeResult?.warnings) ? this.robotsScrapeResult.warnings : [];
+  assert.ok(
+    robotsWarnings.some((w) => w.includes("robots_audit:list_disallowed:")),
+    `Expected robots disallow warning, got ${JSON.stringify(robotsWarnings)}`,
+  );
   const disallowedHits = this.recordedPrivateHits.filter((p) => p.startsWith(disallowedPath));
   assert.equal(disallowedHits.length, 0, `Robots disallowed path ${disallowedPath} was fetched: ${disallowedHits.join(", ")}`);
 });
 
 Then("stories from source {string} are collected from its RSS feed", async function (this: DenAcceptanceWorld, _source: string) {
+  assert.ok(this.recordedUnavailableHits.length >= 1, "Expected fixture /unavailable endpoint to be called and return 503");
+  assert.ok(this.recordedRssHits.length >= 1, "Expected fixture /rss.xml fallback feed to be fetched");
   const result = this.fallbackScrapeResult || this.latestRun;
   assert.ok(result, "Expected RSS fallback scrape result");
   const warnings: string[] = Array.isArray(result.warnings) ? result.warnings : [];
   assert.ok(
-    warnings.some((w) => w.includes("scrape_configured_rss_fallback_used")) || Number(result.fetchedCount ?? 0) > 0,
-    `Expected RSS fallback collection, got warnings=${JSON.stringify(warnings)}`,
+    warnings.some((w) => w.includes("scrape_configured_rss_fallback_used")),
+    `Expected scrape_configured_rss_fallback_used warning, got warnings=${JSON.stringify(warnings)}`,
   );
+  assert.ok(Number(result.fetchedCount ?? 0) >= 1, `Expected >= 1 RSS fallback item, got ${result.fetchedCount}`);
 });
 
 Given("{int} deduplicated stories with engagement scores are stored for today", async function (this: DenAcceptanceWorld, _count: number) {
