@@ -63,4 +63,15 @@ describe("dashboard passkey operator access", () => {
     expect(app).toContain('"Continue on localhost"');
     expect(app).toContain("window.location.assign(state.passkeyAuth.canonicalUrl)");
   });
+
+  it("binds #passkeyEnrollmentCodeBtn only once inside bindAdminActions, never inside syncInternalAuthUi", () => {
+    const syncSection = app.slice(
+      app.indexOf("function syncInternalAuthUi()"),
+      app.indexOf("function base64urlToBytes("),
+    );
+    expect(syncSection.length).toBeGreaterThan(200);
+    expect(syncSection).not.toContain("passkeyEnrollmentCodeBtn");
+    const bindSection = app.slice(app.indexOf("function bindAdminActions()"));
+    expect(bindSection).toContain("passkeyEnrollmentCodeBtn");
+  });
 });

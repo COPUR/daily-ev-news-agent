@@ -39,9 +39,9 @@ Given("the website of source {string} is unavailable", async function (this: Den
       name: sourceName,
       sourceType: "scrape",
       config: {
-        listUrls: ["https://unavailable.example.invalid/news"],
+        listUrls: [`${this.fixtureHttpBaseUrl}/unavailable`],
         scrapeRssFallback: true,
-        rssFallbackUrls: ["https://electrek.co/feed/"],
+        rssFallbackUrls: [`${this.fixtureHttpBaseUrl}/rss.xml`],
       },
     },
     { auth: true },
@@ -55,7 +55,7 @@ When("the collection pipeline runs for topic {string} and locale {string}", asyn
   const runsRes = await this.api("GET", "/pipeline/runs/page?limit=5&offset=0&sortBy=startedAt&sortDir=desc", undefined, { auth: true });
   assert.equal(runsRes.status, 200);
   const runs = Array.isArray(runsRes.body?.items) ? runsRes.body.items : [];
-  if (runs.length > 0) {
+  if (runs.length > 0 && runs[0]?.status === "success") {
     this.latestRun = runs[0];
     const traceRes = await this.api("GET", `/pipeline/runs/${encodeURIComponent(String(this.latestRun!.id || this.latestRun!._id))}/trace`, undefined, { auth: true });
     assert.equal(traceRes.status, 200);
@@ -75,7 +75,23 @@ When("the collection pipeline runs for topic {string} and locale {string}", asyn
     confirmation: prepRes.body.confirmationPhrase,
   }, { auth: true });
   assert.equal(runRes.status, 202);
-  this.latestRun = runRes.body;
+  const runId = String(runRes.body?.runId || runRes.body?.id || runRes.body?._id || "");
+  assert.ok(runId, `Missing runId from /pipeline/run/async response: ${JSON.stringify(runRes.body)}`);
+  let terminalTrace: any = null;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const traceRes = await this.api("GET", `/pipeline/runs/${encodeURIComponent(runId)}/trace`, undefined, { auth: true });
+    assert.equal(traceRes.status, 200);
+    const traceStatus = String(traceRes.body?.run?.status || traceRes.body?.status || "");
+    if (traceStatus === "success" || traceStatus === "failed") {
+      terminalTrace = traceRes.body;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  assert.ok(terminalTrace, `Timed out waiting for async pipeline run ${runId}`);
+  this.latestTrace = terminalTrace;
+  this.latestRun = terminalTrace.run || runRes.body;
+  assert.equal(String(this.latestRun?.status || ""), "success", `Expected pipeline run ${runId} success`);
 });
 
 Then("the same story from two sources is stored once with both attributions", async function (this: DenAcceptanceWorld) {
@@ -174,18 +190,22 @@ When("X posts are prepared for every newsletter item", async function (this: Den
   await prepareAllNewsletterXPosts(this);
 });
 
-Then("the newsletter contains {int} items with source attribution", async function (this: DenAcceptanceWorld, _count: number) {
+Then("the newsletter contains {int} items with source attribution", async function (this: DenAcceptanceWorld, count: number) {
+  assert.ok(count >= 1, `Expected positive feature item count, got ${count}`);
   const collection = this.latestNewsletter?.newsletter?.news_collections?.[0];
   const news = Array.isArray(collection?.news) ? collection.news : [];
-  assert.ok(news.length >= 3 && news.length <= 8, `Expected bounded daily items (3..8), got ${news.length}`);
+  const minExpected = Math.min(count, 3);
+  assert.ok(news.length >= minExpected && news.length <= count, `Expected ${minExpected}..${count} items, got ${news.length}`);
   for (const item of news) {
     assert.ok(item.url && item.title, `Missing attribution on item ${JSON.stringify(item)}`);
   }
 });
 
-Then("an X thread preview with {int} posts is available", async function (this: DenAcceptanceWorld, _count: number) {
+Then("an X thread preview with {int} posts is available", async function (this: DenAcceptanceWorld, count: number) {
+  assert.ok(count >= 1, `Expected positive X post count, got ${count}`);
   const collection = this.latestNewsletter?.newsletter?.news_collections?.[0];
   const expectedCount = (collection?.news || []).length;
+  assert.ok(expectedCount <= count, `Expected at most ${count} prepared drafts, got ${expectedCount}`);
   assert.equal(this.preparedXDrafts.length, expectedCount);
   assert.ok(this.preparedXDrafts.every((d) => d.xPreflight?.mode === "dry-run"));
 });

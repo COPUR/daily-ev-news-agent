@@ -276,6 +276,27 @@ export class NewsPublishingService {
     if (prepared.status === "posted") {
       return { humanApproval: null, xPreflight, publication: { item: prepared, alreadyPosted: true } };
     }
+    if (prepared.status === "dry_run") {
+      const expectedAccount = resolveExpectedXUsername();
+      const receipt: DryRunPublishReceipt = {
+        mode: "dry-run",
+        posted: false,
+        id: prepared.xPostId || `dryrun_${prepared.id}`,
+        rendered: prepared.rewrittenText,
+        wouldPostTo: `@${expectedAccount}`,
+        ts: (prepared.postedAt ?? new Date()).toISOString(),
+      };
+      const existingApproval = prepared.approvalHistory?.length
+        ? prepared.approvalHistory[prepared.approvalHistory.length - 1]
+        : null;
+      return {
+        humanApproval: existingApproval,
+        xPreflight,
+        dryRun: true,
+        receipt,
+        publication: { item: prepared, alreadyPosted: false, dryRun: true, receipt },
+      };
+    }
     if (prepared.status === "posting" || prepared.status === "uncertain") {
       throw new NewsPublishingError(
         prepared.status === "uncertain"
@@ -320,11 +341,9 @@ export class NewsPublishingService {
         wouldPostTo: `@${expectedAccount}`,
         ts: confirmedAt,
       };
-      const dryRunItem = await this.repository.markFailed(
-        item.id,
-        "failed",
-        "DRY RUN: nothing was posted to X",
-      );
+      const dryRunItem = this.repository.markDryRun
+        ? await this.repository.markDryRun(item.id, receipt)
+        : { ...item, status: "dry_run", xPostId: receipt.id, postedAt: new Date(receipt.ts) };
       return {
         humanApproval,
         xPreflight,

@@ -4,6 +4,7 @@ import { NewsletterDocumentError, newsletterStore } from "../newsletterStore.js"
 import { redactPublishingData } from "./guardrails.js";
 import type {
   ApprovedNewsContext,
+  DryRunPublishReceipt,
   HumanApprovalEvidence,
   NewsPublishingAuditPort,
   NewsPublishingRepositoryPort,
@@ -41,7 +42,7 @@ export class MongooseNewsPublishingRepository implements NewsPublishingRepositor
 
   private async updateProjection(args: {
     documentId: string; collectionId: string; articleId: string;
-    status: "posting" | "posted" | "failed" | "uncertain"; postedNewsId: string;
+    status: "posting" | "posted" | "failed" | "uncertain" | "dry_run"; postedNewsId: string;
   }) {
     try {
       await newsletterStore().markNewsXPostStatus(args);
@@ -168,6 +169,12 @@ export class MongooseNewsPublishingRepository implements NewsPublishingRepositor
   async markPosted(id: string, result: { tweetId: string; url: string; postedAt: string }): Promise<PostedNewsRecord> {
     const record = await this.update(id, { status: "posted", xPostId: result.tweetId, xPostUrl: result.url, postedAt: new Date(result.postedAt), lastError: null });
     await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "posted", postedNewsId: record.id });
+    return record;
+  }
+
+  async markDryRun(id: string, receipt: DryRunPublishReceipt): Promise<PostedNewsRecord> {
+    const record = await this.update(id, { status: "dry_run", xPostId: receipt.id, xPostUrl: null, postedAt: new Date(receipt.ts), lastError: null });
+    await this.updateProjection({ documentId: record.newsletterDocumentId, collectionId: record.collectionId, articleId: record.articleId, status: "dry_run", postedNewsId: record.id });
     return record;
   }
 

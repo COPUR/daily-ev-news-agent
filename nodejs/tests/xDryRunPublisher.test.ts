@@ -67,6 +67,10 @@ function buildDryRunDeps() {
       saved = { ...saved!, status: "posted", xPostId: res.tweetId, xPostUrl: res.url, postedAt: new Date(res.postedAt) };
       return saved;
     }),
+    markDryRun: vi.fn(async (_id, receipt) => {
+      saved = { ...saved!, status: "dry_run", xPostId: receipt.id, xPostUrl: null, postedAt: new Date(receipt.ts) };
+      return saved;
+    }),
     markFailed: vi.fn(async () => saved!),
     list: vi.fn(async () => ({ items: saved ? [saved] : [], total: saved ? 1 : 0 })),
   };
@@ -141,9 +145,27 @@ describe("X dry-run publisher adapter & dashboard DRY RUN badge", () => {
     });
 
     expect(livePost).not.toHaveBeenCalled();
+    expect(repo.markFailed).not.toHaveBeenCalled();
+    expect(repo.markDryRun).toHaveBeenCalledTimes(1);
     expect((receipt as any).dryRun).toBe(true);
     expect((receipt as any).receipt?.mode).toBe("dry-run");
     expect((receipt as any).receipt?.posted).toBe(false);
+    expect((receipt as any).publication?.item?.status).toBe("dry_run");
+
+    // Re-running dry-run approval must return stored receipt idempotently without re-activating or failing
+    const repeat = await service.approveAndPublishNews({
+      documentId: "doc-1",
+      collectionId: "col-1",
+      articleId: "64a000000000000000000001",
+      language: "tr",
+      actor: "ali",
+      postedNewsId: prepared.preview.item.id,
+      confirmation,
+    });
+    expect(repo.activateForPublishing).toHaveBeenCalledTimes(1);
+    expect(repo.markDryRun).toHaveBeenCalledTimes(1);
+    expect((repeat as any).dryRun).toBe(true);
+    expect((repeat as any).receipt?.id).toBe((receipt as any).receipt?.id);
   });
 
   it("renders a visible DRY RUN badge in dashboard X post preview markup", () => {
