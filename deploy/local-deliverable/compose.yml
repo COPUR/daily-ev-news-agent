@@ -1,0 +1,103 @@
+# deliverable-den: minimal local stack for the EV News Agency MVP v0.1 journey
+# (collect news -> newsletter -> X thread preview, dry-run; nothing is published).
+# Start:  cd deploy/local-deliverable && ./make-env.sh && docker compose -p deliverable-den -f compose.yml up -d
+# Stop:   docker compose -p deliverable-den -f compose.yml down
+name: deliverable-den
+services:
+  mongodb:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes: [mongodb-data:/data/db]
+    cpus: "1.0"
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  mongodb-init:
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    depends_on: {mongodb: {condition: service_healthy}}
+    restart: "no"
+    cpus: "0.5"
+    mem_limit: 256m
+    command: ["sh", "-c", "mongosh --host mongodb:27017 --quiet --eval 'try { rs.status() } catch (e) { rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"mongodb:27017\"}]}) }'"]
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7@sha256:f3049dcb004ce1ccc0a8b3dc3c7d6ca1f32cb4d6d1da98a47874457dd8cb9907
+    command: [redpanda, start, --overprovisioned, --smp, "1", --memory, 512M, --reserve-memory, 0M, --node-id, "0", --check=false,
+              --kafka-addr, "internal://0.0.0.0:9092", --advertise-kafka-addr, "internal://redpanda:9092"]
+    volumes: [redpanda-data:/var/lib/redpanda/data]
+    cpus: "1.0"
+    mem_limit: 900m
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --api-urls=localhost:9644 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  redpanda-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.7@sha256:f3049dcb004ce1ccc0a8b3dc3c7d6ca1f32cb4d6d1da98a47874457dd8cb9907
+    depends_on: {redpanda: {condition: service_healthy}}
+    restart: "no"
+    cpus: "0.5"
+    mem_limit: 256m
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for t in catalog.product.changed news.raw.ingested ingestion.completed dedup.run.requested dedup.candidates.loaded dedup.clustering.completed dedup.persistence.completed dedup.run.completed dedup.run.failed pricing.scrape.requested pricing.scrape.completed pricing.scrape.failed pricing.aggregation.completed pricing.notification.created scraper.improvement.implementation.requested.v1 pipeline.operation.requested.v1 scheduler.job.run.requested; do
+          rpk topic create "$$t" --brokers=redpanda:9092 --partitions=1 --replicas=1 || true
+        done
+  llm-mock:
+    image: node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+    working_dir: /srv
+    command: ["node", "/srv/mock-local-llm.mjs"]
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
+      MOCK_LLM_HOST: 0.0.0.0
+      MOCK_LLM_PORT: 8081
+    volumes: [../../nodejs/scripts/mock-local-llm.mjs:/srv/mock-local-llm.mjs:ro]
+    cpus: "0.5"
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    depends_on: {mongodb-init: {condition: service_completed_successfully}}
+    restart: unless-stopped
+  app:
+    build: {context: ../../nodejs, dockerfile: Dockerfile}
+    image: ${APP_IMAGE:-deliverable-den-app:local}
+    env_file: [./app.env]
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
+      MONGODB_REQUIRE_REPLICA_SET: "true"
+      EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
+      EVENT_BROKER_PROVIDER: kafka
+      EVENT_BROKER_ROUTING_MODE: policy
+      EVENT_BROKER_GUARDRAIL_MODE: strict
+      EVENT_BROKER_KAFKA_TOPICS_CSV: "*"
+      KAFKA_BROKERS_CSV: redpanda:9092
+      LOCAL_LLM_BASE_URL: http://llm-mock:8081
+      LOCAL_LLM_MODEL: local-model
+      OLLAMA_BASE_URL: http://llm-mock:8081
+      OLLAMA_MODEL: local-model
+      NODE_OPTIONS: --max-old-space-size=512
+    depends_on:
+      llm-mock: {condition: service_healthy}
+      mongodb-init: {condition: service_completed_successfully}
+      redpanda-init: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:${HOST_PORT:-8000}:${APP_PORT:-8000}"]
+    cpus: "1.5"
+    mem_limit: 900m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.APP_PORT || '8000') + '/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+volumes:
+  mongodb-data:
+  redpanda-data:

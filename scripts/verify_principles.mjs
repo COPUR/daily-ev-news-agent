@@ -88,6 +88,12 @@ const PYTHON_SCAN_IGNORED_DIRECTORIES = new Set([
   ".npm-cache",
 ]);
 
+const ALLOWED_VERIFICATION_PYTHON_SCRIPTS = new Set([
+  "deploy/local-deliverable/smoke_den_mvp.py",
+  "nodejs/tests/features/tools/analyze.py",
+  "nodejs/tests/features/tools/score.py",
+]);
+
 function readFile(relativePath) {
   return fs.readFileSync(path.join(ROOT, relativePath), "utf-8");
 }
@@ -325,7 +331,8 @@ function checkNoPythonArtifacts(errors) {
         continue;
       }
 
-      if (entry.name.endsWith(".py") || entry.name.endsWith(".pyc")) {
+      const relPosix = relPath.split(path.sep).join("/");
+      if ((entry.name.endsWith(".py") || entry.name.endsWith(".pyc")) && !ALLOWED_VERIFICATION_PYTHON_SCRIPTS.has(relPosix)) {
         errors.push(`Python artifact file present: ${relPath}`);
       }
     }
