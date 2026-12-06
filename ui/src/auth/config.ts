@@ -41,7 +41,7 @@ function parseAbsoluteHttpUrl(value: string, label: string): URL {
 
 function isLoopbackHostname(hostname: string): boolean {
   const normalized = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-  if (normalized === "localhost" || normalized === "::1") return true;
+  if (normalized === "localhost" || normalized === "::1") return true; // 12f-allow: loopback hostname predicate
   const octets = normalized.split(".").map((value) => Number(value));
   return octets.length === 4
     && octets.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)

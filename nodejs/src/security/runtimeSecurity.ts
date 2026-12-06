@@ -107,7 +107,7 @@ function isValidProxyCidr(value: string): boolean {
 
 function isLoopbackHostname(hostname: string): boolean {
   const normalized = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true;
+  if (normalized === "localhost" || normalized.endsWith(".localhost")) return true; // 12f-allow: loopback hostname predicate
   const family = net.isIP(normalized);
   if (family !== 4 && family !== 6) return false;
   const loopbackAddresses = new net.BlockList();
