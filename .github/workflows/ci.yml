@@ -245,6 +245,78 @@ jobs:
             exit "$UAT_STATUS"
           fi
 
+      - name: Cumulative BDD regression (@mvp or @mvp2)
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_bdd_ci?replicaSet=rs0
+          APP_PORT: "8005"
+          HOST_PORT: "8005"
+          SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: "false"
+          PUBLIC_BASE_URL: http://127.0.0.1:8005
+          CORS_ALLOWED_ORIGINS_CSV: http://127.0.0.1:8005
+          INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: http://127.0.0.1:8005
+          INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: "true"
+          INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: "true"
+          PUBLISHER_MODE: dry-run
+          PUBLISHER_LIVE_ENABLED: "false"
+          MOCK_LLM_PORT: "8082"
+          LOCAL_LLM_BASE_URL: http://127.0.0.1:8082
+          LOCAL_LLM_MODEL: local-model
+          OLLAMA_BASE_URL: http://127.0.0.1:8082
+          OLLAMA_MODEL: local-model
+        run: |
+          set -euo pipefail
+
+          CI_JWT_SECRET="$(openssl rand -hex 32)"
+          CI_OWNER_PW="$(openssl rand -hex 24)"
+          CI_OPERATOR_PW="$(openssl rand -hex 24)"
+          export INTERNAL_AUTH_JWT_SECRET="${CI_JWT_SECRET}"
+          export INTERNAL_AUTH_USERNAME="uat-ci-owner"
+          export INTERNAL_AUTH_PASSWORD="${CI_OWNER_PW}"
+          export INTERNAL_AUTH_TEST_OWNER_USERNAME="uat-ci-owner"
+          export INTERNAL_AUTH_TEST_OWNER_PASSWORD="${CI_OWNER_PW}"
+          export INTERNAL_AUTH_TEST_USERNAME="den-test-operator"
+          export INTERNAL_AUTH_TEST_PASSWORD="${CI_OPERATOR_PW}"
+
+          node dist/scripts/seedCiCumulativeBdd.js
+
+          node scripts/mock-local-llm.mjs >/tmp/mock-llm-bdd.log 2>&1 &
+          MOCK_PID=$!
+          npm run start >/tmp/app-bdd.log 2>&1 &
+          APP_PID=$!
+
+          cleanup_bdd() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "--- app-bdd log tail (rc=${rc}) ---"
+              tail -n 200 /tmp/app-bdd.log || true
+              echo "--- mock-llm-bdd log tail ---"
+              tail -n 200 /tmp/mock-llm-bdd.log || true
+            fi
+            kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
+          }
+          trap cleanup_bdd EXIT
+
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8005/health >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App process exited prematurely during cumulative BDD startup"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8005/health >/dev/null
+
+          BASE_URL=http://127.0.0.1:8005 \
+          ALLOW_PASSKEY_TEST_ON_8000=true \
+          DEN_TEST_OPERATOR_USER="den-test-operator" \
+          DEN_TEST_OPERATOR_PASSWORD="${CI_OPERATOR_PW}" \
+          DEN_TEST_OWNER_USER="uat-ci-owner" \
+          DEN_TEST_OWNER_PASSWORD="${CI_OWNER_PW}" \
+          NODE_OPTIONS=--max-old-space-size=1536 \
+          npm run test:bdd:cumulative
+
       - name: Upload CI runtime logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

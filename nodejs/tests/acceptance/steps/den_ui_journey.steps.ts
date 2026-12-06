@@ -107,10 +107,39 @@ After(async function (this: DenAcceptanceWorld) {
       }).catch(() => null);
     }
   } finally {
-    await session.browser.close().catch(() => null);
+    await Promise.race([
+      session.browser.close().catch(() => null),
+      new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+    ]);
     uiSessions.delete(this);
   }
 });
+
+async function clickPasskeySignInAndWait(page: Page, session: UiJourneySession, world: DenAcceptanceWorld): Promise<void> {
+  await page.waitForSelector("#adminAuthPasskeyBtn:not([disabled])", { timeout: 20_000 });
+  const [verifyRes] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.url().includes("/auth/passkeys/authentication/verify") && res.request().method() === "POST",
+      { timeout: 20_000 },
+    ),
+    page.click("#adminAuthPasskeyBtn"),
+  ]);
+  const verifyBody = (await verifyRes.json().catch(() => null)) as { token?: string } | null;
+  assert.equal(
+    verifyRes.status(),
+    200,
+    `Expected passkey authentication/verify 200, got ${verifyRes.status()}: ${JSON.stringify(verifyBody)}`,
+  );
+  if (verifyBody?.token) {
+    session.token = String(verifyBody.token);
+    world.token = session.token;
+  }
+  await page.waitForFunction(
+    () => /^authenticated$/i.test((document.getElementById("administrationStatus")?.textContent || "").trim()),
+    undefined,
+    { timeout: 20_000 },
+  );
+}
 
 Given(
   'the "DEN" dashboard is open on the canonical localhost origin',
@@ -119,7 +148,7 @@ Given(
     const health = await this.api("GET", "/health");
     assert.equal(health.status, 200, `Expected /api/health 200, got ${health.status}`);
     const session = await createUiSession(this);
-    await session.page.goto(`${this.baseUrl}/dashboard/`, { waitUntil: "networkidle", timeout: 30_000 });
+    await session.page.goto(`${this.baseUrl}/dashboard/`, { waitUntil: "domcontentloaded", timeout: 30_000 });
     assert.equal(new URL(session.page.url()).origin, new URL(this.baseUrl).origin);
     await session.page.waitForFunction(
       () => /ok|healthy/i.test(document.getElementById("healthBadge")?.textContent || ""),
@@ -152,13 +181,7 @@ When(
       for (const cred of saved.credentials) {
         await cdp.send("WebAuthn.addCredential", { authenticatorId, credential: cred as any });
       }
-      await page.waitForSelector("#adminAuthPasskeyBtn:not([disabled])", { timeout: 15_000 });
-      await page.click("#adminAuthPasskeyBtn");
-      await page.waitForFunction(
-        () => /authenticated/i.test(document.getElementById("administrationStatus")?.textContent || ""),
-        undefined,
-        { timeout: 20_000 },
-      );
+      await clickPasskeySignInAndWait(page, session, this);
       const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
       if (credentials?.length) {
         fs.mkdirSync(path.dirname(virtualCredFile), { recursive: true });
@@ -167,13 +190,7 @@ When(
     } else if (statusBody.bootstrapAvailable) {
       await page.waitForSelector("#adminAuthPasskeyRegisterBtn:not([disabled])", { timeout: 15_000 });
       await page.click("#adminAuthPasskeyRegisterBtn");
-      await page.waitForSelector("#adminAuthPasskeyBtn:not([disabled])", { timeout: 20_000 });
-      await page.click("#adminAuthPasskeyBtn");
-      await page.waitForFunction(
-        () => /authenticated/i.test(document.getElementById("administrationStatus")?.textContent || ""),
-        undefined,
-        { timeout: 20_000 },
-      );
+      await clickPasskeySignInAndWait(page, session, this);
       const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
       if (credentials?.length) {
         session.createdCredentialId = String(credentials[0]?.credentialId || "");
@@ -195,6 +212,7 @@ When(
       assert.ok(setupToken, "Missing token from enrollment-code/redeem");
 
       const createdId = await page.evaluate(async ({ token }) => {
+        (globalThis as any).__name ??= (fn: unknown) => fn;
         const optsRes = await fetch("/api/auth/passkeys/registration/options", {
           method: "POST",
           headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
@@ -253,15 +271,9 @@ When(
         headers: { Authorization: `Bearer ${setupToken}` },
       }).catch(() => null);
 
-      await page.reload({ waitUntil: "networkidle" });
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.click('nav.tab-nav button[data-tab="administration"]');
-      await page.waitForSelector("#adminAuthPasskeyBtn:not([disabled])", { timeout: 15_000 });
-      await page.click("#adminAuthPasskeyBtn");
-      await page.waitForFunction(
-        () => /authenticated/i.test(document.getElementById("administrationStatus")?.textContent || ""),
-        undefined,
-        { timeout: 20_000 },
-      );
+      await clickPasskeySignInAndWait(page, session, this);
     }
 
     assert.ok(session.token, "Expected Bearer token after UI passkey sign-in");
