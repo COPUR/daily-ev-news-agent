@@ -90,7 +90,7 @@ export interface NewsletterNewsItem extends JsonRecord {
   approval_status: NewsletterNewsApprovalStatus;
   approved_at?: string | null;
   approved_by?: string | null;
-  x_post_status?: "not_posted" | "posting" | "posted" | "failed" | "uncertain";
+  x_post_status?: "not_posted" | "posting" | "posted" | "failed" | "uncertain" | "dry_run";
   posted_news_id?: string | null;
 }
 

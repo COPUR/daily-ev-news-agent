@@ -1235,17 +1235,6 @@ function syncInternalAuthUi() {
       ? "Continue on localhost"
       : passkeyConfigured ? "Add another passkey" : "Create first passkey";
   });
-  const enrollmentCodeBtn = document.getElementById("passkeyEnrollmentCodeBtn");
-  enrollmentCodeBtn?.addEventListener("click", async () => {
-    try {
-      await redeemPasskeyEnrollmentCode();
-      await Promise.all([refreshConfig(), refreshSetup(), refreshAdministration()]);
-    } catch (error) {
-      const message = passkeyErrorMessage(error);
-      renderPasskeyReadiness(message, "error");
-      renderAdministrationAuthStatus(`Enrollment unlock failed: ${message}`);
-    }
-  });
 
   logoutButtons.forEach((button) => {
     button.disabled = !hasToken;

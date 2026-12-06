@@ -95,6 +95,7 @@ export interface NewsPublishingRepositoryPort {
   }): Promise<PostedNewsRecord>;
   reactivateFailed(id: string): Promise<PostedNewsRecord>;
   markPosted(id: string, result: { tweetId: string; url: string; postedAt: string }): Promise<PostedNewsRecord>;
+  markDryRun?(id: string, receipt: DryRunPublishReceipt): Promise<PostedNewsRecord>;
   markFailed(id: string, status: "failed" | "uncertain", error: string): Promise<PostedNewsRecord>;
   list(args: { documentId?: string; collectionId?: string; status?: string; limit: number; offset: number }): Promise<{ items: PostedNewsRecord[]; total: number }>;
 }
