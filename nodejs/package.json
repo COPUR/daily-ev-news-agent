@@ -74,7 +74,8 @@
     "boundary:checklist": "node ../scripts/check_boundary_checklist.mjs",
     "epdk:security:guardrails": "node ../scripts/check_epdk_integration_guardrails.mjs",
     "verify:fast": "npm run build && npm run dashboard:asset-guardrails && npm run storage:guardrails && npm run docs:guardrails && npm run mongo:distribution-policy && npm run arch:guardrails && npm run deps:guardrails && npm run ddd:guardrails && npm run epdk:security:guardrails && npm run mcp:guardrails && npm run mcp:editorial-hitl:guardrails && npm run mcp:pipeline-operations:guardrails && npm run harness:guardrails && npm run test:harness",
-    "cpo:sources:sync": "tsx src/scripts/syncCpoSourcesToMongo.ts"
+    "cpo:sources:sync": "tsx src/scripts/syncCpoSourcesToMongo.ts",
+    "media-pipeline:api": "node --experimental-strip-types src/scripts/mediaPipelineApi.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",

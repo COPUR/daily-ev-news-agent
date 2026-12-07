@@ -78,6 +78,7 @@
           <button data-tab="cpo-sources">CPO Sources</button>
           <button data-tab="cpo-pipeline">CPO Pipeline</button>
           <button data-tab="cpo-results">CPO Results</button>
+          <button data-tab="media-pipeline">Media Shorts</button>
         </div>
       </details>
     </nav>
@@ -986,6 +987,22 @@
             <div id="configTable"></div>
           </div>
         </details>
+      </section>
+
+      
+      <section id="tab-media-pipeline" class="tab">
+        <header class="section-heading">
+          <div>
+            <h2>Media Shorts pipeline</h2>
+            <p>domain → screen → feature settings. Stages: news → 5N1K dialogue → reference cleanup → two-speaker TTS → audio QA → asset fetch → 9:16 render → human approval. Publish is disabled until an editor accepts.</p>
+          </div>
+          <div class="section-heading-actions">
+            <button id="mediaPipelineRunBtn" type="button">Run media pipeline</button>
+            <span id="mediaPipelineRunStatus" class="muted"></span>
+          </div>
+        </header>
+        <pre id="mediaPipelineSettings" class="muted" style="max-height:16rem;overflow:auto"></pre>
+        <div id="mediaPipelineRuns"></div>
       </section>
 
       <section id="tab-logs" class="tab">

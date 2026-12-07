@@ -229,3 +229,12 @@ generated-media/
 !.vscode/settings.json
 !.vscode/launch.json
 !.vscode/tasks.json
+
+# Media pipeline run artifacts and voice samples (never commit)
+.runtime/media-pipeline/
+media-pipeline/.runtime/
+media-pipeline/**/*.wav
+media-pipeline/**/*.mp4
+media-pipeline/**/*.mov
+**/tokens.env
+**/*.tokens

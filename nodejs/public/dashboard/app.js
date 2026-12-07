@@ -8800,6 +8800,55 @@ async function bootstrap() {
   }
 }
 
+
+async function refreshMediaPipeline() {
+  const settingsEl = document.getElementById("mediaPipelineSettings");
+  const runsEl = document.getElementById("mediaPipelineRuns");
+  if (!settingsEl || !runsEl) return;
+  try {
+    const stages = await fetch("/media-pipeline/stages").then((r) => r.json());
+    settingsEl.textContent = JSON.stringify({
+      screens: ["Config", "Story pipeline", "Voice", "HITL Publish"],
+      stages: stages.stages,
+      publishDefault: stages.publishDefault,
+      tone: stages.settings?.domains?.editorial?.screens?.config?.features?.tone,
+      reference_cleanup: stages.settings?.domains?.media?.screens?.voice?.features?.reference_cleanup,
+    }, null, 2);
+    const runs = await fetch("/media-pipeline/runs").then((r) => r.json());
+    const rows = (runs.data || []).map((run) => {
+      const stages = (run.stages || []).map((st) => `${st.name}:${st.status}${st.durationMs != null ? ` ${st.durationMs}ms` : ""}`).join(" → ");
+      return `<article><h3>${run.id} <small>${run.status}</small></h3><p>${stages}</p><p>output: ${run.outputPath || "—"}</p></article>`;
+    });
+    runsEl.innerHTML = rows.join("") || "<p>No media pipeline runs yet.</p>";
+  } catch (error) {
+    runsEl.textContent = String(error);
+  }
+}
+
+function bindMediaPipeline() {
+  const btn = document.getElementById("mediaPipelineRunBtn");
+  const status = document.getElementById("mediaPipelineRunStatus");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    if (status) status.textContent = "starting…";
+    try {
+      const res = await fetch("/media-pipeline/runs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ trigger: "dashboard", seed: "tesla-fsd-eu", publish: false }),
+      });
+      const body = await res.json();
+      if (status) status.textContent = `${body.data?.id || "error"} ${body.data?.status || res.status}`;
+      await refreshMediaPipeline();
+    } catch (error) {
+      if (status) status.textContent = String(error);
+    }
+  });
+  refreshMediaPipeline();
+}
+
+bindMediaPipeline();
+
 bootstrap().catch((error) => {
   // eslint-disable-next-line no-console
   console.error(error);
