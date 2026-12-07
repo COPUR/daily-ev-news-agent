@@ -22,6 +22,7 @@ export type InternalAuthRole = "owner" | "operator";
 type JwtPayload = {
   sub: string;
   role?: InternalAuthRole;
+  amr?: "password" | "passkey";
   jti: string;
   iss: string;
   aud: string;
@@ -57,6 +58,7 @@ type InternalAuthConfig = {
 export type InternalAuthContext = {
   username: string;
   role: InternalAuthRole;
+  authenticationMethod?: "password" | "passkey";
   jti: string;
   issuedAt: string;
   expiresAt: string;
@@ -518,9 +520,11 @@ function verifyJwt(token: string, config: InternalAuthConfig): JwtPayload {
   const payloadObj = parseJsonObject(b64urlDecode(payloadPart), "payload");
   const sub = safeString(payloadObj.sub);
   const rawRole = safeString(payloadObj.role);
+  const rawAmr = safeString(payloadObj.amr);
   const payload: JwtPayload = {
     sub,
     role: rawRole === "operator" || rawRole === "owner" ? rawRole : resolveSubjectRole(sub, config),
+    ...(rawAmr === "password" || rawAmr === "passkey" ? { amr: rawAmr } : {}),
     jti: safeString(payloadObj.jti),
     iss: safeString(payloadObj.iss),
     aud: safeString(payloadObj.aud),
@@ -599,6 +603,7 @@ async function issueAuthenticatedSession(
   const payload: JwtPayload = {
     sub: subjectUsername,
     role,
+    amr: authenticationMethod,
     jti: randomUUID(),
     iss: config.issuer,
     aud: config.audience,
@@ -821,6 +826,7 @@ async function authorizeToken(
   return {
     username: record.username,
     role: payload.role ?? resolveSubjectRole(record.username, config),
+    ...(payload.amr ? { authenticationMethod: payload.amr } : {}),
     jti: record.jti,
     issuedAt: record.issuedAt.toISOString(),
     expiresAt: record.expiresAt.toISOString(),
