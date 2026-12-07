@@ -3,7 +3,7 @@
 # Card: DEN-93 ([MVP2-DEN])
 # Milestone Journey: DEN-J7-APPROVE (v0.2)
 # Cumulative Rule: MVP-2 satisfies and covers the full feature set and regression suite of MVP-1 and MVP-2.
-# Verified On: 2026-12-06 against local deliverable stack (http://localhost:8000) and CI cumulative workflow
+# Verified On: 2026-12-06 against local deliverable stack ($DEN_BASE_URL) and CI cumulative workflow
 # Coverage: 90.77% Lines (12696/13986), 88.04% Statements (13768/15637), 89.4% Functions (2524/2823), 74.16% Branches (10397/14018)
 
 [metadata]
@@ -48,7 +48,7 @@ DEN-ADM-P1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_g
 DEN-ADM-H1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:54 | @mvp @den @DEN-S3 @adm-h @p1 @regression @mvp-v0.3 @UC-NEWS-22 | Switching a channel live is an audited owner decision | FROZEN_SKIP
 
 [inherited_regression_suites]
-SUITE-SMOKE-MVP1 | smoke_den_mvp.py (S0.0..S3.2) | 21/21 checks against http://localhost:8000 | PASS
+SUITE-SMOKE-MVP1 | smoke_den_mvp.py (S0.0..S3.2) | 21/21 checks against $DEN_BASE_URL on the local stack | PASS
 SUITE-BDD-CUMULATIVE | npm run test:bdd:cumulative | 12/12 active scenarios, 129/129 steps | PASS
 SUITE-BDD-MVP2 | npm run test:journey:mvp2 | 4/4 scenarios, 51/51 steps | PASS
 SUITE-VITEST-FULL | npx vitest run --exclude tests/mongodbNativePersistence.test.ts --coverage | 194/195 files passed (1 skipped pre-existing), 1176/1177 tests passed, 90.77% lines | PASS
