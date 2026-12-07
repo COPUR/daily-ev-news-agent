@@ -11,6 +11,7 @@ All are `proposed` and gated by the BDAT Phase-0 review (all four architects APP
 | [ADR-0025](ADR-0025-tone-emotion-configuration.md) | Tone / emotion multi-select; facts override tone |
 | [ADR-0026](ADR-0026-voice-cloning-fidelity-and-consent.md) | Voice-cloning fidelity and consent rule |
 | [ADR-0027](ADR-0027-anti-clipping-audio-pipeline.md) | Anti-clipping audio pipeline |
+| [ADR-0027 addendum](ADR-0027-addendum-reference-cleanup.md) | Reference-cleanup stage (Demucs/DeepFilterNet) before TTS |
 | [ADR-0028](ADR-0028-thematic-asset-store-and-licensing.md) | Thematic asset store (S3-compatible) and licensing |
 | [ADR-0029](ADR-0029-x-oauth-auto-refresh-and-vault.md) | X OAuth2 auto-refresh, vault-only tokens, masking |
 
