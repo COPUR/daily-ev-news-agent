@@ -383,3 +383,13 @@ Detailed setup and failure codes are in
 - Local process: `Ctrl+C`
 - Docker: `docker compose down`
 - Cluster: `./scripts/cluster-down.sh`
+
+## Native macOS MongoDB for DEN (ADR-0030)
+
+- Setup (idempotent): `deploy/native-mongo/setup.sh`; migrate from a container: `deploy/native-mongo/migrate.sh <container>`.
+- Service: `brew services list | grep mongodb-community@8.0`; restart: `brew services restart mongodb/brew/mongodb-community@8.0`; log: `/opt/homebrew/var/log/mongodb/mongo.log`.
+- Secrets: macOS keychain items `den-mongo-admin`, `den-mongo-den`, `den-mongo-keyfile`; TLS/keyfile under `~/.den-mongo` (never commit). Server cert expires after 365 days: delete `~/.den-mongo/tls/server.pem` and rerun `setup.sh`.
+- Health: `mongosh --tls --tlsCAFile ~/.den-mongo/ca/ca.pem "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().isWritablePrimary'` returns an auth-required error until you authenticate; do not paste passwords on the command line.
+- Start order after reboot: mongod (brew services, essential) then `deploy/local-deliverable` stack.
+- Rollback to containerized Mongo: see ADR-0030 (`--profile rollback-mongo`).
+

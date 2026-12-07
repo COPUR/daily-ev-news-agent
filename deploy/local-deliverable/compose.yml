@@ -1,10 +1,12 @@
 # deliverable-den: minimal local stack for the EV News Agency MVP v0.1 journey
 # (collect news -> newsletter -> X thread preview, dry-run; nothing is published).
+# Prereq: native MongoDB (deploy/native-mongo/setup.sh). Rollback: docker compose --profile rollback-mongo (see docs/RUNBOOK.md).
 # Start:  cd deploy/local-deliverable && ./make-env.sh && docker compose -p deliverable-den -f compose.yml up -d
 # Stop:   docker compose -p deliverable-den -f compose.yml down
 name: deliverable-den
 services:
   mongodb:
+    profiles: ["rollback-mongo"]   # native macOS mongod is primary (ADR-0030); containerized Mongo is opt-in rollback only
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
     volumes: [mongodb-data:/data/db]
@@ -17,6 +19,7 @@ services:
       retries: 30
     restart: unless-stopped
   mongodb-init:
+    profiles: ["rollback-mongo"]
     image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     depends_on: {mongodb: {condition: service_healthy}}
     restart: "no"
@@ -53,8 +56,6 @@ services:
     working_dir: /srv
     command: ["node", "/srv/mock-local-llm.mjs"]
     environment:
-      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
-      MONGODB_REQUIRE_REPLICA_SET: "true"
       MOCK_LLM_HOST: 0.0.0.0
       MOCK_LLM_PORT: 8081
     volumes: [../../nodejs/scripts/mock-local-llm.mjs:/srv/mock-local-llm.mjs:ro]
@@ -65,14 +66,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 15
-    depends_on: {mongodb-init: {condition: service_completed_successfully}}
     restart: unless-stopped
   app:
     build: {context: ../../nodejs, dockerfile: Dockerfile}
     image: ${APP_IMAGE:-deliverable-den-app:local}
     env_file: [./app.env]
     environment:
-      MONGODB_URI: mongodb://mongodb:27017/daily_ev_news_agent?replicaSet=rs0&directConnection=true
+      # MONGODB_URI (credentials) comes from the git-ignored app.env written by make-env.sh; native mongod over TLS (ADR-0030)
       MONGODB_REQUIRE_REPLICA_SET: "true"
       EVENT_OUTBOX_DISPATCHER_ENABLED: "true"
       EVENT_BROKER_PROVIDER: kafka
@@ -87,8 +87,9 @@ services:
       NODE_OPTIONS: --max-old-space-size=512
     depends_on:
       llm-mock: {condition: service_healthy}
-      mongodb-init: {condition: service_completed_successfully}
       redpanda-init: {condition: service_completed_successfully}
+    volumes:
+      - ${DEN_MONGO_CA:-${HOME}/.den-mongo/ca/ca.pem}:/run/certs/mongo-ca.pem:ro
     ports: ["127.0.0.1:${HOST_PORT:-8000}:${APP_PORT:-8000}"]
     cpus: "1.5"
     mem_limit: 900m

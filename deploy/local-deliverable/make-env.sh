@@ -33,6 +33,13 @@ INTERNAL_AUTH_TEST_PASSWORD=$TEST_PW
 INTERNAL_AUTH_JWT_SECRET=$JWT
 RUNTIME_SECRETS_MASTER_KEY=$MK
 EOV
+# Native MongoDB (ADR-0030): URI with the DEN user's password from the macOS keychain. Never printed, never committed.
+if command -v security >/dev/null 2>&1 && DEN_MONGO_PW=$(security find-generic-password -s den-mongo-den -w 2>/dev/null); then
+  ENC=$(DEN_MONGO_PW="$DEN_MONGO_PW" python3 -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["DEN_MONGO_PW"],safe=""))')
+  printf 'MONGODB_URI=mongodb://den_app:%s%s%s:27017/daily_ev_news_agent?authSource=daily_ev_news_agent&replicaSet=rs0&directConnection=true&tls=true&tlsCAFile=/run/certs/mongo-ca.pem&retryWrites=true&w=majority\n' "$ENC" "@" "${DEN_MONGO_HOST:-host.docker.internal}" >> app.env
+else
+  echo "WARN: no den-mongo-den keychain item; run deploy/native-mongo/setup.sh first or use --profile rollback-mongo" >&2
+fi
 printf 'DEN_OPERATOR_USER=operator\nDEN_OPERATOR_PASSWORD=%s\nDEN_TEST_OPERATOR_USER=den-test-operator\nDEN_TEST_OPERATOR_PASSWORD=%s\n' "$PW" "$TEST_PW" > operator.credentials
 chmod 600 app.env operator.credentials
 echo "wrote app.env and operator.credentials (local only)"
