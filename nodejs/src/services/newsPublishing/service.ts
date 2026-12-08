@@ -3,12 +3,14 @@ import { env } from "../../config/env.js";
 import { resolveExpectedXUsername } from "../../config/xAccount.js";
 import { XPublishError } from "../xPublishError.js";
 import type {
+  DryRunPublishReceipt,
   HumanApprovalEvidence,
   NewsApprovalPort,
   NewsPublishingRepositoryPort,
   PostedNewsRecord,
   XPostRewriteAgentPort,
   XPublisherPort,
+  XPublishingPreflight,
   XPublishingPreflightPort,
 } from "./ports.js";
 import { containsPublishingSecret } from "./guardrails.js";
@@ -80,22 +82,41 @@ export class NewsPublishingService {
       approval: NewsApprovalPort;
       preflight: XPublishingPreflightPort;
       now?: () => Date;
+      publisherMode?: "dry-run" | "live";
+      resolvePublisherMode?: () => Promise<"dry-run" | "live">;
+      publisherLiveEnabled?: boolean;
     },
   ) {}
 
-  private async checkHitlPreflight() {
+  private async effectivePublisherMode(): Promise<"dry-run" | "live"> {
+    if (this.hitl?.resolvePublisherMode) return this.hitl.resolvePublisherMode();
+    if (this.hitl?.publisherMode) return this.hitl.publisherMode;
+    return String(process.env.PUBLISHER_MODE || "").trim().toLowerCase() === "dry-run" ? "dry-run" : "live";
+  }
+
+  private async checkHitlPreflight(): Promise<XPublishingPreflight> {
     if (!this.hitl) throw new NewsPublishingError("HITL publishing is not configured");
+    const expectedAccount = resolveExpectedXUsername();
+    if ((await this.effectivePublisherMode()) === "dry-run") {
+      return {
+        connected: true,
+        mode: "dry-run",
+        dryRun: true,
+        username: expectedAccount,
+        scopes: [...REQUIRED_HITL_X_SCOPES],
+        accessTokenExpiresAt: new Date((this.hitl.now?.() ?? new Date()).getTime() + 3_600_000).toISOString(),
+      };
+    }
     const xPreflight = await this.hitl.preflight.check();
     const grantedScopes = new Set(xPreflight.scopes.map((scope) => String(scope).trim()));
     const missingScopes = REQUIRED_HITL_X_SCOPES.filter((scope) => !grantedScopes.has(scope));
-    const expectedAccount = resolveExpectedXUsername();
     if (!xPreflight.connected || xPreflight.username.toLowerCase() !== expectedAccount) {
       throw new NewsPublishingError(`HITL publishing requires the managed @${expectedAccount} account`);
     }
     if (missingScopes.length) {
       throw new NewsPublishingError(`X publishing preflight is missing scopes: ${missingScopes.join(", ")}`);
     }
-    return xPreflight;
+    return { ...xPreflight, mode: "live", dryRun: false };
   }
 
   private hitlIdentity(args: { documentId: string; collectionId: string; articleId: string; language: string }) {
@@ -257,6 +278,27 @@ export class NewsPublishingService {
     if (prepared.status === "posted") {
       return { humanApproval: null, xPreflight, publication: { item: prepared, alreadyPosted: true } };
     }
+    if (prepared.status === "dry_run") {
+      const expectedAccount = resolveExpectedXUsername();
+      const receipt: DryRunPublishReceipt = {
+        mode: "dry-run",
+        posted: false,
+        id: prepared.xPostId || `dryrun_${prepared.id}`,
+        rendered: prepared.rewrittenText,
+        wouldPostTo: `@${expectedAccount}`,
+        ts: (prepared.postedAt ?? new Date()).toISOString(),
+      };
+      const existingApproval = prepared.approvalHistory?.length
+        ? prepared.approvalHistory[prepared.approvalHistory.length - 1]
+        : null;
+      return {
+        humanApproval: existingApproval,
+        xPreflight,
+        dryRun: true,
+        receipt,
+        publication: { item: prepared, alreadyPosted: false, dryRun: true, receipt },
+      };
+    }
     if (prepared.status === "posting" || prepared.status === "uncertain") {
       throw new NewsPublishingError(
         prepared.status === "uncertain"
@@ -292,6 +334,34 @@ export class NewsPublishingService {
       humanApproval,
     });
     assertSafePost(item.rewrittenText, item.sourceUrl);
+    if ((await this.effectivePublisherMode()) === "dry-run") {
+      const receipt: DryRunPublishReceipt = {
+        mode: "dry-run",
+        posted: false,
+        id: `dryrun_${item.id}`,
+        rendered: item.rewrittenText,
+        wouldPostTo: `@${expectedAccount}`,
+        ts: confirmedAt,
+      };
+      const dryRunItem = this.repository.markDryRun
+        ? await this.repository.markDryRun(item.id, receipt, humanApproval)
+        : { ...item, status: "dry_run", xPostId: receipt.id, postedAt: new Date(receipt.ts) };
+      return {
+        humanApproval,
+        xPreflight,
+        dryRun: true,
+        receipt,
+        publication: { item: dryRunItem, alreadyPosted: false, dryRun: true, receipt },
+      };
+    }
+
+    const liveEnabled = this.hitl.publisherLiveEnabled
+      ?? (String(process.env.PUBLISHER_LIVE_ENABLED || "true").trim().toLowerCase() === "true");
+    if (!liveEnabled) {
+      await this.repository.markFailed(item.id, "failed", "Live X publishing is disabled by PUBLISHER_LIVE_ENABLED=false");
+      throw new NewsPublishingError("Live X publishing requires PUBLISHER_LIVE_ENABLED=true");
+    }
+
     let publication;
     try {
       const posted = await this.publisher.post(item.rewrittenText);

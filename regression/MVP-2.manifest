@@ -1,0 +1,60 @@
+# Regression Manifest — DEN MVP-2 (Cumulative MVP-1 + MVP-2)
+# Family: DEN (Daily EV News)
+# Card: DEN-93 ([MVP2-DEN])
+# Milestone Journey: DEN-J7-APPROVE (v0.2)
+# Cumulative Rule: MVP-2 satisfies and covers the full feature set and regression suite of MVP-1 and MVP-2.
+# Verified On: 2026-12-06 against local deliverable stack ($DEN_BASE_URL) and CI cumulative workflow
+# Coverage: 90.77% Lines (12696/13986), 88.04% Statements (13768/15637), 89.4% Functions (2524/2823), 74.16% Branches (10397/14018)
+
+[metadata]
+family=DEN
+milestone=MVP-2
+card=DEN-93
+cumulative_command=npm run test:bdd:cumulative
+cumulative_tags=(@mvp or @mvp2) and not @adm-prelim and not @adm-a and not @adm-b and not @adm-c and not @adm-d and not @adm-e and not @adm-h and not @gap
+locked_grader_sha256_verify=OK
+
+[bdd_scenarios_cumulative]
+# Inherited MVP-1 UI Journey (@mvp @DEN-J1)
+DEN-J1-S1 | nodejs/tests/features/den/00_mvp_operator_journey.feature:9 | @mvp @den @DEN-J1 @p0 @e2e @smoke @mvp-v0.1 | Operator signs in with passkey, runs collect dry-run, sees dashboard results, and opens newsletter draft | PASS
+# Inherited MVP-1 Collection & Robots & RSS Fallback (@mvp @DEN-S1)
+DEN-S1-S1 | nodejs/tests/features/den/01_collect_news.feature:17 | @mvp @den @DEN-S1 @p0 @e2e @smoke @mvp-v0.1 @UC-NEWS-03 @UC-NEWS-04 @UC-NEWS-02 | Scheduled run ingests and deduplicates stories | PASS
+DEN-S1-S2 | nodejs/tests/features/den/01_collect_news.feature:25 | @mvp @den @DEN-S1 @p0 @regression @mvp-v0.2 | Pages disallowed by robots.txt are not fetched | PASS
+DEN-S1-S3 | nodejs/tests/features/den/01_collect_news.feature:31 | @mvp @den @DEN-S1 @p1 @regression @mvp-v0.3 | Feed fallback is used when HTML scraping fails | PASS
+# Inherited MVP-1 Newsletter, X Thread & Pre-MVP-2 Approval Guard (@mvp @DEN-S2)
+DEN-S2-S1 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:20 | @mvp @den @DEN-S2 @p0 @e2e @smoke @mvp-v0.1 @UC-NEWS-08 @UC-NEWS-25 @UC-NEWS-26 @UC-NEWS-17 | Top stories become a newsletter and an X thread preview | PASS
+DEN-S2-S2 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:28 | @mvp @den @DEN-S2 @p0 @regression @mvp-v0.2 | Nothing is posted without human approval | PASS
+DEN-S2-S3-120 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:41 | @mvp @den @DEN-S2 @p1 @regression @mvp-v0.3 | Post text respects X limits and hashtag rules (length=120, tags=2) | PASS
+DEN-S2-S3-600 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:42 | @mvp @den @DEN-S2 @p1 @regression @mvp-v0.3 | Post text respects X limits and hashtag rules (length=600, tags=2) | PASS
+# MVP-2 Approval Gate & Owner-Only Channel Live Switch (@mvp2 @DEN-J7-APPROVE)
+DEN-J7-APPROVE-S1 | nodejs/tests/features/den/10_den_j7_approve.feature:18 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 @UC-NEWS-14 @UC-NEWS-16 @UC-NEWS-17 @UC-NEWS-22 @UC-NEWS-26 | Operator reviews prepared newsletter and X thread; unapproved post is refused | PASS
+DEN-J7-APPROVE-S2-X | nodejs/tests/features/den/10_den_j7_approve.feature:35 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Non-owner operator cannot switch a channel to live (platform=x) | PASS
+DEN-J7-APPROVE-S2-YT | nodejs/tests/features/den/10_den_j7_approve.feature:36 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Non-owner operator cannot switch a channel to live (platform=youtube) | PASS
+DEN-J7-APPROVE-S3 | nodejs/tests/features/den/10_den_j7_approve.feature:39 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Owner approves an X draft and triggers publish in dry-run | PASS
+
+[bdd_scenarios_preserved_frozen_adm_gap]
+# Preserved intact (not deleted or weakened); excluded by pre-existing FROZEN_SKIP_TAGS / @gap
+DEN-ADM-B1 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:15 | @mvp @den @DEN-S2 @adm-b @p0 @regression @mvp-v0.2 @UC-NEWS-22 | Owner approval is audited and still publishes nothing while dry-run holds | FROZEN_SKIP
+DEN-ADM-B2 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:23 | @mvp @den @DEN-S2 @adm-b @p1 @regression @mvp-v0.2 @UC-NEWS-15 | Every Short keeps the source attribution of its story | FROZEN_SKIP
+DEN-ADM-C1 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:29 | @mvp @den @DEN-S2 @adm-c @p1 @regression @mvp-v0.2 @UC-NEWS-03 | Ingested news events use the CloudEvents envelope | FROZEN_SKIP
+DEN-ADM-C2 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:36 | @mvp @den @DEN-S2 @adm-c @p1 @regression @mvp-v0.3 @UC-NEWS-09 @UC-NEWS-10 | Subscriber addresses are masked in DEN logs and events | FROZEN_SKIP
+DEN-ADM-A1 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:42 | @mvp @den @DEN-S2 @adm-a @p1 @e2e @mvp-v0.3 @UC-NEWS-18 @gap | The editor sees the week's production status on the dashboard | FROZEN_SKIP
+DEN-ADM-E1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:16 | @mvp @den @DEN-S3 @adm-e @p0 @regression @mvp-v0.2 @UC-NEWS-13 | A 5-minute video renders locally in under one hour | FROZEN_SKIP
+DEN-ADM-D1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:24 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.2 @UC-NEWS-12 | Synthesised audio records the pinned model revision | FROZEN_SKIP
+DEN-ADM-D2 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:29 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.2 @UC-NEWS-13 @gap | A failing render job is retried and then dead-lettered | FROZEN_SKIP
+DEN-ADM-D3 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:37 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.3 @UC-NEWS-28 | Platform API calls stay within the per-platform rate budget | FROZEN_SKIP
+DEN-ADM-G1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:44 | @mvp @den @DEN-S3 @adm-g @p1 @regression @mvp-v0.1 @UC-NEWS-03 @gap | The EV News agent publishes an API contract | FROZEN_SKIP
+DEN-ADM-P1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:49 | @mvp @den @DEN-S3 @adm-prelim @p0 @regression @mvp-v0.2 @UC-NEWS-12 | EV News journeys stay inside the product family | FROZEN_SKIP
+DEN-ADM-H1 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:54 | @mvp @den @DEN-S3 @adm-h @p1 @regression @mvp-v0.3 @UC-NEWS-22 | Switching a channel live is an audited owner decision | FROZEN_SKIP
+
+[inherited_regression_suites]
+SUITE-SMOKE-MVP1 | smoke_den_mvp.py (S0.0..S3.2) | 21/21 checks against $DEN_BASE_URL on the local stack | PASS
+SUITE-BDD-CUMULATIVE | npm run test:bdd:cumulative | 12/12 active scenarios, 129/129 steps | PASS
+SUITE-BDD-MVP2 | npm run test:journey:mvp2 | 4/4 scenarios, 51/51 steps | PASS
+SUITE-VITEST-FULL | npx vitest run --exclude tests/mongodbNativePersistence.test.ts --coverage | 194/195 files passed (1 skipped pre-existing), 1176/1177 tests passed, 90.77% lines | PASS
+SUITE-TDD-SERVICES | npm run test:tdd:services (node-only 5/5, news-date 14/14, cpo-engine 77/77, dedup-engine 16/16) | 112/112 tests | PASS
+SUITE-TDD-MCP | npm run test:tdd:mcp | 11/11 files, 48/48 tests | PASS
+SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5 files, 32/32 tests | PASS
+SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
+SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
+SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS

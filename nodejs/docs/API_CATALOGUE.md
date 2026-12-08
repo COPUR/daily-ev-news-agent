@@ -119,6 +119,9 @@ configuration. OAuth2/DPoP enforcement still applies when that mode is enabled.
 
 | Method | Path | Protection | Purpose | Route module |
 | --- | --- | --- | --- | --- |
+| `GET` | `/auth/passkeys` | Active internal owner session | List registered passkey metadata (labeling virtual/test credentials; no public key bytes) | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `DELETE` | `/auth/passkeys/:credentialId` | Active internal owner session | Remove a registered passkey credential by ID | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+| `POST` | `/auth/passkeys/enrollment-code/redeem` | Private/loopback network + single-use SHA-256 hashed enrollment code + rate limit | Redeem a one-time owner enrollment code to unlock an owner session | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `GET` | `/auth/passkeys/status` | Exact allowed browser origin | Return credential count and local bootstrap availability without credential material | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/registration/options` | Local bootstrap for the first credential; active internal session thereafter | Create a one-use registration challenge | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
 | `POST` | `/auth/passkeys/registration/verify` | Challenge, exact origin/RP ID, user verification, and the same still-active subject/JTI for non-bootstrap enrollment | Verify attestation and persist only the public credential, counter, transports, and opaque user handle | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
@@ -175,6 +178,13 @@ overlay enables it only for private/loopback access. Relevant configuration:
 | `GET` | `/oauth/x/status` | Internal admin and DPoP when enabled | Return sanitized account/scope/expiry metadata; never tokens | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
 | `POST` | `/oauth/x/refresh` | Internal admin and DPoP when enabled | Force an access-token refresh using the encrypted server-managed refresh token, revalidate `/2/users/me`, and return sanitized metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
 | `DELETE` | `/oauth/x/connection` | Internal admin and DPoP when enabled | Atomically delete token bundle and deactivate connection metadata | `$REPO_ROOT/nodejs/src/routes/xOAuth.ts` |
+
+### 3.3B Channel Publishing Mode & Owner Switch
+
+| Method | Path | Protection | Purpose | Route module |
+| --- | --- | --- | --- | --- |
+| `GET` | `/channels` | Operator or owner Bearer auth | List publishing channels (`x`, `youtube`, `tiktok`, `instagram`) with effective `dry-run` / `live` mode | `$REPO_ROOT/nodejs/src/routes/channels.ts` |
+| `POST` | `/channels/:platform/switch` | Owner role required (`403 owner_role_required` for non-owner) | Atomically switch a channel publishing mode with audit trail | `$REPO_ROOT/nodejs/src/routes/channels.ts` |
 
 The token bundle is an AES-256-GCM envelope in the existing `runtime_secrets`
 collection. Non-secret connection metadata is stored in

@@ -35,6 +35,17 @@ export type XPublishingPreflight = {
   username: string;
   scopes: string[];
   accessTokenExpiresAt: string;
+  mode?: "dry-run" | "live";
+  dryRun?: boolean;
+};
+
+export type DryRunPublishReceipt = {
+  mode: "dry-run";
+  posted: false;
+  id: string;
+  rendered: string;
+  wouldPostTo: string;
+  ts: string;
 };
 
 export type PostedNewsRecord = {
@@ -54,6 +65,11 @@ export type PostedNewsRecord = {
   agentModel: string;
   agentMode: string;
   status: string;
+  approvalStatus?: string;
+  approvedBy?: string | null;
+  approvedAt?: Date | null;
+  channel?: string;
+  dryRunReceipt?: DryRunPublishReceipt | null;
   xPostId: string | null;
   xPostUrl: string | null;
   postedAt: Date | null;
@@ -84,6 +100,7 @@ export interface NewsPublishingRepositoryPort {
   }): Promise<PostedNewsRecord>;
   reactivateFailed(id: string): Promise<PostedNewsRecord>;
   markPosted(id: string, result: { tweetId: string; url: string; postedAt: string }): Promise<PostedNewsRecord>;
+  markDryRun?(id: string, receipt: DryRunPublishReceipt, approval?: HumanApprovalEvidence): Promise<PostedNewsRecord>;
   markFailed(id: string, status: "failed" | "uncertain", error: string): Promise<PostedNewsRecord>;
   list(args: { documentId?: string; collectionId?: string; status?: string; limit: number; offset: number }): Promise<{ items: PostedNewsRecord[]; total: number }>;
 }

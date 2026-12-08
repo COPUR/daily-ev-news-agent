@@ -28,7 +28,8 @@ describe("dashboard passkey operator access", () => {
     expect(app).toContain("sessionStorage.removeItem(LEGACY_INTERNAL_AUTH_SESSION_KEY)");
   });
 
-  it("uses the dedicated internal-session header for every legacy operator boundary", () => {
+  it("uses the unified Authorization Bearer header for operator boundaries and preserves DPoP header compatibility", () => {
+    expect(app).toContain("headers.Authorization = `Bearer ${state.internalAuth.token}`");
     expect(app).toContain('headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`');
     expect(app).toContain('cleanPath === "/logout"');
     expect(app).toContain('cleanPath.startsWith("/pipeline/operations/")');
@@ -61,5 +62,16 @@ describe("dashboard passkey operator access", () => {
     expect(app).toContain('target.hostname = "localhost"');
     expect(app).toContain('"Continue on localhost"');
     expect(app).toContain("window.location.assign(state.passkeyAuth.canonicalUrl)");
+  });
+
+  it("binds #passkeyEnrollmentCodeBtn only once inside bindAdminActions, never inside syncInternalAuthUi", () => {
+    const syncSection = app.slice(
+      app.indexOf("function syncInternalAuthUi()"),
+      app.indexOf("function base64urlToBytes("),
+    );
+    expect(syncSection.length).toBeGreaterThan(200);
+    expect(syncSection).not.toContain("passkeyEnrollmentCodeBtn");
+    const bindSection = app.slice(app.indexOf("function bindAdminActions()"));
+    expect(bindSection).toContain("passkeyEnrollmentCodeBtn");
   });
 });

@@ -20,7 +20,6 @@ jobs:
     runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 60
     env:
-      MONGODB_URI: mongodb://127.0.0.1:27017/daily_ev_news_agent_ci?replicaSet=rs0
       MONGODB_REQUIRE_REPLICA_SET: "true"
       MONGODB_AUTO_INDEX: "false"
     defaults:
@@ -115,29 +114,35 @@ jobs:
 
       - name: Start MongoDB replica set
         run: |
-          docker rm -f mongodb-ci >/dev/null 2>&1 || true
-          docker run --detach --name mongodb-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          set -euo pipefail
+          MONGO_CI_CONTAINER="mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          MONGO_CI_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          echo "MONGO_CI_CONTAINER=${MONGO_CI_CONTAINER}" >> "$GITHUB_ENV"
+          docker rm -f "${MONGO_CI_CONTAINER}" mongodb-ci >/dev/null 2>&1 || true
+          docker run --detach --name "${MONGO_CI_CONTAINER}" --publish "127.0.0.1:${MONGO_CI_PORT}:${MONGO_CI_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_CI_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
-            if docker exec mongodb-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
-            if ! docker inspect -f '{{.State.Running}}' mongodb-ci | grep -q true; then
-              docker logs mongodb-ci || true
+            if ! docker inspect -f '{{.State.Running}}' "${MONGO_CI_CONTAINER}" | grep -q true; then
+              docker logs "${MONGO_CI_CONTAINER}" || true
               exit 1
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
-            docker logs mongodb-ci || true
+            docker logs "${MONGO_CI_CONTAINER}" || true
             exit 1
           fi
-          docker exec mongodb-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_CI_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec mongodb-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_CI_CONTAINER}" mongosh --port "${MONGO_CI_PORT}" --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
+          echo "MONGO_CI_PORT=${MONGO_CI_PORT}" >> "$GITHUB_ENV"
+          echo "MONGODB_URI=mongodb://127.0.0.1:${MONGO_CI_PORT}/daily_ev_news_agent_ci?replicaSet=rs0&directConnection=true" >> "$GITHUB_ENV"
 
       - name: Create MongoDB indexes and reconcile
         run: |
@@ -158,6 +163,9 @@ jobs:
         run: npm run test:tdd:services
 
       - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=1024
+          GOMEMLIMIT: 1024MiB
         run: npm run build
 
       - name: UAT workflow smoke
@@ -187,12 +195,23 @@ jobs:
           APP_PID=$!
 
           cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "--- app log tail (rc=${rc}) ---"
+              tail -n 200 /tmp/app.log || true
+              echo "--- mock llm log tail ---"
+              tail -n 200 /tmp/mock-llm.log || true
+            fi
             kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App process exited prematurely during UAT smoke startup"
               break
             fi
             sleep 2
@@ -232,6 +251,92 @@ jobs:
             exit "$UAT_STATUS"
           fi
 
+      - name: Cumulative BDD regression (@mvp or @mvp2)
+        env:
+          APP_PORT: "8005"
+          HOST_PORT: "8005"
+          SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH: "false"
+          PUBLIC_BASE_URL: http://localhost:8005
+          CORS_ALLOWED_ORIGINS_CSV: http://localhost:8005
+          INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: http://localhost:8005
+          INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: "true"
+          INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: "true"
+          PUBLISHER_MODE: dry-run
+          PUBLISHER_LIVE_ENABLED: "false"
+          MOCK_LLM_PORT: "8082"
+          LOCAL_LLM_BASE_URL: http://127.0.0.1:8082
+          LOCAL_LLM_MODEL: local-model
+          OLLAMA_BASE_URL: http://127.0.0.1:8082
+          OLLAMA_MODEL: local-model
+        run: |
+          set -euo pipefail
+
+          export MONGODB_URI="mongodb://127.0.0.1:${MONGO_CI_PORT}/daily_ev_news_agent_bdd_ci?replicaSet=rs0&directConnection=true"
+          BDD_KAFKA_CONTAINER="daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}"
+          BDD_KAFKA_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          echo "BDD_KAFKA_CONTAINER=${BDD_KAFKA_CONTAINER}" >> "$GITHUB_ENV"
+          docker rm -f "${BDD_KAFKA_CONTAINER}" daily-ev-kafka >/dev/null 2>&1 || true
+          EVENTING_KAFKA_CONTAINER="${BDD_KAFKA_CONTAINER}" EVENTING_KAFKA_PORT="${BDD_KAFKA_PORT}" EVENTING_KAFKA_MEMORY="512M" npm run eventing:kafka:up
+          BDD_KAFKA_PORT="${BDD_KAFKA_PORT}" node --input-type=module -e 'import { Kafka } from "kafkajs"; const k = new Kafka({ clientId: "bdd-init", brokers: [`127.0.0.1:${process.env.BDD_KAFKA_PORT}`] }); const a = k.admin(); await a.connect(); await a.createTopics({ topics: [{ topic: "pipeline.operation.requested.v1", numPartitions: 1, replicationFactor: 1 }] }); await a.disconnect();'
+          export KAFKA_BROKERS_CSV="127.0.0.1:${BDD_KAFKA_PORT}"
+          export EVENT_BROKER_PROVIDER="kafka"
+          export EVENT_BROKER_ROUTING_MODE="policy"
+          export EVENT_BROKER_KAFKA_TOPICS_CSV="*"
+          export EVENT_OUTBOX_ENABLED="true"
+          export EVENT_OUTBOX_DISPATCHER_ENABLED="true"
+          export PIPELINE_OPERATIONS_DISPATCHER_ENABLED="true"
+          CI_JWT_SECRET="$(openssl rand -hex 32)"
+          CI_OWNER_PW="$(openssl rand -hex 24)"
+          CI_OPERATOR_PW="$(openssl rand -hex 24)"
+          export INTERNAL_AUTH_JWT_SECRET="${CI_JWT_SECRET}"
+          export INTERNAL_AUTH_USERNAME="uat-ci-owner"
+          export INTERNAL_AUTH_PASSWORD="${CI_OWNER_PW}"
+          export INTERNAL_AUTH_TEST_OWNER_USERNAME="uat-ci-owner"
+          export INTERNAL_AUTH_TEST_OWNER_PASSWORD="${CI_OWNER_PW}"
+          export INTERNAL_AUTH_TEST_USERNAME="den-test-operator"
+          export INTERNAL_AUTH_TEST_PASSWORD="${CI_OPERATOR_PW}"
+
+          node dist/scripts/seedCiCumulativeBdd.js
+
+          node scripts/mock-local-llm.mjs >/tmp/mock-llm-bdd.log 2>&1 &
+          MOCK_PID=$!
+          npm run start >/tmp/app-bdd.log 2>&1 &
+          APP_PID=$!
+
+          cleanup_bdd() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "--- app-bdd log tail (rc=${rc}) ---"
+              tail -n 200 /tmp/app-bdd.log || true
+              echo "--- mock-llm-bdd log tail ---"
+              tail -n 200 /tmp/mock-llm-bdd.log || true
+            fi
+            kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
+            docker rm -f "${BDD_KAFKA_CONTAINER:-}" >/dev/null 2>&1 || true
+          }
+          trap cleanup_bdd EXIT
+
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8005/health >/dev/null 2>&1; then
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App process exited prematurely during cumulative BDD startup"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8005/health >/dev/null
+
+          BASE_URL=http://localhost:8005 \
+          ALLOW_PASSKEY_TEST_ON_8000=true \
+          DEN_TEST_OPERATOR_USER="den-test-operator" \
+          DEN_TEST_OPERATOR_PASSWORD="${CI_OPERATOR_PW}" \
+          DEN_TEST_OWNER_USER="uat-ci-owner" \
+          DEN_TEST_OWNER_PASSWORD="${CI_OWNER_PW}" \
+          NODE_OPTIONS=--max-old-space-size=1536 \
+          npm run test:bdd:cumulative
+
       - name: Upload CI runtime logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -244,9 +349,13 @@ jobs:
             nodejs/.runtime/uat-workflows-report.json
             nodejs/.runtime/*.log
 
+      - name: Stop cumulative BDD Kafka
+        if: always()
+        run: docker rm -f "${BDD_KAFKA_CONTAINER:-}" "daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-kafka >/dev/null 2>&1 || true
+
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f mongodb-ci || true
+        run: docker rm -f "${MONGO_CI_CONTAINER:-}" "mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-ci >/dev/null 2>&1 || true
 
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
@@ -273,9 +382,10 @@ jobs:
         run: npm run test:keycloak-dpop-contract
 
       - name: Verify real DPoP token and project middleware
-        env:
-          KEYCLOAK_HOST_PORT: "18080"
-        run: npm run test:integration:keycloak-dpop
+        run: |
+          set -euo pipefail
+          KEYCLOAK_HOST_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          KEYCLOAK_HOST_PORT="${KEYCLOAK_HOST_PORT}" npm run test:integration:keycloak-dpop
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
@@ -305,33 +415,53 @@ jobs:
           sed -i 's/^EVENT_BROKER_GUARDRAIL_MODE=.*/EVENT_BROKER_GUARDRAIL_MODE=strict/' .env
 
       - name: Start local Kafka
-        run: npm run eventing:kafka:up
+        run: |
+          set -euo pipefail
+          EVENTING_KAFKA_CONTAINER="daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}"
+          EVENTING_KAFKA_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          echo "EVENTING_KAFKA_CONTAINER=${EVENTING_KAFKA_CONTAINER}" >> "$GITHUB_ENV"
+          echo "EVENTING_KAFKA_PORT=${EVENTING_KAFKA_PORT}" >> "$GITHUB_ENV"
+          docker rm -f "${EVENTING_KAFKA_CONTAINER}" daily-ev-kafka >/dev/null 2>&1 || true
+          if grep -q '^KAFKA_BROKERS_CSV=' .env; then
+            sed -i "s|^KAFKA_BROKERS_CSV=.*|KAFKA_BROKERS_CSV=127.0.0.1:${EVENTING_KAFKA_PORT}|" .env
+          else
+            echo "KAFKA_BROKERS_CSV=127.0.0.1:${EVENTING_KAFKA_PORT}" >> .env
+          fi
+          EVENTING_KAFKA_CONTAINER="${EVENTING_KAFKA_CONTAINER}" EVENTING_KAFKA_PORT="${EVENTING_KAFKA_PORT}" npm run eventing:kafka:up
 
       - name: Start MongoDB replica set
         run: |
-          docker rm -f mongodb-eventing-ci >/dev/null 2>&1 || true
-          docker run --detach --name mongodb-eventing-ci --publish 27017:27017 mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --bind_ip_all
+          set -euo pipefail
+          MONGO_EVENTING_CONTAINER="mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+          MONGO_EVENTING_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+          echo "MONGO_EVENTING_CONTAINER=${MONGO_EVENTING_CONTAINER}" >> "$GITHUB_ENV"
+          docker rm -f "${MONGO_EVENTING_CONTAINER}" mongodb-eventing-ci >/dev/null 2>&1 || true
+          docker run --detach --name "${MONGO_EVENTING_CONTAINER}" --publish "127.0.0.1:${MONGO_EVENTING_PORT}:${MONGO_EVENTING_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_EVENTING_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
-            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               ready=1
               break
             fi
-            if ! docker inspect -f '{{.State.Running}}' mongodb-eventing-ci | grep -q true; then
-              docker logs mongodb-eventing-ci || true
+            if ! docker inspect -f '{{.State.Running}}' "${MONGO_EVENTING_CONTAINER}" | grep -q true; then
+              docker logs "${MONGO_EVENTING_CONTAINER}" || true
               exit 1
             fi
             sleep 1
           done
           if [ "$ready" != 1 ]; then
-            docker logs mongodb-eventing-ci || true
+            docker logs "${MONGO_EVENTING_CONTAINER}" || true
             exit 1
           fi
-          docker exec mongodb-eventing-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval "rs.initiate({_id:\"rs0\",members:[{_id:0,host:\"127.0.0.1:${MONGO_EVENTING_PORT}\"}]})"
           for i in $(seq 1 60); do
-            if docker exec mongodb-eventing-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
+            if docker exec "${MONGO_EVENTING_CONTAINER}" mongosh --port "${MONGO_EVENTING_PORT}" --quiet --eval 'db.hello().isWritablePrimary' | grep true >/dev/null; then break; fi
             sleep 1
           done
+          MONGO_URI_VALUE="mongodb://127.0.0.1:${MONGO_EVENTING_PORT}/daily_ev_news_agent?replicaSet=rs0&directConnection=true"
+          echo "MONGODB_URI=${MONGO_URI_VALUE}" >> "$GITHUB_ENV"
+          echo "MONGODB_REQUIRE_REPLICA_SET=true" >> "$GITHUB_ENV"
+          sed -i "s|^MONGODB_URI=.*|MONGODB_URI=${MONGO_URI_VALUE}|" .env
 
       - name: Initialize eventing stack
         run: npm run eventing:init
@@ -352,11 +482,13 @@ jobs:
 
       - name: Stop local Kafka
         if: always()
-        run: npm run eventing:kafka:down
+        run: |
+          npm run eventing:kafka:down || true
+          docker rm -f "${EVENTING_KAFKA_CONTAINER:-}" "daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-kafka >/dev/null 2>&1 || true
 
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f mongodb-eventing-ci || true
+        run: docker rm -f "${MONGO_EVENTING_CONTAINER:-}" "mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-eventing-ci >/dev/null 2>&1 || true
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)
@@ -398,7 +530,12 @@ jobs:
           ./scripts/drill-mongo-ha.sh --dry-run
 
       - name: Run live 3-member MongoDB HA drills
-        run: ./scripts/drill-mongo-ha.sh --mode compose
+        env:
+          GOMEMLIMIT: 1024MiB
+        run: |
+          docker compose -f docker-compose.mongo-ha.yml down -v >/dev/null 2>&1 || true
+          docker rm -f daily-ev-news-mongodb-1 daily-ev-news-mongodb-2 daily-ev-news-mongodb-3 >/dev/null 2>&1 || true
+          ./scripts/drill-mongo-ha.sh --mode compose
 
       - name: Stop MongoDB HA stack
         if: always()

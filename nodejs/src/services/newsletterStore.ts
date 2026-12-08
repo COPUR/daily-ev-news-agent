@@ -228,7 +228,7 @@ export class NewsletterStore {
       approval_status: approvalStatus,
       approved_at: approvalStatus === "approved" ? (previous?.approved_at || news.approved_at || null) : null,
       approved_by: approvalStatus === "approved" ? (previous?.approved_by || news.approved_by || null) : null,
-      x_post_status: ["posting", "posted", "failed", "uncertain"].includes(xPostStatus) ? xPostStatus : "not_posted",
+      x_post_status: ["posting", "posted", "failed", "uncertain", "dry_run"].includes(xPostStatus) ? xPostStatus : "not_posted",
       posted_news_id: previous?.posted_news_id || news.posted_news_id || null,
     };
   }
@@ -403,7 +403,7 @@ export class NewsletterStore {
         postDate: doc.post_date,
         documentStatus: doc.status,
         approvalStatus: String(news.approval_status || "pending") === "approved" ? "approved" : "pending",
-        xPostStatus: ["posting", "posted", "failed", "uncertain"].includes(String(news.x_post_status || ""))
+        xPostStatus: ["posting", "posted", "failed", "uncertain", "dry_run"].includes(String(news.x_post_status || ""))
           ? news.x_post_status as NewsletterNewsPublishingContext["xPostStatus"]
           : "not_posted",
         postedNewsId: news.posted_news_id ? String(news.posted_news_id) : null,
@@ -1018,7 +1018,7 @@ export class NewsletterStore {
     documentId: string;
     collectionId: string;
     articleId: string;
-    status: "not_posted" | "posting" | "posted" | "failed" | "uncertain";
+    status: "not_posted" | "posting" | "posted" | "failed" | "uncertain" | "dry_run";
     postedNewsId?: string | null;
   }): Promise<void> {
     const doc = await this.getDocument(args.documentId);

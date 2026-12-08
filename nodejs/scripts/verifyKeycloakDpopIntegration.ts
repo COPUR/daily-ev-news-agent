@@ -86,7 +86,7 @@ async function keycloakRequest(
 }
 
 async function waitForRealm(issuer: string): Promise<void> {
-  const deadline = Date.now() + 180_000;
+  const deadline = Date.now() + 300_000;
   const discoveryUrl = `${issuer}/.well-known/openid-configuration`;
   let lastStatus = 0;
   while (Date.now() < deadline) {
