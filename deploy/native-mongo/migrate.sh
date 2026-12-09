@@ -3,11 +3,9 @@
 # usage: migrate.sh <source-container-name>   (container is started if stopped; native must be set up via setup.sh)
 set -euo pipefail
 export PATH=/opt/homebrew/bin:$PATH
-# Dev-only connection settings for the native macOS Mongo (ADR-0030); override via env. Never used in k8s/prod.
-DEN_MONGO_HOST="${DEN_MONGO_HOST:-127.0.0.1}"   # 12f-allow: dev-only default, mongod binds to loopback on the developer Mac (ADR-0030)
-DEN_MONGO_PORT="${DEN_MONGO_PORT:-27017}"
-DEN_MONGO_USER="${DEN_MONGO_USER:-den_app}"
-SRC="${1:?source mongo container name, e.g. deliverable-den-mongodb-1}"; H="${DEN_MONGO_HOME:-$HOME/.den-mongo}"; M="$H/migration"; umask 077; mkdir -p "$M"
+# All DEN_MONGO_* settings (defaults + validation) come from the single loader init-env.sh (ADR-0030).
+DEN_MONGO_PROFILE=host; source "$(cd "$(dirname "$0")" && pwd)/init-env.sh"
+SRC="${1:?source mongo container name, e.g. deliverable-den-mongodb-1}"; H="$DEN_MONGO_HOME"; M="$H/migration"; umask 077; mkdir -p "$M"
 COUNTS='const x=db.getSiblingDB("daily_ev_news_agent"),o={};x.getCollectionNames().sort().forEach(c=>{o[c]={docs:x[c].countDocuments({}),indexes:x[c].getIndexes().length}});print(JSON.stringify(o));'
 docker start "$SRC" >/dev/null
 for i in $(seq 1 30); do docker exec "$SRC" mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -q true && break; sleep 2; done

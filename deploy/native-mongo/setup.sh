@@ -1,16 +1,13 @@
 #!/bin/bash
 # Idempotent setup of the native macOS MongoDB for DEN (ADR-0030). macOS + Homebrew only.
 # Secrets: generated locally, stored ONLY in the macOS keychain (den-mongo-admin, den-mongo-den, den-mongo-keyfile)
-# and ${DEN_MONGO_HOME} (default ~/.den-mongo, chmod 600/700). Nothing is printed or committed.
+# and ${DEN_MONGO_HOME} (see init-env.sh, chmod 600/700). Nothing is printed or committed.
 set -euo pipefail
 export PATH=/opt/homebrew/bin:$PATH
-# Dev-only connection settings for the native macOS Mongo (ADR-0030); override via env. Never used in k8s/prod.
-DEN_MONGO_HOST="${DEN_MONGO_HOST:-127.0.0.1}"   # 12f-allow: dev-only default, mongod binds to loopback on the developer Mac (ADR-0030)
-DEN_MONGO_PORT="${DEN_MONGO_PORT:-27017}"
-DEN_MONGO_USER="${DEN_MONGO_USER:-den_app}"
-DEN_MONGO_BIND_IP="${DEN_MONGO_BIND_IP:-$DEN_MONGO_HOST}"
-export DEN_MONGO_HOST DEN_MONGO_PORT DEN_MONGO_USER
-H="${DEN_MONGO_HOME:-$HOME/.den-mongo}"; P="$(brew --prefix)"; HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# All DEN_MONGO_* settings (defaults + validation) come from the single loader init-env.sh (ADR-0030).
+DEN_MONGO_PROFILE=host; source "$HERE/init-env.sh"
+H="$DEN_MONGO_HOME"; P="$(brew --prefix)"
 umask 077; mkdir -p "$H/tls" "$H/ca" "$H/migration"; chmod 700 "$H" "$H/tls" "$H/migration"
 # 1) software (formula must be trusted: brew trust --formula mongodb/brew/mongodb-community mongodb/brew/mongodb-database-tools)
 brew tap mongodb/brew >/dev/null 2>&1 || true
