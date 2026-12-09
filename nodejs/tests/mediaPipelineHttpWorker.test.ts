@@ -60,7 +60,8 @@ describe("HttpMediaStageWorker (unit, contract with COPUR/den-shorts-worker)", (
     const worker = mediaWorkerFromEnv({ MEDIA_WORKER_URL: "https://shorts-worker.example.test", MEDIA_WORKER_TIMEOUT_MS: "2500" });
     expect(worker.baseUrl).toBe("https://shorts-worker.example.test");
     expect(worker.timeoutMs).toBe(2500);
-    expect(mediaWorkerFromEnv({ MEDIA_WORKER_URL: "http://w.test", MEDIA_WORKER_TIMEOUT_MS: "x" }).timeoutMs).toBe(120_000);
+    expect(mediaWorkerFromEnv({ MEDIA_WORKER_URL: "http://w.test" }).timeoutMs).toBe(120_000);
+    expect(() => mediaWorkerFromEnv({ MEDIA_WORKER_URL: "http://w.test", MEDIA_WORKER_TIMEOUT_MS: "x" })).toThrow(/MEDIA_WORKER_TIMEOUT_MS/);
   });
 });
 

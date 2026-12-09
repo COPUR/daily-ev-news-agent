@@ -1,3 +1,4 @@
+import { loadMediaPipelineConfig } from "../../config/env.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
 import type { MediaPipelineStageName } from "./types.js";
 
@@ -56,24 +57,8 @@ export class HttpMediaStageWorker implements MediaStageWorker {
   }
 }
 
-/** Twelve-factor wiring: the worker location comes only from MEDIA_WORKER_URL (no default host). */
-export function mediaWorkerFromEnv(env: NodeJS.ProcessEnv = process.env): HttpMediaStageWorker {
-  const raw = (env.MEDIA_WORKER_URL ?? "").trim();
-  if (!raw) {
-    throw new Error("MEDIA_WORKER_URL is required (base URL of COPUR/den-shorts-worker)");
-  }
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error("MEDIA_WORKER_URL must be an http(s) URL");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("MEDIA_WORKER_URL must be an http(s) URL");
-  }
-  const timeout = Number(env.MEDIA_WORKER_TIMEOUT_MS);
-  return new HttpMediaStageWorker({
-    baseUrl: raw,
-    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS,
-  });
+/** Twelve-factor wiring: the worker location comes only from src/config/env.ts (MEDIA_WORKER_URL, no default host). */
+export function mediaWorkerFromEnv(source: Record<string, string | undefined> = process.env): HttpMediaStageWorker {
+  const config = loadMediaPipelineConfig(source);
+  return new HttpMediaStageWorker({ baseUrl: config.workerUrl, timeoutMs: config.workerTimeoutMs });
 }

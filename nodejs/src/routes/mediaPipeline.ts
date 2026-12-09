@@ -2,6 +2,7 @@ import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import { MediaPipelineService } from "../services/mediaPipeline/service.js";
 import { FileMediaRunStore } from "../services/mediaPipeline/store.js";
+import { resolveMediaPipelineWorkRoot } from "../config/env.js";
 import { mediaWorkerFromEnv } from "../services/mediaPipeline/httpWorker.js";
 import type { MediaStageWorker } from "../services/mediaPipeline/workerPort.js";
 import { defaultMediaSettings } from "../services/mediaPipeline/defaultSettings.js";
@@ -24,7 +25,7 @@ function defaultService(workRoot: string): MediaPipelineService {
 }
 
 export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies = {}): Router {
-  const workRoot = deps.workRoot || path.resolve(process.cwd(), ".runtime/media-pipeline");
+  const workRoot = deps.workRoot || resolveMediaPipelineWorkRoot();
   const service = deps.service ?? defaultService(workRoot);
   const router = Router();
 
