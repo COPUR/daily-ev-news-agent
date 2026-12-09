@@ -10,12 +10,13 @@ export interface MediaRunStore {
 
 export class FileMediaRunStore implements MediaRunStore {
   private readonly root: string;
+  /** No filesystem access here: the app container runs as non-root with a read-only /app, so the root is created on first write. */
   constructor(root: string) {
     this.root = root;
-    fs.mkdirSync(root, { recursive: true });
   }
 
   async put(run: MediaPipelineRun): Promise<void> {
+    fs.mkdirSync(this.root, { recursive: true });
     const file = path.join(this.root, `${run.id}.json`);
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(run, null, 2));
@@ -29,6 +30,7 @@ export class FileMediaRunStore implements MediaRunStore {
   }
 
   async list(limit = 50): Promise<MediaPipelineRun[]> {
+    if (!fs.existsSync(this.root)) return [];
     const files = fs.readdirSync(this.root).filter((f) => f.endsWith(".json") && !f.endsWith(".tmp.json"));
     const runs = files.map((f) => JSON.parse(fs.readFileSync(path.join(this.root, f), "utf8")) as MediaPipelineRun);
     return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, limit);
