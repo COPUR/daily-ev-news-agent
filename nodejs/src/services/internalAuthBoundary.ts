@@ -5,6 +5,7 @@ import { InternalAuthApplicationService } from "./internalAuth.js";
 export type {
   InternalAuthAuthenticateResult,
   InternalAuthContext,
+  InternalAuthRole,
   InternalAuthTokenSessionPolicy,
 } from "./internalAuth.js";
 import type {

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PipelineOperationsRepositoryPort } from "./ports.js";
 import {
+  getPipelineOperationMaxSources,
   PIPELINE_OPERATION_COOLDOWN_SECONDS,
-  PIPELINE_OPERATION_MAX_SOURCES,
   PIPELINE_OPERATION_RATE_LIMIT_PER_HOUR,
   PIPELINE_OPERATION_SCOPE,
   type PipelineOperation,
@@ -46,8 +46,9 @@ function sourceIds(raw: unknown): string[] {
   if (raw == null) return [];
   if (!Array.isArray(raw)) throw new PipelineOperationError("pipeline_input_invalid", "sourceIds must be an array.");
   const values = [...new Set(raw.map((value) => boundedText(value, "sourceId", 1, 120, /^[a-zA-Z0-9._:-]+$/)))].sort();
-  if (values.length > PIPELINE_OPERATION_MAX_SOURCES) {
-    throw new PipelineOperationError("pipeline_source_limit", `At most ${PIPELINE_OPERATION_MAX_SOURCES} sources are allowed.`);
+  const maxSources = getPipelineOperationMaxSources();
+  if (values.length > maxSources) {
+    throw new PipelineOperationError("pipeline_source_limit", `At most ${maxSources} sources are allowed.`);
   }
   return values;
 }
@@ -102,10 +103,11 @@ export class PipelineOperationsService {
         .map((item) => item.sourceId)
         .filter(Boolean))].sort();
       if (!failedIds.length) throw new PipelineOperationError("pipeline_no_failed_sources", "Original run has no failed sources to retry.");
-      if (failedIds.length > PIPELINE_OPERATION_MAX_SOURCES) {
+      const maxSources = getPipelineOperationMaxSources();
+      if (failedIds.length > maxSources) {
         throw new PipelineOperationError("pipeline_source_limit", "Original run failed-source set exceeds the retry limit.");
       }
-      const enabled = await this.repository.listEnabledSources(failedIds, PIPELINE_OPERATION_MAX_SOURCES + 1);
+      const enabled = await this.repository.listEnabledSources(failedIds, maxSources + 1);
       if (enabled.length !== failedIds.length) {
         throw new PipelineOperationError("pipeline_sources_unavailable", "One or more failed sources are no longer enabled.");
       }
@@ -115,13 +117,14 @@ export class PipelineOperationsService {
     if (input.originalRunId != null) {
       throw new PipelineOperationError("pipeline_input_invalid", "originalRunId is only valid for failed-source retries.");
     }
+    const maxSources = getPipelineOperationMaxSources();
     const requested = sourceIds(input.sourceIds);
     const enabled = await this.repository.listEnabledSources(
       requested.length ? requested : null,
-      PIPELINE_OPERATION_MAX_SOURCES + 1,
+      maxSources + 1,
     );
     if (enabled.length === 0) throw new PipelineOperationError("pipeline_no_enabled_sources", "No enabled sources are available.");
-    if (enabled.length > PIPELINE_OPERATION_MAX_SOURCES) {
+    if (enabled.length > maxSources) {
       throw new PipelineOperationError("pipeline_source_limit", "Enabled source count exceeds the manual-run limit; select a subset.");
     }
     const enabledIds = enabled.map((item) => item.id).sort();

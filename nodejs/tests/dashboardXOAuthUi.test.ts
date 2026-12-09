@@ -16,7 +16,8 @@ describe("dashboard X OAuth2 setup", () => {
     expect(html).toContain('id="setupXConnectBtn"');
     expect(html).toContain('id="setupXRefreshTokenBtn"');
     expect(html).toContain('id="setupXDisconnectBtn"');
-    expect(html).toContain('value="http://127.0.0.1:8000/oauth/x/callback"');
+    expect(html).toContain('id="setupXOAuthRedirectUri"');
+    expect(html).not.toContain('value="http://127.0.0.1:8000/oauth/x/callback"');
   });
 
   it("stores both client credentials through the runtime-secret API and starts PKCE", () => {
@@ -50,8 +51,8 @@ describe("dashboard X OAuth2 setup", () => {
     expect(app).toContain('cleanPath === "/oauth/x/refresh"');
     expect(app).toContain('cleanPath === "/oauth/x/connection"');
     expect(app).not.toContain('cleanPath.startsWith("/oauth/x/")');
+    expect(app).toContain("headers.Authorization = `Bearer ${state.internalAuth.token}`");
     expect(app).toContain('headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`');
-    expect(app).not.toContain('headers.Authorization = `Bearer ${state.internalAuth.token}`');
     expect(app).toContain("trustedApiRequestUrl(trustedApiBase, normalizedPath)");
     expect(app).not.toContain("dashboardApiBaseOverride");
   });

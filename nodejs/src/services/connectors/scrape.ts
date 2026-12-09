@@ -210,10 +210,20 @@ async function resolvePublishedAtFromArticleUrl(args: { url: string; jsRender?: 
   };
 }
 
+export interface FetchScrapeDeps {
+  canFetch?: (url: string) => Promise<boolean>;
+  retrieveUrls?: typeof urlRetrievalTool;
+  fetchRssFn?: typeof fetchRss;
+}
+
 export async function fetchScrape(
   sourceConfig: Record<string, unknown>,
   sourceName: string,
+  deps?: FetchScrapeDeps,
 ): Promise<ConnectorResult> {
+  const checkCanFetch = deps?.canFetch ?? canFetch;
+  const retrieveUrls = deps?.retrieveUrls ?? urlRetrievalTool;
+  const runFetchRss = deps?.fetchRssFn ?? fetchRss;
   const configuredListUrls = Array.isArray(sourceConfig.listUrls) ? sourceConfig.listUrls.map(String) : [];
   const selector = String(sourceConfig.articleLinkSelector ?? "").trim();
   const selectors = Array.isArray(sourceConfig.articleLinkSelectors)
@@ -235,7 +245,9 @@ export async function fetchScrape(
   const linkLimit = Math.max(1, Math.min(Number(sourceConfig.linkLimit ?? 25), 100));
   const fallbackSelectors = Array.isArray(sourceConfig.fallbackSelectors)
     ? sourceConfig.fallbackSelectors.map(String).map((value: string) => value.trim()).filter(Boolean)
-    : ["article a[href]", "main a[href]", "a[href]"];
+    : selectors.length > 0
+      ? ["article a[href]"]
+      : ["article a[href]", "main a[href]"];
   const scrapeRssFallback = sourceConfig.scrapeRssFallback === undefined ? true : Boolean(sourceConfig.scrapeRssFallback);
   const rssFallbackUrls = Array.isArray(sourceConfig.rssFallbackUrls)
     ? [...new Set(sourceConfig.rssFallbackUrls.map(String).map((value: string) => value.trim()).filter(Boolean))].slice(0, 5)
@@ -263,11 +275,11 @@ export async function fetchScrape(
     for (const fallbackUrl of rssFallbackUrls) {
       if (attemptedRssFallbackUrls.has(fallbackUrl)) continue;
       attemptedRssFallbackUrls.add(fallbackUrl);
-      if (!(await canFetch(fallbackUrl))) {
+      if (!(await checkCanFetch(fallbackUrl))) {
         warnings.push(`robots_audit:rss_fallback_disallowed:${fallbackUrl}`);
         continue;
       }
-      const feedResult = await fetchRss({ url: fallbackUrl }, sourceName);
+      const feedResult = await runFetchRss({ url: fallbackUrl }, sourceName);
       for (const text of feedResult.warnings) {
         warnings.push(`scrape_configured_rss_fallback:${listUrl}:${text}`);
       }
@@ -293,13 +305,15 @@ export async function fetchScrape(
     return false;
   };
 
+  const listPageFailures: string[] = [];
+
   for (const listUrl of listUrls.slice(0, 3)) {
-    if (!(await canFetch(listUrl))) {
+    if (!(await checkCanFetch(listUrl))) {
       warnings.push(`robots_audit:list_disallowed:${listUrl}`);
       continue;
     }
 
-    const extracted = await urlRetrievalTool({
+    const extracted = await retrieveUrls({
       query: listUrl,
       selectors: selectors.length ? selectors : undefined,
       jsRender,
@@ -312,7 +326,7 @@ export async function fetchScrape(
     if (extracted.blocked) {
       warnings.push(`source_blocked:${listUrl}:${extracted.blockedReason ?? "unknown"}`);
       if (scrapeRssFallback && await tryConfiguredRssFallback(listUrl)) break;
-      errors.push(`Could not fetch list page: ${listUrl}`);
+      listPageFailures.push(listUrl);
       continue;
     }
 
@@ -339,7 +353,7 @@ export async function fetchScrape(
     if (!responseLinks.length && scrapeRssFallback && extracted.html) {
         const feedCandidates = discoverFeedCandidatesFromHtml(extracted.html, extracted.url);
         for (const feedUrl of feedCandidates) {
-          const feedResult = await fetchRss({ url: feedUrl }, sourceName);
+          const feedResult = await runFetchRss({ url: feedUrl }, sourceName);
           for (const text of feedResult.warnings) {
             warnings.push(`scrape_rss_fallback:${listUrl}:${text}`);
           }
@@ -371,7 +385,7 @@ export async function fetchScrape(
         return String(payload.listUrl ?? "") === listUrl && String(payload.via ?? "") === "rss_fallback";
       });
       if (!alreadyAddedFromRss) {
-        errors.push(`Could not fetch list page: ${listUrl}`);
+        listPageFailures.push(listUrl);
       }
       continue;
     }
@@ -455,6 +469,16 @@ export async function fetchScrape(
         summary: undefined,
         payload: { sourceName, listUrl },
       });
+    }
+  }
+
+  if (records.length === 0) {
+    for (const failedUrl of listPageFailures) {
+      errors.push(`Could not fetch list page: ${failedUrl}`);
+    }
+  } else {
+    for (const failedUrl of listPageFailures) {
+      warnings.push(`list_url_fallback_used:${failedUrl}`);
     }
   }
 

@@ -15,6 +15,7 @@ COPY public ./public
 COPY config ./config
 COPY data ./data
 COPY scripts ./scripts
+ENV GOMEMLIMIT=1024MiB
 RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build
 RUN npm prune --omit=dev --ignore-scripts
 

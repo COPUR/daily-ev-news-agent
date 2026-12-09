@@ -25,6 +25,8 @@ describe("REL-001 MongoDB HA artifacts contract", () => {
     expect(compose).toContain("127.0.0.1:27018:27017");
     expect(compose).toContain("127.0.0.1:27019:27017");
     expect(compose).toContain("rs.reconfig");
+    expect((compose.match(/--wiredTigerCacheSizeGB/g) || []).length).toBe(3);
+    expect((compose.match(/^\s*mem_limit:\s*512m$/gm) || []).length).toBe(3);
   });
 
   it("provides the k8s/overlays/local-mongo-ha overlay with 3 voting members, PDB minAvailable 2, and incremental rs.reconfig", () => {
@@ -90,5 +92,6 @@ describe("REL-001 MongoDB HA artifacts contract", () => {
     expect(runbook).toContain("scripts/drill-mongo-ha.sh");
     expect(runbook).toContain("RPO");
     expect(runbook).toContain("RTO");
+    expect(drill).toContain("--wiredTigerCacheSizeGB 0.25");
   });
 });

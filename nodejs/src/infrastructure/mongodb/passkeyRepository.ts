@@ -73,6 +73,11 @@ export class MongoPasskeyRepository implements PasskeyRepositoryPort {
     return rows.map(credentialRecord);
   }
 
+  async listCredentialsByUsername(username: string): Promise<PasskeyCredentialRecord[]> {
+    const rows = await InternalAuthPasskeyModel.find({ username }).sort({ createdAt: 1 }).lean() as Record<string, any>[];
+    return rows.map(credentialRecord);
+  }
+
   async findCredential(credentialId: string): Promise<PasskeyCredentialRecord | null> {
     const row = await InternalAuthPasskeyModel.findById(credentialId).lean() as Record<string, any> | null;
     return row ? credentialRecord(row) : null;
@@ -100,6 +105,11 @@ export class MongoPasskeyRepository implements PasskeyRepositoryPort {
       if (!isDuplicateKey(error)) throw error;
       throw new PasskeyCredentialConflictError();
     }
+  }
+
+  async deleteCredential(credentialId: string, username: string): Promise<boolean> {
+    const result = await InternalAuthPasskeyModel.deleteOne({ _id: credentialId, username });
+    return result.deletedCount === 1;
   }
 
   async updateCredentialUsage(

@@ -18,6 +18,7 @@ import { createDedupEngineRouter } from "./dedupEngine.js";
 import { createLivenessHealthRouter, createOperationalHealthRouter } from "./health.js";
 import { createLocalLlmRouter } from "./localLlm.js";
 import { createNewsletterRouter } from "./newsletter.js";
+import { createChannelsRouter } from "./channels.js";
 import { createPipelineRouter } from "./pipeline.js";
 import { createMediaPipelineRouter } from "./mediaPipeline.js";
 import { createPlatformAdminRouter } from "./platformAdmin.js";
@@ -30,6 +31,7 @@ import { parseBooleanQuery, sendError } from "./http.js";
 import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
 import { createXOAuthAdminRouter, createXOAuthCallbackRouter } from "./xOAuth.js";
 import { createPasskeyAuthRouter } from "./passkeyAuth.js";
+import { createLocalOidcDiscoveryRouter, createLocalOidcIssuer } from "../security/localOidcIssuer.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
 import { scraperImprovementApplication } from "../services/scraperImprovement/index.js";
 import { pendingArticleEnrichmentFilter } from "../infrastructure/mongodb/articleEnrichmentQuery.js";
@@ -91,6 +93,16 @@ export function createApiRouter() {
   // public-listener metrics are registered after both OAuth layers; cluster
   // Prometheus uses the separately network-isolated metrics listener.
   router.use(createLivenessHealthRouter());
+  if (env.AUTH_MODE === "local-issuer") {
+    const localIssuer = createLocalOidcIssuer({
+      authMode: env.AUTH_MODE,
+      nodeEnv: env.NODE_ENV,
+      publicBaseUrl: String(env.PUBLIC_BASE_URL || `http://localhost:${env.HOST_PORT}`), // 12f-allow: local OIDC issuer URL derived from PUBLIC_BASE_URL or HOST_PORT
+      audience: String(env.OAUTH2_AUDIENCE || "daily-ev-api"),
+      tokenTtlSeconds: env.INTERNAL_AUTH_TOKEN_TTL_SECONDS,
+    });
+    router.use(createLocalOidcDiscoveryRouter(localIssuer));
+  }
   router.use(createPasskeyAuthRouter());
   router.use(createXOAuthCallbackRouter());
   router.use(createOAuthDpopAuthMiddleware());
@@ -105,9 +117,12 @@ export function createApiRouter() {
   router.use(createPlatformAdminRouter());
   router.use(createSourcesRouter());
   router.use(createScraperImprovementsRouter({ application: scraperImprovementApplication }));
+  router.use(createChannelsRouter());
   router.use(createNewsletterRouter({
     markSourcesFetchedForRun,
     authorizeHitlPublish: (request) => platformAdminService().authorizeSecretAdminAccess(request),
+    authorizeOperatorAccess: (request) => platformAdminService().authorizeOperatorAccess(request),
+    authorizeOwnerAccess: (request) => platformAdminService().authorizeOwnerAccess(request),
   }));
   router.use(createPipelineRouter());
   router.use(createMediaPipelineRouter());
