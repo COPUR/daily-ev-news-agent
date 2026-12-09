@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shift-left CVE gate: the ONE load/init script for its configuration (Ali's standing rule, 9 Dec 2026).
 # Every variable has its default here; export a value before sourcing to override it.
-# Validation: shiftleft.py config (fails closed, non-zero on any invalid value). Source it; never hardcode these elsewhere.
+# Validation: shiftleft.mjs config (fails closed, non-zero on any invalid value). Source it; never hardcode these elsewhere.
 export SHIFT_LEFT_TOOLS_DIR="${SHIFT_LEFT_TOOLS_DIR:-$HOME/.cache/shift-left/bin}"
 : "${SHIFT_LEFT_DEP_BLOCK:=CRITICAL,HIGH}"; export SHIFT_LEFT_DEP_BLOCK
 : "${SHIFT_LEFT_IMAGE_BLOCK:=CRITICAL}"; export SHIFT_LEFT_IMAGE_BLOCK
@@ -30,4 +30,4 @@ export SHIFT_LEFT_TOOLS_DIR="${SHIFT_LEFT_TOOLS_DIR:-$HOME/.cache/shift-left/bin
 : "${SHIFT_LEFT_ZEROSEC_BIN:=0security}"; export SHIFT_LEFT_ZEROSEC_BIN
 export PATH="$SHIFT_LEFT_TOOLS_DIR:$PATH"
 _sl_dir="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/security"   # shell-agnostic (bash in CI/hooks, zsh on the Mac)
-python3 "$_sl_dir/shiftleft.py" config >/dev/null || { echo "shift-left: invalid configuration" >&2; return 2 2>/dev/null || exit 2; }
+node "$_sl_dir/shiftleft.mjs" config >/dev/null || { echo "shift-left: invalid configuration" >&2; return 2 2>/dev/null || exit 2; }
