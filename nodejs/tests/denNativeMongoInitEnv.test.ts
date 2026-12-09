@@ -1,15 +1,17 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = path.resolve(__dirname, "../..");
 const initEnv = path.join(repoRoot, "deploy/native-mongo/init-env.sh");
+const fakeHome = path.join(os.tmpdir(), "den-mongo-fake-home");
 const keys = ["DEN_MONGO_PROFILE", "DEN_MONGO_HOST", "DEN_MONGO_PORT", "DEN_MONGO_USER", "DEN_MONGO_BIND_IP", "DEN_MONGO_HOME", "DEN_MONGO_CA", "DEN_MONGO_PW"];
 
 function load(env: Record<string, string>) {
   const script = `set -euo pipefail; source "${initEnv}"; for k in ${keys.join(" ")}; do printf '%s=%s\\n' "$k" "\${!k-<unset>}"; done`;
-  const result = spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH ?? "", HOME: "/home/dev", ...env }, encoding: "utf8" });
+  const result = spawnSync("bash", ["-c", script], { env: { PATH: process.env.PATH ?? "", HOME: fakeHome, ...env }, encoding: "utf8" });
   const vars = Object.fromEntries(
     result.stdout.split("\n").filter(Boolean).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
   );
@@ -31,8 +33,8 @@ describe("deploy/native-mongo/init-env.sh (single config loader for native Mongo
       DEN_MONGO_PORT: "27017",
       DEN_MONGO_USER: "den_app",
       DEN_MONGO_BIND_IP: "127.0.0.1",
-      DEN_MONGO_HOME: "/home/dev/.den-mongo",
-      DEN_MONGO_CA: "/home/dev/.den-mongo/ca/ca.pem",
+      DEN_MONGO_HOME: `${fakeHome}/.den-mongo`,
+      DEN_MONGO_CA: `${fakeHome}/.den-mongo/ca/ca.pem`,
     });
   });
 
