@@ -2,7 +2,8 @@ import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import { MediaPipelineService } from "../services/mediaPipeline/service.js";
 import { FileMediaRunStore } from "../services/mediaPipeline/store.js";
-import { PythonMediaStageWorker, defaultWorkerDir } from "../services/mediaPipeline/pythonWorker.js";
+import { mediaWorkerFromEnv } from "../services/mediaPipeline/httpWorker.js";
+import type { MediaStageWorker } from "../services/mediaPipeline/workerPort.js";
 import { defaultMediaSettings } from "../services/mediaPipeline/defaultSettings.js";
 
 export interface MediaPipelineRouterDependencies {
@@ -10,13 +11,16 @@ export interface MediaPipelineRouterDependencies {
   workRoot?: string;
 }
 
+/**
+ * Default wiring: stages run on the external worker (COPUR/den-shorts-worker) at MEDIA_WORKER_URL.
+ * The env is read per stage call so DEN boots without the worker; a missing URL fails the run, not the app.
+ */
+const envWorker: MediaStageWorker = {
+  run: (stage, ctx) => mediaWorkerFromEnv().run(stage, ctx),
+};
+
 function defaultService(workRoot: string): MediaPipelineService {
-  const repoRoot = path.resolve(workRoot, "..");
-  const python = process.env.MEDIA_PIPELINE_PYTHON || "python3";
-  return new MediaPipelineService(
-    new FileMediaRunStore(path.join(workRoot, "runs")),
-    new PythonMediaStageWorker(python, defaultWorkerDir(repoRoot)),
-  );
+  return new MediaPipelineService(new FileMediaRunStore(path.join(workRoot, "runs")), envWorker);
 }
 
 export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies = {}): Router {
