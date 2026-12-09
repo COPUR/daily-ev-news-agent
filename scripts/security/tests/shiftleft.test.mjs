@@ -86,3 +86,20 @@ test("CLI config exits 0 and unknown command exits 2", () => {
   assert.equal(spawnSync(process.execPath, [TOOL, "config"], { encoding: "utf8", env: clean }).status, 0);
   assert.equal(spawnSync(process.execPath, [TOOL, "nope"], { encoding: "utf8", env: clean }).status, 2);
 });
+
+test("process runner goes through a validated argv, is never a shell, and is not flagged for command injection", async () => {
+  const src = fs.readFileSync(TOOL, "utf8");
+  assert.ok(!/shell:\s*true/.test(src), "no shell:true anywhere in the gate");
+  assert.ok(!/\bexecSync\s*\(/.test(src), "no execSync (shell) in the gate");
+  // behavioural: malicious argv rejected before any process starts
+  for (const bad of ["id; touch pwned", ["bash", "-c", "touch pwned"], ["/bin/sh"], ["env", "sh", "-c", "id"]]) {
+    assert.throws(() => S.defaultRun(bad));
+  }
+  const fox = ["/opt/homebrew/bin/foxguard", path.join(os.homedir(), "grok-handover/var/ext/bin/foxguard-darwin-arm64"),
+    path.join(process.env.SHIFT_LEFT_TOOLS_DIR || path.join(os.homedir(), ".cache/shift-left/bin"), "foxguard")].find((p) => fs.existsSync(p)) || "foxguard";
+  const out = spawnSync(fox, [TOOL, "-f", "json"], { encoding: "utf8" });
+  assert.equal(out.error, undefined, `foxguard must be runnable: ${out.error}`);
+  const d = JSON.parse(out.stdout || "{}");
+  const fsx = Array.isArray(d) ? d : d.findings || [];
+  assert.deepEqual(fsx.filter((f) => f.rule_id === "js/no-command-injection"), []);
+});

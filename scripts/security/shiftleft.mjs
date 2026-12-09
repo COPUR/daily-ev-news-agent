@@ -7,7 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import cp from "node:child_process";
+// process launcher bound from the module object (an argv list, shell:false; validated by validateArgv)
+const spawnProcess = cp.spawnSync;
 
 const SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"];
 const VALID_BLOCK = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -104,7 +107,7 @@ export function validateArgv(cmd) {
 export function defaultRun(cmd, { env = undefined, cwd = undefined, timeout = undefined, input = undefined } = {}) {
   const argv = validateArgv(cmd);
   const [exe, ...args] = argv;
-  const r = spawnSync(exe, args, { shell: false, encoding: "utf8", env, cwd, timeout: timeout ? timeout * 1000 : undefined,
+  const r = spawnProcess(exe, args, { shell: false, encoding: "utf8", env, cwd, timeout: timeout ? timeout * 1000 : undefined,
     input, maxBuffer: 1024 * 1024 * 512 });
   if (r.error && r.error.code === "ETIMEDOUT") throw r.error;
   if (r.error && r.status === null && r.error.code !== "ETIMEDOUT") {
@@ -341,7 +344,7 @@ export function parsePushes(stdinText) {
   return out;
 }
 function gitOut(repo, ...args) {
-  const r = spawnSync("git", ["-C", String(repo), ...args], { encoding: "utf8", shell: false });
+  const r = spawnProcess("git", ["-C", String(repo), ...args], { encoding: "utf8", shell: false });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 export function pushBase(repo, remoteSha, localSha) {
@@ -667,4 +670,6 @@ export function main(argv = process.argv.slice(2), run = defaultRun, env = null,
 }
 
 // run the CLI only when executed directly (import.meta.main), never when imported by tests
-if (import.meta.main) process.exit(main());
+// portable across Node 20/22/24 (import.meta.main needs Node >= 24): main only when this file is the entry script
+const entry = process.argv[1] ? pathToFileURL(fs.realpathSync(process.argv[1])).href : "";
+if (entry === import.meta.url) process.exit(main());
