@@ -9112,11 +9112,21 @@ async function refreshMediaPipeline() {
       reference_cleanup: stages.settings?.domains?.media?.screens?.voice?.features?.reference_cleanup,
     }, null, 2);
     const runs = await fetch("/media-pipeline/runs").then((r) => r.json());
-    const rows = (runs.data || []).map((run) => {
+    // Run data comes from the external worker: build DOM nodes and set textContent only (no HTML parsing).
+    const el = (tag, text) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = String(text);
+      return node;
+    };
+    const articles = (runs.data || []).map((run) => {
       const stages = (run.stages || []).map((st) => `${st.name}:${st.status}${st.durationMs != null ? ` ${st.durationMs}ms` : ""}`).join(" → ");
-      return `<article><h3>${run.id} <small>${run.status}</small></h3><p>${stages}</p><p>output: ${run.outputPath || "—"}</p></article>`;
+      const article = el("article");
+      const heading = el("h3", `${run.id} `);
+      heading.append(el("small", run.status));
+      article.append(heading, el("p", stages), el("p", `output: ${run.outputPath || "—"}`));
+      return article;
     });
-    runsEl.innerHTML = rows.join("") || "<p>No media pipeline runs yet.</p>";
+    runsEl.replaceChildren(...(articles.length ? articles : [el("p", "No media pipeline runs yet.")]));
   } catch (error) {
     runsEl.textContent = String(error);
   }
