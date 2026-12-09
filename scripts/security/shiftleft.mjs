@@ -671,5 +671,6 @@ export function main(argv = process.argv.slice(2), run = defaultRun, env = null,
 
 // run the CLI only when executed directly (import.meta.main), never when imported by tests
 // portable across Node 20/22/24 (import.meta.main needs Node >= 24): main only when this file is the entry script
-const entry = process.argv[1] ? pathToFileURL(fs.realpathSync(process.argv[1])).href : "";
+const evaluated = process.execArgv.some((a) => a === "-e" || a === "--eval" || a === "-p" || a === "--print" || a.startsWith("--eval="));
+const entry = !evaluated && process.argv[1] ? pathToFileURL(fs.realpathSync(process.argv[1])).href : "";
 if (entry === import.meta.url) process.exit(main());
