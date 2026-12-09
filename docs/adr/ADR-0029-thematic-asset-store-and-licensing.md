@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, data + technology architects, DEN chief
 ---
-# ADR-0028: Thematic asset store (S3-compatible, self-hosted) and licensed-only scraping
+# ADR-0029: Thematic asset store (S3-compatible, self-hosted) and licensed-only scraping
 
 ## Context and Problem Statement
 The owner wants topic-related background videos and photos, stored in an S3 store and scraped automatically, with licences respected.

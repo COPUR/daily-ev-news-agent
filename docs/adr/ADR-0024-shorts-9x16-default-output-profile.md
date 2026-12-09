@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, application + technology architects, DEN chief
 ---
-# ADR-0023: Vertical 9:16 Shorts is the default video output profile
+# ADR-0024: Vertical 9:16 Shorts is the default video output profile
 
 ## Context and Problem Statement
 The first cut was 1280x720 landscape. DEN videos are consumed as Shorts/Reels/TikTok and in the X mobile app, all vertical.

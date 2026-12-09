@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
-relates-to: ADR-0027, ADR-0026
+relates-to: ADR-0028, ADR-0027
 ---
-# ADR-0027 addendum: reference-cleanup stage before two-speaker TTS
+# ADR-0028 addendum: reference-cleanup stage before two-speaker TTS
 
 ## Context
 The transcript-conditioned ("ultimate") clone copies the room tone and any music bed in the reference recording into the generated speech. That showed up as an odd background sound on the female vocals of the first Shorts cut.

@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, technology + data architects, DEN chief
 ---
-# ADR-0029: X OAuth2 auto-refresh with vault-only token storage and masking
+# ADR-0031: X OAuth2 auto-refresh with vault-only token storage and masking
 
 ## Context and Problem Statement
 The X publisher (DEN-100) must never fail on an expired access token, and rotated tokens must never land in files that can be committed.

@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, application + technology architects, DEN chief
 ---
-# ADR-0027: Anti-clipping audio pipeline (no jump cuts, no cut word starts/ends)
+# ADR-0028: Anti-clipping audio pipeline (no jump cuts, no cut word starts/ends)
 
 ## Context and Problem Statement
 The owner hears jump cuts and clipped word onsets and endings. Root causes found: (1) silence trimming that removed internal pauses and cut into soft consonants; (2) `atempo` speed-up (up to 8%) to fit the duration cap; (3) segment concatenation with no padding or crossfade (upstream Kızagan explicitly adds no pauses, trimming or crossfades); (4) occasional model end-of-utterance truncation; (5) continuation-mode room tone treated as speech by naive trimming.

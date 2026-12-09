@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, data + technology architects, DEN chief
 ---
-# ADR-0026: Voice cloning fidelity (Kızagan "ultimate" conditioning) and the consent rule
+# ADR-0027: Voice cloning fidelity (Kızagan "ultimate" conditioning) and the consent rule
 
 ## Context and Problem Statement
 The owner heard that the first clone did not sound like the sample. Measurement confirmed it: Kızagan-TTS (VoxCPM2 fine-tune, 48 kHz mono output, references resampled to 16 kHz internally) in **reference-only** mode scored almost the same as no reference at all (ECAPA cosine about 0.10 vs 0.06 for the female voice; the earlier male clone scored 0.149 vs default 0.147). The reference was passed and encoded (prompt-cache mode `reference`, `ref_audio_feat` present) but conditioning was weak.
@@ -26,7 +27,7 @@ Option 3 (scores in `voice_eval.json`; female: ultimate cfg 2.5 ECAPA 0.73 / res
 
 ### Consequences
 * Good: real speaker likeness; proof is auditable.
-* Bad: continuation mode copies the reference room tone and pace (slower speech, about +30% duration) and is about 2x slower to synthesise; mitigated by audio QA (ADR-0027).
+* Bad: continuation mode copies the reference room tone and pace (slower speech, about +30% duration) and is about 2x slower to synthesise; mitigated by audio QA (ADR-0028).
 
 ## More Information — improvement path for Kızagan
 1. LoRA speaker adapter on the consented samples (10–30 min of clean speech per voice; 1–2 days on a rented GPU or several days on the Mac; expected ECAPA > 0.8).

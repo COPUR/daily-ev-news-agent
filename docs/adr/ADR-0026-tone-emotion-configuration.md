@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, business architect, DEN chief, UI/UX (application architect)
 ---
-# ADR-0025: Tone and emotion as a dashboard multi-select that never overrides facts
+# ADR-0026: Tone and emotion as a dashboard multi-select that never overrides facts
 
 ## Context and Problem Statement
 The owner wants an exciting, good-news ("heyecanlı, müjdeleyici") tone, selectable per story on the dashboard as an emotion multi-checkbox.
@@ -21,4 +22,4 @@ Option 2. Emotions: heyecan, müjde, merak, güven, aciliyet, nötr (multi-selec
 
 ### Consequences
 * Good: one checkbox group drives copy tone; facts protected.
-* Bad: prosody-level emotion is limited until emotion conditioning is trained (see ADR-0026 improvement path).
+* Bad: prosody-level emotion is limited until emotion conditioning is trained (see ADR-0027 improvement path).

@@ -1,7 +1,7 @@
 @startuml C4DynamicMediaShorts
 !include <C4/C4_Dynamic>
 
-title Daily EV News Agent - C4 Dynamic Media Shorts Pipeline (ADR-0022..0029)
+title Daily EV News Agent - C4 Dynamic Media Shorts Pipeline (ADR-0023..0029, ADR-0031)
 LAYOUT_LANDSCAPE()
 
 Person(editor, "Editor", "Configures tone/emotion, voices and profiles; approves each Short.")

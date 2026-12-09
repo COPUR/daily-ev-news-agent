@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, business + application architects, DEN chief
 ---
-# ADR-0024: Two-speaker Q/A dialogue as the default news script format
+# ADR-0025: Two-speaker Q/A dialogue as the default news script format
 
 ## Context and Problem Statement
 The owner wants the news told as a conversation: a female anchor explains the story (5N1K: what, who, where, when, why, how) and a male co-host asks short, survey-style questions. Target length 42–45 s.

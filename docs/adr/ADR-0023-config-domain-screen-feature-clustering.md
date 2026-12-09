@@ -1,9 +1,10 @@
 ---
-status: proposed
+status: accepted
+approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, BDAT architects (business, data, application, technology), DEN chief
 ---
-# ADR-0022: Cluster all DEN media/publishing settings as domain → dashboard screen → feature
+# ADR-0023: Cluster all DEN media/publishing settings as domain → dashboard screen → feature
 
 ## Context and Problem Statement
 The DEN media/X stand-in used a flat YAML (`voice`, `video`, `x`, ...). The owner requires every setting to be configurable from the dashboard and grouped the way DEN settings already are. The repo already groups settings in `nodejs/src/services/runtimeAdmin.ts` (`CONFIG_SPECS` key/type/description/choices + `SECRET_KEYS` allow-list, served by `/system/config` and `/system/secrets`), in the dashboard tabs / Install wizard (`nodejs/public/dashboard/index.html`), and in `env.ts` / `.env.example` sections. There was no explicit domain/screen/feature schema.
