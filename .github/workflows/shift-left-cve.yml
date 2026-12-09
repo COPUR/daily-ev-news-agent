@@ -38,7 +38,7 @@ jobs:
       - name: Install pinned scanners (sha256-verified)
         run: bash scripts/security/install-tools.sh
       - name: Vendored gate contract tests
-        run: node --test scripts/security/tests/
+        run: node --test "scripts/security/tests/**/*.test.mjs"
       - name: Lockfile CVEs (osv-scanner, offline DB)
         run: . scripts/security/shift-left-init.sh && node scripts/security/shiftleft.mjs lockscan . | tee shift-left-lockscan.json
       - name: Secrets in the PR commits (gitleaks)
