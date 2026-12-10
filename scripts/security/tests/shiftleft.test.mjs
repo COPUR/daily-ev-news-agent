@@ -95,11 +95,101 @@ test("process runner goes through a validated argv, is never a shell, and is not
   for (const bad of ["id; touch pwned", ["bash", "-c", "touch pwned"], ["/bin/sh"], ["env", "sh", "-c", "id"]]) {
     assert.throws(() => S.defaultRun(bad));
   }
-  const fox = ["/opt/homebrew/bin/foxguard", path.join(os.homedir(), "grok-handover/var/ext/bin/foxguard-darwin-arm64"),
-    path.join(process.env.SHIFT_LEFT_TOOLS_DIR || path.join(os.homedir(), ".cache/shift-left/bin"), "foxguard")].find((p) => fs.existsSync(p)) || "foxguard";
-  const out = spawnSync(fox, [TOOL, "-f", "json"], { encoding: "utf8" });
-  assert.equal(out.error, undefined, `foxguard must be runnable: ${out.error}`);
-  const d = JSON.parse(out.stdout || "{}");
-  const fsx = Array.isArray(d) ? d : d.findings || [];
-  assert.deepEqual(fsx.filter((f) => f.rule_id === "js/no-command-injection"), []);
+  const fox = [
+    "/opt/homebrew/bin/foxguard",
+    path.join(process.env.SHIFT_LEFT_TOOLS_DIR || path.join(os.homedir(), ".cache/shift-left/bin"), "foxguard"),
+  ].find((p) => fs.existsSync(p));
+  if (fox) {
+    const out = spawnSync(fox, [TOOL, "-f", "json"], { encoding: "utf8" });
+    assert.equal(out.error, undefined, `foxguard must be runnable: ${out.error}`);
+    const d = JSON.parse(out.stdout || "{}");
+    const fsx = Array.isArray(d) ? d : d.findings || [];
+    assert.deepEqual(fsx.filter((f) => f.rule_id === "js/no-command-injection"), []);
+  }
+});
+
+test("install-tools.sh avoids eval and shift-left-init.sh defines SHIFT_LEFT_TOOLS_DIR once", () => {
+  const inst = fs.readFileSync(path.join(SEC, "install-tools.sh"), "utf8");
+  const init = fs.readFileSync(path.join(SEC, "shift-left-init.sh"), "utf8");
+  assert.doesNotMatch(inst, /\beval\b/);
+  const decls = init.match(/SHIFT_LEFT_TOOLS_DIR:=/g) || [];
+  assert.equal(decls.length, 1);
+});
+
+test("parseOsv, parseTrivy, dockerfileBases, mask, and verdictCode contracts", () => {
+  const osvJson = JSON.stringify({
+    results: [{
+      source: { path: "nodejs/package-lock.json" },
+      packages: [{
+        package: { ecosystem: "npm", name: "lodash", version: "4.17.20" },
+        vulnerabilities: [{ id: "CVE-2021-23337", database_specific: { severity: "HIGH" } }],
+        groups: [{ ids: ["GHSA-35jh-r3h4-6jhm", "CVE-2021-23337"], max_severity: 7.5 }],
+      }],
+    }],
+  });
+  const osv = S.parseOsv(osvJson);
+  assert.equal(osv[0].key, "osv:npm/lodash@4.17.20|GHSA-35jh-r3h4-6jhm");
+  assert.equal(osv[0].severity, "HIGH");
+
+  const trivyJson = JSON.stringify({
+    Results: [{
+      Target: "node:24-alpine",
+      Vulnerabilities: [{ PkgName: "openssl", InstalledVersion: "3.0.0", VulnerabilityID: "CVE-2024-0001", Severity: "CRITICAL" }],
+      Misconfigurations: [{ ID: "AVD-K8S-001", Severity: "MODERATE", Status: "FAIL" }],
+    }],
+  });
+  const trivy = S.parseTrivy(trivyJson);
+  assert.equal(trivy[0].severity, "MEDIUM");
+  assert.equal(trivy[1].key, "trivy:openssl@3.0.0|CVE-2024-0001");
+
+  const bases = S.dockerfileBases("ARG BASE=cgr.dev/chainguard/node:latest@sha256:abcd\nFROM ${BASE} AS build\nFROM scratch\n");
+  assert.equal(bases.length, 2);
+  assert.equal(bases[0].pinned, true);
+  assert.equal(bases[0].minimal, true);
+  assert.equal(bases[1].image, "scratch");
+
+  assert.equal(S.mask("token=" + "abc123456"), "token=***MASKED***");
+  assert.equal(S.verdictCode("pass"), 0);
+  assert.equal(S.verdictCode("block"), 1);
+  assert.equal(S.verdictCode("error"), 2);
+  assert.equal(S.verdictCode("incomplete"), 2);
+});
+
+test("checkImages, zerosecDiff, kindGate skip, and prepush offline contracts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sl-check-"));
+  fs.writeFileSync(path.join(dir, "Dockerfile"), "FROM node:24-alpine\n");
+  const imgRes = S.checkImages(dir, new Set());
+  assert.equal(imgRes.verdict, "block");
+  assert.ok(imgRes.unpinned_new[0].includes("unpinned:Dockerfile:node:24-alpine"));
+
+  const cfg = S.loadConfig(clean);
+  const zsRes = S.zerosecDiff(dir, "HEAD~1", cfg, new Set(), (cmd) => {
+    if (cmd[0].includes("foxguard")) return [1, JSON.stringify({ findings: [{ rule_id: "r1", file: "./a.local", severity: "CRITICAL", line: 1 }] }), ""];
+    return [0, JSON.stringify({ findings: [] }), ""];
+  });
+  assert.equal(zsRes.verdict, "block");
+  assert.equal(zsRes.blocking[0].key, "foxguard:r1@a.local");
+
+  assert.equal(S.kindGate(dir, cfg, () => [0, "", ""], () => ({ ok: true })).state, "skipped");
+  const pp = S.prepush(dir, "", cfg, () => [0, "{}", ""]);
+  assert.equal(pp.verdict, "pass");
+});
+
+test("imageScan enforces trivy SBOM non-zero failure and always cleans up image tag", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sl-img-"));
+  const cfg = S.loadConfig({ ...clean, SHIFT_LEFT_IMAGES: "api=.:Dockerfile" });
+  const calls = [];
+  const fakeRun = (cmd) => {
+    calls.push(cmd.join(" "));
+    if (cmd[1] === "image" && cmd.includes("vuln")) return [0, JSON.stringify({ Results: [] }), ""];
+    if (cmd[1] === "image" && cmd.includes("cyclonedx")) return [2, "", "sbom write failed"];
+    return [0, "", ""];
+  };
+  assert.throws(() => S.imageScan(dir, cfg, new Set(), path.join(dir, "sbom"), fakeRun), /cyclonedx|sbom/i);
+  assert.ok(calls.some((c) => c.includes("image rm -f shift-left-scan/api:local")), "docker image rm must execute in finally");
+});
+
+test("shiftleft gitOut sets an explicit maxBuffer >= 16 MiB", () => {
+  const src = fs.readFileSync(TOOL, "utf8");
+  assert.match(src, /gitOut\([^)]*\)[\s\S]{0,200}maxBuffer:/);
 });

@@ -344,7 +344,11 @@ export function parsePushes(stdinText) {
   return out;
 }
 function gitOut(repo, ...args) {
-  const r = spawnProcess("git", ["-C", String(repo), ...args], { encoding: "utf8", shell: false });
+  const r = spawnProcess("git", ["-C", String(repo), ...args], {
+    encoding: "utf8",
+    shell: false,
+    maxBuffer: 32 * 1024 * 1024,
+  });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 export function pushBase(repo, remoteSha, localSha) {
@@ -477,16 +481,22 @@ export function imageScan(root, c, baseline, outDir, run = defaultRun) {
     let [rc, , err] = call(run, [c.bins.docker, "build", "-q", "-t", tag, "-f", path.join(root, im.dockerfile), path.join(root, im.context)],
       { timeout: c.timeout * 30 });
     if (rc !== 0) throw new ScanError(`docker build ${im.name} rc=${rc}: ${mask(err.slice(-300))}`);
-    let out;
-    [rc, out, err] = call(run, [c.bins.trivy, "image", "--quiet", "--format", "json", "--scanners", "vuln", tag], { timeout: c.timeout * 15 });
-    if (rc !== 0) throw new ScanError(`trivy image ${im.name} rc=${rc}: ${mask(err.slice(-300))}`);
-    const fs_ = parseTrivy(out);
-    const ev = evaluate(fs_, c.image_block, baseline);
-    blocking.push(...ev.blocking);
-    const sb = path.join(outDir, `${im.name}.cdx.json`);
-    call(run, [c.bins.trivy, "image", "--quiet", "--format", "cyclonedx", "--output", sb, tag], { timeout: c.timeout * 15 });
-    sboms.push(sb);
-    call(run, [c.bins.docker, "image", "rm", "-f", tag], { timeout: 120 });
+    let fs_;
+    let ev;
+    try {
+      let out;
+      [rc, out, err] = call(run, [c.bins.trivy, "image", "--quiet", "--format", "json", "--scanners", "vuln", tag], { timeout: c.timeout * 15 });
+      if (rc !== 0) throw new ScanError(`trivy image ${im.name} rc=${rc}: ${mask(err.slice(-300))}`);
+      fs_ = parseTrivy(out);
+      ev = evaluate(fs_, c.image_block, baseline);
+      blocking.push(...ev.blocking);
+      const sb = path.join(outDir, `${im.name}.cdx.json`);
+      const [sbomRc, , sbomErr] = call(run, [c.bins.trivy, "image", "--quiet", "--format", "cyclonedx", "--output", sb, tag], { timeout: c.timeout * 15 });
+      if (sbomRc !== 0) throw new ScanError(`trivy cyclonedx ${im.name} rc=${sbomRc}: ${mask(sbomErr.slice(-300))}`);
+      sboms.push(sb);
+    } finally {
+      call(run, [c.bins.docker, "image", "rm", "-f", tag], { timeout: 120 });
+    }
     res.push({ name: im.name, critical: sevCount(fs_, "CRITICAL"), high: sevCount(fs_, "HIGH"), new_blocking: ev.blocking.map((f) => f.key), findings: fs_ });
   }
   return { verdict: blocking.length ? "block" : "pass", prebuild: pre, images: res, sboms };
