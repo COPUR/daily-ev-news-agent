@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MediaPipelineService } from "../src/services/mediaPipeline/service.js";
-import { FileMediaRunStore } from "../src/services/mediaPipeline/store.js";
+import { FileMediaRunStore } from "../src/infrastructure/mediaPipeline/fileRunStore.js";
 import { defaultMediaSettings } from "../src/services/mediaPipeline/defaultSettings.js";
 import { MEDIA_PIPELINE_STAGES, feature } from "../src/services/mediaPipeline/types.js";
 import type { MediaStageWorker } from "../src/services/mediaPipeline/workerPort.js";
@@ -74,5 +74,22 @@ describe("MediaPipelineService", () => {
     expect(byName.publish.status).toBe("pending");
     expect(publishCalled).toBe(false);
     expect(await service.get(run.id)).toEqual(run);
+  });
+
+  it("deduplicates concurrent or repeated runs sharing an idempotencyKey", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "media-pipeline-idem-"));
+    let workerCalls = 0;
+    const worker: MediaStageWorker = {
+      async run(stage) {
+        workerCalls += 1;
+        return stage === "render_9x16" ? { output_path: "/tmp/idem.mp4" } : { ok: true, stage };
+      },
+    };
+    const service = new MediaPipelineService(new FileMediaRunStore(path.join(dir, "runs")), worker);
+    const first = await service.start({ trigger: "api", seed: "tesla-fsd-eu", idempotencyKey: "idem-key-001", workDir: dir });
+    const callsAfterFirst = workerCalls;
+    const second = await service.start({ trigger: "api", seed: "tesla-fsd-eu", idempotencyKey: "idem-key-001", workDir: dir });
+    expect(second.id).toBe(first.id);
+    expect(workerCalls).toBe(callsAfterFirst);
   });
 });

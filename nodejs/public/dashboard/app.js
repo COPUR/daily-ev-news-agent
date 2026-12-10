@@ -1170,6 +1170,8 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/pipeline/run"
     || cleanPath === "/pipeline/run/async"
     || cleanPath.startsWith("/pipeline/operations/")
+    || cleanPath === "/media-pipeline"
+    || cleanPath.startsWith("/media-pipeline/")
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approval"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/prepare-x-post"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
@@ -9102,8 +9104,14 @@ async function refreshMediaPipeline() {
   const settingsEl = document.getElementById("mediaPipelineSettings");
   const runsEl = document.getElementById("mediaPipelineRuns");
   if (!settingsEl || !runsEl) return;
+  if (typeof hasActiveInternalAuthSession === "function" && !hasActiveInternalAuthSession()) {
+    return;
+  }
+  const requestJson = typeof fetchJson === "function"
+    ? (path, opts) => fetchJson(path, opts)
+    : (path, opts) => fetch(path, opts).then((r) => r.json());
   try {
-    const stages = await fetch("/media-pipeline/stages").then((r) => r.json());
+    const stages = await requestJson("/media-pipeline/stages");
     settingsEl.textContent = JSON.stringify({
       screens: ["Config", "Story pipeline", "Voice", "HITL Publish"],
       stages: stages.stages,
@@ -9111,7 +9119,7 @@ async function refreshMediaPipeline() {
       tone: stages.settings?.domains?.editorial?.screens?.config?.features?.tone,
       reference_cleanup: stages.settings?.domains?.media?.screens?.voice?.features?.reference_cleanup,
     }, null, 2);
-    const runs = await fetch("/media-pipeline/runs").then((r) => r.json());
+    const runs = await requestJson("/media-pipeline/runs");
     // Run data comes from the external worker: build DOM nodes and set textContent only (no HTML parsing).
     const el = (tag, text) => {
       const node = document.createElement(tag);
@@ -9139,13 +9147,11 @@ function bindMediaPipeline() {
   btn.addEventListener("click", async () => {
     if (status) status.textContent = "starting…";
     try {
-      const res = await fetch("/media-pipeline/runs", {
+      const body = await fetchJson("/media-pipeline/runs", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ trigger: "dashboard", seed: "tesla-fsd-eu", publish: false }),
       });
-      const body = await res.json();
-      if (status) status.textContent = `${body.data?.id || "error"} ${body.data?.status || res.status}`;
+      if (status) status.textContent = `${body.data?.id || "error"} ${body.data?.status || "ok"}`;
       await refreshMediaPipeline();
     } catch (error) {
       if (status) status.textContent = String(error);

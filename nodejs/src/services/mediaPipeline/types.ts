@@ -37,6 +37,7 @@ export interface MediaPipelineRun {
   stages: MediaStageResult[];
   outputPath: string | null;
   configFingerprint: string;
+  idempotencyKey?: string;
   seed?: string;
 }
 

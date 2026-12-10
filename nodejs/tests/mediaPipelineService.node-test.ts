@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { MediaPipelineService } from "../src/services/mediaPipeline/service.ts";
-import { FileMediaRunStore } from "../src/services/mediaPipeline/store.ts";
+import { FileMediaRunStore } from "../src/infrastructure/mediaPipeline/fileRunStore.ts";
 import { defaultMediaSettings } from "../src/services/mediaPipeline/defaultSettings.ts";
 import { MEDIA_PIPELINE_STAGES, feature } from "../src/services/mediaPipeline/types.ts";
 import type { MediaStageWorker } from "../src/services/mediaPipeline/workerPort.ts";

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { defaultMediaSettings } from "./defaultSettings.js";
-import type { MediaRunStore } from "./store.js";
+import { parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
 import {
   MEDIA_PIPELINE_STAGES,
@@ -14,6 +14,7 @@ import {
 export interface StartMediaRunInput {
   trigger: MediaPipelineRun["trigger"];
   seed?: string;
+  idempotencyKey?: string;
   settings?: MediaPipelineSettings;
   /** Publish is hard-disabled in this increment (DEN-100 / HITL). */
   publishEnabled?: false;
@@ -37,11 +38,14 @@ export class MediaPipelineService {
   }
 
   async start(input: StartMediaRunInput): Promise<MediaPipelineRun> {
-    const settings = input.settings ?? defaultMediaSettings;
-    const publishFlag = feature(settings, "publishing.hitl_publish.x_publish").dry_run;
-    if (publishFlag !== true && input.publishEnabled !== false) {
-      // Even if config is later flipped, this increment never publishes.
+    const idempotencyKey = typeof input.idempotencyKey === "string" ? input.idempotencyKey.trim() : "";
+    if (idempotencyKey && this.store.findByIdempotencyKey) {
+      const existing = await this.store.findByIdempotencyKey(idempotencyKey);
+      if (existing) {
+        return existing;
+      }
     }
+    const settings = input.settings ?? defaultMediaSettings;
     const run: MediaPipelineRun = {
       id: `mpr_${crypto.randomUUID()}`,
       kind: "media_shorts",
@@ -53,6 +57,7 @@ export class MediaPipelineService {
       stages: MEDIA_PIPELINE_STAGES.map(emptyStage),
       outputPath: null,
       configFingerprint: fingerprint(settings),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
       seed: input.seed,
     };
     await this.store.put(run);
@@ -68,7 +73,8 @@ export class MediaPipelineService {
   }
 
   async get(id: string): Promise<MediaPipelineRun | null> {
-    return this.store.get(id);
+    const safeId = parseSafeMediaRunId(id);
+    return this.store.get(safeId);
   }
 
   async list(limit?: number): Promise<MediaPipelineRun[]> {

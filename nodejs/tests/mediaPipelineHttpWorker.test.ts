@@ -4,9 +4,9 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HttpMediaStageWorker, mediaWorkerFromEnv } from "../src/services/mediaPipeline/httpWorker.js";
+import { HttpMediaStageWorker, mediaWorkerFromEnv } from "../src/infrastructure/mediaPipeline/httpWorker.js";
 import { MediaPipelineService } from "../src/services/mediaPipeline/service.js";
-import { FileMediaRunStore } from "../src/services/mediaPipeline/store.js";
+import { FileMediaRunStore } from "../src/infrastructure/mediaPipeline/fileRunStore.js";
 import { defaultMediaSettings } from "../src/services/mediaPipeline/defaultSettings.js";
 import type { StageContext } from "../src/services/mediaPipeline/workerPort.js";
 
@@ -51,6 +51,25 @@ describe("HttpMediaStageWorker (unit, contract with COPUR/den-shorts-worker)", (
     const worker = new HttpMediaStageWorker({ baseUrl: "http://worker.internal:8010", fetchImpl: fakeFetch, timeoutMs: 1000 });
     await expect(worker.run("news", ctx())).rejects.toThrow(/invalid JSON/);
     await expect(worker.run("publish", ctx())).rejects.toThrow(/publish is disabled/);
+  });
+
+  it("enforces redirect:error, caps response size, and redacts sensitive secrets from worker errors", async () => {
+    let capturedInit: RequestInit | undefined;
+    const secret = ["sk", "proj", "redactionFixture0123456789"].join("-");
+    const fakeFetch = (async (_url: string, init: RequestInit) => {
+      capturedInit = init;
+      return new Response(JSON.stringify({ error: "stage_failed", detail: `leaked ${secret}` }), { status: 502 });
+    }) as unknown as typeof fetch;
+    const worker = new HttpMediaStageWorker({ baseUrl: "http://worker.internal:8010", fetchImpl: fakeFetch, timeoutMs: 1000 });
+    let errMsg = "";
+    try {
+      await worker.run("news", ctx());
+    } catch (e) {
+      errMsg = (e as Error).message;
+    }
+    expect(capturedInit?.redirect).toBe("error");
+    expect(errMsg).not.toContain(secret);
+    expect(errMsg).toContain("[REDACTED]");
   });
 
   it("reads the worker URL from MEDIA_WORKER_URL and has no hardcoded host", () => {

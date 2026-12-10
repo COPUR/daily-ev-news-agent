@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { config as loadEnv } from "dotenv";
 import { z } from "zod";
 import { resolveOllamaBaseUrl } from "./llmRuntime.js";
@@ -444,7 +446,12 @@ function positiveInt(source: Record<string, string | undefined>, key: string, fa
 /** Work root needs no worker URL, so the router can resolve it at boot. */
 export function resolveMediaPipelineWorkRoot(source: Record<string, string | undefined> = process.env): string {
   const workRoot = (source.MEDIA_PIPELINE_WORK ?? "").trim();
-  return workRoot || `${process.cwd()}/${MEDIA_PIPELINE_DEFAULTS.MEDIA_PIPELINE_WORK}`;
+  if (workRoot) return workRoot;
+  const cwd = process.cwd();
+  if (cwd === "/app") {
+    return path.join(os.tmpdir(), "den-media-pipeline");
+  }
+  return path.join(cwd, MEDIA_PIPELINE_DEFAULTS.MEDIA_PIPELINE_WORK);
 }
 
 export function loadMediaPipelineConfig(source: Record<string, string | undefined> = process.env): MediaPipelineConfig {
@@ -460,6 +467,9 @@ export function loadMediaPipelineConfig(source: Record<string, string | undefine
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error("MEDIA_WORKER_URL must be an http(s) URL");
+  }
+  if (url.username || url.password) {
+    throw new Error("MEDIA_WORKER_URL must not contain userinfo credentials");
   }
   return {
     workerUrl: rawUrl.replace(/\/+$/, ""),
