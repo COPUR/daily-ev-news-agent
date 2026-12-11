@@ -136,6 +136,19 @@ function createVaultTestHarness(): VaultScenarioContext {
       const conn = connections.get(provider);
       return conn ? { ...conn, scopes: [...conn.scopes] } : null;
     },
+    async ensureConnectionInitialized(rec) {
+      if (!connections.has(rec.provider)) {
+        connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
+      }
+    },
+    async touchConnectionLastUsed(connectionId, at) {
+      for (const [provider, conn] of connections.entries()) {
+        if (conn.connectionId === connectionId) {
+          connections.set(provider, { ...conn, lastUsedAt: at });
+          break;
+        }
+      }
+    },
     async upsertConnection(rec) {
       connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
     },

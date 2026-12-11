@@ -224,6 +224,8 @@ export interface SocialVaultRepositoryPort {
   } | null>;
 
   loadConnection(provider: SocialProviderId): Promise<SocialVaultConnectionRecord | null>;
+  ensureConnectionInitialized(rec: SocialVaultConnectionRecord): Promise<void>;
+  touchConnectionLastUsed(connectionId: string, at: Date): Promise<void>;
   upsertConnection(rec: SocialVaultConnectionRecord): Promise<void>;
   saveTokenVersion(rec: SocialVaultTokenVersionRecord): Promise<void>;
   listTokenVersions(connectionId: string): Promise<SocialVaultTokenVersionRecord[]>;

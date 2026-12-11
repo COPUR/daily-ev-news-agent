@@ -219,6 +219,7 @@ export class OpenBaoTransitBackend implements SecretsBackendPort {
         "X-Vault-Token": this.token,
       },
       body: JSON.stringify({ data: { value: plaintextJson, aad: aadContext } }),
+      signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
       throw new Error(`OpenBao write failed (${response.status})`);
@@ -232,6 +233,7 @@ export class OpenBaoTransitBackend implements SecretsBackendPort {
       headers: {
         "X-Vault-Token": this.token,
       },
+      signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 404) return null;
     if (!response.ok) {
@@ -251,6 +253,7 @@ export class OpenBaoTransitBackend implements SecretsBackendPort {
       headers: {
         "X-Vault-Token": this.token,
       },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok && response.status !== 404) {
       throw new Error(`OpenBao delete failed (${response.status})`);

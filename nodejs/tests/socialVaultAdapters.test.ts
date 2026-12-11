@@ -299,6 +299,17 @@ describe("DEN-97 Social Vault adapters, composition, and route auth", () => {
     expect(await repo.loadConnection("x")).toBeNull();
     const loaded = await repo.loadConnection("x");
     expect(loaded?.accountHandle).toBe("@steerF0cus");
+    await repo.ensureConnectionInitialized(loaded!);
+    expect(connUpdateSpy).toHaveBeenCalledWith(
+      { _id: loaded!.connectionId },
+      expect.objectContaining({ $setOnInsert: expect.objectContaining({ provider: "x", activeTokenVersion: 1 }) }),
+      { upsert: true },
+    );
+    await repo.touchConnectionLastUsed(loaded!.connectionId, now);
+    expect(connUpdateSpy).toHaveBeenCalledWith(
+      { _id: loaded!.connectionId },
+      { $set: { lastUsedAt: now } },
+    );
     await repo.upsertConnection(loaded!);
 
     vi.spyOn(models.VaultTokenVersionModel, "create").mockResolvedValue({} as any);
@@ -452,6 +463,7 @@ describe("DEN-97 Social Vault adapters, composition, and route auth", () => {
     const audits = await repo.listAudits(999);
     expect(audits).toHaveLength(1);
     expect(audits[0].auditId).toBe("aud-4");
+    expect(await repo.listAudits(Number.NaN)).toHaveLength(1);
   });
 
   it("socialVaultService composition handles envelope and openbao backends + feature flags", async () => {

@@ -101,6 +101,7 @@ export class XSocialAuthProvider implements SocialAuthProvider {
       method: "POST",
       headers,
       body,
+      signal: AbortSignal.timeout(15_000),
     });
   }
 }

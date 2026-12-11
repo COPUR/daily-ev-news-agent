@@ -148,7 +148,9 @@ export class MongooseSocialVaultRepository implements SocialVaultRepositoryPort 
     const doc = (await VaultCredentialModel.findOne({
       provider,
       status: { $ne: "revoked" },
-    }).lean()) as Record<string, any> | null;
+    })
+      .sort({ status: 1, lastRotatedAt: -1 })
+      .lean()) as Record<string, any> | null;
     return doc ? this.mapCredential(doc) : null;
   }
 
@@ -225,6 +227,40 @@ export class MongooseSocialVaultRepository implements SocialVaultRepositoryPort 
       budgetCapMicroUsd: Number(doc.budgetCapMicroUsd || 0),
       rateLimitPolicyRef: String(doc.rateLimitPolicyRef || ""),
     };
+  }
+
+  async ensureConnectionInitialized(rec: SocialVaultConnectionRecord): Promise<void> {
+    await SocialConnectionModel.updateOne(
+      { _id: rec.connectionId },
+      {
+        $setOnInsert: {
+          _id: rec.connectionId,
+          provider: rec.provider,
+          featureEnabled: rec.featureEnabled,
+          credentialId: rec.credentialId,
+          accountExternalId: rec.accountExternalId,
+          accountHandle: rec.accountHandle,
+          status: rec.status,
+          scopes: rec.scopes,
+          tokenType: rec.tokenType,
+          activeTokenVersion: rec.activeTokenVersion,
+          accessTokenExpiresAt: rec.accessTokenExpiresAt,
+          refreshTokenExpiresAt: rec.refreshTokenExpiresAt,
+          lastUsedAt: rec.lastUsedAt,
+          refreshedAt: rec.refreshedAt,
+          budgetCapMicroUsd: rec.budgetCapMicroUsd,
+          rateLimitPolicyRef: rec.rateLimitPolicyRef,
+        },
+      },
+      { upsert: true },
+    );
+  }
+
+  async touchConnectionLastUsed(connectionId: string, at: Date): Promise<void> {
+    await SocialConnectionModel.updateOne(
+      { _id: connectionId },
+      { $set: { lastUsedAt: at } },
+    );
   }
 
   async upsertConnection(rec: SocialVaultConnectionRecord): Promise<void> {
@@ -475,9 +511,10 @@ export class MongooseSocialVaultRepository implements SocialVaultRepositoryPort 
   }
 
   async listAudits(limit = 50): Promise<SocialVaultAuditRecord[]> {
+    const safeLimit = Math.max(1, Math.min(Number.isFinite(limit) ? Math.trunc(limit) : 50, 200));
     const docs = (await VaultAuditLogModel.find({})
       .sort({ seq: -1 })
-      .limit(Math.max(1, Math.min(limit, 200)))
+      .limit(safeLimit)
       .lean()) as Array<Record<string, any>>;
     return docs.map((d) => ({
       auditId: String(d._id),

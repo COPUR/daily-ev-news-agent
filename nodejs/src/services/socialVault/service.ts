@@ -463,7 +463,7 @@ export class SocialVaultService {
 
     const accessExpires = new Date(now.getTime() + args.tokenSet.expiresInSeconds * 1000);
     if (!existingConn) {
-      await this.options.repository.upsertConnection({
+      await this.options.repository.ensureConnectionInitialized({
         connectionId,
         provider: providerId,
         featureEnabled: true,
@@ -564,7 +564,7 @@ export class SocialVaultService {
       throw new VaultError("Active encrypted token bundle missing", "vault_secret_missing", 503);
     }
     const parsed = JSON.parse(rawBundle) as { accessToken: string };
-    await this.options.repository.upsertConnection({ ...conn, lastUsedAt: this.now() });
+    await this.options.repository.touchConnectionLastUsed(conn.connectionId, this.now());
     await this.options.repository.appendAudit({
       auditId: `aud_${randomUUID()}`,
       occurredAt: this.now(),
