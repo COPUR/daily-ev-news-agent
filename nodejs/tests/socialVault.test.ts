@@ -560,4 +560,54 @@ describe("DEN-97 Social Credentials Vault", () => {
     });
     expect(() => parseImportVaultCliArgs(["--provider", "unknown"])).toThrow(/Unsupported social provider/);
   });
+
+  it("does not overwrite activeTokenVersion when getValidAccessToken races with concurrent refreshConnection", async () => {
+    const deps = createInMemoryVaultDeps();
+    const { provider } = createFakeXProvider();
+    const vault = new SocialVaultService({
+      repository: deps.repository,
+      secretsBackend: deps.secretsBackend,
+      refreshLease: deps.refreshLease,
+      providers: [provider],
+      now: deps.now,
+      featureFlags: { x: true },
+      expectedXUserId: "1499432969290792966",
+      expectedXHandle: "@steerF0cus",
+      configResolver: () => ({
+        x: {
+          clientId: "x-client-id-123",
+          clientSecret: "x-client-secret-topsecret",
+          redirectUri: "https://news.example.com/oauth/x/callback",
+        },
+      }),
+    });
+
+    const { authorizationUrl } = await vault.startConnect({ providerId: "x", actorOpId: "op_owner_1" });
+    const state = new URL(authorizationUrl).searchParams.get("state") || "";
+    await vault.completeCallback({ providerId: "x", code: "ok-code", state, actorOpId: "op_owner_1" });
+
+    // Interleave a concurrent refresh (v1 -> v2) while getValidAccessToken is mid-secret-read.
+    const originalGetSecret = deps.secretsBackend.getSecret.bind(deps.secretsBackend);
+    let interleaved = false;
+    vi.spyOn(deps.secretsBackend, "getSecret").mockImplementation(async (slotRef, aad) => {
+      const value = await originalGetSecret(slotRef, aad);
+      if (!interleaved && slotRef.endsWith("/tokens/v1")) {
+        interleaved = true;
+        await vault.refreshConnection({ providerId: "x", actorOpId: "op_worker_2" });
+      }
+      return value;
+    });
+
+    const readRes = await vault.getValidAccessToken({ providerId: "x", actorOpId: "op_worker_1" });
+    expect(readRes.tokenVersion).toBe(1);
+
+    // Lost-update guard: activeTokenVersion MUST stay 2 (not overwritten back to 1).
+    const connAfterRead = await deps.repository.loadConnection("x");
+    expect(connAfterRead?.activeTokenVersion).toBe(2);
+    expect(connAfterRead?.lastUsedAt).not.toBeNull();
+
+    // Subsequent CAS refresh (v2 -> v3) must succeed cleanly.
+    const nextRefresh = await vault.refreshConnection({ providerId: "x", actorOpId: "op_worker_2" });
+    expect(nextRefresh.activeTokenVersion).toBe(3);
+  });
 });
