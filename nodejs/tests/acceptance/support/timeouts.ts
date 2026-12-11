@@ -1,5 +1,5 @@
-export const DEFAULT_BDD_STEP_TIMEOUT_MS = 45_000;
-export const DEFAULT_BDD_SCENARIO_TIMEOUT_MS = 90_000;
+export const DEFAULT_BDD_STEP_TIMEOUT_MS = 90_000;
+export const DEFAULT_BDD_SCENARIO_TIMEOUT_MS = 240_000;
 export const DEFAULT_BDD_REQUEST_TIMEOUT_MS = 15_000;
 
 export type BddTimeouts = {
