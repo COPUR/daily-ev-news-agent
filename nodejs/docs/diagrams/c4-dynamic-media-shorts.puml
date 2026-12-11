@@ -1,0 +1,39 @@
+@startuml C4DynamicMediaShorts
+!include <C4/C4_Dynamic>
+
+title Daily EV News Agent - C4 Dynamic Media Shorts Pipeline (ADR-0023..0029, ADR-0031)
+LAYOUT_LANDSCAPE()
+
+Person(editor, "Editor", "Configures tone/emotion, voices and profiles; approves each Short.")
+System_Ext(models, "Model Providers", "LLM for 5N1K dialogue script.")
+System_Ext(commons, "Licensed Media Sources", "Wikimedia Commons (+ key-gated Pexels/Pixabay/Unsplash).")
+System_Ext(x_api, "X API", "OAuth2 token refresh, media upload, post.")
+
+System_Boundary(system, "Daily EV News Agent") {
+  Container(config, "Config Service", "Node.js runtime admin", "domain -> screen -> feature settings (schema-validated).")
+  Container(script, "Script Worker", "Node.js", "5N1K two-speaker dialogue (female anchor, male questioner); fact gate.")
+  Container(tts, "TTS Worker", "Python / Kizagan-TTS (VoxCPM2)", "Per-sentence synthesis, reference + transcript cloning, 48 kHz.")
+  Container(audioqa, "Audio QA Worker", "Python / ffmpeg", "VAD trim with margins, padding, equal-power crossfades, edge-clip check, EBU R128.")
+  Container(assets, "Asset Fetcher", "Python", "Licence-filtered scraping with attribution metadata.")
+  ContainerDb(s3, "Thematic Asset Store", "S3-compatible (MinIO fork)", "bucket den-thematic-assets, versioned.")
+  Container(render, "Render Worker", "ffmpeg", "9:16 1080x1920 Shorts, safe-zone captions, backgrounds.")
+  Container(publisher, "X Publisher", "Node.js", "Vault tokens, auto-refresh <5 min, 401 retry once, outbox.")
+  ContainerDb(vault, "Credentials Vault", "OpenBao (Keychain stand-in)", "X OAuth2 client/access/refresh, audit.")
+  ContainerDb(mongo, "MongoDB Authority", "MongoDB 8", "Jobs, ledger, outbox, audit.")
+}
+
+RelIndex(1, editor, config, "Selects emotions, voices, accent/dialect, video profile", "HTTPS + passkey")
+RelIndex(2, script, models, "Generates dialogue with selected tone", "HTTPS/JSON")
+RelIndex(3, script, tts, "Turns {role, theme, text}", "Queue")
+RelIndex(4, tts, audioqa, "Per-sentence 48 kHz audio", "Queue + object storage")
+RelIndex(5, assets, commons, "Searches/downloads licensed media", "HTTPS")
+RelIndex(6, assets, s3, "Stores media + licence/author/source/attribution", "S3 API")
+RelIndex(7, render, s3, "Reads theme backgrounds", "S3 API")
+RelIndex(8, audioqa, render, "Final audio + timeline (clip report)", "Queue")
+RelIndex(9, editor, render, "Reviews and approves the Short (HITL)", "HTTPS")
+RelIndex(10, publisher, vault, "Reads tokens; writes rotated tokens", "Vault API")
+RelIndex(11, publisher, x_api, "Refresh if needed, upload, post", "HTTPS/OAuth2")
+RelIndex(12, publisher, mongo, "Outbox + publication ledger", "Transaction")
+
+SHOW_LEGEND()
+@enduml

@@ -196,7 +196,6 @@ overlay enables it only for private/loopback access. Relevant configuration:
 | `POST` | `/vault/providers/:providerId/refresh` | Internal admin + Passkey step-up (`<= 300s`) | Execute single-flight distributed OAuth refresh lock and atomic `tokenVersion` CAS swap | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
 | `DELETE` | `/vault/providers/:providerId/connection` | Internal admin + Passkey step-up (`<= 300s`) | Revoke provider grant, shred encrypted token slots, and mark connection revoked | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
 | `GET` | `/vault/audits` | Internal admin and DPoP when enabled | Read hash-chained non-secret vault access audit log | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
-
 The token bundle is an AES-256-GCM envelope in the existing `runtime_secrets`
 collection. Non-secret connection metadata is stored in
 `x_oauth_connections`; encrypted PKCE attempts are stored in
