@@ -34,6 +34,9 @@ describe("BDD acceptance world timeouts", () => {
   });
 
   it("clamps step, scenario, and request timeouts from env safely", () => {
+    expect(DEFAULT_BDD_STEP_TIMEOUT_MS).toBeGreaterThanOrEqual(90_000);
+    expect(DEFAULT_BDD_SCENARIO_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000);
+    expect(DEFAULT_BDD_REQUEST_TIMEOUT_MS).toBe(15_000);
     expect(resolveBddTimeouts({})).toEqual({
       stepTimeoutMs: DEFAULT_BDD_STEP_TIMEOUT_MS,
       scenarioTimeoutMs: DEFAULT_BDD_SCENARIO_TIMEOUT_MS,
