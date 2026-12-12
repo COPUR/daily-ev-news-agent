@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { defaultMediaSettings } from "./defaultSettings.js";
+import { resolveMediaPipelineSettingsFromEnv, validateMediaPipelineSettings } from "./config.js";
 import { parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
 import {
@@ -45,7 +45,8 @@ export class MediaPipelineService {
         return existing;
       }
     }
-    const settings = input.settings ?? defaultMediaSettings;
+    const settings = input.settings ?? resolveMediaPipelineSettingsFromEnv();
+    validateMediaPipelineSettings(settings);
     const run: MediaPipelineRun = {
       id: `mpr_${crypto.randomUUID()}`,
       kind: "media_shorts",
