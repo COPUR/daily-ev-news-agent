@@ -99,4 +99,24 @@ export {
   type VoiceConsentRecord,
   type VoiceFidelityErrorCode,
 } from "./voiceFidelity.js";
+export {
+  AudioQaError,
+  DEFAULT_AUDIO_QA_SETTINGS,
+  DEFAULT_LOUDNESS_TOLERANCE_LUFS,
+  DEFAULT_TARGET_LUFS,
+  DEFAULT_TRUE_PEAK_DBTP,
+  buildAudioQaPlan,
+  evaluateFinalAudioQa,
+  resolveSentenceEdgeClips,
+  validateAudioQaSettings,
+  type AudioQaErrorCode,
+  type AudioQaPlan,
+  type EdgeClipEvent,
+  type FinalAudioQaReport,
+  type PlacedSentenceCheckResult,
+  type RawSentenceSample,
+  type ResolveEdgeClipsResult,
+  type VadTrimConfig,
+  type ValidatedAudioQaSettings,
+} from "./audioQa.js";
 export type { MediaStageWorker, StageContext } from "./workerPort.js";

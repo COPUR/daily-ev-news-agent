@@ -15,6 +15,11 @@ import {
   validateUltimateVoiceProfile,
   type UltimateVoiceProfile,
 } from "./voiceFidelity.js";
+import {
+  AudioQaError,
+  DEFAULT_AUDIO_QA_SETTINGS,
+  validateAudioQaSettings,
+} from "./audioQa.js";
 import type { MediaPipelineSettings } from "./types.js";
 
 export type TtsVoiceMode = "default" | "clone";
@@ -50,6 +55,13 @@ const BOUNDS = {
   ttsCfg: { min: 1, max: 5, integer: false },
   ttsSteps: { min: 4, max: 64, integer: true },
   ttsEcapaMinCosine: { min: 0, max: 1, integer: false },
+  audioQaPadMs: { min: 0, max: 1000, integer: true },
+  audioQaFadeMs: { min: 5, max: 100, integer: true },
+  audioQaCrossfadeMs: { min: 10, max: 200, integer: true },
+  audioQaGapMs: { min: 60, max: 2000, integer: true },
+  audioQaClipDb: { min: -60, max: -6, integer: false },
+  audioQaRetries: { min: 0, max: 5, integer: true },
+  audioQaMaxAtempo: { min: 1.0, max: 1.03, integer: false },
 } as const;
 
 export class MediaPipelineConfigError extends Error {
@@ -281,6 +293,67 @@ export function resolveMediaPipelineSettingsFromEnv(
     "DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TRUE_PEAK_LIMIT_DBTP",
   );
 
+  const audioQaPadPreMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PAD_PRE_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.pad_pre_ms,
+    BOUNDS.audioQaPadMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PAD_PRE_MS",
+  );
+  const audioQaPadPostMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PAD_POST_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.pad_post_ms,
+    BOUNDS.audioQaPadMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PAD_POST_MS",
+  );
+  const audioQaEdgeFadeMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__EDGE_FADE_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.edge_fade_ms,
+    BOUNDS.audioQaFadeMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__EDGE_FADE_MS",
+  );
+  const audioQaCrossfadeMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__CROSSFADE_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.crossfade_ms,
+    BOUNDS.audioQaCrossfadeMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__CROSSFADE_MS",
+  );
+  const audioQaSentenceGapMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__SENTENCE_GAP_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.sentence_gap_ms,
+    BOUNDS.audioQaGapMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__SENTENCE_GAP_MS",
+  );
+  const audioQaTurnGapMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__TURN_GAP_MS,
+    DEFAULT_AUDIO_QA_SETTINGS.turn_gap_ms,
+    BOUNDS.audioQaGapMs,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__TURN_GAP_MS",
+  );
+  const audioQaEdgeClipRelDb = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__EDGE_CLIP_REL_DB,
+    DEFAULT_AUDIO_QA_SETTINGS.edge_clip_rel_db,
+    BOUNDS.audioQaClipDb,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__EDGE_CLIP_REL_DB",
+  );
+  const audioQaPlacedEdgeRelDb = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PLACED_EDGE_REL_DB,
+    DEFAULT_AUDIO_QA_SETTINGS.placed_edge_rel_db,
+    BOUNDS.audioQaClipDb,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__PLACED_EDGE_REL_DB",
+  );
+  const audioQaMaxRetries = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__MAX_RESYNTH_RETRIES,
+    DEFAULT_AUDIO_QA_SETTINGS.max_resynth_retries,
+    BOUNDS.audioQaRetries,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__MAX_RESYNTH_RETRIES",
+  );
+  const audioQaMaxAtempo = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__MAX_ATEMPO,
+    DEFAULT_AUDIO_QA_SETTINGS.max_atempo,
+    BOUNDS.audioQaMaxAtempo,
+    "DEN_VIDEO_MEDIA__CONFIG__AUDIO_QA__MAX_ATEMPO",
+  );
+
   const backgroundEnabled = parseBool(
     source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__ENABLED,
     true,
@@ -450,6 +523,19 @@ export function resolveMediaPipelineSettingsFromEnv(
     target_lufs: targetLufs,
     true_peak_limit_dbtp: truePeakLimitDbtp,
   };
+  settings.domains.media.screens.config.features.audio_qa = {
+    ...DEFAULT_AUDIO_QA_SETTINGS,
+    pad_pre_ms: audioQaPadPreMs,
+    pad_post_ms: audioQaPadPostMs,
+    edge_fade_ms: audioQaEdgeFadeMs,
+    sentence_gap_ms: audioQaSentenceGapMs,
+    turn_gap_ms: audioQaTurnGapMs,
+    crossfade_ms: audioQaCrossfadeMs,
+    edge_clip_rel_db: audioQaEdgeClipRelDb,
+    placed_edge_rel_db: audioQaPlacedEdgeRelDb,
+    max_resynth_retries: audioQaMaxRetries,
+    max_atempo: audioQaMaxAtempo,
+  };
   settings.domains.media.screens.config.features.background = {
     enabled: backgroundEnabled,
     prefer: rawPrefer,
@@ -595,6 +681,18 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
       validateEditorialDialogueSettings(dialogue as Record<string, unknown>);
     } catch (err) {
       if (err instanceof DialogueScriptError) {
+        throw new MediaPipelineConfigError(err.message);
+      }
+      throw err;
+    }
+  }
+
+  const rawAudioQa = settings.domains?.media?.screens?.config?.features?.audio_qa;
+  if (rawAudioQa !== undefined) {
+    try {
+      validateAudioQaSettings(rawAudioQa as Record<string, unknown>);
+    } catch (err) {
+      if (err instanceof AudioQaError) {
         throw new MediaPipelineConfigError(err.message);
       }
       throw err;
