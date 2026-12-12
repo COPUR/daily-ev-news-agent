@@ -268,6 +268,7 @@ jobs:
           LOCAL_LLM_MODEL: local-model
           OLLAMA_BASE_URL: http://127.0.0.1:8082
           OLLAMA_MODEL: local-model
+          NEWS_SOURCE_WORKER_CRON: "59 23 31 12 *"
         run: |
           set -euo pipefail
 
