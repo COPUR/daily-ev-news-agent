@@ -6,8 +6,8 @@ import { platformAdminService } from "../services/platformAdmin/index.js";
 import {
   MediaPipelineService,
   createDefaultMediaPipelineService,
-  defaultMediaSettings,
   parseSafeMediaRunId,
+  resolveMediaPipelineSettingsFromEnv,
 } from "../services/mediaPipeline/index.js";
 import { createApiError, sendError } from "./http.js";
 
@@ -63,7 +63,7 @@ export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies 
           "publish",
         ],
         publishDefault: "disabled",
-        settings: defaultMediaSettings,
+        settings: resolveMediaPipelineSettingsFromEnv(),
       });
     } catch (error) {
       sendError(reply, error);
