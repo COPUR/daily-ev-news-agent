@@ -1,6 +1,7 @@
 import type { ShortCompositingPlan } from "./compositing.js";
 import type { TimelineFitPlan } from "./dialogue.js";
 import type { MediaPipelineSettings, MediaPipelineStageName, MediaStageResult } from "./types.js";
+import type { TtsCloneRequestPlan } from "./voiceFidelity.js";
 
 export interface StageContext {
   runId: string;
@@ -12,6 +13,7 @@ export interface StageContext {
   tonePrompt?: string;
   dialoguePrompt?: string;
   timelineFit?: TimelineFitPlan;
+  ttsClonePlan?: TtsCloneRequestPlan;
 }
 
 export interface MediaStageWorker {

@@ -22,6 +22,12 @@ import {
 } from "./tone.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
 import {
+  DEFAULT_ECAPA_MIN_COSINE,
+  buildTtsCloneRequestPlan,
+  evaluateTtsSimilarityAndLogs,
+  type TtsSimilarityEvaluation,
+} from "./voiceFidelity.js";
+import {
   MEDIA_PIPELINE_STAGES,
   type MediaPipelineRun,
   type MediaPipelineSettings,
@@ -41,6 +47,7 @@ export interface StartMediaRunInput {
   compositing?: ShortCompositingInput;
   factCheckSources?: string[];
   dialogueSources?: string[];
+  ttsVoices?: string[];
 }
 
 function emptyStage(name: MediaPipelineStageName): MediaStageResult {
@@ -85,7 +92,15 @@ export class MediaPipelineService {
     };
     await this.store.put(run);
     try {
-      await this.execute(run, settings, input.workDir, input.compositing, input.factCheckSources, input.dialogueSources);
+      await this.execute(
+        run,
+        settings,
+        input.workDir,
+        input.compositing,
+        input.factCheckSources,
+        input.dialogueSources,
+        input.ttsVoices,
+      );
     } catch (error) {
       run.status = "failed";
       run.finishedAt = new Date().toISOString();
@@ -111,6 +126,7 @@ export class MediaPipelineService {
     compositing?: ShortCompositingInput,
     factCheckSources?: string[],
     dialogueSources?: string[],
+    ttsVoices?: string[],
   ): Promise<void> {
     const previous: Record<string, MediaStageResult> = {};
     const ctx: StageContext = { runId: run.id, workDir, settings, seed: run.seed, previous };
@@ -161,6 +177,14 @@ export class MediaPipelineService {
               }
               ctx.dialoguePrompt = buildTwoSpeakerDialoguePrompt(validatedDialogue, ctx.tonePrompt);
             }
+          }
+        }
+        if (name === "tts_two_speaker") {
+          const rawTtsVoice = settings.domains?.media?.screens?.voice?.features?.tts_voice as
+            | Record<string, unknown>
+            | undefined;
+          if (rawTtsVoice?.mode === "clone") {
+            ctx.ttsClonePlan = buildTtsCloneRequestPlan(rawTtsVoice, ttsVoices);
           }
         }
         if (name === "audio_qa") {
@@ -234,6 +258,17 @@ export class MediaPipelineService {
             verifyTonePreservesFacts(factCheckSources, scriptText);
           }
         }
+        let ttsEvaluation: TtsSimilarityEvaluation | null = null;
+        if (name === "tts_two_speaker" && ctx.ttsClonePlan) {
+          const minCosine = ctx.ttsClonePlan.voices.reduce(
+            (max, v) => Math.max(max, v.ecapa_min_cosine),
+            DEFAULT_ECAPA_MIN_COSINE,
+          );
+          ttsEvaluation = evaluateTtsSimilarityAndLogs(workerOutput, {
+            requestedVoices: ctx.ttsClonePlan.voices.map((v) => v.speaker_id),
+            minEcapaCosine: minCosine,
+          });
+        }
         const output =
           name === "render_9x16" && ctx.compositingPlan
             ? {
@@ -243,7 +278,13 @@ export class MediaPipelineService {
                 publish_reply_credits: ctx.compositingPlan.publishReplyCredits,
                 ...workerOutput,
               }
-            : name === "audio_qa" && ctx.timelineFit
+            : name === "tts_two_speaker" && ttsEvaluation
+              ? {
+                  ...workerOutput,
+                  sanitized_tts_calls: ttsEvaluation.sanitizedCalls,
+                  evaluated_voice_metrics: ttsEvaluation.voiceMetrics,
+                }
+              : name === "audio_qa" && ctx.timelineFit
               ? {
                   timeline_fit: ctx.timelineFit,
                   ...workerOutput,

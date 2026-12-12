@@ -81,4 +81,21 @@ export {
   type VoiceRoleTarget,
 } from "./dialogue.js";
 export * from "./types.js";
+export {
+  DEFAULT_CLONE_CFG,
+  DEFAULT_CLONE_STEPS,
+  DEFAULT_ECAPA_MIN_COSINE,
+  VoiceFidelityError,
+  assertVoiceCloneConsent,
+  buildTtsCloneRequestPlan,
+  evaluateTtsSimilarityAndLogs,
+  formatRedactedTtsCallLogEntry,
+  validateUltimateVoiceProfile,
+  type EvaluatedVoiceMetric,
+  type TtsCloneRequestPlan,
+  type TtsSimilarityEvaluation,
+  type UltimateVoiceProfile,
+  type VoiceConsentRecord,
+  type VoiceFidelityErrorCode,
+} from "./voiceFidelity.js";
 export type { MediaStageWorker, StageContext } from "./workerPort.js";
