@@ -255,6 +255,11 @@ function sanitizeLogValue(value: unknown, depth = 0): unknown {
   return value;
 }
 
+/** Strips sensitive keys and token literals from any persisted TTS worker output payload. */
+export function sanitizeTtsOutputRecord(record: Record<string, unknown>): Record<string, unknown> {
+  return sanitizeLogValue(record) as Record<string, unknown>;
+}
+
 /** Validates and strips secrets from a `tts_calls.jsonl` call record. */
 export function formatRedactedTtsCallLogEntry(record: Record<string, unknown>): Record<string, unknown> {
   if (!record || typeof record !== "object" || Array.isArray(record)) {
@@ -282,9 +287,9 @@ export function formatRedactedTtsCallLogEntry(record: Record<string, unknown>): 
 /** Evaluates per-voice ECAPA similarity against the floor (>= 0.65) and sanitizes TTS call logs. */
 export function evaluateTtsSimilarityAndLogs(
   workerOutput: Record<string, unknown>,
-  options: { requestedVoices: string[]; minEcapaCosine?: number },
+  options: { requestedVoices: string[]; minEcapaCosine?: number; minEcapaByVoice?: Record<string, number> },
 ): TtsSimilarityEvaluation {
-  const minEcapa = options.minEcapaCosine ?? DEFAULT_ECAPA_MIN_COSINE;
+  const defaultMinEcapa = options.minEcapaCosine ?? DEFAULT_ECAPA_MIN_COSINE;
   const rawMetrics = workerOutput.voice_metrics;
   if (!rawMetrics || typeof rawMetrics !== "object" || Array.isArray(rawMetrics)) {
     throw new VoiceFidelityError("low_similarity", "tts_two_speaker output missing voice_metrics for ECAPA gate");
@@ -294,11 +299,12 @@ export function evaluateTtsSimilarityAndLogs(
   const voiceMetrics: EvaluatedVoiceMetric[] = [];
 
   for (const voiceId of options.requestedVoices) {
+    const voiceMinEcapa = options.minEcapaByVoice?.[voiceId] ?? defaultMinEcapa;
     const entry = metricsMap[voiceId];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new VoiceFidelityError(
         "low_similarity",
-        `ECAPA similarity missing for voice '${voiceId}' (required >= ${minEcapa.toFixed(2)})`,
+        `ECAPA similarity missing for voice '${voiceId}' (required >= ${voiceMinEcapa.toFixed(2)})`,
       );
     }
     const ecapa = (entry as Record<string, unknown>).ecapa_cosine;
@@ -308,10 +314,10 @@ export function evaluateTtsSimilarityAndLogs(
         `ECAPA similarity for voice '${voiceId}' must be a finite number`,
       );
     }
-    if (ecapa < minEcapa) {
+    if (ecapa < voiceMinEcapa) {
       throw new VoiceFidelityError(
         "low_similarity",
-        `ECAPA cosine similarity ${ecapa.toFixed(3)} for voice '${voiceId}' is below minimum threshold ${minEcapa.toFixed(2)}`,
+        `ECAPA cosine similarity ${ecapa.toFixed(3)} for voice '${voiceId}' is below minimum threshold ${voiceMinEcapa.toFixed(2)}`,
       );
     }
     const resemblyzer = (entry as Record<string, unknown>).resemblyzer_cosine;

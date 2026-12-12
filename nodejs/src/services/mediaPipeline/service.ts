@@ -25,6 +25,7 @@ import {
   DEFAULT_ECAPA_MIN_COSINE,
   buildTtsCloneRequestPlan,
   evaluateTtsSimilarityAndLogs,
+  sanitizeTtsOutputRecord,
   type TtsSimilarityEvaluation,
 } from "./voiceFidelity.js";
 import {
@@ -260,13 +261,13 @@ export class MediaPipelineService {
         }
         let ttsEvaluation: TtsSimilarityEvaluation | null = null;
         if (name === "tts_two_speaker" && ctx.ttsClonePlan) {
-          const minCosine = ctx.ttsClonePlan.voices.reduce(
-            (max, v) => Math.max(max, v.ecapa_min_cosine),
-            DEFAULT_ECAPA_MIN_COSINE,
+          const minEcapaByVoice = Object.fromEntries(
+            ctx.ttsClonePlan.voices.map((v) => [v.speaker_id, v.ecapa_min_cosine]),
           );
           ttsEvaluation = evaluateTtsSimilarityAndLogs(workerOutput, {
             requestedVoices: ctx.ttsClonePlan.voices.map((v) => v.speaker_id),
-            minEcapaCosine: minCosine,
+            minEcapaCosine: DEFAULT_ECAPA_MIN_COSINE,
+            minEcapaByVoice,
           });
         }
         const output =
@@ -280,7 +281,8 @@ export class MediaPipelineService {
               }
             : name === "tts_two_speaker" && ttsEvaluation
               ? {
-                  ...workerOutput,
+                  ...sanitizeTtsOutputRecord(workerOutput),
+                  tts_calls: ttsEvaluation.sanitizedCalls,
                   sanitized_tts_calls: ttsEvaluation.sanitizedCalls,
                   evaluated_voice_metrics: ttsEvaluation.voiceMetrics,
                 }

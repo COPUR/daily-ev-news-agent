@@ -3,6 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import dotenv from "dotenv";
 import { afterEach, describe, expect, it } from "vitest";
 import { FileMediaRunStore } from "../src/infrastructure/mediaPipeline/fileRunStore.js";
 import { HttpMediaStageWorker } from "../src/infrastructure/mediaPipeline/httpWorker.js";
@@ -221,10 +222,22 @@ describe("DEN-103 two-voice TTS fidelity (Kizagan ultimate clone, consent & simi
     ).toThrow(/ref_audio_feat_shape/i);
   });
 
+  it("parses default .env.example cleanly in mode=default without triggering empty voice clone profiles", () => {
+    const examplePath = path.resolve(import.meta.dirname, "../.env.example");
+    const parsed = dotenv.parse(fs.readFileSync(examplePath, "utf8"));
+    const settings = resolveMediaPipelineSettingsFromEnv(parsed);
+    validateMediaPipelineSettings(settings);
+    const ttsVoice = settings.domains.media.screens.voice.features.tts_voice as Record<string, unknown>;
+    expect(ttsVoice.mode).toBe("default");
+    expect(ttsVoice.voices).toBeUndefined();
+    expect(ttsVoice.super_resolution).toBe(false);
+  });
+
   it("integrates MediaPipelineService & HttpMediaStageWorker: enforces consent before TTS, forwards ttsClonePlan, and enforces ECAPA >= 0.65", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "den-103-svc-"));
     tempDirs.push(dir);
 
+    const httpSecret = ["sk", "http", "unitPersistSecret0123456789"].join("-");
     const seenPayloads: Array<{ stage: string; body: Record<string, unknown> }> = [];
     let forceLowSimilarity = false;
     const server = http.createServer((req, res) => {
@@ -244,7 +257,16 @@ describe("DEN-103 two-voice TTS fidelity (Kizagan ultimate clone, consent & simi
                   male_clone: { ecapa_cosine: forceLowSimilarity ? 0.14 : 0.81, resemblyzer_cosine: 0.85 },
                 },
                 tts_calls: [
-                  { voice_id: "female_clone", prompt_cache_mode: "ultimate", ref_audio_feat_shape: [1, 1024, 256], cfg: 2.5, steps: 16, seed: 7 },
+                  {
+                    voice_id: "female_clone",
+                    prompt_cache_mode: "ultimate",
+                    ref_audio_feat_shape: [1, 1024, 256],
+                    cfg: 2.5,
+                    steps: 16,
+                    seed: 7,
+                    api_key: httpSecret,
+                    note: `bearer ${httpSecret}`,
+                  },
                   { voice_id: "male_clone", prompt_cache_mode: "ultimate", ref_audio_feat_shape: [1, 1024, 256], cfg: 2.5, steps: 16, seed: 8 },
                 ],
               }
@@ -290,6 +312,11 @@ describe("DEN-103 two-voice TTS fidelity (Kizagan ultimate clone, consent & simi
       const ttsStage = okRun.stages.find((s) => s.name === "tts_two_speaker");
       expect(ttsStage?.status).toBe("success");
       expect((ttsStage?.output?.sanitized_tts_calls as unknown[])?.length).toBe(2);
+      expect((ttsStage?.output?.tts_calls as unknown[])?.length).toBe(2);
+      expect((ttsStage?.output?.tts_calls as Array<Record<string, unknown>>)[0]).not.toHaveProperty("api_key");
+      expect(JSON.stringify(ttsStage?.output)).not.toContain(httpSecret);
+      const persistedRun = await store.get(okRun.id);
+      expect(JSON.stringify(persistedRun)).not.toContain(httpSecret);
 
       // 3. Low ECAPA cosine fails tts_two_speaker stage cleanly
       forceLowSimilarity = true;

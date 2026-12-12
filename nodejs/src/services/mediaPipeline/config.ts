@@ -140,11 +140,11 @@ function buildEnvVoiceProfile(
   const promptText = String(source[`${prefix}_PROMPT_TEXT`] ?? "").trim();
   const rawConsented = source[`${prefix}_CONSENTED`];
   const consentAt = String(source[`${prefix}_CONSENT_AT`] ?? "").trim();
-  const hasExtended = Boolean(promptWav || promptText || (rawConsented !== undefined && rawConsented.trim() !== "") || consentAt);
+  const consented = parseBool(rawConsented, false, `${prefix}_CONSENTED`);
+  const hasExtended = Boolean(promptWav || promptText || consented || consentAt);
   if (!hasExtended) {
     return undefined;
   }
-  const consented = parseBool(rawConsented, false, `${prefix}_CONSENTED`);
   return {
     speaker_id: voiceId,
     conditioning_mode: "ultimate",

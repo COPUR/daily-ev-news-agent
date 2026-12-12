@@ -170,9 +170,12 @@ Then("ECAPA cosine to the reference is at least 0.65 per voice, else the stage f
 Then("every call is logged with prompt-cache mode and reference feature shape, without secrets", function () {
   const state = getState(this as DenAcceptanceWorld);
   const output = state.run?.stages.find((s) => s.name === "tts_two_speaker")?.output ?? {};
+  assert.ok(!JSON.stringify(output).includes("secretFilterTest0123456789"));
+  const persistedCalls = output.tts_calls as Array<Record<string, unknown>>;
+  assert.equal(persistedCalls.length, 2);
   const calls = output.sanitized_tts_calls as Array<Record<string, unknown>>;
   assert.equal(calls.length, 2);
-  for (const call of calls) {
+  for (const call of [...calls, ...persistedCalls]) {
     assert.equal(call.prompt_cache_mode, "ultimate");
     assert.ok(Array.isArray(call.ref_audio_feat_shape) && call.ref_audio_feat_shape.length > 0);
     assert.ok(!("token" in call));

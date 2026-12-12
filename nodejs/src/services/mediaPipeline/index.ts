@@ -90,6 +90,7 @@ export {
   buildTtsCloneRequestPlan,
   evaluateTtsSimilarityAndLogs,
   formatRedactedTtsCallLogEntry,
+  sanitizeTtsOutputRecord,
   validateUltimateVoiceProfile,
   type EvaluatedVoiceMetric,
   type TtsCloneRequestPlan,
