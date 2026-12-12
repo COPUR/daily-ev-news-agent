@@ -6,6 +6,14 @@ import {
   type ShortCompositingInput,
 } from "./compositing.js";
 import { resolveMediaPipelineSettingsFromEnv, validateMediaPipelineSettings } from "./config.js";
+import {
+  DialogueScriptError,
+  buildTwoSpeakerDialoguePrompt,
+  fitDialogueTimelineDuration,
+  validateEditorialDialogueSettings,
+  validateTwoSpeakerDialogueTurns,
+  type EditorialDialogueSettings,
+} from "./dialogue.js";
 import { parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 import {
   buildDialogueScriptTonePrompt,
@@ -32,6 +40,7 @@ export interface StartMediaRunInput {
   workDir: string;
   compositing?: ShortCompositingInput;
   factCheckSources?: string[];
+  dialogueSources?: string[];
 }
 
 function emptyStage(name: MediaPipelineStageName): MediaStageResult {
@@ -76,7 +85,7 @@ export class MediaPipelineService {
     };
     await this.store.put(run);
     try {
-      await this.execute(run, settings, input.workDir, input.compositing, input.factCheckSources);
+      await this.execute(run, settings, input.workDir, input.compositing, input.factCheckSources, input.dialogueSources);
     } catch (error) {
       run.status = "failed";
       run.finishedAt = new Date().toISOString();
@@ -101,6 +110,7 @@ export class MediaPipelineService {
     workDir: string,
     compositing?: ShortCompositingInput,
     factCheckSources?: string[],
+    dialogueSources?: string[],
   ): Promise<void> {
     const previous: Record<string, MediaStageResult> = {};
     const ctx: StageContext = { runId: run.id, workDir, settings, seed: run.seed, previous };
@@ -129,6 +139,7 @@ export class MediaPipelineService {
       run.stages[i] = { name, status: "running", startedAt: startedAt.toISOString(), finishedAt: null, durationMs: null };
       await this.store.put(run);
       try {
+        let validatedDialogue: EditorialDialogueSettings | null = null;
         if (name === "script_dialogue") {
           const rawTone = settings.domains?.editorial?.screens?.config?.features?.tone;
           const stylePrefix = Boolean(settings.domains?.media?.screens?.voice?.features?.tts_voice?.style_prefix);
@@ -137,6 +148,46 @@ export class MediaPipelineService {
               validateEditorialToneSettings(rawTone as Record<string, unknown>),
               { ttsStylePrefix: stylePrefix },
             );
+          }
+          const rawDialogue = settings.domains?.editorial?.screens?.story_pipeline?.features?.dialogue;
+          if (rawDialogue) {
+            validatedDialogue = validateEditorialDialogueSettings(rawDialogue as Record<string, unknown>);
+            if (validatedDialogue.enabled) {
+              if (dialogueSources !== undefined) {
+                const cleanSources = dialogueSources.map((s) => String(s ?? "").trim()).filter(Boolean);
+                if (cleanSources.length < 2) {
+                  throw new DialogueScriptError("insufficient_sources", "Dialogue script requires at least 2 sources");
+                }
+              }
+              ctx.dialoguePrompt = buildTwoSpeakerDialoguePrompt(validatedDialogue, ctx.tonePrompt);
+            }
+          }
+        }
+        if (name === "audio_qa") {
+          const ttsTurns = previous.tts_two_speaker?.output?.turns;
+          if (
+            Array.isArray(ttsTurns)
+            && ttsTurns.length >= 2
+            && ttsTurns.every(
+              (turn) =>
+                turn
+                && typeof turn === "object"
+                && (typeof (turn as Record<string, unknown>).durationS === "number"
+                  || typeof (turn as Record<string, unknown>).duration_s === "number"),
+            )
+          ) {
+            const vp = settings.domains?.media?.screens?.config?.features?.video_profile;
+            const audioQa = settings.domains?.media?.screens?.config?.features?.audio_qa;
+            const rawDialogue = settings.domains?.editorial?.screens?.story_pipeline?.features?.dialogue;
+            const dialogueCfg = rawDialogue
+              ? validateEditorialDialogueSettings(rawDialogue as Record<string, unknown>)
+              : null;
+            ctx.timelineFit = fitDialogueTimelineDuration(ttsTurns as Record<string, unknown>[], {
+              hardCapS: typeof vp?.hard_cap_s === "number" ? vp.hard_cap_s : 45,
+              minGapMs: dialogueCfg?.min_turn_gap_ms ?? 160,
+              maxAtempo: typeof audioQa?.max_atempo === "number" ? audioQa.max_atempo : 1.03,
+              dropOptionalPairsToFit: dialogueCfg?.drop_optional_pairs_to_fit ?? true,
+            });
           }
         }
         if (name === "render_9x16" && compositing) {
@@ -159,6 +210,24 @@ export class MediaPipelineService {
           });
         }
         const workerOutput = await this.worker.run(name, ctx);
+        const isStructuredDialogueTurn = (item: unknown): boolean =>
+          Boolean(item && typeof item === "object" && ("optional" in item || "theme" in item || "head" in item));
+        if (
+          name === "script_dialogue"
+          && validatedDialogue?.enabled !== false
+          && Array.isArray(workerOutput.turns)
+          && (dialogueSources !== undefined || workerOutput.turns.some(isStructuredDialogueTurn))
+        ) {
+          const rawForbidden = settings.domains?.editorial?.screens?.config?.features?.anonymity?.forbidden_terms;
+          const forbiddenTerms = Array.isArray(rawForbidden) ? rawForbidden.map((t) => String(t ?? "")) : [];
+          validateTwoSpeakerDialogueTurns(workerOutput.turns as Record<string, unknown>[], {
+            sources: dialogueSources,
+            maxTurns: validatedDialogue?.max_turns,
+            maxQuestionWords: validatedDialogue?.max_question_words,
+            forbiddenTerms,
+            roles: validatedDialogue?.roles,
+          });
+        }
         if (name === "script_dialogue" && Array.isArray(factCheckSources) && factCheckSources.length > 0) {
           const scriptText = extractScriptTextFromWorkerOutput(workerOutput);
           if (scriptText) {
@@ -174,7 +243,12 @@ export class MediaPipelineService {
                 publish_reply_credits: ctx.compositingPlan.publishReplyCredits,
                 ...workerOutput,
               }
-            : workerOutput;
+            : name === "audio_qa" && ctx.timelineFit
+              ? {
+                  timeline_fit: ctx.timelineFit,
+                  ...workerOutput,
+                }
+              : workerOutput;
         const finishedAt = new Date();
         const result: MediaStageResult = {
           name,
