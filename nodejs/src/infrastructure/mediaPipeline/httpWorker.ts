@@ -46,6 +46,7 @@ export class HttpMediaStageWorker implements MediaStageWorker {
           settings: ctx.settings,
           seed: ctx.seed,
           ...(ctx.compositingPlan ? { compositingPlan: ctx.compositingPlan } : {}),
+          ...(ctx.tonePrompt ? { tonePrompt: ctx.tonePrompt } : {}),
         }),
         redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),

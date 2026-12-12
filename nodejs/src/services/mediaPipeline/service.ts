@@ -7,6 +7,11 @@ import {
 } from "./compositing.js";
 import { resolveMediaPipelineSettingsFromEnv, validateMediaPipelineSettings } from "./config.js";
 import { parseSafeMediaRunId, type MediaRunStore } from "./store.js";
+import {
+  buildDialogueScriptTonePrompt,
+  validateEditorialToneSettings,
+  verifyTonePreservesFacts,
+} from "./tone.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
 import {
   MEDIA_PIPELINE_STAGES,
@@ -26,6 +31,7 @@ export interface StartMediaRunInput {
   publishEnabled?: false;
   workDir: string;
   compositing?: ShortCompositingInput;
+  factCheckSources?: string[];
 }
 
 function emptyStage(name: MediaPipelineStageName): MediaStageResult {
@@ -70,7 +76,7 @@ export class MediaPipelineService {
     };
     await this.store.put(run);
     try {
-      await this.execute(run, settings, input.workDir, input.compositing);
+      await this.execute(run, settings, input.workDir, input.compositing, input.factCheckSources);
     } catch (error) {
       run.status = "failed";
       run.finishedAt = new Date().toISOString();
@@ -94,6 +100,7 @@ export class MediaPipelineService {
     settings: MediaPipelineSettings,
     workDir: string,
     compositing?: ShortCompositingInput,
+    factCheckSources?: string[],
   ): Promise<void> {
     const previous: Record<string, MediaStageResult> = {};
     const ctx: StageContext = { runId: run.id, workDir, settings, seed: run.seed, previous };
@@ -122,6 +129,16 @@ export class MediaPipelineService {
       run.stages[i] = { name, status: "running", startedAt: startedAt.toISOString(), finishedAt: null, durationMs: null };
       await this.store.put(run);
       try {
+        if (name === "script_dialogue") {
+          const rawTone = settings.domains?.editorial?.screens?.config?.features?.tone;
+          const stylePrefix = Boolean(settings.domains?.media?.screens?.voice?.features?.tts_voice?.style_prefix);
+          if (rawTone) {
+            ctx.tonePrompt = buildDialogueScriptTonePrompt(
+              validateEditorialToneSettings(rawTone as Record<string, unknown>),
+              { ttsStylePrefix: stylePrefix },
+            );
+          }
+        }
         if (name === "render_9x16" && compositing) {
           const manifestCandidate = compositing.manifest
             ?? (previous.asset_fetch?.output?.manifest as ThematicAssetManifest | undefined);
@@ -142,6 +159,12 @@ export class MediaPipelineService {
           });
         }
         const workerOutput = await this.worker.run(name, ctx);
+        if (name === "script_dialogue" && Array.isArray(factCheckSources) && factCheckSources.length > 0) {
+          const scriptText = extractScriptTextFromWorkerOutput(workerOutput);
+          if (scriptText) {
+            verifyTonePreservesFacts(factCheckSources, scriptText);
+          }
+        }
         const output =
           name === "render_9x16" && ctx.compositingPlan
             ? {
@@ -191,4 +214,17 @@ export class MediaPipelineService {
       }
     }
   }
+}
+
+function extractScriptTextFromWorkerOutput(output: Record<string, unknown>): string {
+  if (typeof output.script_text === "string" && output.script_text.trim()) {
+    return output.script_text;
+  }
+  if (Array.isArray(output.turns)) {
+    return output.turns
+      .map((turn) => (turn && typeof turn === "object" ? String((turn as Record<string, unknown>).text ?? "") : ""))
+      .filter(Boolean)
+      .join(" ");
+  }
+  return "";
 }

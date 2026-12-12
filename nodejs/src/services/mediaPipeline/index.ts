@@ -49,5 +49,17 @@ export {
   type TtsVoiceMode,
   type VideoProfileName,
 } from "./config.js";
+export {
+  EMOTIONS_AVAILABLE,
+  EditorialToneError,
+  buildDialogueScriptTonePrompt,
+  extractFactTokens,
+  parseSelectedEmotions,
+  validateEditorialToneSettings,
+  verifyTonePreservesFacts,
+  type EditorialToneErrorCode,
+  type EditorialToneSettings,
+  type ToneEmotion,
+} from "./tone.js";
 export * from "./types.js";
 export type { MediaStageWorker, StageContext } from "./workerPort.js";

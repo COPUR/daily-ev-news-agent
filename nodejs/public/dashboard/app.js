@@ -9112,11 +9112,13 @@ async function refreshMediaPipeline() {
     : (path, opts) => fetch(path, opts).then((r) => r.json());
   try {
     const stages = await requestJson("/media-pipeline/stages");
+    const tone = stages.settings?.domains?.editorial?.screens?.config?.features?.tone;
+    syncToneEmotionControls(tone);
     settingsEl.textContent = JSON.stringify({
       screens: ["Config", "Story pipeline", "Voice", "HITL Publish"],
       stages: stages.stages,
       publishDefault: stages.publishDefault,
-      tone: stages.settings?.domains?.editorial?.screens?.config?.features?.tone,
+      tone,
       reference_cleanup: stages.settings?.domains?.media?.screens?.voice?.features?.reference_cleanup,
     }, null, 2);
     const runs = await requestJson("/media-pipeline/runs");
@@ -9140,9 +9142,54 @@ async function refreshMediaPipeline() {
   }
 }
 
+function syncToneEmotionControls(tone) {
+  if (!tone || typeof tone !== "object") return;
+  const selected = new Set(Array.isArray(tone.emotions_selected) ? tone.emotions_selected : []);
+  document.querySelectorAll("[data-tone-emotion]").forEach((node) => {
+    const emotion = node.getAttribute("data-tone-emotion");
+    if (node instanceof HTMLInputElement && emotion) {
+      node.checked = selected.has(emotion);
+    }
+  });
+  const intensityEl = document.getElementById("toneIntensityInput");
+  if (intensityEl instanceof HTMLInputElement && typeof tone.intensity === "number") {
+    intensityEl.value = String(tone.intensity);
+  }
+}
+
 function bindMediaPipeline() {
   const btn = document.getElementById("mediaPipelineRunBtn");
   const status = document.getElementById("mediaPipelineRunStatus");
+  const toneSaveBtn = document.getElementById("toneSaveBtn");
+  const toneSaveStatus = document.getElementById("toneSaveStatus");
+  if (toneSaveBtn) {
+    toneSaveBtn.addEventListener("click", async () => {
+      const checked = Array.from(document.querySelectorAll("[data-tone-emotion]:checked"))
+        .map((node) => node.getAttribute("data-tone-emotion"))
+        .filter(Boolean);
+      const intensityEl = document.getElementById("toneIntensityInput");
+      const intensity = intensityEl instanceof HTMLInputElement ? intensityEl.value : "0.7";
+      if (!checked.length) {
+        if (toneSaveStatus) toneSaveStatus.textContent = "Select at least one emotion.";
+        return;
+      }
+      if (toneSaveStatus) toneSaveStatus.textContent = "saving…";
+      try {
+        await fetchJson("/system/config/DEN_VIDEO_EDITORIAL__CONFIG__TONE__EMOTIONS_SELECTED", {
+          method: "PUT",
+          body: JSON.stringify({ value: checked.join(",") }),
+        });
+        await fetchJson("/system/config/DEN_VIDEO_EDITORIAL__CONFIG__TONE__INTENSITY", {
+          method: "PUT",
+          body: JSON.stringify({ value: String(intensity) }),
+        });
+        if (toneSaveStatus) toneSaveStatus.textContent = `Saved (${checked.join(", ")} @ ${intensity})`;
+        await refreshMediaPipeline();
+      } catch (error) {
+        if (toneSaveStatus) toneSaveStatus.textContent = String(error);
+      }
+    });
+  }
   if (!btn) return;
   btn.addEventListener("click", async () => {
     if (status) status.textContent = "starting…";
