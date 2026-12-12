@@ -61,5 +61,24 @@ export {
   type EditorialToneSettings,
   type ToneEmotion,
 } from "./tone.js";
+export {
+  FIVE_N1K_DIMENSIONS,
+  DialogueScriptError,
+  buildTwoSpeakerDialoguePrompt,
+  countWords,
+  fitDialogueTimelineDuration,
+  validateEditorialDialogueSettings,
+  validateTwoSpeakerDialogueTurns,
+  type DialogueRole,
+  type DialogueScriptErrorCode,
+  type DialogueTurn,
+  type EditorialDialogueRoles,
+  type EditorialDialogueSettings,
+  type FitTimelineOptions,
+  type FiveN1KDimension,
+  type TimelineFitPlan,
+  type ValidateDialogueTurnsOptions,
+  type VoiceRoleTarget,
+} from "./dialogue.js";
 export * from "./types.js";
 export type { MediaStageWorker, StageContext } from "./workerPort.js";

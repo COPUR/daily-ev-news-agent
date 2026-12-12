@@ -20,7 +20,16 @@ export const defaultMediaSettings: MediaPipelineSettings = {
         },
         story_pipeline: {
           features: {
-            dialogue: { enabled: true, format: "two_speaker_qa", turn_order: ["questioner", "anchor"], max_turns: 12 },
+            dialogue: {
+              enabled: true,
+              format: "two_speaker_qa",
+              roles: { anchor: "female_clone", questioner: "male_clone" },
+              turn_order: ["questioner", "anchor"],
+              max_turns: 12,
+              max_question_words: 8,
+              drop_optional_pairs_to_fit: true,
+              min_turn_gap_ms: 160,
+            },
             script_5n1k: { source_line: "Kaynak: RDW, ETSC, ecologie.gouv.fr" },
           },
         },

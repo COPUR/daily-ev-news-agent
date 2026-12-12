@@ -1,4 +1,5 @@
 import type { ShortCompositingPlan } from "./compositing.js";
+import type { TimelineFitPlan } from "./dialogue.js";
 import type { MediaPipelineSettings, MediaPipelineStageName, MediaStageResult } from "./types.js";
 
 export interface StageContext {
@@ -9,6 +10,8 @@ export interface StageContext {
   previous: Record<string, MediaStageResult>;
   compositingPlan?: ShortCompositingPlan;
   tonePrompt?: string;
+  dialoguePrompt?: string;
+  timelineFit?: TimelineFitPlan;
 }
 
 export interface MediaStageWorker {

@@ -11,6 +11,7 @@ export default {
     "tests/acceptance/steps/den_105_thematic_assets.steps.ts",
     "tests/acceptance/steps/den_106_background_compositing.steps.ts",
     "tests/acceptance/steps/den_101_tone_emotion.steps.ts",
+    "tests/acceptance/steps/den_102_dialogue_script.steps.ts",
   ],
   format: [
     "progress",

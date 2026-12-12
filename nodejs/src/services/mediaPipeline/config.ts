@@ -1,5 +1,6 @@
 import path from "node:path";
 import { defaultMediaSettings } from "./defaultSettings.js";
+import { DialogueScriptError, validateEditorialDialogueSettings } from "./dialogue.js";
 import {
   EMOTIONS_AVAILABLE,
   EditorialToneError,
@@ -35,6 +36,9 @@ const BOUNDS = {
   kenBurnsZoom: { min: 1.0, max: 1.5, integer: false },
   safeZoneInset: { min: 0, max: 960, integer: true },
   toneIntensity: { min: 0, max: 1, integer: false },
+  dialogueMaxTurns: { min: 2, max: 20, integer: true },
+  dialogueMaxQuestionWords: { min: 3, max: 15, integer: true },
+  dialogueMinTurnGapMs: { min: 160, max: 2000, integer: true },
 } as const;
 
 export class MediaPipelineConfigError extends Error {
@@ -305,6 +309,47 @@ export function resolveMediaPipelineSettingsFromEnv(
   settings.domains.editorial.screens.config.features.anonymity = {
     forbidden_terms: forbiddenTerms,
   };
+  const dialogueEnabled = parseBool(
+    source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__ENABLED,
+    true,
+    "DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__ENABLED",
+  );
+  const dialogueMaxTurns = parseEnvBoundedNumber(
+    source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MAX_TURNS,
+    12,
+    BOUNDS.dialogueMaxTurns,
+    "DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MAX_TURNS",
+  );
+  if (dialogueMaxTurns % 2 !== 0) {
+    throw new MediaPipelineConfigError("DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MAX_TURNS must be even");
+  }
+  const dialogueMaxQuestionWords = parseEnvBoundedNumber(
+    source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MAX_QUESTION_WORDS,
+    8,
+    BOUNDS.dialogueMaxQuestionWords,
+    "DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MAX_QUESTION_WORDS",
+  );
+  const dropOptionalPairs = parseBool(
+    source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__DROP_OPTIONAL_PAIRS_TO_FIT,
+    true,
+    "DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__DROP_OPTIONAL_PAIRS_TO_FIT",
+  );
+  const minTurnGapMs = parseEnvBoundedNumber(
+    source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MIN_TURN_GAP_MS,
+    160,
+    BOUNDS.dialogueMinTurnGapMs,
+    "DEN_VIDEO_EDITORIAL__STORY_PIPELINE__DIALOGUE__MIN_TURN_GAP_MS",
+  );
+  settings.domains.editorial.screens.story_pipeline.features.dialogue = {
+    enabled: dialogueEnabled,
+    format: "two_speaker_qa",
+    roles: { anchor: "female_clone", questioner: "male_clone" },
+    turn_order: ["questioner", "anchor"],
+    max_turns: dialogueMaxTurns,
+    max_question_words: dialogueMaxQuestionWords,
+    drop_optional_pairs_to_fit: dropOptionalPairs,
+    min_turn_gap_ms: minTurnGapMs,
+  };
   settings.domains.media.screens.config.features.video_profile = {
     active: profileName,
     width: dims.width,
@@ -426,6 +471,18 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
       validateEditorialToneSettings(tone as Record<string, unknown>);
     } catch (err) {
       if (err instanceof EditorialToneError) {
+        throw new MediaPipelineConfigError(err.message);
+      }
+      throw err;
+    }
+  }
+
+  const dialogue = settings.domains?.editorial?.screens?.story_pipeline?.features?.dialogue;
+  if (dialogue !== undefined) {
+    try {
+      validateEditorialDialogueSettings(dialogue as Record<string, unknown>);
+    } catch (err) {
+      if (err instanceof DialogueScriptError) {
         throw new MediaPipelineConfigError(err.message);
       }
       throw err;
