@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -197,5 +198,24 @@ describe("CI Docker isolation and dynamic port contract", () => {
         "ci-docker-volume-guard.mjs verify",
       );
     }
+  });
+
+  it("enforces repository branch naming policy on active feature/bugfix branches", () => {
+    const branchResult = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    const activeBranch =
+      process.env.GITHUB_HEAD_REF?.trim()
+      || (branchResult.status === 0 ? branchResult.stdout.trim() : "");
+    if (!activeBranch || activeBranch === "HEAD") {
+      return;
+    }
+    const check = spawnSync("node", [path.join(repoRoot, "scripts", "check_branch_naming.mjs")], {
+      cwd: repoRoot,
+      env: { ...process.env, GITHUB_HEAD_REF: activeBranch },
+      encoding: "utf8",
+    });
+    expect(check.status, check.stderr || check.stdout).toBe(0);
   });
 });
