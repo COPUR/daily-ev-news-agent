@@ -16,9 +16,9 @@ const VALID_OLLAMA_FIXTURE_PAYLOAD = {
   summary: [
     "- Hollanda RDW, 10 Nisan 2026'da AB 2018/858 madde 39 kapsamında geçici istisna onayı verdi.",
     "- Kasım 2026 güncellemelerinde HW4 araçlarda hız payı yüzde 50'den yüzde 10'a çekildi.",
-    "- Fransa 4 Aralık 2026'da 15 Aralık TCMV oylamasında evet oyu vereceğini açıkladı.",
+    "- Fransa 4 Aralık 2026'da 15 Aralık 2026 TCMV oylamasında evet oyu vereceğini açıkladı.",
     "- Kabul için 27 üyeden 15'i ve AB nüfusunun yüzde 65'i gerekiyor.",
-    "Neden önemli? 15 Aralık oylaması geçici ulusal onayın Birlik genelinde tanınıp tanınmayacağını belirleyecek.",
+    "Neden önemli? 15 Aralık 2026 oylaması geçici ulusal onayın Birlik genelinde tanınıp tanınmayacağını belirleyecek.",
     "Kaynak: https://www.rdw.nl/over-rdw/nieuws/2026/tesla-rijhulpsysteem-krijgt-update",
   ].join("\n"),
   five_w: {
@@ -33,7 +33,7 @@ const VALID_OLLAMA_FIXTURE_PAYLOAD = {
   script: [
     {
       slide: "vote",
-      text: "Fransa, 4 Aralık 2026'da yapılacak 15 Aralık Avrupa Birliği oylamasında Tesla Destekli Sürüş için evet oyu vereceğini açıkladı.",
+      text: "Fransa, 4 Aralık 2026'da yapılacak 15 Aralık 2026 Avrupa Birliği oylamasında Tesla Destekli Sürüş için evet oyu vereceğini açıkladı.",
     },
     {
       slide: "approval",
@@ -41,18 +41,61 @@ const VALID_OLLAMA_FIXTURE_PAYLOAD = {
     },
     {
       slide: "changes",
-      text: "Kasım ayında hız payı yüzde elliden yüzde ona indirildi ve sürücü dikkat uyarıları öne alındı.",
+      text: "Kasım 2026 ayında hız payı yüzde 50 seviyesinden yüzde 10 düzeyine indirildi ve dikkat uyarıları öne alındı.",
     },
     {
       slide: "threshold",
-      text: "Birlik genelinde onay çıkması için yirmi yedi üyeden en az on beş ülke ve nüfusun yüzde altmış beşi gerekiyor.",
+      text: "Birlik genelinde onay çıkması için 27 üyeden en az 15 ülke ve nüfusun yüzde 65 oranı gerekiyor.",
     },
     {
       slide: "turkiye",
-      text: "Türkiye onaylı on iki ülke arasında yer almıyor ve incelenen kaynaklarda Türkiye için bir onay takvimi bulunmuyor.",
+      text: "Türkiye onaylı 12 ülke arasında yer almıyor ve incelenen kaynaklarda Türkiye için bir onay takvimi bulunmuyor.",
     },
   ],
 };
+
+async function startFixtureOllamaServer(payload: unknown): Promise<{ server: Server; baseUrl: string }> {
+  const server = createServer((req, res) => {
+    req.on("data", () => {});
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          model: "qwen3.8:latest",
+          message: { role: "assistant", content: JSON.stringify(payload) },
+          done: true,
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address() as AddressInfo;
+  return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
+}
+
+function loopbackHttpGateway(baseUrl: string) {
+  return {
+    runChat: async (request: any) => {
+      const startedAt = Date.now();
+      const res = await fetch(`${baseUrl}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: request.model, messages: request.messages, stream: false }),
+      });
+      const data = (await res.json()) as { model?: string; message?: { content?: string } };
+      return {
+        provider: request.provider,
+        endpointUrl: `${baseUrl}/api/chat`,
+        model: String(data.model || request.model || "qwen3.8:latest"),
+        durationMs: Date.now() - startedAt,
+        request,
+        response: data,
+        content: String(data.message?.content || ""),
+        reasoning: null,
+      };
+    },
+  };
+}
 
 After(async function (this: FiveN1kStepWorld) {
   if (this.localOllamaServer) {
@@ -83,7 +126,7 @@ Given(/^the 2026-12-07 RDW \/ France \/ ETSC fixture items$/, async function (th
       title: "ETSC briefing on Driver Assistance exemption across 12 European countries",
       url: "https://etsc.eu/ev-driver-assistance-exemption-2026-12-01/",
       summary:
-        "1 December 2026: speed allowance reduced from 50 percent to 10 percent across 12 countries; Turkey not included.",
+        "1 December 2026: speed allowance reduced from 50 percent to 10 percent across 12 countries; Turkey has no approval.",
       publishedAt: "2026-12-01T10:00:00Z",
       sourceName: "ETSC",
     },
@@ -92,56 +135,50 @@ Given(/^the 2026-12-07 RDW \/ France \/ ETSC fixture items$/, async function (th
 
 When("the 5N1K rewrite stage runs against a free local Ollama model", async function (this: FiveN1kStepWorld) {
   this.rewriteError = null;
-  this.localOllamaServer = createServer((req, res) => {
-    req.on("data", () => {});
-    req.on("end", () => {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          model: "qwen3.8:latest",
-          message: { role: "assistant", content: JSON.stringify(VALID_OLLAMA_FIXTURE_PAYLOAD) },
-          done: true,
-        }),
-      );
-    });
-  });
-  await new Promise<void>((resolve) => this.localOllamaServer!.listen(0, "127.0.0.1", () => resolve()));
-  const addr = this.localOllamaServer.address() as AddressInfo;
-  this.localOllamaBaseUrl = `http://127.0.0.1:${addr.port}`;
+  const started = await startFixtureOllamaServer(VALID_OLLAMA_FIXTURE_PAYLOAD);
+  this.localOllamaServer = started.server;
+  this.localOllamaBaseUrl = started.baseUrl;
 
   const mod = await import("../../../src/services/fiveN1kRewrite/index.js");
-  const baseUrl = this.localOllamaBaseUrl!;
   this.rewriteResult = await mod.rewriteStoryWith5n1k(
     {
       items: this.fixtureItems ?? [],
       primaryUrl: "https://www.rdw.nl/over-rdw/nieuws/2026/tesla-rijhulpsysteem-krijgt-update",
     },
     {
-      ollamaBaseUrl: baseUrl,
+      ollamaBaseUrl: started.baseUrl,
       ollamaModel: "qwen3.8:latest",
-      llmGateway: {
-        runChat: async (request) => {
-          const startedAt = Date.now();
-          const res = await fetch(`${baseUrl}/api/chat`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: request.model, messages: request.messages, stream: false }),
-          });
-          const data = (await res.json()) as { model?: string; message?: { content?: string } };
-          return {
-            provider: request.provider,
-            endpointUrl: `${baseUrl}/api/chat`,
-            model: String(data.model || request.model || "qwen3.8:latest"),
-            durationMs: Date.now() - startedAt,
-            request,
-            response: data,
-            content: String(data.message?.content || ""),
-            reasoning: null,
-          };
-        },
-      },
+      llmGateway: loopbackHttpGateway(started.baseUrl),
     },
   );
+});
+
+When("the local Ollama model returns an invented Turkish approval claim", async function (this: FiveN1kStepWorld) {
+  this.rewriteError = null;
+  const badPayload = {
+    ...VALID_OLLAMA_FIXTURE_PAYLOAD,
+    turkiye: "Türkiye için 2026 yılında resmi onay verildi ve TOGG yollarında aktif.",
+  };
+  const started = await startFixtureOllamaServer(badPayload);
+  this.localOllamaServer = started.server;
+  this.localOllamaBaseUrl = started.baseUrl;
+
+  try {
+    const mod = await import("../../../src/services/fiveN1kRewrite/index.js");
+    await mod.rewriteStoryWith5n1k(
+      {
+        items: this.fixtureItems ?? [],
+        primaryUrl: "https://www.rdw.nl/over-rdw/nieuws/2026/tesla-rijhulpsysteem-krijgt-update",
+      },
+      {
+        ollamaBaseUrl: started.baseUrl,
+        ollamaModel: "qwen3.8:latest",
+        llmGateway: loopbackHttpGateway(started.baseUrl),
+      },
+    );
+  } catch (error) {
+    this.rewriteError = error instanceof Error ? error : new Error(String(error));
+  }
 });
 
 When(
@@ -199,4 +236,9 @@ Then("no paid LLM provider is invoked", function (this: FiveN1kStepWorld) {
 Then("the 5N1K rewrite fails closed with a local-LLM-only policy error", function (this: FiveN1kStepWorld) {
   assert.ok(this.rewriteError, "Expected rewriteError when paid provider is passed");
   assert.match(this.rewriteError.message, /ollama/i);
+});
+
+Then("the 5N1K rewrite fails closed with an invented-approval error", function (this: FiveN1kStepWorld) {
+  assert.ok(this.rewriteError, "Expected rewriteError when invented Turkish approval appears");
+  assert.match(this.rewriteError.message, /approval|onay/i);
 });

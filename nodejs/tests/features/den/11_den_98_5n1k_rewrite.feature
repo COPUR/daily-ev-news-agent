@@ -14,7 +14,12 @@ Feature: 5N1K Turkish rewrite and spoken voice script stage (free local Ollama o
     And the spoken voice script duration is between 15 and 45 seconds
     And no paid LLM provider is invoked
 
-  Scenario: Invented local approval or paid LLM configuration is rejected
+  Scenario: Paid LLM configuration is rejected
     Given the 2026-12-07 RDW / France / ETSC fixture items
     When the 5N1K rewrite stage is configured with paid provider "openai"
     Then the 5N1K rewrite fails closed with a local-LLM-only policy error
+
+  Scenario: Invented TOGG or Türkiye local approval in output is rejected
+    Given the 2026-12-07 RDW / France / ETSC fixture items
+    When the local Ollama model returns an invented Turkish approval claim
+    Then the 5N1K rewrite fails closed with an invented-approval error
