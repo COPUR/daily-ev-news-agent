@@ -1170,6 +1170,8 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/pipeline/run"
     || cleanPath === "/pipeline/run/async"
     || cleanPath.startsWith("/pipeline/operations/")
+    || cleanPath === "/media-pipeline"
+    || cleanPath.startsWith("/media-pipeline/")
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approval"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/prepare-x-post"))
     || (cleanPath.startsWith("/newsletter/documents/") && cleanPath.endsWith("/approve-and-post-to-x"))
@@ -9096,6 +9098,69 @@ async function bootstrap() {
     );
   }
 }
+
+
+async function refreshMediaPipeline() {
+  const settingsEl = document.getElementById("mediaPipelineSettings");
+  const runsEl = document.getElementById("mediaPipelineRuns");
+  if (!settingsEl || !runsEl) return;
+  if (typeof hasActiveInternalAuthSession === "function" && !hasActiveInternalAuthSession()) {
+    return;
+  }
+  const requestJson = typeof fetchJson === "function"
+    ? (path, opts) => fetchJson(path, opts)
+    : (path, opts) => fetch(path, opts).then((r) => r.json());
+  try {
+    const stages = await requestJson("/media-pipeline/stages");
+    settingsEl.textContent = JSON.stringify({
+      screens: ["Config", "Story pipeline", "Voice", "HITL Publish"],
+      stages: stages.stages,
+      publishDefault: stages.publishDefault,
+      tone: stages.settings?.domains?.editorial?.screens?.config?.features?.tone,
+      reference_cleanup: stages.settings?.domains?.media?.screens?.voice?.features?.reference_cleanup,
+    }, null, 2);
+    const runs = await requestJson("/media-pipeline/runs");
+    // Run data comes from the external worker: build DOM nodes and set textContent only (no HTML parsing).
+    const el = (tag, text) => {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = String(text);
+      return node;
+    };
+    const articles = (runs.data || []).map((run) => {
+      const stages = (run.stages || []).map((st) => `${st.name}:${st.status}${st.durationMs != null ? ` ${st.durationMs}ms` : ""}`).join(" → ");
+      const article = el("article");
+      const heading = el("h3", `${run.id} `);
+      heading.append(el("small", run.status));
+      article.append(heading, el("p", stages), el("p", `output: ${run.outputPath || "—"}`));
+      return article;
+    });
+    runsEl.replaceChildren(...(articles.length ? articles : [el("p", "No media pipeline runs yet.")]));
+  } catch (error) {
+    runsEl.textContent = String(error);
+  }
+}
+
+function bindMediaPipeline() {
+  const btn = document.getElementById("mediaPipelineRunBtn");
+  const status = document.getElementById("mediaPipelineRunStatus");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    if (status) status.textContent = "starting…";
+    try {
+      const body = await fetchJson("/media-pipeline/runs", {
+        method: "POST",
+        body: JSON.stringify({ trigger: "dashboard", seed: "tesla-fsd-eu", publish: false }),
+      });
+      if (status) status.textContent = `${body.data?.id || "error"} ${body.data?.status || "ok"}`;
+      await refreshMediaPipeline();
+    } catch (error) {
+      if (status) status.textContent = String(error);
+    }
+  });
+  refreshMediaPipeline();
+}
+
+bindMediaPipeline();
 
 bootstrap().catch((error) => {
   // eslint-disable-next-line no-console

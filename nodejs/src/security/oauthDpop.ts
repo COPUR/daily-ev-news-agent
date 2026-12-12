@@ -632,6 +632,7 @@ export function requiredOAuthScopesForRequest(
   }
   if (
     isRouteGroup(pathName, "/pipeline")
+    || isRouteGroup(pathName, "/media-pipeline")
     || isRouteGroup(pathName, "/cpo-pricing-engine/pipeline")
     || isRouteGroup(pathName, "/system/logs")
     || pathName === "/cpo-pricing-engine/scaling"
