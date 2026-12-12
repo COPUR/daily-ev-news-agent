@@ -356,7 +356,7 @@ jobs:
           cleanup() {
             docker logs "${app_name}" 2>/dev/null || true
             docker logs "${mongo_name}" 2>/dev/null || true
-            docker rm --force "${app_name}" "${mongo_name}" >/dev/null 2>&1 || true
+            docker rm --force --volumes "${app_name}" "${mongo_name}" >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
 
