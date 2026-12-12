@@ -11,11 +11,31 @@ const VIDEO_PROFILES: Record<VideoProfileName, { width: number; height: number; 
   landscape_16x9: { width: 1280, height: 720, fps: 25 },
 };
 
+const BOUNDS = {
+  minSeconds: { min: 5, max: 120, integer: true },
+  maxSeconds: { min: 10, max: 180, integer: true },
+  hardCapSeconds: { min: 10, max: 180, integer: true },
+  targetLufs: { min: -24, max: -9, integer: false },
+  truePeakDbtp: { min: -6, max: -0.5, integer: false },
+} as const;
+
 export class MediaPipelineConfigError extends Error {
+  readonly statusCode = 400;
+  readonly code = "invalid_media_pipeline_config";
+
   constructor(message: string) {
     super(message);
     this.name = "MediaPipelineConfigError";
   }
+}
+
+function firstNonEmptyEnv(...candidates: Array<string | undefined>): string | undefined {
+  for (const candidate of candidates) {
+    if (candidate !== undefined && candidate.trim() !== "") {
+      return candidate;
+    }
+  }
+  return undefined;
 }
 
 function parseBool(raw: string | undefined, fallback: boolean, key: string): boolean {
@@ -26,25 +46,43 @@ function parseBool(raw: string | undefined, fallback: boolean, key: string): boo
   throw new MediaPipelineConfigError(`${key} must be a boolean`);
 }
 
-function parseNumber(
+function assertBoundedNumber(
+  value: unknown,
+  spec: { min: number; max: number; integer: boolean },
+  key: string,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new MediaPipelineConfigError(`${key} must be a finite number between ${spec.min} and ${spec.max}`);
+  }
+  if (spec.integer && !Number.isInteger(value)) {
+    throw new MediaPipelineConfigError(`${key} must be an integer between ${spec.min} and ${spec.max}`);
+  }
+  if (value < spec.min || value > spec.max) {
+    throw new MediaPipelineConfigError(`${key} must be between ${spec.min} and ${spec.max}`);
+  }
+  return value;
+}
+
+function parseEnvBoundedNumber(
   raw: string | undefined,
   fallback: number,
-  min: number,
-  max: number,
+  spec: { min: number; max: number; integer: boolean },
   key: string,
 ): number {
   if (raw === undefined || raw.trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < min || n > max) {
-    throw new MediaPipelineConfigError(`${key} must be between ${min} and ${max}`);
-  }
-  return n;
+  const parsed = Number(raw);
+  return assertBoundedNumber(parsed, spec, key);
 }
 
 export function assertSafeVoiceReferencePath(rawPath: string, label: string): string {
   const clean = String(rawPath || "").trim();
   if (!clean) return "";
-  if (/[\r\n\0]/.test(clean) || /^[a-z]+:\/\//i.test(clean) || clean.startsWith("/") || clean.includes("\\")) {
+  if (
+    /[\r\n\0]/.test(clean)
+    || clean.includes(":")
+    || clean.startsWith("/")
+    || clean.includes("\\")
+  ) {
     throw new MediaPipelineConfigError(`${label} must be a safe relative file path`);
   }
   const normalized = path.posix.normalize(clean);
@@ -59,7 +97,7 @@ export function resolveMediaPipelineSettingsFromEnv(
 ): MediaPipelineSettings {
   const settings: MediaPipelineSettings = structuredClone(defaultMediaSettings);
 
-  const rawMode = String(source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__MODE ?? "default")
+  const rawMode = String(firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__MODE) ?? "default")
     .trim()
     .toLowerCase();
   if (rawMode !== "default" && rawMode !== "clone") {
@@ -76,8 +114,10 @@ export function resolveMediaPipelineSettingsFromEnv(
     "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__MALE_REF_PATH",
   );
 
-  const rawProfile = String(source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__ACTIVE ?? "shorts_9x16").trim();
-  if (!(rawProfile in VIDEO_PROFILES)) {
+  const rawProfile = String(
+    firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__ACTIVE) ?? "shorts_9x16",
+  ).trim();
+  if (!Object.hasOwn(VIDEO_PROFILES, rawProfile)) {
     throw new MediaPipelineConfigError(
       `Unsupported DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__ACTIVE '${rawProfile}'`,
     );
@@ -85,34 +125,29 @@ export function resolveMediaPipelineSettingsFromEnv(
   const profileName = rawProfile as VideoProfileName;
   const dims = VIDEO_PROFILES[profileName];
 
-  const minS = Math.round(
-    parseNumber(
-      source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MIN_S
-        ?? source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__SCRIPT_5N1K__MIN_SECONDS,
-      15,
-      5,
-      120,
-      "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MIN_S",
+  const minS = parseEnvBoundedNumber(
+    firstNonEmptyEnv(
+      source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MIN_S,
+      source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__SCRIPT_5N1K__MIN_SECONDS,
     ),
+    15,
+    BOUNDS.minSeconds,
+    "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MIN_S",
   );
-  const maxS = Math.round(
-    parseNumber(
-      source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MAX_S
-        ?? source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__SCRIPT_5N1K__MAX_SECONDS,
-      45,
-      10,
-      180,
-      "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MAX_S",
+  const maxS = parseEnvBoundedNumber(
+    firstNonEmptyEnv(
+      source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MAX_S,
+      source.DEN_VIDEO_EDITORIAL__STORY_PIPELINE__SCRIPT_5N1K__MAX_SECONDS,
     ),
+    45,
+    BOUNDS.maxSeconds,
+    "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__MAX_S",
   );
-  const hardCapS = Math.round(
-    parseNumber(
-      source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__HARD_CAP_S,
-      Math.max(45, maxS),
-      10,
-      180,
-      "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__HARD_CAP_S",
-    ),
+  const hardCapS = parseEnvBoundedNumber(
+    firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__HARD_CAP_S),
+    Math.max(45, maxS),
+    BOUNDS.hardCapSeconds,
+    "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__HARD_CAP_S",
   );
 
   const subtitles = parseBool(
@@ -126,18 +161,16 @@ export function resolveMediaPipelineSettingsFromEnv(
     "DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__STRIP_METADATA",
   );
 
-  const targetLufs = parseNumber(
+  const targetLufs = parseEnvBoundedNumber(
     source.DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TARGET_LUFS,
     -14,
-    -24,
-    -9,
+    BOUNDS.targetLufs,
     "DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TARGET_LUFS",
   );
-  const truePeakLimitDbtp = parseNumber(
+  const truePeakLimitDbtp = parseEnvBoundedNumber(
     source.DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TRUE_PEAK_LIMIT_DBTP,
     -1.5,
-    -6,
-    -0.5,
+    BOUNDS.truePeakDbtp,
     "DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TRUE_PEAK_LIMIT_DBTP",
   );
 
@@ -183,39 +216,42 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
     throw new MediaPipelineConfigError("Missing media.config.video_profile settings");
   }
   const active = String(vp.active ?? "");
-  if (!(active in VIDEO_PROFILES)) {
+  if (!Object.hasOwn(VIDEO_PROFILES, active)) {
     throw new MediaPipelineConfigError(`Invalid video_profile.active '${active}'`);
   }
-  const minS = Number(vp.min_s ?? 15);
-  const maxS = Number(vp.max_s ?? 45);
-  const hardCapS = Number(vp.hard_cap_s ?? 45);
-  if (!Number.isFinite(minS) || !Number.isFinite(maxS) || !Number.isFinite(hardCapS) || minS <= 0 || minS > maxS || maxS > hardCapS) {
+
+  const minS = assertBoundedNumber(vp.min_s, BOUNDS.minSeconds, "video_profile.min_s");
+  const maxS = assertBoundedNumber(vp.max_s, BOUNDS.maxSeconds, "video_profile.max_s");
+  const hardCapS = assertBoundedNumber(vp.hard_cap_s, BOUNDS.hardCapSeconds, "video_profile.hard_cap_s");
+  if (minS > maxS || maxS > hardCapS) {
     throw new MediaPipelineConfigError("video_profile duration bounds must satisfy 0 < min_s <= max_s <= hard_cap_s");
   }
 
   const loudness = settings.domains?.media?.screens?.config?.features?.loudness;
-  const targetLufs = Number(loudness?.target_lufs ?? -14);
-  const truePeak = Number(loudness?.true_peak_limit_dbtp ?? -1.5);
-  if (!Number.isFinite(targetLufs) || targetLufs < -24 || targetLufs > -9) {
-    throw new MediaPipelineConfigError("loudness.target_lufs must be between -24 and -9");
-  }
-  if (!Number.isFinite(truePeak) || truePeak < -6 || truePeak > -0.5) {
-    throw new MediaPipelineConfigError("loudness.true_peak_limit_dbtp must be between -6 and -0.5");
-  }
+  assertBoundedNumber(loudness?.target_lufs, BOUNDS.targetLufs, "loudness.target_lufs");
+  assertBoundedNumber(loudness?.true_peak_limit_dbtp, BOUNDS.truePeakDbtp, "loudness.true_peak_limit_dbtp");
 
   const tts = settings.domains?.media?.screens?.voice?.features?.tts_voice;
   if (tts?.mode !== undefined && tts.mode !== "default" && tts.mode !== "clone") {
     throw new MediaPipelineConfigError("tts_voice.mode must be 'default' or 'clone'");
   }
-  const refPaths = (tts?.reference_paths ?? {}) as Record<string, unknown>;
-  for (const [k, val] of Object.entries(refPaths)) {
-    if (typeof val === "string" && val.trim() !== "") {
-      assertSafeVoiceReferencePath(val, `tts_voice.reference_paths.${k}`);
+  if (tts?.reference_paths !== undefined) {
+    if (typeof tts.reference_paths !== "object" || tts.reference_paths === null || Array.isArray(tts.reference_paths)) {
+      throw new MediaPipelineConfigError("tts_voice.reference_paths must be an object map");
+    }
+    for (const [k, val] of Object.entries(tts.reference_paths)) {
+      if (val === undefined) continue;
+      if (typeof val !== "string") {
+        throw new MediaPipelineConfigError(`tts_voice.reference_paths.${k} must be a safe relative string path`);
+      }
+      if (val.trim() !== "") {
+        assertSafeVoiceReferencePath(val, `tts_voice.reference_paths.${k}`);
+      }
     }
   }
 
   const xPublish = settings.domains?.publishing?.screens?.hitl_publish?.features?.x_publish;
-  if (xPublish && xPublish.dry_run !== true) {
+  if (xPublish?.dry_run !== true) {
     throw new MediaPipelineConfigError("publishing.hitl_publish.x_publish.dry_run must remain true in media pipeline settings");
   }
 }
