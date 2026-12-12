@@ -7,6 +7,14 @@ import {
   parseSelectedEmotions,
   validateEditorialToneSettings,
 } from "./tone.js";
+import {
+  DEFAULT_CLONE_CFG,
+  DEFAULT_CLONE_STEPS,
+  DEFAULT_ECAPA_MIN_COSINE,
+  VoiceFidelityError,
+  validateUltimateVoiceProfile,
+  type UltimateVoiceProfile,
+} from "./voiceFidelity.js";
 import type { MediaPipelineSettings } from "./types.js";
 
 export type TtsVoiceMode = "default" | "clone";
@@ -39,6 +47,9 @@ const BOUNDS = {
   dialogueMaxTurns: { min: 2, max: 20, integer: true },
   dialogueMaxQuestionWords: { min: 3, max: 15, integer: true },
   dialogueMinTurnGapMs: { min: 160, max: 2000, integer: true },
+  ttsCfg: { min: 1, max: 5, integer: false },
+  ttsSteps: { min: 4, max: 64, integer: true },
+  ttsEcapaMinCosine: { min: 0, max: 1, integer: false },
 } as const;
 
 export class MediaPipelineConfigError extends Error {
@@ -114,6 +125,44 @@ export function assertSafeVoiceReferencePath(rawPath: string, label: string): st
   return normalized;
 }
 
+function buildEnvVoiceProfile(
+  source: Record<string, string | undefined>,
+  roleKey: "FEMALE" | "MALE",
+  voiceId: "female_clone" | "male_clone",
+  refPath: string,
+  defaults: { cfg: number; steps: number; ecapaMinCosine: number; superResolution: false },
+): UltimateVoiceProfile | undefined {
+  const prefix = `DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__${roleKey}`;
+  const promptWav = assertSafeVoiceReferencePath(
+    source[`${prefix}_PROMPT_WAV_PATH`] ?? "",
+    `${prefix}_PROMPT_WAV_PATH`,
+  );
+  const promptText = String(source[`${prefix}_PROMPT_TEXT`] ?? "").trim();
+  const rawConsented = source[`${prefix}_CONSENTED`];
+  const consentAt = String(source[`${prefix}_CONSENT_AT`] ?? "").trim();
+  const consented = parseBool(rawConsented, false, `${prefix}_CONSENTED`);
+  const hasExtended = Boolean(promptWav || promptText || consented || consentAt);
+  if (!hasExtended) {
+    return undefined;
+  }
+  return {
+    speaker_id: voiceId,
+    conditioning_mode: "ultimate",
+    reference_wav_path: refPath,
+    prompt_wav_path: promptWav,
+    prompt_text: promptText,
+    cfg: defaults.cfg,
+    steps: defaults.steps,
+    super_resolution: defaults.superResolution,
+    ecapa_min_cosine: defaults.ecapaMinCosine,
+    consent: {
+      consented,
+      consented_by: "owner",
+      consented_at: consentAt,
+    },
+  };
+}
+
 export function resolveMediaPipelineSettingsFromEnv(
   source: Record<string, string | undefined> = process.env,
 ): MediaPipelineSettings {
@@ -135,6 +184,42 @@ export function resolveMediaPipelineSettingsFromEnv(
     source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__MALE_REF_PATH ?? "",
     "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__MALE_REF_PATH",
   );
+  const ttsCfg = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__CFG,
+    DEFAULT_CLONE_CFG,
+    BOUNDS.ttsCfg,
+    "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__CFG",
+  );
+  const ttsSteps = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__STEPS,
+    DEFAULT_CLONE_STEPS,
+    BOUNDS.ttsSteps,
+    "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__STEPS",
+  );
+  const ttsEcapaMin = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__ECAPA_MIN_COSINE,
+    DEFAULT_ECAPA_MIN_COSINE,
+    BOUNDS.ttsEcapaMinCosine,
+    "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__ECAPA_MIN_COSINE",
+  );
+  const ttsSuperRes = parseBool(
+    source.DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__SUPER_RESOLUTION,
+    false,
+    "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__SUPER_RESOLUTION",
+  );
+  if (ttsSuperRes) {
+    throw new MediaPipelineConfigError(
+      "DEN_VIDEO_MEDIA__CONFIG__TTS_VOICE__SUPER_RESOLUTION must be false",
+    );
+  }
+  const voiceDefaults = {
+    cfg: ttsCfg,
+    steps: ttsSteps,
+    ecapaMinCosine: ttsEcapaMin,
+    superResolution: false as const,
+  };
+  const femaleProfile = buildEnvVoiceProfile(source, "FEMALE", "female_clone", femaleRef, voiceDefaults);
+  const maleProfile = buildEnvVoiceProfile(source, "MALE", "male_clone", maleRef, voiceDefaults);
 
   const rawProfile = String(
     firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__VIDEO_PROFILE__ACTIVE) ?? "shorts_9x16",
@@ -382,13 +467,22 @@ export function resolveMediaPipelineSettingsFromEnv(
     },
     renditions: ["shorts_9x16", "x_portrait_720x1280"],
   };
+  const voicesMap = {
+    ...(femaleProfile ? { female_clone: femaleProfile } : {}),
+    ...(maleProfile ? { male_clone: maleProfile } : {}),
+  };
   settings.domains.media.screens.voice.features.tts_voice = {
     ...settings.domains.media.screens.voice.features.tts_voice,
     mode: voiceMode,
+    cfg: ttsCfg,
+    steps: ttsSteps,
+    ecapa_min_cosine: ttsEcapaMin,
+    super_resolution: false,
     reference_paths: {
       ...(femaleRef ? { female: femaleRef } : {}),
       ...(maleRef ? { male: maleRef } : {}),
     },
+    ...(Object.keys(voicesMap).length > 0 ? { voices: voicesMap } : {}),
   };
 
   validateMediaPipelineSettings(settings);
@@ -461,6 +555,24 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
       }
       if (val.trim() !== "") {
         assertSafeVoiceReferencePath(val, `tts_voice.reference_paths.${k}`);
+      }
+    }
+  }
+  if (tts?.super_resolution !== undefined && tts.super_resolution !== false) {
+    throw new MediaPipelineConfigError("tts_voice.super_resolution must remain false");
+  }
+  if (tts?.voices !== undefined) {
+    if (typeof tts.voices !== "object" || tts.voices === null || Array.isArray(tts.voices)) {
+      throw new MediaPipelineConfigError("tts_voice.voices must be an object map");
+    }
+    for (const [voiceId, rawProfile] of Object.entries(tts.voices)) {
+      try {
+        validateUltimateVoiceProfile(voiceId, rawProfile as Record<string, unknown>);
+      } catch (err) {
+        if (err instanceof VoiceFidelityError) {
+          throw new MediaPipelineConfigError(err.message);
+        }
+        throw err;
       }
     }
   }
