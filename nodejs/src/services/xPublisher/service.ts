@@ -28,11 +28,13 @@ export class XApiStatusError extends Error {
 export class XPublisherService {
   private readonly breaker: XBudgetCircuitBreaker;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly budgetScope: "test" | "total";
 
   constructor(
     private readonly deps: {
       config: XPublisherConfig;
       liveAuthorized?: boolean;
+      budgetScope?: "test" | "total";
       tokenProvider: XVaultTokenProviderPort;
       transport: XMediaAndPostTransportPort;
       budgetLedger: XBudgetLedgerPort;
@@ -41,6 +43,7 @@ export class XPublisherService {
   ) {
     this.breaker = new XBudgetCircuitBreaker(deps.budgetLedger, deps.config.budget);
     this.sleep = deps.sleep ?? DEFAULT_SLEEP;
+    this.budgetScope = deps.budgetScope ?? (this.isLiveExecutionEnabled() ? "total" : "test");
   }
 
   private isLiveExecutionEnabled(): boolean {
@@ -57,12 +60,12 @@ export class XPublisherService {
     fn: (accessToken: string) => Promise<T>,
   ): Promise<{ value: T; chargedUsd: number }> {
     const opCost = this.breaker.costForOperation(operation);
-    await this.breaker.assertCanSpend("test", opCost);
+    await this.breaker.assertCanSpend(this.budgetScope, opCost);
 
     const initialLease = await this.deps.tokenProvider.getValidAccessToken(actorOpId);
     try {
       const value = await fn(initialLease.accessToken);
-      const chargedUsd = await this.breaker.recordSuccess(operation, 200);
+      const chargedUsd = await this.breaker.recordSuccess(operation, 200, this.budgetScope);
       return { value, chargedUsd };
     } catch (error) {
       const status = Number((error as { statusCode?: number; status?: number } | null)?.statusCode || (error as { status?: number } | null)?.status || 500);
@@ -71,7 +74,7 @@ export class XPublisherService {
       }
       const rotated = await this.deps.tokenProvider.forceRefreshAccessToken(actorOpId);
       const value = await fn(rotated.accessToken);
-      const chargedUsd = await this.breaker.recordSuccess(operation, 200);
+      const chargedUsd = await this.breaker.recordSuccess(operation, 200, this.budgetScope);
       return { value, chargedUsd };
     }
   }
@@ -94,7 +97,7 @@ export class XPublisherService {
       hasPoll: Boolean(input.poll),
     });
 
-    await this.breaker.assertCanSpend("test", estimatedCostUsd);
+    await this.breaker.assertCanSpend(this.budgetScope, estimatedCostUsd);
 
     if (!this.isLiveExecutionEnabled()) {
       return {
@@ -216,7 +219,7 @@ export class XPublisherService {
     if (!/^[A-Za-z0-9_]{3,64}$/.test(cleanPostId)) {
       throw new Error("Invalid own postId for public_metrics read");
     }
-    await this.breaker.assertCanSpend("test", this.breaker.costForOperation("own_post_read"));
+    await this.breaker.assertCanSpend(this.budgetScope, this.breaker.costForOperation("own_post_read"));
 
     if (!this.isLiveExecutionEnabled()) {
       return {

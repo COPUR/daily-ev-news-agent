@@ -37,6 +37,10 @@ export function assertSafeSourceUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function assertCleanCopy(text: string, label: string, forbiddenTerms: readonly string[]): void {
   const trimmed = String(text || "").trim();
   if (!trimmed) {
@@ -48,7 +52,9 @@ function assertCleanCopy(text: string, label: string, forbiddenTerms: readonly s
   const lower = trimmed.toLocaleLowerCase("tr-TR");
   for (const term of forbiddenTerms) {
     const clean = term.trim().toLocaleLowerCase("tr-TR");
-    if (clean && lower.includes(clean)) {
+    if (!clean) continue;
+    const boundaryRe = new RegExp(`(?:^|[^\\p{L}\\p{N}_])${escapeRegExp(clean)}(?=$|[^\\p{L}\\p{N}_])`, "u");
+    if (boundaryRe.test(lower)) {
       throw new XPublisherGuardrailError(`${label} triggered anonymity term guardrail`);
     }
   }
@@ -86,15 +92,19 @@ export function validatePublishPackageContent(
   if ([...reply].length > rules.maxMainChars) {
     throw new XPublisherGuardrailError(`replyText exceeds max length ${rules.maxMainChars}`);
   }
+  const replyUrlLike = reply.match(URL_LIKE_RE) ?? [];
   const replyUrls = reply.match(/https?:\/\/[^\s]+/gi) ?? [];
-  if (replyUrls.length !== 1 || replyUrls[0] !== safeSourceUrl) {
+  if (replyUrlLike.length !== 1 || replyUrls.length !== 1 || replyUrls[0] !== safeSourceUrl) {
     throw new XPublisherGuardrailError("Reply thread must contain exactly one approved sourceUrl");
   }
 
   if (input.poll) {
     const q = String(input.poll.question || "").trim();
     assertCleanCopy(q, "poll.question", rules.forbiddenTerms);
-    if ((q.match(URL_LIKE_RE) ?? []).length > 0 || q.toLowerCase().includes("t.co")) {
+    if ([...q].length > rules.maxMainChars) {
+      throw new XPublisherGuardrailError(`poll.question exceeds max length ${rules.maxMainChars}`);
+    }
+    if ((q.match(URL_LIKE_RE) ?? []).length > 0 || /\bt\.co\b/i.test(q)) {
       throw new XPublisherGuardrailError("Poll question must not contain any URL");
     }
     const opts = input.poll.options;
@@ -105,6 +115,9 @@ export function validatePublishPackageContent(
       const cleanOpt = String(opt || "").trim();
       if (!cleanOpt || [...cleanOpt].length > 25) {
         throw new XPublisherGuardrailError("Each poll option must be 1..25 characters");
+      }
+      if ((cleanOpt.match(URL_LIKE_RE) ?? []).length > 0 || /\bt\.co\b/i.test(cleanOpt)) {
+        throw new XPublisherGuardrailError("Poll option must not contain any URL");
       }
       assertCleanCopy(cleanOpt, "poll.option", rules.forbiddenTerms);
     }

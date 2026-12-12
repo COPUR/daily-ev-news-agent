@@ -126,16 +126,25 @@ function buildVaultFixture(initialAccess = "bdd-pub-access-v1", initialRefresh =
         connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
       }
     },
+    async upsertConnection(rec) {
+      connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
+    },
     async saveTokenVersion(rec) {
       tokenVersions.set(rec.tokenVersionId, { ...rec });
     },
     async listTokenVersions(connectionId) {
       return [...tokenVersions.values()].filter((v) => v.connectionId === connectionId);
     },
-    async compareAndSwapActiveTokenVersion({ provider, connectionId, expectedCurrentVersion, nextVersion, now }) {
+    async compareAndSwapActiveTokenVersion({ provider, connectionId, expectedCurrentVersion, nextVersion, leaseLockToken, now }) {
       const conn = connections.get(provider);
       if (!conn || conn.connectionId !== connectionId || conn.activeTokenVersion !== expectedCurrentVersion) {
         return false;
+      }
+      if (leaseLockToken && !leaseLockToken.startsWith("connect_")) {
+        const lease = activeLeases.get(`vault:refresh:${connectionId}`);
+        if (!lease || lease.lockToken !== leaseLockToken) {
+          return false;
+        }
       }
       for (const tv of tokenVersions.values()) {
         if (tv.connectionId === connectionId && tv.status === "active" && tv.tokenVersion < nextVersion.tokenVersion) {
@@ -184,12 +193,14 @@ function buildVaultFixture(initialAccess = "bdd-pub-access-v1", initialRefresh =
     },
   };
 
+  let fencingEpoch = 0;
   const refreshLease: SocialVaultRefreshLeasePort = {
     async acquire(leaseKey, ownerToken, ttlMs) {
       const existing = activeLeases.get(leaseKey);
-      if (existing && existing.expiresAtMs > Date.now()) return false;
+      if (existing && existing.expiresAtMs > Date.now()) return null;
+      fencingEpoch += 1;
       activeLeases.set(leaseKey, { lockToken: ownerToken, expiresAtMs: Date.now() + ttlMs });
-      return true;
+      return { leaseKey, lockToken: ownerToken, fencingEpoch };
     },
     async release(leaseKey, ownerToken) {
       const existing = activeLeases.get(leaseKey);
@@ -236,7 +247,7 @@ function buildVaultFixture(initialAccess = "bdd-pub-access-v1", initialRefresh =
     secretsBackend,
     refreshLease,
     providers: [provider],
-    expectedXUsername: "mockaccount",
+    expectedXHandle: "mockaccount",
     expectedXUserId: "1499432969290792966",
     configResolver: () => ({
       x: {
@@ -286,7 +297,7 @@ function getState(world: DenAcceptanceWorld): PublisherScenarioState {
   return created;
 }
 
-function buildService(state: PublisherScenarioState) {
+function buildService(state: PublisherScenarioState, budgetScope?: "test" | "total") {
   let unauthorizedInjected = false;
   const mockFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input.toString();
@@ -305,6 +316,7 @@ function buildService(state: PublisherScenarioState) {
       return new Response(JSON.stringify({ data: { id: "media_999" } }), { status: 200 });
     }
     if (url.includes("/2/media/upload/") && url.endsWith("/append")) {
+      assert.ok(init?.body instanceof FormData, "append must send multipart FormData");
       return new Response(null, { status: 204 });
     }
     if (url.includes("/2/media/upload/") && url.endsWith("/finalize")) {
@@ -375,6 +387,7 @@ function buildService(state: PublisherScenarioState) {
   return new XPublisherService({
     config,
     liveAuthorized: state.liveAuthorized,
+    budgetScope,
     tokenProvider,
     transport,
     budgetLedger: state.ledger,
@@ -582,7 +595,7 @@ When(
   "a publish batch attempts to exceed the test cap and another attempts to exceed the total cap",
   async function () {
     const state = getState(this as DenAcceptanceWorld);
-    const service1 = buildService(state);
+    const service1 = buildService(state, "test");
     try {
       await service1.publishPackage({
         actorOpId: "worker_cap",
@@ -603,7 +616,7 @@ When(
       status: 201,
       recordedAt: new Date().toISOString(),
     });
-    const service2 = buildService(state);
+    const service2 = buildService(state, "total");
     try {
       await service2.publishPackage({
         actorOpId: "worker_total_cap",

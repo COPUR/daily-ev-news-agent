@@ -1,3 +1,4 @@
+import { isIPv4 } from "node:net";
 import { env as runtimeEnv } from "../../config/env.js";
 import type { XPublisherConfig, XPublisherMode, XPublisherPricesUsd } from "./types.js";
 
@@ -12,7 +13,11 @@ const DEFAULT_PRICES_USD: XPublisherPricesUsd = {
   ownPostRead: 0.001,
 };
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "::1" || host === "[::1]") return true;
+  return isIPv4(host) && Number(host.split(".")[0]) === 127;
+}
 
 export function assertSafeXApiUrl(rawUrl: string): string {
   const normalized = String(rawUrl || "").trim().replace(/\/+$/, "");
@@ -28,7 +33,7 @@ export function assertSafeXApiUrl(rawUrl: string): string {
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error("X_API_BASE_URL must not contain credentials, query params, or fragments");
   }
-  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+  const isLoopback = isLoopbackHost(parsed.hostname);
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback)) {
     throw new Error("X_API_BASE_URL must use https:// (or http:// loopback for tests only)");
   }

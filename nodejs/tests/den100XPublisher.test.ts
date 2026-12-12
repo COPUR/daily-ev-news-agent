@@ -81,16 +81,25 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
     async ensureConnectionInitialized(rec) {
       if (!connections.has(rec.provider)) connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
     },
+    async upsertConnection(rec) {
+      connections.set(rec.provider, { ...rec, scopes: [...rec.scopes] });
+    },
     async saveTokenVersion(rec) {
       tokenVersions.set(rec.tokenVersionId, { ...rec });
     },
     async listTokenVersions(connectionId) {
       return [...tokenVersions.values()].filter((v) => v.connectionId === connectionId);
     },
-    async compareAndSwapActiveTokenVersion({ provider, connectionId, expectedCurrentVersion, nextVersion, now }) {
+    async compareAndSwapActiveTokenVersion({ provider, connectionId, expectedCurrentVersion, nextVersion, leaseLockToken, now }) {
       const conn = connections.get(provider);
       if (!conn || conn.connectionId !== connectionId || conn.activeTokenVersion !== expectedCurrentVersion) {
         return false;
+      }
+      if (leaseLockToken && !leaseLockToken.startsWith("connect_")) {
+        const lease = activeLeases.get(`vault:refresh:${connectionId}`);
+        if (!lease || lease.lockToken !== leaseLockToken) {
+          return false;
+        }
       }
       for (const tv of tokenVersions.values()) {
         if (tv.connectionId === connectionId && tv.status === "active" && tv.tokenVersion < nextVersion.tokenVersion) {
@@ -120,12 +129,14 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
     },
   };
 
+  let fencingEpoch = 0;
   const refreshLease: SocialVaultRefreshLeasePort = {
     async acquire(leaseKey, ownerToken, ttlMs) {
       const cur = activeLeases.get(leaseKey);
-      if (cur && cur.expiresAtMs > Date.now()) return false;
+      if (cur && cur.expiresAtMs > Date.now()) return null;
+      fencingEpoch += 1;
       activeLeases.set(leaseKey, { lockToken: ownerToken, expiresAtMs: Date.now() + ttlMs });
-      return true;
+      return { leaseKey, lockToken: ownerToken, fencingEpoch };
     },
     async release(leaseKey, ownerToken) {
       const cur = activeLeases.get(leaseKey);
@@ -174,7 +185,7 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
     refreshLease,
     providers: [provider],
     now: () => new Date(nowMs),
-    expectedXUsername: "mockaccount",
+    expectedXHandle: "mockaccount",
     expectedXUserId: "1499432969290792966",
     configResolver: () => ({
       x: {
@@ -267,6 +278,7 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
     let returned401 = false;
     let statusChecks = 0;
     const seenBodies: unknown[] = [];
+    const appendChunks: Array<{ segmentIndex: string; size: number }> = [];
 
     const transport = new XV2MediaAndThreadTransport({
       apiBaseUrl: "https://api.x.mock.local",
@@ -285,6 +297,10 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
           return new Response(JSON.stringify({ data: { id: "med_123" } }), { status: 200 });
         }
         if (url.endsWith("/append")) {
+          assert.ok(init?.body instanceof FormData, "append must pass FormData");
+          const seg = String(init.body.get("segment_index"));
+          const mediaBlob = init.body.get("media") as Blob;
+          appendChunks.push({ segmentIndex: seg, size: mediaBlob.size });
           return new Response(null, { status: 204 });
         }
         if (url.endsWith("/finalize")) {
@@ -385,6 +401,10 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
     expect(metrics.publicMetrics.impressionCount).toBe(880);
     expect(await ledger.getCumulativeSpendUsd("total")).toBeCloseTo(0.261, 3);
     expect(seenBodies.length).toBe(4);
+    expect(appendChunks).toEqual([
+      { segmentIndex: "0", size: 4 * 1024 * 1024 },
+      { segmentIndex: "1", size: 2 * 1024 * 1024 },
+    ]);
   });
 
   it("coalesces concurrent vault refresh calls under single-flight lock", async () => {
@@ -605,5 +625,175 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
         { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
       ),
     ).toThrow(XPublisherGuardrailError);
+
+    // Inspect recorded chunked FormData sizes from the 6 MiB upload test above? Covered per test below.
+    // Turkish anonymity word-boundary matching: must NOT block "maliyet/kalite/analiz/faaliyet" for term "ali"
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Maliyet analizi kalite ve faaliyet raporu aciklandi #EV",
+          replyText: "Kaynak: https://example.com/ok",
+          sourceUrl: "https://example.com/ok",
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["ali"] },
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Ali'nin aciklamasi yayinlandi",
+          replyText: "Kaynak: https://example.com/ok",
+          sourceUrl: "https://example.com/ok",
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["ali"] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+
+    // Extra www. or t.co link in replyText and URL inside poll options must fail closed
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz metin",
+          replyText: "Kaynak: https://example.com/ok ve www.extra.test",
+          sourceUrl: "https://example.com/ok",
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz metin",
+          replyText: "Kaynak: https://example.com/ok",
+          sourceUrl: "https://example.com/ok",
+          poll: { question: "Soru", options: ["Evet", "www.bad.test"], durationMinutes: 1440 },
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+  });
+
+  it("propagates non-401 HTTP errors without refreshing, enforces mediaPollMaxAttempts timeout, verifies append chunks, and supports totalCapUsd scope", async () => {
+    const { vault, getRefreshCount } = createTestVault();
+    await vault.importCredentialsFromMap({
+      providerId: "x",
+      values: {
+        TWITTER_OAUTH2_CLIENT_ID: "unit-client-id",
+        TWITTER_OAUTH2_CLIENT_SECRET: "unit-client-secret-never-leak",
+        TWITTER_USER_ACCESS_TOKEN: "unit-access-v1",
+        TWITTER_OAUTH2_REFRESH_TOKEN: "unit-refresh-v1",
+      },
+      actorOpId: "op_unit",
+    });
+
+    // 1. Non-401 HTTP 500 must propagate without calling refresh
+    const server500Service = new XPublisherService({
+      config: resolveXPublisherConfigFromEnv({
+        PUBLISHER_MODE: "live",
+        PUBLISHER_LIVE_ENABLED: "true",
+        X_API_BASE_URL: "https://api.x.mock.local",
+      }),
+      liveAuthorized: true,
+      tokenProvider: new SocialVaultTokenProvider(vault),
+      transport: new XV2MediaAndThreadTransport({
+        apiBaseUrl: "https://api.x.mock.local",
+        fetchImpl: async () => new Response("server_err", { status: 500 }),
+      }),
+      budgetLedger: new InMemoryXBudgetLedger(),
+    });
+    await expect(
+      server500Service.readOwnPostMetrics({ actorOpId: "w_500", postId: "tw_12345" }),
+    ).rejects.toThrow("status 500");
+    expect(getRefreshCount()).toBe(0);
+
+    // 2. mediaPollMaxAttempts timeout and multipart append chunk verification (4 MiB + 1 MiB)
+    const seenChunks: Array<{ seg: string; size: number }> = [];
+    const timeoutService = new XPublisherService({
+      config: resolveXPublisherConfigFromEnv({
+        PUBLISHER_MODE: "live",
+        PUBLISHER_LIVE_ENABLED: "true",
+        DEN_X_MEDIA_STATUS_MAX_POLLS: "2",
+        X_API_BASE_URL: "https://api.x.mock.local",
+      }),
+      liveAuthorized: true,
+      tokenProvider: new SocialVaultTokenProvider(vault),
+      transport: new XV2MediaAndThreadTransport({
+        apiBaseUrl: "https://api.x.mock.local",
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          if (url.endsWith("/initialize")) return new Response(JSON.stringify({ data: { id: "med_to" } }), { status: 200 });
+          if (url.endsWith("/append")) {
+            const form = init?.body as FormData;
+            seenChunks.push({ seg: String(form.get("segment_index")), size: (form.get("media") as Blob).size });
+            return new Response(null, { status: 204 });
+          }
+          if (url.endsWith("/finalize")) {
+            return new Response(
+              JSON.stringify({ data: { id: "med_to", processing_info: { state: "pending", check_after_secs: 0 } } }),
+              { status: 200 },
+            );
+          }
+          return new Response(
+            JSON.stringify({ data: { id: "med_to", processing_info: { state: "pending", check_after_secs: 0 } } }),
+            { status: 200 },
+          );
+        },
+      }),
+      budgetLedger: new InMemoryXBudgetLedger(),
+      sleep: async () => {},
+    });
+    await expect(
+      timeoutService.publishPackage({
+        actorOpId: "w_timeout",
+        mainText: "Temiz video",
+        videoBytes: Buffer.alloc(5 * 1024 * 1024, 0x11),
+        replyText: "Kaynak: https://example.com/ok",
+        sourceUrl: "https://example.com/ok",
+      }),
+    ).rejects.toThrow("timed out after 2 status polls");
+    expect(seenChunks).toEqual([
+      { seg: "0", size: 4 * 1024 * 1024 },
+      { seg: "1", size: 1 * 1024 * 1024 },
+    ]);
+
+    // 3. budgetScope="total" allows authorized live spending > testCapUsd (0.50) while still enforcing totalCapUsd (2.80)
+    const ledger = new InMemoryXBudgetLedger();
+    await ledger.recordSpend({
+      scope: "total",
+      operation: "post_with_url",
+      costUsd: 0.6,
+      status: 201,
+      recordedAt: new Date().toISOString(),
+    });
+    const totalScopeService = new XPublisherService({
+      config: resolveXPublisherConfigFromEnv({
+        PUBLISHER_MODE: "live",
+        PUBLISHER_LIVE_ENABLED: "true",
+        X_API_BASE_URL: "https://api.x.mock.local",
+      }),
+      liveAuthorized: true,
+      budgetScope: "total",
+      tokenProvider: new SocialVaultTokenProvider(vault),
+      transport: new XV2MediaAndThreadTransport({
+        apiBaseUrl: "https://api.x.mock.local",
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith("/initialize")) return new Response(JSON.stringify({ data: { id: "med_tot" } }), { status: 200 });
+          if (url.endsWith("/append")) return new Response(null, { status: 204 });
+          if (url.endsWith("/finalize")) return new Response(JSON.stringify({ data: { id: "med_tot" } }), { status: 200 });
+          return new Response(JSON.stringify({ data: { id: "tw_tot" } }), { status: 201 });
+        },
+      }),
+      budgetLedger: ledger,
+    });
+    const resTotal = await totalScopeService.publishPackage({
+      actorOpId: "w_tot",
+      mainText: "Toplam butce testi",
+      videoBytes: Buffer.alloc(1024),
+      replyText: "Kaynak: https://example.com/ok",
+      sourceUrl: "https://example.com/ok",
+    });
+    expect(resTotal.posted).toBe(true);
+    expect(resTotal.budgetSnapshot.totalSpentUsd).toBeGreaterThan(0.8);
   });
 });
