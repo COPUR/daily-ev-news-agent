@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="tr" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -15,6 +15,9 @@
       <p>Configure sources, review the editorial queue, and operate the pipeline.</p>
       <div class="row top-actions">
         <span id="healthBadge">checking...</span>
+        <span id="wsGlobalModeBadge" class="status-chip status-dry-run" role="status">DRY RUN</span>
+        <span id="wsStepUpBadge" class="status-chip" role="status" aria-live="polite">Kasa Adım-Onayı: Kilitli</span>
+        <button id="themeToggleBtn" type="button" class="secondary theme-toggle-btn" aria-pressed="false" aria-label="Karanlık temaya geç">Karanlık Tema</button>
       </div>
       <section
         id="setupBlockingBanner"
@@ -52,34 +55,43 @@
       </section>
     </header>
 
-    <nav class="tab-nav">
-      <button data-tab="setup">Install</button>
-      <button data-tab="review" class="active">Review</button>
-      <button data-tab="operations">Operations</button>
-      <button data-tab="debugger">Debugger</button>
-      <button data-tab="administration">Administration</button>
-      <details class="advanced-nav">
-        <summary>Advanced</summary>
-        <div class="advanced-nav-menu">
-          <button data-tab="overview">Overview</button>
-          <button data-tab="sources">Sources</button>
-          <button data-tab="xusers">X Sources</button>
-          <button data-tab="x-api">X API v2</button>
-          <button data-tab="news">News</button>
-          <button data-tab="news-tr">TR News</button>
-          <button data-tab="newsletter">Newsletter Workspace</button>
-          <button data-tab="newsletter-tr">TR Newsletter</button>
-          <button data-tab="observability">Observability</button>
-          <button data-tab="logs">Logs</button>
-          <button data-tab="config">Config & Secrets</button>
-          <button data-tab="local-llm">Local LLM</button>
-          <button data-tab="llm-editor">LLM Editor</button>
-          <button data-tab="versions">Version Studio</button>
-          <button data-tab="cpo-sources">CPO Sources</button>
-          <button data-tab="cpo-pipeline">CPO Pipeline</button>
-          <button data-tab="cpo-results">CPO Results</button>
-        </div>
-      </details>
+    <nav class="tab-nav" aria-label="Çalışma alanları ve ekranlar">
+      <div class="workspace-tablist" role="tablist" aria-label="Ana çalışma alanları">
+        <button id="ws-tab-config" type="button" role="tab" data-workspace="config" aria-controls="ws-panel-config" aria-selected="false" tabindex="-1">Yapılandırma</button>
+        <button id="ws-tab-pipeline" type="button" role="tab" data-workspace="pipeline" aria-controls="ws-panel-pipeline" aria-selected="false" tabindex="-1">Haber Hattı</button>
+        <button id="ws-tab-hitl" type="button" role="tab" data-workspace="hitl" aria-controls="ws-panel-hitl" aria-selected="false" tabindex="-1">Onay ve Yayın</button>
+        <button id="ws-tab-published" type="button" role="tab" data-workspace="published" aria-controls="ws-panel-published" aria-selected="false" tabindex="-1">Yayınlananlar</button>
+        <button id="ws-tab-vault" type="button" role="tab" data-workspace="vault" aria-controls="ws-panel-vault" aria-selected="false" tabindex="-1">Kasa</button>
+      </div>
+      <div class="legacy-tab-strip" aria-label="Klasik görünümler">
+        <button data-tab="setup">Install</button>
+        <button data-tab="review" class="active">Review</button>
+        <button data-tab="operations">Operations</button>
+        <button data-tab="debugger">Debugger</button>
+        <button data-tab="administration">Administration</button>
+        <details class="advanced-nav">
+          <summary>Gelişmiş (Diğer Ekranlar)</summary>
+          <div class="advanced-nav-menu">
+            <button data-tab="overview">Overview</button>
+            <button data-tab="sources">Sources</button>
+            <button data-tab="xusers">X Sources</button>
+            <button data-tab="x-api">X API v2</button>
+            <button data-tab="news">News</button>
+            <button data-tab="news-tr">TR News</button>
+            <button data-tab="newsletter">Newsletter Workspace</button>
+            <button data-tab="newsletter-tr">TR Newsletter</button>
+            <button data-tab="observability">Observability</button>
+            <button data-tab="logs">Logs</button>
+            <button data-tab="config">Config & Secrets</button>
+            <button data-tab="local-llm">Local LLM</button>
+            <button data-tab="llm-editor">LLM Editor</button>
+            <button data-tab="versions">Version Studio</button>
+            <button data-tab="cpo-sources">CPO Sources</button>
+            <button data-tab="cpo-pipeline">CPO Pipeline</button>
+            <button data-tab="cpo-results">CPO Results</button>
+          </div>
+        </details>
+      </div>
     </nav>
 
     <main class="app-main">
@@ -1024,6 +1036,261 @@
           <button id="logsRefreshBtn">Refresh Logs</button>
         </div>
         <div id="logsTable"></div>
+      </section>
+
+      <section id="ws-panel-config" class="workspace-panel" role="tabpanel" aria-labelledby="ws-tab-config" hidden>
+        <header class="section-heading">
+          <div>
+            <h2>Yapılandırma</h2>
+            <p>Sır içermeyen YAML ve ortam şeması (<code>den_video.config.yaml</code> / <code>DEN_VIDEO_*</code>). Gizli anahtar değerleri burada kabul edilmez; yalnızca Kasa ekranında yönetilir.</p>
+          </div>
+          <div class="section-heading-actions">
+            <span id="wsConfigDryRunBadge" class="status-chip status-dry-run">Güvenli Prova (Dry-Run)</span>
+            <span id="wsConfigVersionBadge" class="status-chip">Sürüm: v1</span>
+          </div>
+        </header>
+
+        <div class="ws-grid-two">
+          <fieldset class="ws-card">
+            <legend>Kaynak ve 5N1K Editoryal Kurallar (Ollama)</legend>
+            <label class="ws-field" for="wsCfgMinSources">Asgari Kaynak Sayısı (<code>min_sources</code>)
+              <input id="wsCfgMinSources" type="number" min="2" max="10" value="2" inputmode="numeric" />
+            </label>
+            <label class="ws-field" for="wsCfgOllamaModel">Ollama Modeli (<code>OLLAMA_MODEL</code>)
+              <input id="wsCfgOllamaModel" type="text" autocomplete="off" value="qwen3.8:latest" readonly aria-readonly="true" />
+            </label>
+            <label class="ws-check" for="wsCfgRequireOfficial">
+              <input id="wsCfgRequireOfficial" type="checkbox" checked />
+              <span>Resmi kaynak önceliği (<code>require_official_when_available</code>)</span>
+            </label>
+            <label class="ws-check" for="wsCfgTrGrounding">
+              <input id="wsCfgTrGrounding" type="checkbox" checked />
+              <span>Türkiye bağlamı ve uydurma onay engeli (<code>editorial-communication-v1</code>)</span>
+            </label>
+            <label class="ws-field" for="wsCfgAnonCount">Anonimlik Yasaklı Terim Sayısı (<code>anonymity.forbidden_terms</code>)
+              <input id="wsCfgAnonCount" type="text" value="8" readonly aria-readonly="true" />
+            </label>
+          </fieldset>
+
+          <fieldset class="ws-card">
+            <legend>Kızagan Ses, Video ve X Yayın Sınırları</legend>
+            <label class="ws-field" for="wsCfgVoiceMode">Ses Sentezi Modu (<code>DEN_VIDEO_VOICE_MODE</code>)
+              <select id="wsCfgVoiceMode">
+                <option value="tts">tts (yerel Kızagan)</option>
+                <option value="silent">silent (yalnızca slayt)</option>
+              </select>
+            </label>
+            <label class="ws-field" for="wsCfgDurationBounds">Hedef Süre Aralığı (sn)
+              <input id="wsCfgDurationBounds" type="text" value="15-45" readonly aria-readonly="true" />
+            </label>
+            <label class="ws-field" for="wsCfgXPollHours">X Anket Süresi (saat)
+              <input id="wsCfgXPollHours" type="number" min="1" max="168" value="24" inputmode="numeric" />
+            </label>
+            <label class="ws-field" for="wsCfgCustomNote">Editoryal Not (Sır Değeri Reddedilir)
+              <input id="wsCfgCustomNote" type="text" autocomplete="off" spellcheck="false" placeholder="Yalnızca sır dışı editoryal not" aria-describedby="wsCfgSecretRejectHelp" />
+            </label>
+            <p id="wsCfgSecretRejectHelp" class="ws-help">API anahtarı, Bearer jetonu veya PEM anahtarı içeren girdiler istemci ve sunucu tarafından engellenir.</p>
+            <label class="ws-check" for="wsCfgDryRunToggle">
+              <input id="wsCfgDryRunToggle" type="checkbox" checked />
+              <span>Güvenli Prova Modu (<code>PUBLISHER_MODE=dry-run</code>)</span>
+            </label>
+            <p id="wsCfgBudgetSummary" class="muted">Test sınırı: $0.50 | Toplam sınır: $2.80</p>
+          </fieldset>
+        </div>
+
+        <div class="ws-actions">
+          <button id="wsCfgSaveBtn" type="button" class="security-primary">Yapılandırmayı Kaydet</button>
+          <button id="wsCfgRefreshBtn" type="button" class="secondary">Şemayı Yenile</button>
+          <button type="button" class="secondary" data-open-tab="sources">Kaynak Listesini Yönet</button>
+        </div>
+        <p id="wsCfgStatus" class="ws-status-line" role="status" aria-live="polite">Sır dışı yapılandırma hazır.</p>
+      </section>
+
+      <section id="ws-panel-pipeline" class="workspace-panel" role="tabpanel" aria-labelledby="ws-tab-pipeline" hidden>
+        <header class="section-heading">
+          <div>
+            <h2>Haber Hattı</h2>
+            <p>Toplama aşamasından 5N1K Ollama yeniden yazımına, Kızagan TTS seslendirmeye ve metadata temizlikli 15–45 sn video çıktısına kadar tüm aşamaları izleyin.</p>
+          </div>
+          <div class="section-heading-actions">
+            <button id="wsPipelineRunBtn" type="button" class="security-primary">Hattı Başlat</button>
+            <button id="wsPipelineRefreshBtn" type="button" class="secondary">Yenile</button>
+          </div>
+        </header>
+
+        <ol id="wsPipelineStepper" class="ws-stepper" aria-label="Haber üretim aşamaları">
+          <li data-stage="ingest" class="ws-step"><span class="ws-step-num">1</span><span>Toplama</span></li>
+          <li data-stage="5n1k" class="ws-step"><span class="ws-step-num">2</span><span>5N1K Ollama</span></li>
+          <li data-stage="script" class="ws-step"><span class="ws-step-num">3</span><span>Ses Metni</span></li>
+          <li data-stage="tts" class="ws-step"><span class="ws-step-num">4</span><span>Kızagan TTS</span></li>
+          <li data-stage="video_qa" class="ws-step"><span class="ws-step-num">5</span><span>Video QA</span></li>
+          <li data-stage="hitl_queue" class="ws-step"><span class="ws-step-num">6</span><span>Onay Kuyruğu</span></li>
+        </ol>
+
+        <div class="split-grid">
+          <div id="wsPipelineStoryList" class="ws-panel" aria-live="polite">
+            <p class="muted">Aday haberler yükleniyor...</p>
+          </div>
+          <article id="wsPipelineStoryDetail" class="ws-panel sticky-panel" aria-live="polite">
+            <h3>Seçili Haber Denetimi</h3>
+            <div id="wsPipelineBadges" class="ws-badge-row">
+              <span id="wsPipelineGroundingBadge" class="status-chip">Türkiye Bağlamı: —</span>
+              <span id="wsPipelineAnonymityBadge" class="status-chip">Anonimlik QA (@steerF0cus): —</span>
+            </div>
+            <div id="wsPipeline5n1kBody" class="ws-detail-block">
+              <p class="muted">İncelemek için soldan bir haber seçin.</p>
+            </div>
+            <div id="wsPipelineCitations" class="ws-citations"></div>
+            <div id="wsPipelineVideoWrap" class="ws-video-wrap" hidden>
+              <h4>15–45 sn Video Önizleme (Metadata Temizlenmiş)</h4>
+              <video id="wsPipelineVideoPlayer" controls preload="metadata" playsinline aria-label="Haber videosu önizlemesi"></video>
+              <p id="wsPipelineVideoMeta" class="muted"></p>
+            </div>
+            <div class="ws-actions">
+              <button id="wsPipelineToHitlBtn" type="button" disabled>Onay ve Yayın Masasına Gönder</button>
+            </div>
+          </article>
+        </div>
+        <p id="wsPipelineStatus" class="ws-status-line" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="ws-panel-hitl" class="workspace-panel" role="tabpanel" aria-labelledby="ws-tab-hitl" hidden>
+        <header class="section-heading">
+          <div>
+            <h2>Onay ve Yayın</h2>
+            <p>İki adımlı insan onayı (HITL): önce değişmez taslağı hazırlayın, ardından hash doğrulaması ve Passkey kilidi ile prova veya canlı yayını onaylayın.</p>
+          </div>
+          <div class="section-heading-actions">
+            <span id="wsHitlModeBanner" class="status-chip status-dry-run" role="status">DRY RUN</span>
+            <span id="wsHitlAccountBadge" class="status-chip">@steerF0cus</span>
+          </div>
+        </header>
+
+        <div class="ws-card">
+          <div class="ws-hitl-controls">
+            <label class="ws-field" for="wsHitlStorySelect">Onay Bekleyen Haber
+              <select id="wsHitlStorySelect" aria-describedby="wsHitlStoryHelp"></select>
+            </label>
+            <p id="wsHitlStoryHelp" class="ws-help">Taslağı hazırlamak X'e gönderim yapmaz; yalnızca içeriği ve SHA-256 özetini kilitler.</p>
+            <div class="ws-actions">
+              <button id="wsHitlPrepareBtn" type="button" class="secondary">X taslağını hazırla</button>
+              <button id="wsHitlUnlockPasskeyBtn" type="button" hidden>Passkey ile kilidi aç</button>
+              <button id="wsHitlApprovePublishBtn" type="button" class="security-primary" disabled>Bu metni onayla ve X'te yayınla</button>
+            </div>
+          </div>
+
+          <div id="wsHitlPreviewGrid" class="ws-grid-three">
+            <section class="ws-subcard" aria-labelledby="wsHitlMainHeading">
+              <h3 id="wsHitlMainHeading">Ana Gönderi (URL İçermez)</h3>
+              <p id="wsHitlMainText" class="ws-post-preview">Taslak henüz hazırlanmadı.</p>
+              <p id="wsHitlContentHash" class="ws-mono-meta"></p>
+            </section>
+            <section class="ws-subcard" aria-labelledby="wsHitlPollHeading">
+              <h3 id="wsHitlPollHeading">24 Saatlik Anket</h3>
+              <ul id="wsHitlPollOptions" class="ws-poll-list"></ul>
+            </section>
+            <section class="ws-subcard" aria-labelledby="wsHitlReplyHeading">
+              <h3 id="wsHitlReplyHeading">Kaynak Yanıtı (Tek URL)</h3>
+              <p id="wsHitlReplyText" class="ws-post-preview"></p>
+              <a id="wsHitlSourceLink" class="hidden" target="_blank" rel="noopener noreferrer">Doğrulanmış Kaynak Bağlantısı</a>
+            </section>
+          </div>
+
+          <label class="ws-check" for="wsHitlConfirmCheckbox">
+            <input id="wsHitlConfirmCheckbox" type="checkbox" disabled />
+            <span>Yukarıdaki Türkçe metnin, <code>contentHash</code> değerinin ve videonun doğruluğunu onaylıyorum.</span>
+          </label>
+          <p id="wsHitlStatus" class="ws-status-line" role="status" aria-live="polite">Hazırlık bekleniyor.</p>
+        </div>
+      </section>
+
+      <section id="ws-panel-published" class="workspace-panel" role="tabpanel" aria-labelledby="ws-tab-published" hidden>
+        <header class="section-heading">
+          <div>
+            <h2>Yayınlananlar</h2>
+            <p>Değişmez yayın defteri, 24 saatlik anket ve <code>own_post_read</code> metrikleri ile gerçek zamanlı harcama devre kesicisi.</p>
+          </div>
+          <div class="section-heading-actions">
+            <button id="wsPublishedRefreshBtn" type="button" class="secondary">Defteri Yenile</button>
+          </div>
+        </header>
+
+        <div id="wsSpendLedgerBar" class="ws-spend-banner" role="region" aria-label="Bütçe ve harcama devre kesicisi">
+          <div class="ws-spend-item">
+            <span>Test Bütçesi</span>
+            <strong id="wsSpendTestValue">$0.00 / $0.50</strong>
+          </div>
+          <div class="ws-spend-item">
+            <span>Toplam Bütçe</span>
+            <strong id="wsSpendTotalValue">$0.00 / $2.80</strong>
+          </div>
+          <div class="ws-spend-item">
+            <span>Devre Kesici</span>
+            <strong id="wsSpendBreakerState" class="status-chip">KAPALI (Güvenli)</strong>
+          </div>
+        </div>
+
+        <div id="wsPublishedList" class="ws-table-shell" aria-live="polite">
+          <p class="muted">Yayın kayıtları yükleniyor...</p>
+        </div>
+        <p id="wsPublishedStatus" class="ws-status-line" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="ws-panel-vault" class="workspace-panel" role="tabpanel" aria-labelledby="ws-tab-vault" hidden>
+        <header class="section-heading">
+          <div>
+            <h2>Kasa</h2>
+            <p>Sağlayıcıdan bağımsız Sosyal Kimlik Kasası. Ekranda yalnızca meta veriler gösterilir; erişim veya yenileme jetonları hiçbir zaman API yanıtına, DOM'a veya tarayıcı deposuna yazılmaz.</p>
+          </div>
+          <div class="section-heading-actions">
+            <span id="wsVaultStepUpCountdown" class="status-chip" role="status" aria-live="polite">Adım-onayı gerekli</span>
+            <button id="wsVaultStepUpBtn" type="button" class="security-primary">Passkey Adım-Onayı Ver</button>
+          </div>
+        </header>
+
+        <aside id="wsVaultOAuth1Banner" class="ws-warning-banner" role="note">
+          <strong>OAuth 1.0a Emeklilik Uyarısı (31 Oca 2027):</strong>
+          <span>Yeni OAuth 1.0a kimlik kaydı kapatılmıştır (410 Gone). Yalnızca OAuth 2.0 + PKCE (<code>offline.access</code>, <code>tweet.read</code>, <code>tweet.write</code>, <code>users.read</code>, <code>media.write</code>) desteklenir.</span>
+        </aside>
+
+        <div class="ws-grid-two">
+          <section class="ws-card" aria-labelledby="wsVaultXHeading">
+            <header class="ws-card-head">
+              <div>
+                <h3 id="wsVaultXHeading">X Bağlantısı (@steerF0cus)</h3>
+                <p id="wsVaultXStatusBadge" class="status-chip">Bağlı Değil</p>
+              </div>
+            </header>
+            <dl id="wsVaultXMetaList" class="ws-meta-list">
+              <dt>Beklenen Hesap</dt><dd id="wsVaultXAccountMeta">@steerF0cus (1499432969290792966)</dd>
+              <dt>Kapsamlar (Scopes)</dt><dd id="wsVaultXScopesMeta">—</dd>
+              <dt>Jeton Sürümü</dt><dd id="wsVaultXTokenVersionMeta">—</dd>
+              <dt>Bitiş / Son Kullanım</dt><dd id="wsVaultXTimingMeta">—</dd>
+            </dl>
+            <div class="ws-actions">
+              <button id="wsVaultXConnectBtn" type="button" class="security-primary">Bağla</button>
+              <button id="wsVaultXRefreshBtn" type="button" class="secondary">Yenile</button>
+              <button id="wsVaultXRevokeBtn" type="button" class="security-danger">Bağlantıyı Kes</button>
+            </div>
+          </section>
+
+          <section class="ws-card" aria-labelledby="wsVaultAuditHeading">
+            <h3 id="wsVaultAuditHeading">Kasa Güvenlik Duruşu ve Denetim</h3>
+            <p class="muted">Tüm kasa mutasyonları <code>&lt;= 300 sn</code> WebAuthn adım-onayı ve tek kullanımlık <code>jti</code> gerektirir.</p>
+            <div id="wsVaultAuditList" class="ws-audit-list" aria-live="polite"></div>
+            <div class="ws-actions">
+              <button id="wsVaultRefreshBtn" type="button" class="secondary">Meta Veriyi Yenile</button>
+              <button type="button" class="secondary" data-open-tab="config">Klasik Sır Kasasını Aç</button>
+            </div>
+          </section>
+        </div>
+
+        <section class="ws-card" aria-labelledby="wsVaultStubsHeading">
+          <h3 id="wsVaultStubsHeading">Diğer Sosyal Platformlar (Özellik Bayrağı Kapalı)</h3>
+          <div id="wsVaultStubGrid" class="ws-stub-grid"></div>
+        </section>
+
+        <p id="wsVaultActionStatus" class="ws-status-line" role="status" aria-live="polite">Yalnızca meta veri görünümü etkin.</p>
       </section>
     </main>
 

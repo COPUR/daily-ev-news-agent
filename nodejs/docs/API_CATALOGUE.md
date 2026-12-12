@@ -196,6 +196,19 @@ overlay enables it only for private/loopback access. Relevant configuration:
 | `POST` | `/vault/providers/:providerId/refresh` | Internal admin + Passkey step-up (`<= 300s`) | Execute single-flight distributed OAuth refresh lock and atomic `tokenVersion` CAS swap | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
 | `DELETE` | `/vault/providers/:providerId/connection` | Internal admin + Passkey step-up (`<= 300s`) | Revoke provider grant, shred encrypted token slots, and mark connection revoked | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
 | `GET` | `/vault/audits` | Internal admin and DPoP when enabled | Read hash-chained non-secret vault access audit log | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `POST` | `/auth/passkeys/step-up` | Internal passkey Bearer session (`<= 300s`) | Verify recent passkey assertion freshness and return step-up TTL | `$REPO_ROOT/nodejs/src/routes/passkeyAuth.ts` |
+
+### 3.3D Five-Screen Turkish-First Operator Workspaces (`DEN-96`)
+
+| Method | Path | Protection | Purpose | Route module |
+| --- | --- | --- | --- | --- |
+| `GET` | `/den/config/schema` | Internal admin and DPoP when enabled | Read non-secret YAML/env workspace schema configuration | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `PUT` | `/den/config/schema` | Internal admin and DPoP when enabled | Validate and update non-secret workspace settings (rejects secret-like values `400 secret_rejected`) | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `GET` | `/den/pipeline/stories` | Operator Bearer auth and DPoP when enabled | List 6-stage media/5N1K pipeline progress and story QA summaries | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `GET` | `/media/video/:assetId` | Operator Bearer auth and DPoP when enabled | Stream local sanitized MP4 video preview (`Cache-Control: no-store`, CWE-22 validated) | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `POST` | `/den/x-publishing/prepare` | Operator Bearer auth and DPoP when enabled | Prepare immutable X HITL draft preview (`pending_approval` + SHA-256 `contentHash`) | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `POST` | `/den/x-publishing/approve-and-post-to-x` | Internal admin + Passkey step-up (`<= 300s`) | Approve immutable draft and execute dry-run or owner-enabled publish | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
+| `GET` | `/den/published` | Operator Bearer auth and DPoP when enabled | Read immutable published ledger items and real-time spend cap telemetry | `$REPO_ROOT/nodejs/src/routes/denWorkspace.ts` |
 The token bundle is an AES-256-GCM envelope in the existing `runtime_secrets`
 collection. Non-secret connection metadata is stored in
 `x_oauth_connections`; encrypted PKCE attempts are stored in

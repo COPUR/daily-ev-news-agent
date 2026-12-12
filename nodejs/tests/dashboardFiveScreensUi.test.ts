@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
@@ -49,8 +51,8 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
     expect(css).toContain('[data-theme="dark"]');
     expect(css).toContain(".workspace-tablist");
     expect(appJs).toContain("bindWorkspaceNavigation");
-    expect(appJs).toContain('"/den/config/schema"');
-    expect(appJs).toContain('"/vault/providers"');
+    expect(appJs).toContain('"/api/den/config/schema"');
+    expect(appJs).toContain('"/api/vault/providers"');
   });
 
   it("createDenWorkspaceRouter rejects secret-like config, enforces passkey step-up on publish, and blocks CWE-22 video traversal", async () => {
@@ -79,6 +81,7 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
       "/api",
       createDenWorkspaceRouter({
         authorizeAdmin: async () => {},
+        authorizeOperator: async () => {},
         requireStepUp: async () => passkeyFresh,
         prepareDraft: prepareFn,
         approveAndPostDraft: approveFn,
@@ -130,5 +133,112 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
 
     await request(app).get("/api/den/published").expect(200);
     await request(app).get("/api/media/video/..%2Fetc%2Fpasswd").expect(400);
+  });
+
+  it("handles default pipeline, HITL ledger roundtrip, config bounds, and MP4 streaming", async () => {
+    const mediaRoot = mkdtempSync(path.join(os.tmpdir(), "den96-media-"));
+    try {
+      writeFileSync(path.join(mediaRoot, "ev-video-01.mp4"), Buffer.from("0000001866747970", "hex"));
+      const { createDenWorkspaceRouter } = await import("../src/routes/denWorkspace.js");
+      const app = express();
+      app.use(express.json());
+      app.use(
+        "/api",
+        createDenWorkspaceRouter({
+          mediaVideoDir: mediaRoot,
+          authorizeAdmin: async () => {},
+          authorizeOperator: async () => {},
+          requireStepUp: async () => true,
+        })
+      );
+
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({ min_sources: 1 })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_min_sources"));
+
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({ poll_hours: 999 })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_poll_hours"));
+
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({ voice_mode: "unknown" })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_voice_mode"));
+
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({
+          min_sources: 3,
+          poll_hours: 12,
+          voice_mode: "silent",
+          require_official_when_available: false,
+          tr_grounding_enabled: false,
+          note: "Güncel editoryal ayar",
+        })
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.min_sources).toBe(3);
+          expect(body.poll_hours).toBe(12);
+          expect(body.voice_mode).toBe("silent");
+          expect(body.note).toBe("Güncel editoryal ayar");
+        });
+
+      await request(app)
+        .get("/api/den/config/schema")
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.min_sources).toBe(3);
+          expect(body.tr_grounding_enabled).toBe(false);
+        });
+
+      const storiesRes = await request(app).get("/api/den/pipeline/stories").expect(200);
+      expect(Array.isArray(storiesRes.body.stories)).toBe(true);
+      expect(Array.isArray(storiesRes.body.stages)).toBe(true);
+
+      await request(app)
+        .post("/api/den/x-publishing/prepare")
+        .send({})
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_story_id"));
+
+      const preparedRes = await request(app)
+        .post("/api/den/x-publishing/prepare")
+        .send({ storyId: "story-default-1" })
+        .expect(200);
+      expect(preparedRes.body.contentHash).toMatch(/^[a-f0-9]{64}$/);
+
+      await request(app)
+        .post("/api/den/x-publishing/approve-and-post-to-x")
+        .send({ storyId: "story-default-1", contentHash: "short-hash" })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_approval_payload"));
+
+      const publishRes = await request(app)
+        .post("/api/den/x-publishing/approve-and-post-to-x")
+        .send({ storyId: "story-default-1", contentHash: preparedRes.body.contentHash })
+        .expect(200);
+      expect(publishRes.body.status).toBe("dry_run_completed");
+
+      const publishedRes = await request(app).get("/api/den/published").expect(200);
+      expect(publishedRes.body.items.length).toBe(1);
+      expect(publishedRes.body.items[0].title).toBe("story-default-1");
+
+      await request(app)
+        .get("/api/media/video/ev-video-01")
+        .expect(200)
+        .expect("Content-Type", /video\/mp4/);
+
+      await request(app)
+        .get("/api/media/video/nonexistent-asset")
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe("media_asset_not_found"));
+    } finally {
+      rmSync(mediaRoot, { recursive: true, force: true });
+    }
   });
 });

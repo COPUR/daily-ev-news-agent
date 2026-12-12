@@ -273,5 +273,34 @@ export function createPasskeyAuthRouter(overrides: PasskeyRouterOverrides = {}) 
     }
   });
 
+  router.post("/auth/passkeys/step-up", async (request, reply) => {
+    try {
+      assertEnabled(dependencies);
+      const session = await dependencies.authorizeRequest(request);
+      if (session.authenticationMethod !== "passkey") {
+        throw routeError(403, "passkey_stepup_required", "Passkey step-up required for privileged operations");
+      }
+      const maxFreshSeconds = Math.min(
+        Math.max(30, Number(process.env.VAULT_STEPUP_FRESHNESS_SECONDS || 300) || 300),
+        300,
+      );
+      const issuedEpochSec = Math.floor(Date.parse(String(session.issuedAt || "")) / 1000);
+      const ageSeconds = Math.floor(Date.now() / 1000) - issuedEpochSec;
+      if (!Number.isFinite(ageSeconds) || ageSeconds < 0 || ageSeconds > maxFreshSeconds) {
+        throw routeError(403, "passkey_stepup_required", "Passkey step-up expired or outside freshness window");
+      }
+      const remaining = Math.max(1, maxFreshSeconds - ageSeconds);
+      reply.setHeader("Cache-Control", "no-store");
+      reply.json({
+        ok: true,
+        authenticationMethod: "passkey",
+        stepUpFreshSeconds: remaining,
+        expiresAt: new Date(Date.now() + remaining * 1000).toISOString(),
+      });
+    } catch (error) {
+      sendPasskeyRouteError(request, reply, error);
+    }
+  });
+
   return router;
 }

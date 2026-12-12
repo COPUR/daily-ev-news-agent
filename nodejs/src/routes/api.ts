@@ -30,6 +30,7 @@ import { parseBooleanQuery, sendError } from "./http.js";
 import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
 import { createXOAuthAdminRouter, createXOAuthCallbackRouter } from "./xOAuth.js";
 import { createSocialVaultRouter } from "./socialVault.js";
+import { createDenWorkspaceRouter } from "./denWorkspace.js";
 import { createPasskeyAuthRouter } from "./passkeyAuth.js";
 import { createLocalOidcDiscoveryRouter, createLocalOidcIssuer } from "../security/localOidcIssuer.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
@@ -111,6 +112,7 @@ export function createApiRouter() {
   router.use(createMetricsRouter());
   router.use(createXOAuthAdminRouter());
   router.use(createSocialVaultRouter());
+  router.use(createDenWorkspaceRouter());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
   router.use("/epdk", createEpdkStationsRouter());
   router.use(createCatalogRouter());
