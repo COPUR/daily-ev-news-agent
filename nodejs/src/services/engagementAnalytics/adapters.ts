@@ -134,9 +134,9 @@ export class InMemoryEngagementStore implements EngagementAnalyticsStorePort {
     return [...this.records.values()].filter((row) => {
       if (filter.platform && row.platform !== filter.platform) return false;
       const rowMs = Date.parse(row.publishedAt);
-      if (fromMs !== null && rowMs < fromMs) return false;
-      if (toMs !== null && rowMs > toMs) return false;
-      return true;
+      const afterFrom = fromMs === null || rowMs >= fromMs;
+      const beforeTo = toMs === null || rowMs <= toMs;
+      return afterFrom && beforeTo;
     });
   }
 }
