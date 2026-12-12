@@ -138,7 +138,9 @@
     "yaml": "^2.9.0"
   },
   "overrides": {
+    "css-what": "8.1.0",
     "glob": "^14.0.9",
-    "minimatch": "^11.0.12"
+    "minimatch": "^11.0.12",
+    "protobufjs": "7.6.6"
   }
 }
