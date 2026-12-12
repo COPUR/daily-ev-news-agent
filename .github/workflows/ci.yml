@@ -54,6 +54,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -111,9 +114,6 @@ jobs:
 
       - name: Verify MongoDB distribution policy
         run: npm run mongo:distribution-policy
-
-      - name: Snapshot anonymous Docker volumes
-        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Start MongoDB replica set
         run: |
@@ -385,14 +385,14 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
       - name: Verify static realm and Compose policy
         run: npm run test:keycloak-dpop-contract
-
-      - name: Snapshot anonymous Docker volumes
-        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Verify real DPoP token and project middleware
         run: |
@@ -425,6 +425,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -432,9 +435,6 @@ jobs:
         run: |
           cp .env.example .env
           sed -i 's/^EVENT_BROKER_GUARDRAIL_MODE=.*/EVENT_BROKER_GUARDRAIL_MODE=strict/' .env
-
-      - name: Snapshot anonymous Docker volumes
-        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Start local Kafka
         run: |
@@ -535,6 +535,10 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        working-directory: nodejs
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         working-directory: nodejs
         run: npm ci --no-audit --no-fund
@@ -557,10 +561,6 @@ jobs:
           docker compose -f docker-compose.mongo-ha.yml config >/dev/null
           kubectl kustomize k8s/overlays/local-mongo-ha >/dev/null
           ./scripts/drill-mongo-ha.sh --dry-run
-
-      - name: Snapshot anonymous Docker volumes
-        working-directory: nodejs
-        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Run live 3-member MongoDB HA drills
         env:

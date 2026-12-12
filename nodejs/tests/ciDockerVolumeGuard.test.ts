@@ -7,6 +7,8 @@ import {
   inspectContainerVolumes,
   isAnonymousVolumeName,
   parseAnonymousVolumeIds,
+  runCli,
+  runDockerCommand,
   snapshotDanglingAnonymousVolumes,
   verifyJobAnonymousVolumes,
   verifyNoLeakedVolumes,
@@ -114,6 +116,49 @@ describe("CI Docker anonymous volume guard", () => {
       expect(leakedReport.leakedDanglingVolumes).toEqual([VOL_B]);
       expect(leakedReport.remainingContainers).toEqual(["mongodb-ci-99-1"]);
       expect(leakedReport.remainingContainerVolumes).toEqual([VOL_C]);
+
+      const logs: string[] = [];
+      const errors: string[] = [];
+      phase = "before";
+      expect(
+        runCli(["snapshot", snapshotPath], {
+          execDocker,
+          log: (msg: string) => logs.push(msg),
+          error: (msg: string) => errors.push(msg),
+        }),
+      ).toBe(0);
+      phase = "clean";
+      expect(
+        runCli(["verify", "--before", snapshotPath, "--containers", "mongodb-ci-99-1"], {
+          execDocker,
+          log: (msg: string) => logs.push(msg),
+          error: (msg: string) => errors.push(msg),
+        }),
+      ).toBe(0);
+      phase = "leaked";
+      expect(
+        runCli(["verify", "--before", snapshotPath, "--containers", "mongodb-ci-99-1"], {
+          execDocker,
+          log: (msg: string) => logs.push(msg),
+          error: (msg: string) => errors.push(msg),
+        }),
+      ).toBe(1);
+      expect(errors.some((e) => e.includes("LEAKED anonymous volumes"))).toBe(true);
+      expect(errors.some((e) => e.includes("REMAINING containers"))).toBe(true);
+      expect(errors.some((e) => e.includes("REMAINING container volumes"))).toBe(true);
+      expect(
+        runCli(["unknown"], {
+          log: (msg: string) => logs.push(msg),
+          error: (msg: string) => errors.push(msg),
+        }),
+      ).toBe(2);
+
+      const spawnRes = runDockerCommand(["--version"], () => ({
+        status: 0,
+        stdout: "Docker version 27.0.0\n",
+        stderr: "",
+      }));
+      expect(spawnRes).toEqual({ ok: true, stdout: "Docker version 27.0.0\n", stderr: "" });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
