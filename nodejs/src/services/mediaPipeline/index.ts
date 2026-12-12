@@ -17,5 +17,12 @@ export function createDefaultMediaPipelineService(workRoot?: string): MediaPipel
 export { MediaPipelineService } from "./service.js";
 export { InvalidMediaRunIdError, parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 export { defaultMediaSettings } from "./defaultSettings.js";
+export {
+  MediaPipelineConfigError,
+  resolveMediaPipelineSettingsFromEnv,
+  validateMediaPipelineSettings,
+  type TtsVoiceMode,
+  type VideoProfileName,
+} from "./config.js";
 export * from "./types.js";
 export type { MediaStageWorker, StageContext } from "./workerPort.js";
