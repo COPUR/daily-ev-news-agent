@@ -252,4 +252,20 @@ describe("OAuth route scope policy", () => {
     expect((await request(privileged.app).get("/system/secrets")).status).toBe(204);
     expect((await request(safeRead.app).get("/articles/page")).status).toBe(204);
   });
+
+  it("maps DEN five-screen workspace and Vault routes to least-privilege OAuth scopes and no-store", async () => {
+    const { requiredOAuthScopesForRequest } = await import("../src/security/oauthDpop.js");
+    const { requiresNoStoreResponse } = await import("../src/security/httpRequestPolicy.js");
+
+    expect(requiredOAuthScopesForRequest("GET", "/api/vault/providers", policy)).toEqual([policy.systemSecretsScope]);
+    expect(requiredOAuthScopesForRequest("PUT", "/api/den/config/schema", policy)).toEqual([policy.systemConfigScope]);
+    expect(requiredOAuthScopesForRequest("GET", "/api/den/pipeline/stories", policy)).toEqual([policy.pipelineOperateScope]);
+    expect(requiredOAuthScopesForRequest("GET", "/api/media/video/vid_1", policy)).toEqual([policy.pipelineOperateScope]);
+    expect(requiredOAuthScopesForRequest("POST", "/api/den/x-publishing/approve-and-post-to-x", policy)).toEqual([
+      policy.newsWriteScope,
+    ]);
+    expect(requiresNoStoreResponse("/api/den/config/schema")).toBe(true);
+    expect(requiresNoStoreResponse("/api/media/video/vid_1")).toBe(true);
+    expect(requiresNoStoreResponse("/api/vault/providers")).toBe(true);
+  });
 });

@@ -196,9 +196,27 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
           expect(body.tr_grounding_enabled).toBe(false);
         });
 
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({ poll_hours: true })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_poll_hours"));
+
+      await request(app)
+        .put("/api/den/config/schema")
+        .send({ min_sources: 2.5 })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_min_sources"));
+
       const storiesRes = await request(app).get("/api/den/pipeline/stories").expect(200);
       expect(Array.isArray(storiesRes.body.stories)).toBe(true);
       expect(Array.isArray(storiesRes.body.stages)).toBe(true);
+
+      await request(app)
+        .post("/api/den/x-publishing/prepare")
+        .send({ storyId: "story-bad-url", sourceUrl: "javascript:alert(1)" })
+        .expect(400)
+        .expect(({ body }) => expect(body.code).toBe("invalid_source_url"));
 
       await request(app)
         .post("/api/den/x-publishing/prepare")
@@ -206,11 +224,27 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
         .expect(400)
         .expect(({ body }) => expect(body.code).toBe("invalid_story_id"));
 
+      await request(app)
+        .post("/api/den/x-publishing/approve-and-post-to-x")
+        .send({ storyId: "never-prepared", contentHash: "b".repeat(64) })
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe("draft_not_found"));
+
       const preparedRes = await request(app)
         .post("/api/den/x-publishing/prepare")
-        .send({ storyId: "story-default-1" })
+        .send({
+          storyId: "story-default-1",
+          sourceUrl: "https://example.com/rdw-notice",
+          mainPostText: "Resmi kaynak bağlantısı eklendi.",
+        })
         .expect(200);
       expect(preparedRes.body.contentHash).toMatch(/^[a-f0-9]{64}$/);
+
+      await request(app)
+        .post("/api/den/x-publishing/approve-and-post-to-x")
+        .send({ storyId: "story-default-1", contentHash: "c".repeat(64) })
+        .expect(409)
+        .expect(({ body }) => expect(body.code).toBe("content_hash_mismatch"));
 
       await request(app)
         .post("/api/den/x-publishing/approve-and-post-to-x")
@@ -224,9 +258,17 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
         .expect(200);
       expect(publishRes.body.status).toBe("dry_run_completed");
 
+      const repeatRes = await request(app)
+        .post("/api/den/x-publishing/approve-and-post-to-x")
+        .send({ storyId: "story-default-1", contentHash: preparedRes.body.contentHash })
+        .expect(200);
+      expect(repeatRes.body.publishedId).toBe(publishRes.body.publishedId);
+
       const publishedRes = await request(app).get("/api/den/published").expect(200);
       expect(publishedRes.body.items.length).toBe(1);
       expect(publishedRes.body.items[0].title).toBe("story-default-1");
+      expect(publishedRes.body.items[0].replyUrl).toBe("https://example.com/rdw-notice");
+      expect(publishedRes.body.items[0].contentHash).toBe(preparedRes.body.contentHash);
 
       await request(app)
         .get("/api/media/video/ev-video-01")

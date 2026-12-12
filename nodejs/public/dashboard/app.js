@@ -189,9 +189,9 @@ function applyVersionStudioLayout(layout) {
 function activateTab(tabName) {
   tabs.forEach((item) => item.classList.toggle("active", item.dataset.tab === tabName));
   tabSections.forEach((section) => section.classList.toggle("active", section.id === `tab-${tabName}`));
-  document.querySelectorAll(".workspace-tablist [data-workspace]").forEach((btn) => {
+  document.querySelectorAll(".workspace-tablist [data-workspace]").forEach((btn, idx) => {
     btn.setAttribute("aria-selected", "false");
-    btn.setAttribute("tabindex", "-1");
+    btn.setAttribute("tabindex", idx === 0 ? "0" : "-1");
   });
   document.querySelectorAll(".workspace-panel").forEach((panel) => {
     panel.hidden = true;
@@ -1191,8 +1191,11 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/vault/providers"
     || cleanPath.startsWith("/vault/")
     || cleanPath === "/den/config/schema"
+    || cleanPath === "/den/pipeline/stories"
+    || cleanPath.startsWith("/den/pipeline/")
     || cleanPath.startsWith("/den/x-publishing/")
     || cleanPath === "/den/published"
+    || cleanPath.startsWith("/media/video/")
     || cleanPath === "/auth/passkeys/step-up"
     || cleanPath === "/auth/passkeys"
     || (cleanPath.startsWith("/auth/passkeys/")
@@ -9123,7 +9126,75 @@ const workspaceState = {
   selectedStoryId: null,
   preparedDraft: null,
   configActionSeq: 0,
+  videoObjectUrl: null,
 };
+
+function syncWorkspaceModeBadges(publisherMode) {
+  const isLive = publisherMode === "live";
+  const globalBadge = document.getElementById("wsGlobalModeBadge");
+  const cfgBadge = document.getElementById("wsConfigDryRunBadge");
+  const hitlBadge = document.getElementById("wsHitlModeBanner");
+  [globalBadge, hitlBadge].forEach((badge) => {
+    if (!badge) return;
+    badge.textContent = isLive ? "LIVE" : "DRY RUN";
+    badge.classList.toggle("status-dry-run", !isLive);
+  });
+  if (cfgBadge) {
+    cfgBadge.textContent = isLive ? "Canlı Yayın Etkin (LIVE)" : "Güvenli Prova (Dry-Run)";
+    cfgBadge.classList.toggle("status-dry-run", !isLive);
+  }
+}
+
+async function performPasskeyStepUp() {
+  try {
+    return await fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+  } catch (error) {
+    const status = Number(error?.httpStatus || 0);
+    const code = String(error?.apiCode || "");
+    if (status !== 401 && status !== 403 && code !== "passkey_stepup_required" && code !== "auth_required") {
+      throw error;
+    }
+    await loginWithPasskey();
+    return fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+  }
+}
+
+async function loadAuthenticatedVideoAsset(videoEl, assetId, videoMeta, summaryText) {
+  const statusEl = document.getElementById("wsPipelineStatus");
+  if (!trustedApiBase) return;
+  if (workspaceState.videoObjectUrl) {
+    URL.revokeObjectURL(workspaceState.videoObjectUrl);
+    workspaceState.videoObjectUrl = null;
+  }
+  const path = `/api/media/video/${encodeURIComponent(String(assetId))}`;
+  const targetUrl = trustedApiRequestUrl(trustedApiBase, path);
+  const headers = {};
+  if (isInternalProtectedPath(path) && hasActiveInternalAuthSession(state.internalAuth)) {
+    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+    if (state.authPolicy?.oauthDpopEnabled) {
+      headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    }
+  }
+  try {
+    const response = await fetch(targetUrl, { headers });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    workspaceState.videoObjectUrl = objectUrl;
+    videoEl.setAttribute("src", objectUrl);
+    if (videoMeta) videoMeta.textContent = summaryText;
+  } catch (error) {
+    videoEl.removeAttribute("src");
+    if (videoMeta) {
+      videoMeta.textContent = `${summaryText} | Video yüklenemedi (${String(error instanceof Error ? error.message : error)})`;
+    }
+    if (statusEl) {
+      statusEl.textContent = `Video akışı kimlik doğrulaması bekliyor: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  }
+}
 
 function applyDashboardTheme(theme) {
   const normalized = theme === "dark" ? "dark" : "light";
@@ -9194,6 +9265,7 @@ async function refreshWorkspaceConfig() {
     if (pollEl && cfg.poll_hours !== undefined) pollEl.value = String(cfg.poll_hours);
     if (noteEl && typeof cfg.note === "string" && document.activeElement !== noteEl) noteEl.value = cfg.note;
     if (dryToggleEl) dryToggleEl.checked = cfg.publisher_mode !== "live";
+    syncWorkspaceModeBadges(cfg.publisher_mode);
     if (verBadge && cfg.version) verBadge.textContent = `Sürüm: ${String(cfg.version)}`;
     if (statusEl && workspaceState.configActionSeq === loadSeq) statusEl.textContent = "Sır dışı yapılandırma yüklendi.";
   } catch (error) {
@@ -9275,12 +9347,15 @@ function selectWorkspaceStory(storyId) {
   }
   if (videoWrap && videoEl) {
     if (story.videoAssetId) {
-      videoEl.setAttribute("src", `/api/media/video/${encodeURIComponent(String(story.videoAssetId))}`);
+      const summaryText = `Süre: ${Number(story.voiceDurationSec || 0)} sn | Metadata: ${story.metadataStripped ? "Temizlendi" : "Bekliyor"}`;
       videoWrap.hidden = false;
-      if (videoMeta) {
-        videoMeta.textContent = `Süre: ${Number(story.voiceDurationSec || 0)} sn | Metadata: ${story.metadataStripped ? "Temizlendi" : "Bekliyor"}`;
-      }
+      if (videoMeta) videoMeta.textContent = summaryText;
+      void loadAuthenticatedVideoAsset(videoEl, story.videoAssetId, videoMeta, summaryText);
     } else {
+      if (workspaceState.videoObjectUrl) {
+        URL.revokeObjectURL(workspaceState.videoObjectUrl);
+        workspaceState.videoObjectUrl = null;
+      }
       videoEl.removeAttribute("src");
       videoWrap.hidden = true;
     }
@@ -9571,10 +9646,11 @@ function bindWorkspaceNavigation() {
         tr_grounding_enabled: Boolean(document.getElementById("wsCfgTrGrounding")?.checked),
         note: noteValue,
       };
-      await fetchJson("/api/den/config/schema", {
+      const saved = await fetchJson("/api/den/config/schema", {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      syncWorkspaceModeBadges(saved?.publisher_mode);
       if (statusEl) statusEl.textContent = "Sır dışı yapılandırma kaydedildi.";
     } catch (error) {
       if (statusEl) statusEl.textContent = `Yapılandırma reddedildi: ${String(error instanceof Error ? error.message : error)}`;
@@ -9585,8 +9661,19 @@ function bindWorkspaceNavigation() {
   document.getElementById("wsPipelineRefreshBtn")?.addEventListener("click", () => {
     void refreshWorkspacePipeline();
   });
-  document.getElementById("wsPipelineRunBtn")?.addEventListener("click", () => {
-    void refreshWorkspacePipeline();
+  document.getElementById("wsPipelineRunBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsPipelineStatus");
+    if (statusEl) statusEl.textContent = "Haber hattı çalıştırma isteği gönderiliyor...";
+    try {
+      await fetchJson("/api/pipeline/run", {
+        method: "POST",
+        body: JSON.stringify({ trigger: "manual" }),
+      });
+      if (statusEl) statusEl.textContent = "Haber hattı çalıştırıldı; aşamalar güncelleniyor.";
+      await refreshWorkspacePipeline();
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Hat başlatılamadı: ${String(error instanceof Error ? error.message : error)}`;
+    }
   });
   document.getElementById("wsPipelineToHitlBtn")?.addEventListener("click", () => {
     const selectEl = document.getElementById("wsHitlStorySelect");
@@ -9651,7 +9738,7 @@ function bindWorkspaceNavigation() {
   document.getElementById("wsHitlUnlockPasskeyBtn")?.addEventListener("click", async () => {
     const statusEl = document.getElementById("wsHitlStatus");
     try {
-      const stepRes = await fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+      const stepRes = await performPasskeyStepUp();
       updateStepUpUi(stepRes);
       if (statusEl) statusEl.textContent = "Passkey adım-onayı açıldı.";
     } catch (error) {
@@ -9693,7 +9780,7 @@ function bindWorkspaceNavigation() {
   document.getElementById("wsVaultStepUpBtn")?.addEventListener("click", async () => {
     const statusEl = document.getElementById("wsVaultActionStatus");
     try {
-      const stepRes = await fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+      const stepRes = await performPasskeyStepUp();
       updateStepUpUi(stepRes);
       if (statusEl) statusEl.textContent = "Passkey adım-onayı doğrulandı.";
     } catch (error) {
@@ -9704,6 +9791,15 @@ function bindWorkspaceNavigation() {
     const statusEl = document.getElementById("wsVaultActionStatus");
     try {
       const connectRes = await fetchJson("/api/vault/providers/x/connect", { method: "POST" });
+      const rawAuthUrl = String(connectRes?.authorizationUrl || "").trim();
+      if (rawAuthUrl) {
+        const parsedAuthUrl = new URL(rawAuthUrl);
+        if (parsedAuthUrl.protocol === "https:" && ["x.com", "twitter.com"].includes(parsedAuthUrl.hostname)) {
+          window.location.assign(parsedAuthUrl.toString());
+          return;
+        }
+        throw new Error("Geçersiz X OAuth yetkilendirme adresi.");
+      }
       if (connectRes?.state) {
         await fetchJson("/api/vault/providers/x/callback", {
           method: "POST",

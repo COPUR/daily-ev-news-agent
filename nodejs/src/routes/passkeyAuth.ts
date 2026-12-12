@@ -280,9 +280,12 @@ export function createPasskeyAuthRouter(overrides: PasskeyRouterOverrides = {}) 
       if (session.authenticationMethod !== "passkey") {
         throw routeError(403, "passkey_stepup_required", "Passkey step-up required for privileged operations");
       }
+      const configuredFreshness = Number(
+        process.env.VAULT_STEPUP_FRESHNESS_SECONDS ?? env.VAULT_STEPUP_FRESHNESS_SECONDS,
+      );
       const maxFreshSeconds = Math.min(
-        Math.max(30, Number(process.env.VAULT_STEPUP_FRESHNESS_SECONDS || 300) || 300),
         300,
+        Math.max(30, Number.isFinite(configuredFreshness) ? configuredFreshness : env.VAULT_STEPUP_FRESHNESS_SECONDS),
       );
       const issuedEpochSec = Math.floor(Date.parse(String(session.issuedAt || "")) / 1000);
       const ageSeconds = Math.floor(Date.now() / 1000) - issuedEpochSec;

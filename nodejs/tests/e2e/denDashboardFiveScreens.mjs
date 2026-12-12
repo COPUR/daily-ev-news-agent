@@ -36,6 +36,7 @@ async function createFixtureServer() {
   let stepUpIssuedAt = 0;
   let prepareCalls = 0;
   let approvePostCalls = 0;
+  let pipelineRunCalls = 0;
   let xConnected = false;
   let lastUsedAt = null;
   let tokenVersion = 0;
@@ -157,11 +158,16 @@ async function createFixtureServer() {
     });
   });
 
+  app.post("/api/pipeline/run", (_req, res) => {
+    pipelineRunCalls += 1;
+    res.json({ ok: true, status: "queued", commandId: "cmd_e2e_1" });
+  });
+
   app.post("/api/den/x-publishing/approve-and-post-to-x", (_req, res) => {
-    approvePostCalls += 1;
     if (stepUpIssuedAt === 0) {
       return res.status(403).json({ detail: "Passkey required", code: "passkey_stepup_required" });
     }
+    approvePostCalls += 1;
     return res.json({
       status: "dry_run_completed",
       mode: "dry-run",
@@ -233,12 +239,21 @@ async function createFixtureServer() {
       return res.status(403).json({ detail: "Passkey step-up required", code: "passkey_stepup_required" });
     }
     pendingState = "pkce_state_fixture_123456";
-    // Return fake PKCE authorizationUrl for UI/callback smoke without contacting external x.com
+    // Return local fixture state without triggering external navigation to x.com
     return res.json({
       providerId: "x",
-      authorizationUrl: `https://x.com/i/oauth2/authorize?state=${pendingState}`,
       state: pendingState,
     });
+  });
+
+  app.post("/api/vault/providers/x/refresh", (_req, res) => {
+    if (!stepUpIssuedAt) {
+      return res.status(403).json({ detail: "Passkey step-up required", code: "passkey_stepup_required" });
+    }
+    tokenVersion += 1;
+    lastUsedAt = "2026-12-07T08:15:00.000Z";
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ provider: "x", status: "active", activeTokenVersion: tokenVersion });
   });
 
   app.post("/api/vault/providers/x/callback", (req, res) => {
@@ -288,7 +303,7 @@ async function createFixtureServer() {
   return {
     server,
     baseUrl: `http://127.0.0.1:${addr.port}`,
-    getCounters: () => ({ prepareCalls, approvePostCalls }),
+    getCounters: () => ({ prepareCalls, approvePostCalls, pipelineRunCalls }),
     canarySecrets: [canaryAccessToken, canaryRefreshToken],
   };
 }
@@ -343,6 +358,7 @@ async function run() {
       await tablist.getByRole("tab", { name: label }).waitFor({ state: "visible" });
     }
     const firstTab = page.locator("#ws-tab-config");
+    assert.equal(await firstTab.getAttribute("tabindex"), "0", "First workspace tab must be keyboard-reachable via Tab on load");
     await firstTab.focus();
     await page.keyboard.press("ArrowRight");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "ws-tab-pipeline");
@@ -352,6 +368,7 @@ async function run() {
     // S2-config-secret-guard
     await page.click("#ws-tab-config");
     await page.waitForSelector("#ws-panel-config:not([hidden])");
+    assert.equal(await page.isDisabled("#wsCfgDryRunToggle"), true, "Dry-run toggle reflects read-only env mode");
     await page.fill("#wsCfgCustomNote", "sk-live-secret-1234567890");
     await page.click("#wsCfgSaveBtn");
     await page.waitForFunction(() => {
@@ -363,11 +380,16 @@ async function run() {
     await page.click("#ws-tab-pipeline");
     await page.waitForSelector("#ws-panel-pipeline:not([hidden])");
     assert.equal(await page.locator("#wsPipelineStepper li.ws-step").count(), 6);
+    await page.click("#wsPipelineRunBtn");
     await page.waitForSelector("#wsPipelineStoryList button");
+    if (fixture) {
+      assert.equal(fixture.getCounters().pipelineRunCalls >= 1, true, "Hattı Başlat should invoke POST /api/pipeline/run");
+    }
     await page.locator("#wsPipelineStoryList button").first().click();
     await page.waitForFunction(() => {
       const video = document.querySelector("#wsPipelineVideoPlayer");
-      return video && String(video.getAttribute("src") || "").startsWith("/api/media/video/");
+      const src = String(video?.getAttribute("src") || "");
+      return src.startsWith("blob:") || src.startsWith("/api/media/video/");
     });
 
     // S4-hitl-prepare-does-not-post-and-approve-dry-run
@@ -380,6 +402,25 @@ async function run() {
     });
     if (fixture) {
       assert.equal(fixture.getCounters().approvePostCalls, 0, "Prepare must never call approve-and-post-to-x");
+    }
+    await page.check("#wsHitlConfirmCheckbox");
+    await page.click("#wsHitlApprovePublishBtn");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsHitlStatus");
+      return el && /Passkey required|Yayın onayı bekliyor/i.test(el.textContent || "");
+    });
+    await page.click("#wsHitlUnlockPasskeyBtn");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsHitlStatus");
+      return el && /adım-onayı açıldı/i.test(el.textContent || "");
+    });
+    await page.click("#wsHitlApprovePublishBtn");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsHitlStatus");
+      return el && /dry_run_completed/i.test(el.textContent || "");
+    });
+    if (fixture) {
+      assert.equal(fixture.getCounters().approvePostCalls, 1, "HITL approve must complete once after step-up");
     }
 
     // S5-published-ledger-and-spend-breaker
@@ -406,6 +447,16 @@ async function run() {
     await page.waitForFunction(() => {
       const el = document.querySelector("#wsVaultXStatusBadge");
       return el && /Bağlı|Aktif/i.test(el.textContent || "");
+    });
+    await page.click("#wsVaultXRefreshBtn");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsVaultActionStatus");
+      return el && /döndürüldü/i.test(el.textContent || "");
+    });
+    await page.click("#wsVaultXRevokeBtn");
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsVaultXStatusBadge");
+      return el && /Bağlı Değil/i.test(el.textContent || "");
     });
     if (fixture) {
       const domText = await page.evaluate(() => document.body.innerText);

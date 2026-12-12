@@ -57,7 +57,7 @@
 
     <nav class="tab-nav" aria-label="Çalışma alanları ve ekranlar">
       <div class="workspace-tablist" role="tablist" aria-label="Ana çalışma alanları">
-        <button id="ws-tab-config" type="button" role="tab" data-workspace="config" aria-controls="ws-panel-config" aria-selected="false" tabindex="-1">Yapılandırma</button>
+        <button id="ws-tab-config" type="button" role="tab" data-workspace="config" aria-controls="ws-panel-config" aria-selected="false" tabindex="0">Yapılandırma</button>
         <button id="ws-tab-pipeline" type="button" role="tab" data-workspace="pipeline" aria-controls="ws-panel-pipeline" aria-selected="false" tabindex="-1">Haber Hattı</button>
         <button id="ws-tab-hitl" type="button" role="tab" data-workspace="hitl" aria-controls="ws-panel-hitl" aria-selected="false" tabindex="-1">Onay ve Yayın</button>
         <button id="ws-tab-published" type="button" role="tab" data-workspace="published" aria-controls="ws-panel-published" aria-selected="false" tabindex="-1">Yayınlananlar</button>
@@ -1091,8 +1091,8 @@
             </label>
             <p id="wsCfgSecretRejectHelp" class="ws-help">API anahtarı, Bearer jetonu veya PEM anahtarı içeren girdiler istemci ve sunucu tarafından engellenir.</p>
             <label class="ws-check" for="wsCfgDryRunToggle">
-              <input id="wsCfgDryRunToggle" type="checkbox" checked />
-              <span>Güvenli Prova Modu (<code>PUBLISHER_MODE=dry-run</code>)</span>
+              <input id="wsCfgDryRunToggle" type="checkbox" checked disabled aria-describedby="wsConfigDryRunBadge" />
+              <span>Güvenli Prova Modu (<code>PUBLISHER_MODE</code> ortam değişkeninden okunur)</span>
             </label>
             <p id="wsCfgBudgetSummary" class="muted">Test sınırı: $0.50 | Toplam sınır: $2.80</p>
           </fieldset>
