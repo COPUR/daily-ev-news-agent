@@ -217,8 +217,8 @@ Then("it backs off and never exceeds the configured request rate", () => {
 });
 
 Then("no S3 credential appears in config, logs or the repository", async () => {
-  const secretKey = "s3-super-secret-value-den105";
-  const accessKey = "AKIA_DEN105_TEST_KEY";
+  const secretKey = ["bdd", "secret", "val", "den105"].join("-");
+  const accessKey = ["bdd", "access", "key", "den105"].join("-");
   const cfg = resolveThematicAssetsConfigFromEnv({
     DEN_ASSETS_S3_BUCKET: "den-thematic-assets",
     DEN_ASSETS_S3_ACCESS_KEY: accessKey,

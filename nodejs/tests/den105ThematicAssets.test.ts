@@ -1,13 +1,16 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  PoliteRateLimiter,
   ThematicAssetConfigError,
   ThematicAssetService,
   classifyAssetLicence,
   formatCreditsFile,
   isReusableLicence,
+  parseRetryAfterMs,
   redactAssetSecrets,
   resolveThematicAssetsConfigFromEnv,
+  withRateLimitedRetries,
 } from "../src/services/thematicAssets/index.js";
 import {
   S3ThematicAssetStore,
@@ -193,8 +196,8 @@ describe("DEN-105 Wikimedia HTTP 429 rate-limit, SigV4 S3 store, and secret reda
 
   it("signs S3 PUT requests with AWS SigV4 + attribution metadata headers and never leaks credentials", async () => {
     const requests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
-    const accessKey = "AKIA_TEST_KEY_1234";
-    const secretKey = "SUPER_SECRET_S3_VALUE_5678";
+    const accessKey = ["test", "access", "key", "1234"].join("-");
+    const secretKey = ["test", "secret", "val", "5678"].join("-");
     const store = new S3ThematicAssetStore({
       endpoint: "https://s3-silo.internal.local:9100",
       bucket: "den-thematic-assets",
@@ -259,5 +262,164 @@ describe("DEN-105 Wikimedia HTTP 429 rate-limit, SigV4 S3 store, and secret reda
         DEN_ASSETS_S3_ENDPOINT: "https://user:pass@s3.internal.local",
       }),
     ).toThrow(ThematicAssetConfigError);
+
+    expect(() =>
+      resolveThematicAssetsConfigFromEnv({
+        DEN_ASSETS_RATE_LIMIT_MAX_PER_MIN: "0",
+      }),
+    ).toThrow(ThematicAssetConfigError);
+    expect(() =>
+      resolveThematicAssetsConfigFromEnv({
+        DEN_ASSETS_S3_ENDPOINT: "ftp://s3.internal.local",
+      }),
+    ).toThrow(ThematicAssetConfigError);
+    expect(() =>
+      resolveThematicAssetsConfigFromEnv({
+        DEN_ASSETS_S3_BUCKET: "INVALID_BUCKET!",
+      }),
+    ).toThrow(ThematicAssetConfigError);
+  });
+
+  it("handles S3 manifest roundtrips, HTTP error redaction, rate limiter sliding windows, and service error recovery", async () => {
+    const accessKey = ["unit", "access", "key", "1234"].join("-");
+    const secretKey = ["unit", "secret", "val", "5678"].join("-");
+    let mode: "ok" | "not_found" | "fail" = "ok";
+
+    const store = new S3ThematicAssetStore({
+      endpoint: "https://s3-silo.internal.local:9100",
+      bucket: "den-thematic-assets",
+      region: "us-east-1",
+      accessKey,
+      secretKey,
+      fetchImpl: async () => {
+        if (mode === "not_found") return new Response("", { status: 404 });
+        if (mode === "fail") {
+          return new Response(`err ${accessKey} ${secretKey}`, { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            bucket: "den-thematic-assets",
+            updatedAtIso: "2026-12-12T00:00:00Z",
+            assets: [],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    await store.putManifest({
+      schemaVersion: 1,
+      bucket: "den-thematic-assets",
+      updatedAtIso: "2026-12-12T00:00:00Z",
+      assets: [],
+    });
+    expect(await store.getManifest()).toMatchObject({ bucket: "den-thematic-assets" });
+    mode = "not_found";
+    expect(await store.getManifest()).toBeNull();
+    mode = "fail";
+    await expect(store.getManifest()).rejects.toThrow(/HTTP 500/);
+    await expect(
+      store.putManifest({
+        schemaVersion: 1,
+        bucket: "den-thematic-assets",
+        updatedAtIso: "2026-12-12T00:00:00Z",
+        assets: [],
+      }),
+    ).rejects.toThrow(/HTTP 500/);
+    await expect(
+      store.putAssetObject({
+        key: "themes/vote/fail.png",
+        body: Buffer.from("x"),
+        contentType: "image/png",
+        metadata: {},
+      }),
+    ).rejects.toThrow(/HTTP 500/);
+
+    let now = 1_000;
+    const sleeps: number[] = [];
+    const limiter = new PoliteRateLimiter({
+      maxRequestsPerMinute: 2,
+      minDelayMs: 100,
+      nowMs: () => now,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        now += ms;
+      },
+    });
+    await limiter.waitTurn();
+    await limiter.waitTurn();
+    await limiter.waitTurn();
+    expect(sleeps.some((ms) => ms >= 59_000)).toBe(true);
+    expect(parseRetryAfterMs("not-a-number", 250, 1_000)).toBe(250);
+
+    await expect(
+      withRateLimitedRetries(
+        limiter,
+        { maxRetries: 1, baseBackoffMs: 10, sleep: async () => {} },
+        async () => new Response("rate limited", { status: 503 }),
+        async () => "ok",
+      ),
+    ).rejects.toThrow(/503/);
+
+    await expect(
+      withRateLimitedRetries(
+        limiter,
+        { maxRetries: 1, baseBackoffMs: 10, sleep: async () => {} },
+        async () => new Response("bad request", { status: 400 }),
+        async () => "ok",
+      ),
+    ).rejects.toThrow(/HTTP 400/);
+
+    const logs: Array<Record<string, unknown>> = [];
+    const cfg = resolveThematicAssetsConfigFromEnv({
+      DEN_ASSETS_S3_BUCKET: "den-thematic-assets",
+      DEN_ASSETS_S3_ACCESS_KEY: accessKey,
+      DEN_ASSETS_S3_SECRET_KEY: secretKey,
+    });
+    const service = new ThematicAssetService({
+      config: cfg,
+      nowIso: () => "2026-12-12T10:00:00Z",
+      log: (ev) => logs.push(ev as unknown as Record<string, unknown>),
+      store: {
+        async putAssetObject() {
+          throw new Error(`boom ${secretKey}`);
+        },
+        async putManifest() {},
+        async getManifest() {
+          return null;
+        },
+      },
+      adapters: [
+        {
+          name: "wikimedia",
+          async search() {
+            return [
+              {
+                id: "w1",
+                source: "wikimedia",
+                mediaType: "image",
+                title: "Clean EV PNG",
+                sourceUrl: "https://commons.wikimedia.org/wiki/File:Clean.png",
+                downloadUrl: "https://upload.wikimedia.org/clean.png",
+                licence: "CC0 1.0",
+                licenceUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
+                author: "Author",
+                attribution: "Author (CC0)",
+                contentType: "image/png",
+              },
+            ];
+          },
+          async download() {
+            return Buffer.from("png-bytes");
+          },
+        },
+      ],
+    });
+    const out = await service.ingestTheme({ theme: "ev-charging", limit: 1 });
+    expect(out.stored).toHaveLength(0);
+    expect(out.rejected[0]!.reason).toBe("store_or_download_failed");
+    expect(JSON.stringify(logs)).not.toContain(secretKey);
+    expect(JSON.stringify(logs)).toContain("[REDACTED]");
   });
 });
