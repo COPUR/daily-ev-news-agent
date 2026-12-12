@@ -18,9 +18,34 @@ export { MediaPipelineService } from "./service.js";
 export { InvalidMediaRunIdError, parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 export { defaultMediaSettings } from "./defaultSettings.js";
 export {
+  BackgroundCompositingError,
+  DEFAULT_SHORTS_SAFE_ZONE,
+  assertOverlayBoxesInsideSafeZone,
+  buildShortCompositingPlan,
+  computeSafeZoneRect,
+  scaleSafeZoneInsets,
+  selectThemeBackground,
+  type BackgroundCompositingErrorCode,
+  type BackgroundMotionEffect,
+  type BoundingBox,
+  type BuildShortCompositingInput,
+  type CompositingOverlay,
+  type CompositingOverlayKind,
+  type CompositingSegmentPlan,
+  type KenBurnsParams,
+  type RenditionSpec,
+  type SafeZoneRect,
+  type SelectedThemeBackground,
+  type ShortCompositingInput,
+  type ShortCompositingPlan,
+  type StoryCompositingSegmentInput,
+} from "./compositing.js";
+export {
   MediaPipelineConfigError,
   resolveMediaPipelineSettingsFromEnv,
   validateMediaPipelineSettings,
+  type BackgroundPreferMode,
+  type SafeZoneInsets,
   type TtsVoiceMode,
   type VideoProfileName,
 } from "./config.js";

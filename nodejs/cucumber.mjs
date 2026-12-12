@@ -9,6 +9,7 @@ export default {
     "tests/acceptance/steps/den_media_config.steps.ts",
     "tests/acceptance/steps/den_vault.steps.ts",
     "tests/acceptance/steps/den_105_thematic_assets.steps.ts",
+    "tests/acceptance/steps/den_106_background_compositing.steps.ts",
   ],
   format: [
     "progress",

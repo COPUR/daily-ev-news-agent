@@ -33,7 +33,14 @@ export const defaultMediaSettings: MediaPipelineSettings = {
             video_profile: { active: "shorts_9x16", hard_cap_s: 45, strip_metadata: true },
             loudness: { target_lufs: -14, true_peak_limit_dbtp: -1.5 },
             audio_qa: { pad_pre_ms: 120, pad_post_ms: 180, crossfade_ms: 30, max_atempo: 1.03 },
-            background: { enabled: true, prefer: "video", darken: 0.55 },
+            background: {
+              enabled: true,
+              prefer: "video",
+              darken: 0.55,
+              ken_burns: { zoom_start: 1.0, zoom_end: 1.12, pan: "center" },
+              safe_zone: { left: 120, right: 192, top: 240, bottom: 470 },
+              renditions: ["shorts_9x16", "x_portrait_720x1280"],
+            },
           },
         },
         voice: {
