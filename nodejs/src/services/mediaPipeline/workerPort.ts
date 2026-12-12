@@ -1,3 +1,4 @@
+import type { ShortCompositingPlan } from "./compositing.js";
 import type { MediaPipelineSettings, MediaPipelineStageName, MediaStageResult } from "./types.js";
 
 export interface StageContext {
@@ -6,6 +7,7 @@ export interface StageContext {
   settings: MediaPipelineSettings;
   seed?: string;
   previous: Record<string, MediaStageResult>;
+  compositingPlan?: ShortCompositingPlan;
 }
 
 export interface MediaStageWorker {

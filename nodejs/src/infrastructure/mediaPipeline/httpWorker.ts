@@ -41,7 +41,12 @@ export class HttpMediaStageWorker implements MediaStageWorker {
       response = await this.fetchImpl(`${this.baseUrl}/stages/${encodeURIComponent(stage)}`, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ runId: ctx.runId, settings: ctx.settings, seed: ctx.seed }),
+        body: JSON.stringify({
+          runId: ctx.runId,
+          settings: ctx.settings,
+          seed: ctx.seed,
+          ...(ctx.compositingPlan ? { compositingPlan: ctx.compositingPlan } : {}),
+        }),
         redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
       });

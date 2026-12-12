@@ -3,7 +3,15 @@ import { defaultMediaSettings } from "./defaultSettings.js";
 import type { MediaPipelineSettings } from "./types.js";
 
 export type TtsVoiceMode = "default" | "clone";
+export type BackgroundPreferMode = "video" | "photo";
 export type VideoProfileName = "shorts_9x16" | "x_portrait_720x1280" | "landscape_16x9";
+
+export interface SafeZoneInsets {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
 
 const VIDEO_PROFILES: Record<VideoProfileName, { width: number; height: number; fps: number }> = {
   shorts_9x16: { width: 1080, height: 1920, fps: 30 },
@@ -17,6 +25,9 @@ const BOUNDS = {
   hardCapSeconds: { min: 10, max: 180, integer: true },
   targetLufs: { min: -24, max: -9, integer: false },
   truePeakDbtp: { min: -6, max: -0.5, integer: false },
+  darken: { min: 0, max: 0.95, integer: false },
+  kenBurnsZoom: { min: 1.0, max: 1.5, integer: false },
+  safeZoneInset: { min: 0, max: 960, integer: true },
 } as const;
 
 export class MediaPipelineConfigError extends Error {
@@ -174,6 +185,65 @@ export function resolveMediaPipelineSettingsFromEnv(
     "DEN_VIDEO_MEDIA__CONFIG__LOUDNESS__TRUE_PEAK_LIMIT_DBTP",
   );
 
+  const backgroundEnabled = parseBool(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__ENABLED,
+    true,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__ENABLED",
+  );
+  const rawPrefer = String(
+    firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__PREFER) ?? "video",
+  )
+    .trim()
+    .toLowerCase();
+  if (rawPrefer !== "video" && rawPrefer !== "photo") {
+    throw new MediaPipelineConfigError("DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__PREFER must be 'video' or 'photo'");
+  }
+  const backgroundDarken = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__DARKEN,
+    0.55,
+    BOUNDS.darken,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__DARKEN",
+  );
+  const kenBurnsZoomStart = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__KEN_BURNS_ZOOM_START,
+    1.0,
+    BOUNDS.kenBurnsZoom,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__KEN_BURNS_ZOOM_START",
+  );
+  const kenBurnsZoomEnd = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__KEN_BURNS_ZOOM_END,
+    1.12,
+    BOUNDS.kenBurnsZoom,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__KEN_BURNS_ZOOM_END",
+  );
+  const kenBurnsPan = String(
+    firstNonEmptyEnv(source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__KEN_BURNS_PAN) ?? "center",
+  ).trim() || "center";
+  const safeZoneLeft = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_LEFT,
+    120,
+    BOUNDS.safeZoneInset,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_LEFT",
+  );
+  const safeZoneRight = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_RIGHT,
+    192,
+    BOUNDS.safeZoneInset,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_RIGHT",
+  );
+  const safeZoneTop = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_TOP,
+    240,
+    BOUNDS.safeZoneInset,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_TOP",
+  );
+  const safeZoneBottom = parseEnvBoundedNumber(
+    source.DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_BOTTOM,
+    470,
+    BOUNDS.safeZoneInset,
+    "DEN_VIDEO_MEDIA__CONFIG__BACKGROUND__SAFE_ZONE_BOTTOM",
+  );
+
   const forbiddenTerms = String(source.DEN_EDITORIAL_ANONYMITY_FORBIDDEN_TERMS ?? "")
     .split(",")
     .map((term) => term.trim())
@@ -196,6 +266,23 @@ export function resolveMediaPipelineSettingsFromEnv(
   settings.domains.media.screens.config.features.loudness = {
     target_lufs: targetLufs,
     true_peak_limit_dbtp: truePeakLimitDbtp,
+  };
+  settings.domains.media.screens.config.features.background = {
+    enabled: backgroundEnabled,
+    prefer: rawPrefer,
+    darken: backgroundDarken,
+    ken_burns: {
+      zoom_start: kenBurnsZoomStart,
+      zoom_end: kenBurnsZoomEnd,
+      pan: kenBurnsPan,
+    },
+    safe_zone: {
+      left: safeZoneLeft,
+      right: safeZoneRight,
+      top: safeZoneTop,
+      bottom: safeZoneBottom,
+    },
+    renditions: ["shorts_9x16", "x_portrait_720x1280"],
   };
   settings.domains.media.screens.voice.features.tts_voice = {
     ...settings.domains.media.screens.voice.features.tts_voice,
@@ -230,6 +317,36 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
   const loudness = settings.domains?.media?.screens?.config?.features?.loudness;
   assertBoundedNumber(loudness?.target_lufs, BOUNDS.targetLufs, "loudness.target_lufs");
   assertBoundedNumber(loudness?.true_peak_limit_dbtp, BOUNDS.truePeakDbtp, "loudness.true_peak_limit_dbtp");
+
+  const background = settings.domains?.media?.screens?.config?.features?.background;
+  if (background !== undefined) {
+    if (typeof background.enabled !== "boolean") {
+      throw new MediaPipelineConfigError("background.enabled must be a boolean");
+    }
+    if (background.prefer !== "video" && background.prefer !== "photo") {
+      throw new MediaPipelineConfigError("background.prefer must be 'video' or 'photo'");
+    }
+    assertBoundedNumber(background.darken, BOUNDS.darken, "background.darken");
+    const kb = background.ken_burns as Record<string, unknown> | undefined;
+    if (kb !== undefined) {
+      const zStart = assertBoundedNumber(kb.zoom_start, BOUNDS.kenBurnsZoom, "background.ken_burns.zoom_start");
+      const zEnd = assertBoundedNumber(kb.zoom_end, BOUNDS.kenBurnsZoom, "background.ken_burns.zoom_end");
+      if (zStart > zEnd) {
+        throw new MediaPipelineConfigError("background.ken_burns.zoom_start must not exceed zoom_end");
+      }
+    }
+    const sz = background.safe_zone as Record<string, unknown> | undefined;
+    if (sz !== undefined) {
+      const left = assertBoundedNumber(sz.left, BOUNDS.safeZoneInset, "background.safe_zone.left");
+      const right = assertBoundedNumber(sz.right, BOUNDS.safeZoneInset, "background.safe_zone.right");
+      const top = assertBoundedNumber(sz.top, BOUNDS.safeZoneInset, "background.safe_zone.top");
+      const bottom = assertBoundedNumber(sz.bottom, BOUNDS.safeZoneInset, "background.safe_zone.bottom");
+      const dims = VIDEO_PROFILES[active as VideoProfileName];
+      if (left + right >= dims.width || top + bottom >= dims.height) {
+        throw new MediaPipelineConfigError("background.safe_zone margins exceed video_profile dimensions");
+      }
+    }
+  }
 
   const tts = settings.domains?.media?.screens?.voice?.features?.tts_voice;
   if (tts?.mode !== undefined && tts.mode !== "default" && tts.mode !== "clone") {

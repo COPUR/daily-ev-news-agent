@@ -1,4 +1,10 @@
 import crypto from "node:crypto";
+import type { ThematicAssetManifest } from "../thematicAssets/index.js";
+import {
+  BackgroundCompositingError,
+  buildShortCompositingPlan,
+  type ShortCompositingInput,
+} from "./compositing.js";
 import { resolveMediaPipelineSettingsFromEnv, validateMediaPipelineSettings } from "./config.js";
 import { parseSafeMediaRunId, type MediaRunStore } from "./store.js";
 import type { MediaStageWorker, StageContext } from "./workerPort.js";
@@ -19,6 +25,7 @@ export interface StartMediaRunInput {
   /** Publish is hard-disabled in this increment (DEN-100 / HITL). */
   publishEnabled?: false;
   workDir: string;
+  compositing?: ShortCompositingInput;
 }
 
 function emptyStage(name: MediaPipelineStageName): MediaStageResult {
@@ -63,7 +70,7 @@ export class MediaPipelineService {
     };
     await this.store.put(run);
     try {
-      await this.execute(run, settings, input.workDir);
+      await this.execute(run, settings, input.workDir, input.compositing);
     } catch (error) {
       run.status = "failed";
       run.finishedAt = new Date().toISOString();
@@ -82,7 +89,12 @@ export class MediaPipelineService {
     return this.store.list(limit);
   }
 
-  private async execute(run: MediaPipelineRun, settings: MediaPipelineSettings, workDir: string): Promise<void> {
+  private async execute(
+    run: MediaPipelineRun,
+    settings: MediaPipelineSettings,
+    workDir: string,
+    compositing?: ShortCompositingInput,
+  ): Promise<void> {
     const previous: Record<string, MediaStageResult> = {};
     const ctx: StageContext = { runId: run.id, workDir, settings, seed: run.seed, previous };
 
@@ -110,7 +122,36 @@ export class MediaPipelineService {
       run.stages[i] = { name, status: "running", startedAt: startedAt.toISOString(), finishedAt: null, durationMs: null };
       await this.store.put(run);
       try {
-        const output = await this.worker.run(name, ctx);
+        if (name === "render_9x16" && compositing) {
+          const manifestCandidate = compositing.manifest
+            ?? (previous.asset_fetch?.output?.manifest as ThematicAssetManifest | undefined);
+          if (!manifestCandidate || !Array.isArray(manifestCandidate.assets)) {
+            throw new BackgroundCompositingError(
+              "missing_theme_asset",
+              "render_9x16 requires a thematic asset manifest from asset_fetch or compositing.manifest",
+            );
+          }
+          ctx.compositingPlan = buildShortCompositingPlan({
+            settings,
+            manifest: manifestCandidate,
+            headline: compositing.headline,
+            speakerLabel: compositing.speakerLabel,
+            sourceLine: compositing.sourceLine,
+            segments: compositing.segments,
+            customOverlays: compositing.customOverlays,
+          });
+        }
+        const workerOutput = await this.worker.run(name, ctx);
+        const output =
+          name === "render_9x16" && ctx.compositingPlan
+            ? {
+                renditions: [ctx.compositingPlan.primaryRendition, ctx.compositingPlan.xRendition],
+                credits_text: ctx.compositingPlan.creditsText,
+                source_line_with_credits: ctx.compositingPlan.sourceLineWithCredits,
+                publish_reply_credits: ctx.compositingPlan.publishReplyCredits,
+                ...workerOutput,
+              }
+            : workerOutput;
         const finishedAt = new Date();
         const result: MediaStageResult = {
           name,
