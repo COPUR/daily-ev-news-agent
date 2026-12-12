@@ -61,6 +61,7 @@
     "run:pipeline": "tsx src/scripts/runPipelineOnce.ts",
     "init:dummy-admin": "tsx src/scripts/initDummyDataAndAdmin.ts",
     "passkey:enrollment-code": "tsx src/scripts/createPasskeyEnrollmentCode.ts",
+    "vault:import-env": "tsx src/scripts/importVaultSecrets.ts",
     "sync:news-sources": "tsx src/scripts/syncNewsSourcesToMongo.ts",
     "sanitize:cpo-catalog": "tsx src/scripts/sanitizeCpoCatalogCsv.ts",
     "cpo:catalog:refresh": "tsx src/scripts/refreshCpoLicenseCatalog.ts",

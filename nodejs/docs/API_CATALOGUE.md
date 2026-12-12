@@ -186,6 +186,16 @@ overlay enables it only for private/loopback access. Relevant configuration:
 | `GET` | `/channels` | Operator or owner Bearer auth | List publishing channels (`x`, `youtube`, `tiktok`, `instagram`) with effective `dry-run` / `live` mode | `$REPO_ROOT/nodejs/src/routes/channels.ts` |
 | `POST` | `/channels/:platform/switch` | Owner role required (`403 owner_role_required` for non-owner) | Atomically switch a channel publishing mode with audit trail | `$REPO_ROOT/nodejs/src/routes/channels.ts` |
 
+### 3.3C Social Credentials Vault (`DEN-97`)
+
+| Method | Path | Protection | Purpose | Route module |
+| --- | --- | --- | --- | --- |
+| `GET` | `/vault/providers` | Internal admin and DPoP when enabled | List social providers (`x` active + flagged stubs) with metadata-only connection status (never tokens) | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `POST` | `/vault/providers/:providerId/connect` | Internal admin + Passkey step-up (`<= 300s`) | Start OAuth 2.0 + PKCE connect flow for enabled social provider | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `POST` | `/vault/providers/:providerId/callback` | Internal admin + Passkey step-up (`<= 300s`) | Exchange OAuth 2.0 + PKCE code and seal encrypted token bundle in vault | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `POST` | `/vault/providers/:providerId/refresh` | Internal admin + Passkey step-up (`<= 300s`) | Execute single-flight distributed OAuth refresh lock and atomic `tokenVersion` CAS swap | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `DELETE` | `/vault/providers/:providerId/connection` | Internal admin + Passkey step-up (`<= 300s`) | Revoke provider grant, shred encrypted token slots, and mark connection revoked | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
+| `GET` | `/vault/audits` | Internal admin and DPoP when enabled | Read hash-chained non-secret vault access audit log | `$REPO_ROOT/nodejs/src/routes/socialVault.ts` |
 The token bundle is an AES-256-GCM envelope in the existing `runtime_secrets`
 collection. Non-secret connection metadata is stored in
 `x_oauth_connections`; encrypted PKCE attempts are stored in
