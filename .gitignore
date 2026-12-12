@@ -154,6 +154,7 @@ Thumbs.db
 # Environment and token files
 !.env.sample
 tokens.env
+den_video.env
 
 # Key material (public example certs can be negated if tracked)
 *.pem
@@ -163,6 +164,7 @@ tokens.env
 *.jks
 *.keystore
 id_rsa*
+id_ed25519*
 
 # Credential JSON only (not source such as *secret*.ts). Fixtures may be negated.
 *secret*.json
@@ -229,3 +231,8 @@ generated-media/
 !.vscode/settings.json
 !.vscode/launch.json
 !.vscode/tasks.json
+
+# Media pipeline run artifacts (never commit; the Python worker lives in COPUR/den-shorts-worker)
+.runtime/media-pipeline/
+**/tokens.env
+**/*.tokens

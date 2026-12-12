@@ -20,6 +20,7 @@ import { createLocalLlmRouter } from "./localLlm.js";
 import { createNewsletterRouter } from "./newsletter.js";
 import { createChannelsRouter } from "./channels.js";
 import { createPipelineRouter } from "./pipeline.js";
+import { createMediaPipelineRouter } from "./mediaPipeline.js";
 import { createPlatformAdminRouter } from "./platformAdmin.js";
 import { createPostsRouter } from "./posts.js";
 import { createSourcesRouter } from "./sources.js";
@@ -29,6 +30,7 @@ import { createOAuthDpopAuthMiddleware, createOAuthScopeAuthorizationMiddleware 
 import { parseBooleanQuery, sendError } from "./http.js";
 import { createMetricsRouter } from "../infrastructure/observability/metrics.js";
 import { createXOAuthAdminRouter, createXOAuthCallbackRouter } from "./xOAuth.js";
+import { createSocialVaultRouter } from "./socialVault.js";
 import { createPasskeyAuthRouter } from "./passkeyAuth.js";
 import { createLocalOidcDiscoveryRouter, createLocalOidcIssuer } from "../security/localOidcIssuer.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
@@ -109,6 +111,7 @@ export function createApiRouter() {
   router.use(createOperationalHealthRouter());
   router.use(createMetricsRouter());
   router.use(createXOAuthAdminRouter());
+  router.use(createSocialVaultRouter());
   router.use("/cpo-pricing-engine", createCpoPricingEngineRouter());
   router.use("/epdk", createEpdkStationsRouter());
   router.use(createCatalogRouter());
@@ -124,6 +127,7 @@ export function createApiRouter() {
     authorizeOwnerAccess: (request) => platformAdminService().authorizeOwnerAccess(request),
   }));
   router.use(createPipelineRouter());
+  router.use(createMediaPipelineRouter());
   router.use(createSystemRouter());
   router.use(createPostsRouter());
 
