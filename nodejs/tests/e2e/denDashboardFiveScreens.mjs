@@ -105,6 +105,9 @@ async function createFixtureServer() {
   app.get("/api/system/logs/page", (_req, res) => res.json({ items: [], total: 0 }));
   app.get("/api/runs", (_req, res) => res.json({ items: [] }));
   app.get("/api/articles", (_req, res) => res.json({ items: [] }));
+  app.get(["/api/stats", "/stats"], (_req, res) => res.json({ articlesTotal: 0, approvedCount: 0, publishedCount: 0 }));
+  app.get(["/api/posts/latest", "/posts/latest"], (_req, res) => res.json({ post: null }));
+  app.get(["/api/pipeline/runs/page", "/pipeline/runs/page"], (_req, res) => res.json({ items: [], total: 0 }));
   app.get("/api/newsletter/latest", (_req, res) => res.json({ item: null }));
   app.get("/api/sources", (_req, res) => res.json({ items: [] }));
   app.get("/api/secrets", (_req, res) => res.json({ items: [], configuredCount: 0 }));
@@ -158,10 +161,40 @@ async function createFixtureServer() {
     });
   });
 
-  app.post("/api/pipeline/run", (_req, res) => {
+  app.get(["/api/pipeline/preflight", "/pipeline/preflight"], (_req, res) =>
+    res.json({ ready: true, checkedAt: "2026-12-07T08:00:00.000Z", checks: [], blockers: [], warnings: [] }),
+  );
+  app.post(["/api/pipeline/operations/prepare", "/pipeline/operations/prepare"], (_req, res) =>
+    res.json({ confirmationPhrase: "START DEN RUN", preflight: { ready: true, checks: [], blockers: [], warnings: [] } }),
+  );
+  app.post(["/api/pipeline/run/async", "/pipeline/run/async"], (req, res) => {
+    if (!req.body?.idempotencyKey || !req.body?.confirmation) {
+      return res.status(400).json({ detail: "Missing prepare handshake", code: "pipeline_input_invalid" });
+    }
     pipelineRunCalls += 1;
-    res.json({ ok: true, status: "queued", commandId: "cmd_e2e_1" });
+    return res.status(202).json({
+      runId: "run_e2e_1",
+      status: "queued",
+      preflight: { ready: true, checks: [], blockers: [], warnings: [] },
+    });
   });
+  app.get(["/api/pipeline/runs/run_e2e_1/logs/page", "/pipeline/runs/run_e2e_1/logs/page"], (_req, res) =>
+    res.json({ items: [] }),
+  );
+  app.get(["/api/pipeline/runs/run_e2e_1", "/pipeline/runs/run_e2e_1"], (_req, res) =>
+    res.json({
+      id: "run_e2e_1",
+      status: "success",
+      itemsIngested: 2,
+      itemsNormalized: 2,
+      duplicatesCount: 0,
+      selectedCount: 1,
+      errorsCount: 0,
+    }),
+  );
+  app.get(["/api/pipeline/runs/run_e2e_1/output", "/pipeline/runs/run_e2e_1/output"], (_req, res) =>
+    res.json({ run: { status: "success", summaryJson: {} }, post: null, selectedArticles: [], newsletter: null }),
+  );
 
   app.post("/api/den/x-publishing/approve-and-post-to-x", (_req, res) => {
     if (stepUpIssuedAt === 0) {
@@ -380,10 +413,20 @@ async function run() {
     await page.click("#ws-tab-pipeline");
     await page.waitForSelector("#ws-panel-pipeline:not([hidden])");
     assert.equal(await page.locator("#wsPipelineStepper li.ws-step").count(), 6);
-    await page.click("#wsPipelineRunBtn");
+    page.once("dialog", async (dialog) => {
+      await dialog.accept("START DEN RUN");
+    });
+    await Promise.all([
+      page.waitForResponse((res) => res.url().includes("/pipeline/run/async") && res.status() === 202),
+      page.click("#wsPipelineRunBtn"),
+    ]);
+    await page.waitForFunction(() => {
+      const el = document.querySelector("#wsPipelineStatus");
+      return el && /çalıştırıldı|haber yüklendi/i.test(el.textContent || "");
+    });
     await page.waitForSelector("#wsPipelineStoryList button");
     if (fixture) {
-      assert.equal(fixture.getCounters().pipelineRunCalls >= 1, true, "Hattı Başlat should invoke POST /api/pipeline/run");
+      assert.equal(fixture.getCounters().pipelineRunCalls >= 1, true, "Hattı Başlat should run prepare + /api/pipeline/run/async");
     }
     await page.locator("#wsPipelineStoryList button").first().click();
     await page.waitForFunction(() => {

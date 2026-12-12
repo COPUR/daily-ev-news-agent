@@ -105,7 +105,13 @@ function defaultStepUpFreshnessSeconds(): number {
 }
 
 function assertNoSecretPayload(payload: unknown): void {
-  const sensitivePaths = findSensitivePaths(payload);
+  const obj = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+  const pathScanTarget = obj && "storyId" in obj
+    ? Object.fromEntries(Object.entries(obj).filter(([key]) => key !== "storyId"))
+    : payload;
+  const sensitivePaths = findSensitivePaths(pathScanTarget);
   if (sensitivePaths.length > 0 || containsPublishingSecret(payload) || SECRET_PATTERN.test(JSON.stringify(payload))) {
     throw createApiError(400, "Secret-like values are rejected in non-secret config or draft payloads", "secret_rejected");
   }

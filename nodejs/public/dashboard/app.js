@@ -9428,6 +9428,12 @@ async function refreshWorkspacePipeline() {
 }
 
 async function refreshWorkspaceHitl() {
+  try {
+    const cfg = await fetchJson("/api/den/config/schema");
+    syncWorkspaceModeBadges(cfg?.publisher_mode);
+  } catch {
+    // Keep existing badge state if config lookup is unavailable.
+  }
   if (!workspaceState.stories.length) {
     await refreshWorkspacePipeline();
   }
@@ -9663,14 +9669,13 @@ function bindWorkspaceNavigation() {
   });
   document.getElementById("wsPipelineRunBtn")?.addEventListener("click", async () => {
     const statusEl = document.getElementById("wsPipelineStatus");
-    if (statusEl) statusEl.textContent = "Haber hattı çalıştırma isteği gönderiliyor...";
+    if (statusEl) statusEl.textContent = "Haber hattı çalıştırma akışı başlatılıyor...";
     try {
-      await fetchJson("/api/pipeline/run", {
-        method: "POST",
-        body: JSON.stringify({ trigger: "manual" }),
-      });
-      if (statusEl) statusEl.textContent = "Haber hattı çalıştırıldı; aşamalar güncelleniyor.";
+      await startPipelineRun("tr");
+      setPipelinePanelVisible(false);
+      hidePipelineModal();
       await refreshWorkspacePipeline();
+      if (statusEl) statusEl.textContent = "Haber hattı çalıştırıldı; aşamalar güncellendi.";
     } catch (error) {
       if (statusEl) statusEl.textContent = `Hat başlatılamadı: ${String(error instanceof Error ? error.message : error)}`;
     }
@@ -9693,6 +9698,7 @@ function bindWorkspaceNavigation() {
         body: JSON.stringify({ storyId }),
       });
       workspaceState.preparedDraft = prepared;
+      if (prepared?.mode) syncWorkspaceModeBadges(prepared.mode);
       const mainEl = document.getElementById("wsHitlMainText");
       const hashEl = document.getElementById("wsHitlContentHash");
       const pollList = document.getElementById("wsHitlPollOptions");

@@ -11,6 +11,8 @@ describe("DEN-96 5-screen Turkish-first dashboard UI & route contract", () => {
     const css = readFileSync(new URL("../public/dashboard/style.css", import.meta.url), "utf8");
     const appJs = readFileSync(new URL("../public/dashboard/app.js", import.meta.url), "utf8");
 
+    const serverTs = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+    expect(serverTs).toContain("media-src 'self' blob:");
     expect(html).toContain('class="workspace-tablist" role="tablist"');
     for (const label of ["Yapılandırma", "Haber Hattı", "Onay ve Yayın", "Yayınlananlar", "Kasa"]) {
       expect(html).toContain(label);
