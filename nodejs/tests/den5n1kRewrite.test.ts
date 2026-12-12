@@ -37,7 +37,7 @@ function validJsonCandidate(overrides: Record<string, unknown> = {}): string {
       "Kaynak: https://www.rdw.nl/over-rdw/nieuws/2026/tesla-rijhulpsysteem-krijgt-update",
     ].join("\n"),
     five_w: {
-      ne: "Tesla Destekli Sürüş otonom değil, sürücünün sorumlu kaldığı seviye 2 destek sistemidir.",
+      ne: "Tesla Destekli Sürüş otonom değil, sürücünün sorumlu kaldığı gelişmiş sürücü destek sistemidir.",
       nerede: "Hollanda ve tanıyan 12 Avrupa ülkesinde geçerli; Almanya ve Fransa henüz beklemede.",
       ne_zaman: "RDW 10 Nisan 2026, Fransa 4 Aralık 2026, AB TCMV oylaması 15 Aralık 2026.",
       nasil: "HW4 araçlara kablosuz güncelleme ile gelir, 130 km/s üzerinde eller direksiyondadır.",
@@ -156,7 +156,7 @@ describe("DEN-98 local-LLM (Ollama only) 5N1K Turkish rewrite stage", () => {
         { items: FIXTURE_ITEMS, primaryUrl: FIXTURE_ITEMS[0].url },
         baseDeps(validJsonCandidate({ turkiye: "Türkiye'de 2026 yılında resmi onay verildi ve TOGG ile çalışacak." })),
       ),
-    ).rejects.toThrow(/Türkiye|onay/i);
+    ).rejects.toThrow(/turkiye.*approval|Turkish regulatory approval/i);
 
     await expect(
       rewriteStoryWith5n1k(
@@ -190,5 +190,42 @@ describe("DEN-98 local-LLM (Ollama only) 5N1K Turkish rewrite stage", () => {
         baseDeps(validJsonCandidate({ script: [{ slide: "only", text: "Kısa cümle." }] })),
       ),
     ).rejects.toThrow(/15.*45|duration/i);
+
+    await expect(
+      rewriteStoryWith5n1k(
+        { items: FIXTURE_ITEMS, primaryUrl: FIXTURE_ITEMS[0].url },
+        baseDeps("```json\n{}\n```"),
+      ),
+    ).rejects.toThrow(/markdown fences/i);
+
+    await expect(
+      rewriteStoryWith5n1k(
+        { items: FIXTURE_ITEMS, primaryUrl: FIXTURE_ITEMS[0].url },
+        baseDeps("{not valid json"),
+      ),
+    ).rejects.toThrow(/not valid JSON/i);
+
+    await expect(
+      rewriteStoryWith5n1k(
+        { items: FIXTURE_ITEMS, primaryUrl: FIXTURE_ITEMS[0].url },
+        baseDeps(validJsonCandidate({ title: "Ben kendi arabamda test ettim" })),
+      ),
+    ).rejects.toThrow(/first-person/i);
+
+    await expect(
+      rewriteStoryWith5n1k(
+        { items: FIXTURE_ITEMS, primaryUrl: FIXTURE_ITEMS[0].url },
+        baseDeps(validJsonCandidate({ title: "Kaçırmayın devrim niteliğinde!!" })),
+      ),
+    ).rejects.toThrow(/promo hype/i);
+
+    await expect(
+      rewriteStoryWith5n1k({ items: [] }, { env: {} }),
+    ).rejects.toThrow(/evidence item is required/i);
+
+    const jsonEnvCfg = readDen5n1kConfig({
+      DEN_EDITORIAL_ANONYMITY_FORBIDDEN_TERMS: '["ALIAS_ONE","ALIAS_TWO"]',
+    });
+    expect(jsonEnvCfg.forbiddenTerms).toEqual(["ALIAS_ONE", "ALIAS_TWO"]);
   });
 });

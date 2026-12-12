@@ -110,14 +110,36 @@ When("the 5N1K rewrite stage runs against a free local Ollama model", async func
   this.localOllamaBaseUrl = `http://127.0.0.1:${addr.port}`;
 
   const mod = await import("../../../src/services/fiveN1kRewrite/index.js");
+  const baseUrl = this.localOllamaBaseUrl!;
   this.rewriteResult = await mod.rewriteStoryWith5n1k(
     {
       items: this.fixtureItems ?? [],
       primaryUrl: "https://www.rdw.nl/over-rdw/nieuws/2026/tesla-rijhulpsysteem-krijgt-update",
     },
     {
-      ollamaBaseUrl: this.localOllamaBaseUrl,
+      ollamaBaseUrl: baseUrl,
       ollamaModel: "qwen3.8:latest",
+      llmGateway: {
+        runChat: async (request) => {
+          const startedAt = Date.now();
+          const res = await fetch(`${baseUrl}/api/chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: request.model, messages: request.messages, stream: false }),
+          });
+          const data = (await res.json()) as { model?: string; message?: { content?: string } };
+          return {
+            provider: request.provider,
+            endpointUrl: `${baseUrl}/api/chat`,
+            model: String(data.model || request.model || "qwen3.8:latest"),
+            durationMs: Date.now() - startedAt,
+            request,
+            response: data,
+            content: String(data.message?.content || ""),
+            reasoning: null,
+          };
+        },
+      },
     },
   );
 });
