@@ -22,7 +22,8 @@ describe("DEN-53 Vitest Quality CI coverage gate", () => {
     const pkg = JSON.parse(pkgContent) as { scripts?: Record<string, string> };
 
     const runsCoverageInCi =
-      ciContent.includes("vitest run --coverage")
+      ciContent.includes("npm test -- --coverage")
+      || ciContent.includes("vitest run --coverage")
       || (ciContent.includes("npm run test:coverage") && String(pkg.scripts?.["test:coverage"] || "").includes("--coverage"));
     expect(runsCoverageInCi).toBe(true);
   });
