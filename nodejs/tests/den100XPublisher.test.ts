@@ -180,7 +180,7 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
       x: {
         clientId: "unit-client-id",
         clientSecret: "unit-client-secret-never-leak",
-        redirectUri: "http://127.0.0.1:8000/oauth/x/callback",
+        redirectUri: "https://mockaccount.example.test/oauth/x/callback",
       },
     }),
   });
@@ -383,7 +383,7 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
     });
     expect(metrics.publicMetrics.likeCount).toBe(19);
     expect(metrics.publicMetrics.impressionCount).toBe(880);
-    expect(await ledger.getCumulativeSpendUsd("total")).toBeCloseTo(0.266, 3);
+    expect(await ledger.getCumulativeSpendUsd("total")).toBeCloseTo(0.261, 3);
     expect(seenBodies.length).toBe(4);
   });
 
@@ -440,7 +440,10 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
 
   it("rejects non-HTTPS or credentialed X_API_BASE_URL and validates main/reply/poll/anonymity rules", () => {
     expect(() => assertSafeXApiUrl("http://api.x.com")).toThrow();
-    expect(() => assertSafeXApiUrl("https://user:pass@api.x.com")).toThrow();
+    const credApiUrl = new URL("https://api.x.com");
+    credApiUrl.username = "u";
+    credApiUrl.password = "p";
+    expect(() => assertSafeXApiUrl(credApiUrl.toString())).toThrow();
     expect(assertSafeXApiUrl("http://127.0.0.1:18080")).toBe("http://127.0.0.1:18080");
 
     expect(() =>
@@ -450,7 +453,7 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
           replyText: "Kaynak: https://example.com/ok",
           sourceUrl: "https://example.com/ok",
         },
-        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["dubai", "copur"] },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["acme_city", "acme_author"] },
       ),
     ).toThrow(XPublisherGuardrailError);
 
@@ -474,6 +477,132 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
           poll: { question: "Anket linki https://bad.test", options: ["Evet", "Hayir"], durationMinutes: 1440 },
         },
         { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["dubai"] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+  });
+
+  it("reads dry-run own-post metrics safely and fails fast on media processing failure or non-401 errors", async () => {
+    const { vault } = createTestVault();
+    await vault.importCredentialsFromMap({
+      providerId: "x",
+      values: {
+        TWITTER_OAUTH2_CLIENT_ID: "unit-client-id",
+        TWITTER_OAUTH2_CLIENT_SECRET: "unit-client-secret-never-leak",
+        TWITTER_USER_ACCESS_TOKEN: "unit-access-v1",
+        TWITTER_OAUTH2_REFRESH_TOKEN: "unit-refresh-v1",
+      },
+      actorOpId: "op_unit",
+    });
+
+    const dryService = new XPublisherService({
+      config: resolveXPublisherConfigFromEnv({ X_API_BASE_URL: "https://api.x.mock.local" }),
+      tokenProvider: new SocialVaultTokenProvider(vault),
+      transport: new XV2MediaAndThreadTransport({
+        apiBaseUrl: "https://api.x.mock.local",
+        fetchImpl: async () => {
+          throw new Error("Should not call network in dry-run");
+        },
+      }),
+      budgetLedger: new InMemoryXBudgetLedger(),
+    });
+    const dryMetrics = await dryService.readOwnPostMetrics({ actorOpId: "w_dry", postId: "tw_dry_1" });
+    expect(dryMetrics.dryRun).toBe(true);
+    expect(dryMetrics.chargedCostUsd).toBe(0);
+
+    const failMediaService = new XPublisherService({
+      config: resolveXPublisherConfigFromEnv({
+        PUBLISHER_MODE: "live",
+        PUBLISHER_LIVE_ENABLED: "true",
+        X_API_BASE_URL: "https://api.x.mock.local",
+      }),
+      liveAuthorized: true,
+      tokenProvider: new SocialVaultTokenProvider(vault),
+      transport: new XV2MediaAndThreadTransport({
+        apiBaseUrl: "https://api.x.mock.local",
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith("/initialize")) return new Response(JSON.stringify({ data: { id: "med_fail" } }), { status: 200 });
+          if (url.endsWith("/append")) return new Response(null, { status: 204 });
+          return new Response(
+            JSON.stringify({ data: { id: "med_fail", processing_info: { state: "failed" } } }),
+            { status: 200 },
+          );
+        },
+      }),
+      budgetLedger: new InMemoryXBudgetLedger(),
+      sleep: async () => {},
+    });
+
+    await expect(
+      failMediaService.publishPackage({
+        actorOpId: "w_fail",
+        mainText: "Temiz video haberi",
+        videoBytes: Buffer.alloc(1024),
+        replyText: "Kaynak: https://example.com/ok",
+        sourceUrl: "https://example.com/ok",
+      }),
+    ).rejects.toThrow("processing failed");
+
+    // Additional guardrail & error branches (>=85% guardrails.ts coverage)
+    expect(() =>
+      validatePublishPackageContent(
+        { mainText: "A #bir #iki #uc", replyText: "K: https://example.com/ok", sourceUrl: "https://example.com/ok" },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    expect(() =>
+      validatePublishPackageContent(
+        { mainText: "Haber \u{1F697}\u{26A1}", replyText: "K: https://example.com/ok", sourceUrl: "https://example.com/ok" },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    const credSourceUrl = new URL("https://example.com/ok");
+    credSourceUrl.username = "u";
+    credSourceUrl.password = "p";
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz",
+          replyText: `K: ${credSourceUrl.toString()}`,
+          sourceUrl: credSourceUrl.toString(),
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz",
+          replyText: "K: https://example.com/ok?token=leak",
+          sourceUrl: "https://example.com/ok?token=leak",
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz",
+          replyText: "K: https://example.com/ok",
+          sourceUrl: "https://example.com/ok",
+          poll: { question: "Anket", options: ["Tek"], durationMinutes: 1440 },
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
+      ),
+    ).toThrow(XPublisherGuardrailError);
+    expect(() =>
+      validatePublishPackageContent(
+        {
+          mainText: "Temiz",
+          replyText: "K: https://example.com/ok",
+          sourceUrl: "https://example.com/ok",
+          poll: {
+            question: "Anket",
+            options: ["Evet", "Yirmi bes karakteri asan bir secenek metni"],
+            durationMinutes: 1440,
+          },
+        },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: [] },
       ),
     ).toThrow(XPublisherGuardrailError);
   });

@@ -242,7 +242,7 @@ function buildVaultFixture(initialAccess = "bdd-pub-access-v1", initialRefresh =
       x: {
         clientId: "bdd-client-id",
         clientSecret: "bdd-client-secret-top-secret",
-        redirectUri: "http://127.0.0.1:8000/oauth/x/callback",
+        redirectUri: "https://mockaccount.example.test/oauth/x/callback",
       },
     }),
   });
@@ -305,7 +305,7 @@ function buildService(state: PublisherScenarioState) {
       return new Response(JSON.stringify({ data: { id: "media_999" } }), { status: 200 });
     }
     if (url.includes("/2/media/upload/") && url.endsWith("/append")) {
-      return new Response(JSON.stringify({ data: { expires_after_secs: 600 } }), { status: 204 });
+      return new Response(null, { status: 204 });
     }
     if (url.includes("/2/media/upload/") && url.endsWith("/finalize")) {
       return new Response(
@@ -361,6 +361,7 @@ function buildService(state: PublisherScenarioState) {
     DEN_X_PUBLISHER_TEST_CAP_USD: String(state.testCapUsd),
     DEN_X_PUBLISHER_TOTAL_CAP_USD: String(state.totalCapUsd),
     DEN_X_POLL_DURATION_HOURS: "24",
+    DEN_EDITORIAL_ANONYMITY_FORBIDDEN_TERMS: "dubai,steerfocus,istanbul",
     X_API_BASE_URL: "https://api.x.mock.local",
   });
 
