@@ -20,6 +20,7 @@ import { createLocalLlmRouter } from "./localLlm.js";
 import { createNewsletterRouter } from "./newsletter.js";
 import { createChannelsRouter } from "./channels.js";
 import { createPipelineRouter } from "./pipeline.js";
+import { createMediaPipelineRouter } from "./mediaPipeline.js";
 import { createPlatformAdminRouter } from "./platformAdmin.js";
 import { createPostsRouter } from "./posts.js";
 import { createSourcesRouter } from "./sources.js";
@@ -126,6 +127,7 @@ export function createApiRouter() {
     authorizeOwnerAccess: (request) => platformAdminService().authorizeOwnerAccess(request),
   }));
   router.use(createPipelineRouter());
+  router.use(createMediaPipelineRouter());
   router.use(createSystemRouter());
   router.use(createPostsRouter());
 

@@ -48,6 +48,8 @@ describe("OAuth route scope policy", () => {
     ["GET", "/api/cpo-pricing-engine/scaling", [policy.pipelineOperateScope]],
     ["POST", "/api/pipeline/run", [policy.pipelineOperateScope]],
     ["GET", "/api/pipeline/runs/123/trace", [policy.pipelineOperateScope]],
+    ["GET", "/media-pipeline/runs", [policy.pipelineOperateScope]],
+    ["POST", "/api/media-pipeline/runs", [policy.pipelineOperateScope]],
     ["POST", "/cpo-pricing-engine/pipeline/sources/run", [policy.pipelineOperateScope]],
     ["GET", "/cpo-pricing-engine/pipeline/sources/plan", [policy.pipelineOperateScope]],
     ["GET", "/api/system/logs/recent", [policy.pipelineOperateScope]],

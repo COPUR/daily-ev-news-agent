@@ -231,3 +231,8 @@ generated-media/
 !.vscode/settings.json
 !.vscode/launch.json
 !.vscode/tasks.json
+
+# Media pipeline run artifacts (never commit; the Python worker lives in COPUR/den-shorts-worker)
+.runtime/media-pipeline/
+**/tokens.env
+**/*.tokens
