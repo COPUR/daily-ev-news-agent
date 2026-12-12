@@ -1,6 +1,14 @@
 import crypto from "node:crypto";
 import type { ThematicAssetManifest } from "../thematicAssets/index.js";
 import {
+  buildAudioQaPlan,
+  evaluateFinalAudioQa,
+  resolveSentenceEdgeClips,
+  type AudioQaPlan,
+  type EdgeClipEvent,
+  type FinalAudioQaReport,
+} from "./audioQa.js";
+import {
   BackgroundCompositingError,
   buildShortCompositingPlan,
   type ShortCompositingInput,
@@ -189,6 +197,7 @@ export class MediaPipelineService {
           }
         }
         if (name === "audio_qa") {
+          ctx.audioQaPlan = buildAudioQaPlan(settings);
           const ttsTurns = previous.tts_two_speaker?.output?.turns;
           if (
             Array.isArray(ttsTurns)
@@ -270,6 +279,58 @@ export class MediaPipelineService {
             minEcapaByVoice,
           });
         }
+        let audioQaReport: {
+          clip_events: EdgeClipEvent[];
+          clip_check: FinalAudioQaReport["clipCheck"];
+          loudness: FinalAudioQaReport["loudness"];
+          stt_missing_words: string[];
+          passed: true;
+        } | null = null;
+        const scriptedTextForQa =
+          extractScriptTextFromWorkerOutput(previous.script_dialogue?.output ?? {})
+          || extractScriptTextFromWorkerOutput(previous.tts_two_speaker?.output ?? {});
+        if (name === "audio_qa" && ctx.audioQaPlan) {
+          const clipEvents: EdgeClipEvent[] = [];
+          if (Array.isArray(workerOutput.raw_sentences) && workerOutput.raw_sentences.length > 0) {
+            const resolved = await resolveSentenceEdgeClips(workerOutput.raw_sentences as never, {
+              edgeClipRelDb: ctx.audioQaPlan.edgeClipRelDb,
+              maxResynthRetries: ctx.audioQaPlan.maxResynthRetries,
+            });
+            clipEvents.push(...resolved.clipEvents);
+          }
+          const hasFinalMetrics = Boolean(
+            workerOutput.dialogue_timeline || workerOutput.placed_sentences || workerOutput.loudness || workerOutput.stt_transcript,
+          );
+          if (hasFinalMetrics) {
+            const evaluated = evaluateFinalAudioQa(workerOutput, {
+              scriptedText: scriptedTextForQa,
+              placedEdgeRelDb: ctx.audioQaPlan.placedEdgeRelDb,
+              targetLufs: ctx.audioQaPlan.targetLufs,
+              truePeakLimitDbtp: ctx.audioQaPlan.truePeakLimitDbtp,
+            });
+            audioQaReport = {
+              clip_events: clipEvents,
+              clip_check: evaluated.clipCheck,
+              loudness: evaluated.loudness,
+              stt_missing_words: evaluated.missingWords,
+              passed: true,
+            };
+          }
+        }
+        if (
+          name === "render_9x16"
+          && workerOutput.final_mp4_audio_qa
+          && typeof workerOutput.final_mp4_audio_qa === "object"
+          && !Array.isArray(workerOutput.final_mp4_audio_qa)
+        ) {
+          const qaPlan: AudioQaPlan = buildAudioQaPlan(settings);
+          evaluateFinalAudioQa(workerOutput.final_mp4_audio_qa as Record<string, unknown>, {
+            scriptedText: scriptedTextForQa,
+            placedEdgeRelDb: qaPlan.placedEdgeRelDb,
+            targetLufs: qaPlan.targetLufs,
+            truePeakLimitDbtp: qaPlan.truePeakLimitDbtp,
+          });
+        }
         const output =
           name === "render_9x16" && ctx.compositingPlan
             ? {
@@ -286,12 +347,13 @@ export class MediaPipelineService {
                   sanitized_tts_calls: ttsEvaluation.sanitizedCalls,
                   evaluated_voice_metrics: ttsEvaluation.voiceMetrics,
                 }
-              : name === "audio_qa" && ctx.timelineFit
-              ? {
-                  timeline_fit: ctx.timelineFit,
-                  ...workerOutput,
-                }
-              : workerOutput;
+              : name === "audio_qa" && (ctx.timelineFit || audioQaReport)
+                ? {
+                    ...(ctx.timelineFit ? { timeline_fit: ctx.timelineFit } : {}),
+                    ...(audioQaReport ? { audio_qa_report: audioQaReport } : {}),
+                    ...workerOutput,
+                  }
+                : workerOutput;
         const finishedAt = new Date();
         const result: MediaStageResult = {
           name,

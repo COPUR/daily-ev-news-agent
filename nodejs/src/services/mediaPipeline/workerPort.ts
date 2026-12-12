@@ -1,3 +1,4 @@
+import type { AudioQaPlan } from "./audioQa.js";
 import type { ShortCompositingPlan } from "./compositing.js";
 import type { TimelineFitPlan } from "./dialogue.js";
 import type { MediaPipelineSettings, MediaPipelineStageName, MediaStageResult } from "./types.js";
@@ -14,6 +15,7 @@ export interface StageContext {
   dialoguePrompt?: string;
   timelineFit?: TimelineFitPlan;
   ttsClonePlan?: TtsCloneRequestPlan;
+  audioQaPlan?: AudioQaPlan;
 }
 
 export interface MediaStageWorker {

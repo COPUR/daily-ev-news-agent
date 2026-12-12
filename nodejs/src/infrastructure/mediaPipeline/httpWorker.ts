@@ -50,6 +50,7 @@ export class HttpMediaStageWorker implements MediaStageWorker {
           ...(ctx.dialoguePrompt ? { dialoguePrompt: ctx.dialoguePrompt } : {}),
           ...(ctx.timelineFit ? { timelineFit: ctx.timelineFit } : {}),
           ...(ctx.ttsClonePlan ? { ttsClonePlan: ctx.ttsClonePlan } : {}),
+          ...(ctx.audioQaPlan ? { audioQaPlan: ctx.audioQaPlan } : {}),
         }),
         redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
