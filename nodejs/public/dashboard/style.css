@@ -3196,3 +3196,9 @@ canvas {
     width: auto;
   }
 }
+
+/* Media pipeline settings panel (no inline styles: CSP style-src self). */
+.media-pipeline-settings {
+  max-height: 16rem;
+  overflow: auto;
+}

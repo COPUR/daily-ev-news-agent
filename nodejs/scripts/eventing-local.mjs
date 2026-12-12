@@ -93,7 +93,7 @@ function startKafka() {
     return;
   }
   if (containerExists()) {
-    const removed = run("docker", ["rm", "-f", CONTAINER_NAME]);
+    const removed = run("docker", ["rm", "-f", "-v", CONTAINER_NAME]);
     requireOk(removed, "failed to remove existing kafka container");
   }
   const args = [
@@ -143,7 +143,7 @@ function stopKafka() {
     console.log(`kafka: ${CONTAINER_NAME} not present`);
     return;
   }
-  const removed = run("docker", ["rm", "-f", CONTAINER_NAME]);
+  const removed = run("docker", ["rm", "-f", "-v", CONTAINER_NAME]);
   requireOk(removed, "failed to stop kafka container");
   console.log(`kafka: stopped ${CONTAINER_NAME}`);
 }

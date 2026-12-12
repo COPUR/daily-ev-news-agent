@@ -4,8 +4,10 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { After, AfterAll, Before, BeforeAll, setDefaultTimeout, setWorldConstructor, World, type IWorldOptions } from "@cucumber/cucumber";
+import { fetchWithBddTimeout, resolveBddTimeouts } from "./timeouts.js";
 
-setDefaultTimeout(90_000);
+const bddTimeouts = resolveBddTimeouts(process.env);
+setDefaultTimeout(bddTimeouts.stepTimeoutMs);
 
 const FROZEN_SKIP_TAGS = new Set([
   "@adm-prelim",
@@ -124,10 +126,15 @@ export class DenAcceptanceWorld extends World {
   latestNewsletter: Record<string, any> | null = null;
   preparedXDrafts: Array<Record<string, any>> = [];
   robotsCheckedUrls: string[] = [];
+  scenarioDeadlineMs: number | null = null;
 
   constructor(options: IWorldOptions) {
     super(options);
     this.baseUrl = String(process.env.BASE_URL || "http://localhost:18000").trim().replace(/\/+$/, "");
+  }
+
+  resetScenarioDeadline(deadlineMs = Date.now() + bddTimeouts.scenarioTimeoutMs): void {
+    this.scenarioDeadlineMs = deadlineMs;
   }
 
   get fixtureHttpBaseUrl(): string {
@@ -180,7 +187,7 @@ export class DenAcceptanceWorld extends World {
     method: "GET" | "POST" | "PUT" | "DELETE",
     apiPath: string,
     body?: unknown,
-    options: { auth?: boolean; origin?: string } = {},
+    options: { auth?: boolean; origin?: string; timeoutMs?: number } = {},
   ): Promise<{ status: number; body: any; headers: Headers }> {
     const normalized = apiPath.startsWith("/api") ? apiPath : `/api${apiPath.startsWith("/") ? apiPath : `/${apiPath}`}`;
     const headers: Record<string, string> = {
@@ -192,11 +199,18 @@ export class DenAcceptanceWorld extends World {
       headers.Authorization = `Bearer ${this.token}`;
     }
 
-    const response = await fetch(`${this.baseUrl}${normalized}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    const response = await fetchWithBddTimeout(
+      `${this.baseUrl}${normalized}`,
+      {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      },
+      {
+        requestTimeoutMs: options.timeoutMs ?? bddTimeouts.requestTimeoutMs,
+        scenarioDeadlineMs: this.scenarioDeadlineMs,
+      },
+    );
     const text = await response.text();
     let parsed: any = text;
     try {
@@ -227,6 +241,7 @@ Before(async function (this: DenAcceptanceWorld, { pickle }) {
   this.preparedXDrafts = [];
   this.robotsCheckedUrls = [];
   this.resetPrivateHits();
+  this.resetScenarioDeadline();
   return undefined;
 });
 

@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import { config as loadEnv } from "dotenv";
 import { z } from "zod";
 import { resolveOllamaBaseUrl } from "./llmRuntime.js";
@@ -410,3 +412,70 @@ export const env = {
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean),
 };
+
+/**
+ * Media pipeline (Shorts) configuration. All media-pipeline variables live here, in the repo's single
+ * config loader, with defaults and validation. MEDIA_WORKER_URL (COPUR/den-shorts-worker) is required
+ * whenever a stage runs; it is resolved per call so DEN itself boots without the worker configured.
+ */
+export interface MediaPipelineConfig {
+  workerUrl: string;
+  workerTimeoutMs: number;
+  apiHost: string;
+  apiPort: number;
+  workRoot: string;
+}
+
+const MEDIA_PIPELINE_DEFAULTS = {
+  MEDIA_WORKER_TIMEOUT_MS: 120_000,
+  MEDIA_PIPELINE_HOST: "127.0.0.1", // 12f-allow: dev-only loopback bind default, override with MEDIA_PIPELINE_HOST
+  MEDIA_PIPELINE_PORT: 8010,
+  MEDIA_PIPELINE_WORK: ".runtime/media-pipeline",
+} as const;
+
+function positiveInt(source: Record<string, string | undefined>, key: string, fallback: number, max: number): number {
+  const raw = source[key];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new Error(`${key} must be an integer between 1 and ${max}`);
+  }
+  return value;
+}
+
+/** Work root needs no worker URL, so the router can resolve it at boot. */
+export function resolveMediaPipelineWorkRoot(source: Record<string, string | undefined> = process.env): string {
+  const workRoot = (source.MEDIA_PIPELINE_WORK ?? "").trim();
+  if (workRoot) return workRoot;
+  const cwd = process.cwd();
+  if (cwd === "/app") {
+    return path.join(os.tmpdir(), "den-media-pipeline");
+  }
+  return path.join(cwd, MEDIA_PIPELINE_DEFAULTS.MEDIA_PIPELINE_WORK);
+}
+
+export function loadMediaPipelineConfig(source: Record<string, string | undefined> = process.env): MediaPipelineConfig {
+  const rawUrl = (source.MEDIA_WORKER_URL ?? "").trim();
+  if (!rawUrl) {
+    throw new Error("MEDIA_WORKER_URL is required (base URL of COPUR/den-shorts-worker)");
+  }
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("MEDIA_WORKER_URL must be an http(s) URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("MEDIA_WORKER_URL must be an http(s) URL");
+  }
+  if (url.username || url.password) {
+    throw new Error("MEDIA_WORKER_URL must not contain userinfo credentials");
+  }
+  return {
+    workerUrl: rawUrl.replace(/\/+$/, ""),
+    workerTimeoutMs: positiveInt(source, "MEDIA_WORKER_TIMEOUT_MS", MEDIA_PIPELINE_DEFAULTS.MEDIA_WORKER_TIMEOUT_MS, 3_600_000),
+    apiHost: (source.MEDIA_PIPELINE_HOST ?? "").trim() || MEDIA_PIPELINE_DEFAULTS.MEDIA_PIPELINE_HOST,
+    apiPort: positiveInt(source, "MEDIA_PIPELINE_PORT", MEDIA_PIPELINE_DEFAULTS.MEDIA_PIPELINE_PORT, 65_535),
+    workRoot: resolveMediaPipelineWorkRoot(source),
+  };
+}
