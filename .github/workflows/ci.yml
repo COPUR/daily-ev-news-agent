@@ -152,7 +152,7 @@ jobs:
           npm run mongo:distribution-readiness
 
       - name: Test
-        run: npm test
+        run: npm test -- --coverage
 
       - name: Verify AI harness contracts
         run: |

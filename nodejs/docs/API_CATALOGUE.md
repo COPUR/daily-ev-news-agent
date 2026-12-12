@@ -455,6 +455,17 @@ Catalog mutation routes require the configured internal authorization boundary.
 | `POST` | `/catalog/migrations/reclassify` | Bounded, version-checked category reclassification | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
 | `POST` | `/catalog/migrations/:runId/rollback` | Version-safe administrative migration rollback | `$REPO_ROOT/nodejs/src/routes/catalog.ts` |
 
+### 3.13 Media Pipeline (Shorts) API
+
+Stages run on the external worker `COPUR/den-shorts-worker` at `MEDIA_WORKER_URL` (contract: `POST {MEDIA_WORKER_URL}/stages/{stage}` with `{runId, settings, seed}`). Publishing stays disabled and is never delegated to the worker.
+
+| Method | Path | Purpose | Route module |
+| --- | --- | --- | --- |
+| `GET` | `/media-pipeline/stages` | Stage list, default settings, publish disabled | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
+| `GET` | `/media-pipeline/runs` | Latest 50 media runs | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
+| `GET` | `/media-pipeline/runs/:runId` | One media run with stage results | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
+| `POST` | `/media-pipeline/runs` | Start a run; stops at human approval, never publishes | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
+
 ## 4) Contract Conventions
 
 1. JSON error envelope uses `{"detail":"..."}` for route-level errors.
