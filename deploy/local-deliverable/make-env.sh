@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Generate local-only app.env + operator.credentials (random secrets, never committed).
 set -eu
 cd "$(dirname "$0")"
@@ -35,6 +35,15 @@ INTERNAL_AUTH_TEST_OWNER_PASSWORD=$OWNER_PW
 INTERNAL_AUTH_JWT_SECRET=$JWT
 RUNTIME_SECRETS_MASTER_KEY=$MK
 EOV
+# Native MongoDB (ADR-0030): URI with the DEN user's password from the macOS keychain. Never printed, never committed.
+if command -v security >/dev/null 2>&1 && DEN_MONGO_PW=$(security find-generic-password -s den-mongo-den -w 2>/dev/null); then
+  ENC=$(DEN_MONGO_PW="$DEN_MONGO_PW" python3 -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["DEN_MONGO_PW"],safe=""))')
+  # All DEN_MONGO_* settings (defaults + validation) come from the single loader (ADR-0030).
+  DEN_MONGO_PROFILE=container; source ../native-mongo/init-env.sh   # cwd is this script's dir (cd above)
+  printf 'MONGODB_URI=%s\n' "mongodb://${DEN_MONGO_USER}:${ENC}@${DEN_MONGO_HOST}:${DEN_MONGO_PORT}/daily_ev_news_agent?authSource=daily_ev_news_agent&replicaSet=rs0&directConnection=true&tls=true&tlsCAFile=/run/certs/mongo-ca.pem&retryWrites=true&w=majority" >> app.env
+else
+  echo "WARN: no den-mongo-den keychain item; run deploy/native-mongo/setup.sh first or use --profile rollback-mongo" >&2
+fi
 printf 'DEN_OPERATOR_USER=operator\nDEN_OPERATOR_PASSWORD=%s\nDEN_TEST_OPERATOR_USER=den-test-operator\nDEN_TEST_OPERATOR_PASSWORD=%s\nDEN_TEST_OWNER_USER=den-test-owner\nDEN_TEST_OWNER_PASSWORD=%s\n' "$PW" "$TEST_PW" "$OWNER_PW" > operator.credentials
 chmod 600 app.env operator.credentials
 echo "wrote app.env and operator.credentials (local only)"

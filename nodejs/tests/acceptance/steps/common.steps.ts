@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { Given, Then } from "@cucumber/cucumber";
+import { fetchWithBddTimeout } from "../support/timeouts.js";
 import type { DenAcceptanceWorld } from "../support/world.js";
 
 Given("the {string} acceptance stack is running", async function (this: DenAcceptanceWorld, family: string) {
   assert.equal(family, "DEN");
   const health = await this.api("GET", "/health");
   assert.equal(health.status, 200, `Expected /api/health 200, got ${health.status}`);
-  const disco = await fetch(`${this.baseUrl}/.well-known/openid-configuration`);
+  const disco = await fetchWithBddTimeout(
+    `${this.baseUrl}/.well-known/openid-configuration`,
+    {},
+    { scenarioDeadlineMs: this.scenarioDeadlineMs },
+  );
   assert.equal(disco.status, 200, `Expected /.well-known/openid-configuration 200, got ${disco.status}`);
 });
 

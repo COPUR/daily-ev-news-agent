@@ -873,6 +873,7 @@ const RuntimeLeaseSchema = new Schema(
     acquiredAt: { type: Date, required: true },
     expiresAt: { type: Date, required: true },
     updatedAt: { type: Date, required: true },
+    fencingEpoch: { type: Number, required: true, default: 0 },
   },
   { ...baseOptions, collection: "runtime_leases" },
 );
@@ -1234,6 +1235,123 @@ const ChannelModeAuditSchema = new Schema(
 );
 ChannelModeAuditSchema.index({ channel: 1, occurredAt: -1, auditId: 1 });
 
+const VaultCredentialSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    provider: { type: String, required: true },
+    authProtocol: { type: String, required: true },
+    clientKind: { type: String, required: true },
+    secretBackendRef: { type: String, required: true },
+    dekKeyId: { type: String, required: true },
+    kekVersion: { type: String, required: true },
+    status: { type: String, enum: ["active", "deprecated_retiring", "revoked"], required: true },
+    retireBy: { type: String, default: null },
+    budgetPolicyRef: { type: String, required: true },
+    rateLimitPolicyRef: { type: String, required: true },
+    lastRotatedAt: { type: Date, required: true },
+  },
+  { ...baseOptions, collection: "vault_credentials", timestamps: true },
+);
+VaultCredentialSchema.index({ provider: 1, status: 1 });
+
+const OAuthPkceAttemptSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    provider: { type: String, required: true },
+    encryptedVerifierRef: { type: String, required: true },
+    actorOpId: { type: String, required: true },
+    redirectUri: { type: String, required: true },
+    expiresAt: { type: Date, required: true },
+  },
+  { ...baseOptions, collection: "oauth_pkce_attempts", timestamps: true },
+);
+OAuthPkceAttemptSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+const SocialConnectionSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    provider: { type: String, required: true, unique: true },
+    featureEnabled: { type: Boolean, required: true, default: false },
+    credentialId: { type: String, required: true },
+    accountExternalId: { type: String, required: true },
+    accountHandle: { type: String, required: true },
+    status: {
+      type: String,
+      enum: ["pending", "active", "expiring", "reauth_required", "disconnected", "revoked"],
+      required: true,
+    },
+    scopes: { type: [String], default: [] },
+    tokenType: { type: String, required: true },
+    activeTokenVersion: { type: Number, required: true, default: 0 },
+    accessTokenExpiresAt: { type: Date, default: null },
+    refreshTokenExpiresAt: { type: Date, default: null },
+    lastUsedAt: { type: Date, default: null },
+    refreshedAt: { type: Date, default: null },
+    budgetCapMicroUsd: { type: Number, required: true, default: 0 },
+    rateLimitPolicyRef: { type: String, required: true },
+  },
+  { ...baseOptions, collection: "social_connections", timestamps: true },
+);
+
+const VaultTokenVersionSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    connectionId: { type: String, required: true, immutable: true },
+    provider: { type: String, required: true, immutable: true },
+    tokenVersion: { type: Number, required: true, min: 1, immutable: true },
+    status: { type: String, enum: ["staged", "active", "superseded", "revoked", "compromised"], required: true },
+    secretBackendRef: { type: String, required: true, immutable: true },
+    dekKeyId: { type: String, required: true, immutable: true },
+    kekVersion: { type: String, required: true, immutable: true },
+    scopes: { type: [String], default: [] },
+    issuedAt: { type: Date, required: true, immutable: true },
+    accessTokenExpiresAt: { type: Date, required: true },
+    refreshTokenExpiresAt: { type: Date, default: null },
+    supersededAt: { type: Date, default: null },
+    supersededByVersion: { type: Number, default: null },
+    graceExpiresAt: { type: Date, default: null },
+    leaseFencingToken: { type: String, required: true, immutable: true },
+    importedFrom: { type: String, enum: ["oauth2_pkce", "env_migration"], required: true, immutable: true },
+  },
+  { ...baseOptions, collection: "vault_token_versions", timestamps: false },
+);
+VaultTokenVersionSchema.index({ connectionId: 1, tokenVersion: 1 }, { unique: true });
+VaultTokenVersionSchema.index(
+  { connectionId: 1 },
+  { unique: true, partialFilterExpression: { status: "active" } },
+);
+
+const VaultSecretEnvelopeSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    envelope: { type: Schema.Types.Mixed, required: true },
+  },
+  { ...baseOptions, collection: "vault_secret_envelopes", timestamps: true },
+);
+
+const VaultAuditLogSchema = new Schema(
+  {
+    _id: { type: String, required: true, immutable: true },
+    seq: { type: Number, required: true, unique: true, immutable: true },
+    prevEntrySha256: { type: String, required: true, immutable: true },
+    entrySha256: { type: String, required: true, immutable: true },
+    hmacSha256: { type: String, required: true, immutable: true },
+    occurredAt: { type: Date, required: true, immutable: true },
+    actorOpId: { type: String, required: true, immutable: true },
+    actorAuthMethod: { type: String, required: true, immutable: true },
+    action: { type: String, required: true, immutable: true },
+    provider: { type: String, required: true, immutable: true },
+    connectionId: { type: String, default: null, immutable: true },
+    credentialId: { type: String, default: null, immutable: true },
+    tokenVersion: { type: Number, default: null, immutable: true },
+    outcome: { type: String, enum: ["allow", "deny", "error"], required: true, immutable: true },
+    reasonCode: { type: String, required: true, immutable: true },
+    correlationId: { type: String, required: true, immutable: true },
+  },
+  { ...baseOptions, collection: "vault_audit_logs", timestamps: false },
+);
+VaultAuditLogSchema.index({ provider: 1, seq: -1 });
+
 export const SourceModel = mongoose.models.Source || mongoose.model("Source", SourceSchema);
 export const RawItemModel = mongoose.models.RawItem || mongoose.model("RawItem", RawItemSchema);
 export const ArticleModel = mongoose.models.Article || mongoose.model("Article", ArticleSchema);
@@ -1290,6 +1408,12 @@ export const CpoNotificationModel = mongoose.models.CpoNotification || mongoose.
 export const DataMigrationRunModel = mongoose.models.DataMigrationRun || mongoose.model("DataMigrationRun", DataMigrationRunSchema);
 export const ChannelConfigModel = mongoose.models.ChannelConfig || mongoose.model("ChannelConfig", ChannelConfigSchema);
 export const ChannelModeAuditModel = mongoose.models.ChannelModeAudit || mongoose.model("ChannelModeAudit", ChannelModeAuditSchema);
+export const VaultCredentialModel = mongoose.models.VaultCredential || mongoose.model("VaultCredential", VaultCredentialSchema);
+export const OAuthPkceAttemptModel = mongoose.models.OAuthPkceAttempt || mongoose.model("OAuthPkceAttempt", OAuthPkceAttemptSchema);
+export const SocialConnectionModel = mongoose.models.SocialConnection || mongoose.model("SocialConnection", SocialConnectionSchema);
+export const VaultTokenVersionModel = mongoose.models.VaultTokenVersion || mongoose.model("VaultTokenVersion", VaultTokenVersionSchema);
+export const VaultSecretEnvelopeModel = mongoose.models.VaultSecretEnvelope || mongoose.model("VaultSecretEnvelope", VaultSecretEnvelopeSchema);
+export const VaultAuditLogModel = mongoose.models.VaultAuditLog || mongoose.model("VaultAuditLog", VaultAuditLogSchema);
 
 export const authoritativeMongoModels = [
   SourceModel,
@@ -1342,4 +1466,10 @@ export const authoritativeMongoModels = [
   DataMigrationRunModel,
   ChannelConfigModel,
   ChannelModeAuditModel,
+  VaultCredentialModel,
+  OAuthPkceAttemptModel,
+  SocialConnectionModel,
+  VaultTokenVersionModel,
+  VaultSecretEnvelopeModel,
+  VaultAuditLogModel,
 ];
