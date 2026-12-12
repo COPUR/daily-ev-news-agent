@@ -1,3 +1,4 @@
+import { env as runtimeEnv } from "../../config/env.js";
 import { EDITORIAL_COMMUNICATION_SKILL_VERSION } from "../editorialStyle/editorialCommunication.js";
 import type { Den5n1kConfig } from "./types.js";
 
@@ -58,8 +59,8 @@ export function readDen5n1kConfig(
 
   return {
     provider: "ollama",
-    ollamaBaseUrl: String(env.OLLAMA_BASE_URL || env.LOCAL_LLM_BASE_URL || "http://localhost:11434").trim(),
-    ollamaModel: String(env.OLLAMA_MODEL || env.LOCAL_LLM_MODEL || "qwen3.8:latest").trim(),
+    ollamaBaseUrl: String(env.OLLAMA_BASE_URL || env.LOCAL_LLM_BASE_URL || runtimeEnv.OLLAMA_BASE_URL).trim(),
+    ollamaModel: String(env.OLLAMA_MODEL || env.LOCAL_LLM_MODEL || runtimeEnv.OLLAMA_MODEL).trim(),
     minDurationSeconds,
     maxDurationSeconds: rawMax,
     targetDurationSeconds,
