@@ -8,6 +8,7 @@ export interface StageContext {
   seed?: string;
   previous: Record<string, MediaStageResult>;
   compositingPlan?: ShortCompositingPlan;
+  tonePrompt?: string;
 }
 
 export interface MediaStageWorker {

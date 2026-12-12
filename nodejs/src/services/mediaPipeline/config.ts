@@ -1,5 +1,11 @@
 import path from "node:path";
 import { defaultMediaSettings } from "./defaultSettings.js";
+import {
+  EMOTIONS_AVAILABLE,
+  EditorialToneError,
+  parseSelectedEmotions,
+  validateEditorialToneSettings,
+} from "./tone.js";
 import type { MediaPipelineSettings } from "./types.js";
 
 export type TtsVoiceMode = "default" | "clone";
@@ -28,6 +34,7 @@ const BOUNDS = {
   darken: { min: 0, max: 0.95, integer: false },
   kenBurnsZoom: { min: 1.0, max: 1.5, integer: false },
   safeZoneInset: { min: 0, max: 960, integer: true },
+  toneIntensity: { min: 0, max: 1, integer: false },
 } as const;
 
 export class MediaPipelineConfigError extends Error {
@@ -249,6 +256,52 @@ export function resolveMediaPipelineSettingsFromEnv(
     .map((term) => term.trim())
     .filter(Boolean);
 
+  const rawToneEmotions = firstNonEmptyEnv(
+    source.DEN_VIDEO_MEDIA__EDITORIAL__CONFIG__TONE__EMOTIONS_SELECTED,
+    source.DEN_VIDEO_EDITORIAL__CONFIG__TONE__EMOTIONS_SELECTED,
+  );
+  let selectedEmotions = ["heyecan", "müjde", "merak"];
+  if (rawToneEmotions !== undefined) {
+    try {
+      selectedEmotions = parseSelectedEmotions(rawToneEmotions);
+    } catch (err) {
+      throw new MediaPipelineConfigError(err instanceof Error ? err.message : String(err));
+    }
+  }
+  const toneIntensity = parseEnvBoundedNumber(
+    firstNonEmptyEnv(
+      source.DEN_VIDEO_MEDIA__EDITORIAL__CONFIG__TONE__INTENSITY,
+      source.DEN_VIDEO_EDITORIAL__CONFIG__TONE__INTENSITY,
+    ),
+    0.7,
+    BOUNDS.toneIntensity,
+    "DEN_VIDEO_EDITORIAL__CONFIG__TONE__INTENSITY",
+  );
+  const factsOverrideTone = parseBool(
+    firstNonEmptyEnv(
+      source.DEN_VIDEO_MEDIA__EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE,
+      source.DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE,
+    ),
+    true,
+    "DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE",
+  );
+  if (!factsOverrideTone) {
+    throw new MediaPipelineConfigError("DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE must remain true");
+  }
+  const ttsStyleHint = String(
+    firstNonEmptyEnv(
+      source.DEN_VIDEO_MEDIA__EDITORIAL__CONFIG__TONE__TTS_STYLE_HINT,
+      source.DEN_VIDEO_EDITORIAL__CONFIG__TONE__TTS_STYLE_HINT,
+    ) ?? "",
+  ).trim();
+
+  settings.domains.editorial.screens.config.features.tone = {
+    emotions_available: [...EMOTIONS_AVAILABLE],
+    emotions_selected: selectedEmotions,
+    intensity: toneIntensity,
+    facts_override_tone: factsOverrideTone,
+    ...(ttsStyleHint ? { tts_style_hint: ttsStyleHint } : {}),
+  };
   settings.domains.editorial.screens.config.features.anonymity = {
     forbidden_terms: forbiddenTerms,
   };
@@ -364,6 +417,18 @@ export function validateMediaPipelineSettings(settings: MediaPipelineSettings): 
       if (val.trim() !== "") {
         assertSafeVoiceReferencePath(val, `tts_voice.reference_paths.${k}`);
       }
+    }
+  }
+
+  const tone = settings.domains?.editorial?.screens?.config?.features?.tone;
+  if (tone !== undefined) {
+    try {
+      validateEditorialToneSettings(tone as Record<string, unknown>);
+    } catch (err) {
+      if (err instanceof EditorialToneError) {
+        throw new MediaPipelineConfigError(err.message);
+      }
+      throw err;
     }
   }
 
