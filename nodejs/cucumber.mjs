@@ -8,6 +8,7 @@ export default {
     "tests/acceptance/steps/den_j7_approve.steps.ts",
     "tests/acceptance/steps/den_media_config.steps.ts",
     "tests/acceptance/steps/den_vault.steps.ts",
+    "tests/acceptance/steps/den_105_thematic_assets.steps.ts",
   ],
   format: [
     "progress",
