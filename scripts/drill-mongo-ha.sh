@@ -13,7 +13,7 @@ DRILL_DB="daily_ev_news_ha_drill"
 RESTORE_DB="daily_ev_news_restore_verify"
 MONGO_PINNED_IMAGE="mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4"
 NODE_PINNED_IMAGE="node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c"
-RESTORE_CONTAINER="daily-ev-news-mongo-restore-verify-$$"
+RESTORE_CONTAINER="${MONGO_HA_RESTORE_CONTAINER:-daily-ev-news-mongo-restore-verify-$$}"
 
 usage() {
   cat <<'EOF'
@@ -121,7 +121,7 @@ DUMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mongo-ha-drill.XXXXXX")"
 
 cleanup_drill() {
   set +e
-  docker rm -f "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
+  docker rm -f -v "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
   for svc in mongodb-1 mongodb-2 mongodb-3; do
     local cid
     cid="$("${COMPOSE_CMD[@]}" ps -q "${svc}" 2>/dev/null || true)"
@@ -363,7 +363,7 @@ docker cp "$("${COMPOSE_CMD[@]}" ps -q mongodb-1):/tmp/ha-dump" "${DUMP_DIR}/ha-
     { writeConcern: { w: 'majority', j: true } }
   );
 " >/dev/null
-docker rm -f "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
+docker rm -f -v "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
 docker run -d --memory 512m --name "${RESTORE_CONTAINER}" --network "${COMPOSE_NETWORK}" "${MONGO_PINNED_IMAGE}" mongod --bind_ip_all --wiredTigerCacheSizeGB 0.25 >/dev/null
 for _ in $(seq 1 30); do
   if docker exec "${RESTORE_CONTAINER}" mongosh --quiet --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
@@ -383,7 +383,7 @@ RESTORED_IDS="$(docker exec "${RESTORE_CONTAINER}" mongosh --quiet --eval "
   const dst = db.getSiblingDB('${DRILL_DB}').ha_markers.find({}).sort({ _id: 1 }).toArray();
   print(JSON.stringify(dst.map(d => d._id)));
 " | tail -n 1)"
-docker rm -f "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
+docker rm -f -v "${RESTORE_CONTAINER}" >/dev/null 2>&1 || true
 if [[ -z "${EXPECTED_IDS}" || "${EXPECTED_IDS}" != "${RESTORED_IDS}" ]]; then
   echo "[drill-mongo-ha] FAIL: restore reconciliation mismatch expected=${EXPECTED_IDS} restored=${RESTORED_IDS}" >&2
   exit 1
