@@ -15,6 +15,7 @@ export default {
     "tests/acceptance/steps/den_103_two_voice_tts_fidelity.steps.ts",
     "tests/acceptance/steps/den_104_anti_clipping_audio_qa.steps.ts",
     "tests/acceptance/steps/den_59_ai_video_shorts_publishers.steps.ts",
+    "tests/acceptance/steps/den_60_engagement_growth_analytics.steps.ts",
   ],
   format: [
     "progress",
