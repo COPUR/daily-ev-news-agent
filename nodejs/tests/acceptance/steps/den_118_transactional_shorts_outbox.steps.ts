@@ -76,7 +76,10 @@ function dryRunChannels(): ChannelModeService {
       return { channel: next, audit };
     },
   };
-  return new ChannelModeService(repo);
+  return new ChannelModeService(repo, {
+    liveEnabled: () => false,
+    defaultXMode: () => "dry-run",
+  });
 }
 
 Given("a MongoDB-backed Shorts idempotency and outbox repository", function () {
@@ -126,7 +129,7 @@ When("Shorts dispatch persists its receipt and outbox event in one transaction",
       runInTransaction: async (work) => {
         stagedOutbox = [...state.committedOutbox];
         stagedReceipts = new Map(state.committedReceipts);
-        const result = await work({ id: "bdd-commit-session" } as never);
+        const result = await work({ session: { id: "bdd-commit-session" } });
         state.committedOutbox = stagedOutbox;
         state.committedReceipts = stagedReceipts;
         return result;
@@ -169,7 +172,7 @@ When("Shorts dispatch persists its receipt and outbox event in one transaction",
       runInTransaction: async (work) => {
         rbOutbox = [...state.rollbackOutbox];
         try {
-          const result = await work({ id: "bdd-rollback-session" } as never);
+          const result = await work({ session: { id: "bdd-rollback-session" } });
           state.rollbackOutbox = rbOutbox;
           return result;
         } catch (error) {

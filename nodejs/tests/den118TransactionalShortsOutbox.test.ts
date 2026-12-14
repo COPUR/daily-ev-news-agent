@@ -49,7 +49,10 @@ function createDryRunChannelService(): ChannelModeService {
       return { channel: next, audit };
     },
   };
-  return new ChannelModeService(repo);
+  return new ChannelModeService(repo, {
+    liveEnabled: () => false,
+    defaultXMode: () => "dry-run",
+  });
 }
 
 function validShortInput() {
@@ -79,38 +82,27 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
   });
 
   it("commits outbox.enqueue and idempotency.save atomically in one transaction and deduplicates after restart", async () => {
-    const receipts = new Map<string, Record<string, unknown>>();
-    const outboxEvents: Array<Record<string, unknown>> = [];
-    const txSessions: unknown[] = [];
-
+    const committedReceipts = new Map<string, Record<string, unknown>>();
+    const committedOutbox: Array<Record<string, unknown>> = [];
     const fakeSession = { id: "tx-session-den118" };
-    const runTransaction = vi.fn(async <T>(work: (session: unknown) => Promise<T>) => {
-      txSessions.push(fakeSession);
-      const pendingReceipts = new Map(receipts);
-      const pendingOutbox = [...outboxEvents];
-      const result = await work(fakeSession);
-      // Commit staged writes only when work succeeds
-      receipts.clear();
-      for (const [k, v] of pendingReceipts.entries()) receipts.set(k, v);
-      outboxEvents.splice(0, outboxEvents.length, ...pendingOutbox);
-      return result;
-    });
+    let stagedReceipts = new Map<string, Record<string, unknown>>();
+    let stagedOutbox: Array<Record<string, unknown>> = [];
 
     const receiptModel = {
-      async findOne(filter: { idempotencyKey: string }) {
+      findOne(filter: { idempotencyKey: string }) {
         return {
-          lean: async () => receipts.get(filter.idempotencyKey) ?? null,
+          lean: async () => committedReceipts.get(filter.idempotencyKey) ?? null,
         };
       },
       async create(docs: Array<Record<string, unknown>>, options?: { session?: unknown }) {
         expect(options?.session).toBe(fakeSession);
         const doc = docs[0];
-        if (receipts.has(String(doc.idempotencyKey))) {
+        if (stagedReceipts.has(String(doc.idempotencyKey))) {
           const err = new Error("E11000 duplicate key error") as Error & { code?: number };
           err.code = 11000;
           throw err;
         }
-        receipts.set(String(doc.idempotencyKey), doc);
+        stagedReceipts.set(String(doc.idempotencyKey), doc);
         return [doc];
       },
     };
@@ -118,42 +110,10 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
     const outboxModel = {
       async create(docs: Array<Record<string, unknown>>, options?: { session?: unknown }) {
         expect(options?.session).toBe(fakeSession);
-        outboxEvents.push(docs[0]);
+        stagedOutbox.push(docs[0]);
         return docs;
       },
     };
-
-    // Custom atomic transaction runner backed by in-memory staged maps
-    const stagedReceipts = new Map<string, Record<string, unknown>>();
-    const stagedOutbox: Array<Record<string, unknown>> = [];
-    const atomicTx = async <T>(work: (session: unknown) => Promise<T>): Promise<T> => {
-      const snapR = new Map(stagedReceipts);
-      const snapO = [...stagedOutbox];
-      const rModel = {
-        findOne: (f: { idempotencyKey: string }) => ({
-          lean: async () => stagedReceipts.get(f.idempotencyKey) ?? null,
-        }),
-        create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
-          expect(opts?.session).toBe(fakeSession);
-          const doc = docs[0];
-          snapR.set(String(doc.idempotencyKey), doc);
-          return [doc];
-        },
-      };
-      const oModel = {
-        create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
-          expect(opts?.session).toBe(fakeSession);
-          snapO.push(docs[0]);
-          return docs;
-        },
-      };
-      void rModel;
-      void oModel;
-      const res = await work(fakeSession);
-      return res;
-    };
-    void runTransaction;
-    void atomicTx;
 
     const idempotency = new MongoShortsPublishIdempotencyStore(receiptModel as never);
     const outbox = new MongoShortsOutboxStore(outboxModel as never);
@@ -161,7 +121,15 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
       channelModes: createDryRunChannelService(),
       idempotency,
       outbox,
-      runInTransaction: async (work) => work(fakeSession as never),
+      runInTransaction: async (work) => {
+        stagedReceipts = new Map(committedReceipts);
+        stagedOutbox = [...committedOutbox];
+        const res = await work({ session: fakeSession });
+        committedReceipts.clear();
+        for (const [k, v] of stagedReceipts.entries()) committedReceipts.set(k, v);
+        committedOutbox.splice(0, committedOutbox.length, ...stagedOutbox);
+        return res;
+      },
     });
 
     const service1 = new ShortsPublishingService(createDefaultShortsAdapters(), deps);
@@ -179,9 +147,9 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
     });
 
     expect(first.deduplicated).toBe(false);
-    expect(outboxEvents).toHaveLength(1);
-    expect(outboxEvents[0]?.topic).toBe("den.shorts.dispatched.v1");
-    expect(receipts.size).toBe(1);
+    expect(committedOutbox).toHaveLength(1);
+    expect(committedOutbox[0]?.topic).toBe("den.shorts.dispatched.v1");
+    expect(committedReceipts.size).toBe(1);
 
     // Simulate process restart with fresh ShortsPublishingService instance reading same persisted store
     const serviceAfterRestart = new ShortsPublishingService(createDefaultShortsAdapters(), deps);
@@ -199,7 +167,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
     });
 
     expect(second.deduplicated).toBe(true);
-    expect(outboxEvents).toHaveLength(1);
+    expect(committedOutbox).toHaveLength(1);
   });
 
   it("rolls back both outbox event and idempotency receipt when transactional save fails", async () => {
@@ -234,7 +202,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
         txOutboxBuffer = [...committedOutbox];
         txReceiptBuffer = new Map(committedReceipts);
         try {
-          const result = await work({ id: "tx-rollback" } as never);
+          const result = await work({ session: { id: "tx-rollback" } });
           committedOutbox.splice(0, committedOutbox.length, ...txOutboxBuffer);
           committedReceipts.clear();
           for (const [k, v] of txReceiptBuffer.entries()) committedReceipts.set(k, v);

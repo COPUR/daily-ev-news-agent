@@ -24,11 +24,15 @@ export interface ShortsChannelModePort {
   getChannelMode(platform: ChannelPlatform): Promise<ChannelMode>;
 }
 
+export interface ShortsPublishPersistenceContext {
+  session?: unknown;
+}
+
 export interface ShortsPublishIdempotencyPort {
-  findByIdempotencyKey(key: string): Promise<ShortsPublishResult | null>;
-  save(key: string, result: ShortsPublishResult): Promise<void>;
+  findByIdempotencyKey(key: string, ctx?: ShortsPublishPersistenceContext): Promise<ShortsPublishResult | null>;
+  save(key: string, result: ShortsPublishResult, ctx?: ShortsPublishPersistenceContext): Promise<void>;
 }
 
 export interface ShortsOutboxPort {
-  enqueue(event: CloudEventsOutboxRecord): Promise<void>;
+  enqueue(event: CloudEventsOutboxRecord, ctx?: ShortsPublishPersistenceContext): Promise<void>;
 }

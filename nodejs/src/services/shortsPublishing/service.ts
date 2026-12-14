@@ -10,6 +10,7 @@ import type {
   ShortsChannelModePort,
   ShortsOutboxPort,
   ShortsPublishIdempotencyPort,
+  ShortsPublishPersistenceContext,
   ShortsPublisherPort,
 } from "./ports.js";
 import type {
@@ -33,6 +34,7 @@ export class ShortsPublishingService {
       channelModes: ShortsChannelModePort;
       idempotency: ShortsPublishIdempotencyPort;
       outbox: ShortsOutboxPort;
+      runInTransaction?: <T>(work: (ctx: ShortsPublishPersistenceContext) => Promise<T>) => Promise<T>;
       now?: () => Date;
     },
   ) {}
@@ -95,8 +97,6 @@ export class ShortsPublishingService {
       offset: this.sequence,
       now,
     });
-    await this.deps.outbox.enqueue(outboxEvent);
-
     const receipt: ShortsPublishResult = {
       shortId: short.shortId,
       dryRun,
@@ -104,7 +104,17 @@ export class ShortsPublishingService {
       results,
       outboxEvent,
     };
-    await this.deps.idempotency.save(idempotencyKey, receipt);
+
+    const persist = async (ctx?: ShortsPublishPersistenceContext): Promise<void> => {
+      await this.deps.outbox.enqueue(outboxEvent, ctx);
+      await this.deps.idempotency.save(idempotencyKey, receipt, ctx);
+    };
+
+    if (this.deps.runInTransaction) {
+      await this.deps.runInTransaction((ctx) => persist(ctx));
+    } else {
+      await persist();
+    }
     return receipt;
   }
 }
