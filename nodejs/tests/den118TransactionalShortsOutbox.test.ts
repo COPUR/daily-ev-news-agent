@@ -84,9 +84,11 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
   it("commits outbox.enqueue and idempotency.save atomically in one transaction and deduplicates after restart", async () => {
     const committedReceipts = new Map<string, Record<string, unknown>>();
     const committedOutbox: Array<Record<string, unknown>> = [];
+    const seenEventIds = new Set<string>();
     const fakeSession = { id: "tx-session-den118" };
     let stagedReceipts = new Map<string, Record<string, unknown>>();
     let stagedOutbox: Array<Record<string, unknown>> = [];
+    let stagedEventIds = new Set<string>();
 
     const receiptModel = {
       findOne(filter: { idempotencyKey: string }) {
@@ -110,7 +112,15 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
     const outboxModel = {
       async create(docs: Array<Record<string, unknown>>, options?: { session?: unknown }) {
         expect(options?.session).toBe(fakeSession);
-        stagedOutbox.push(docs[0]);
+        const doc = docs[0];
+        const eventId = String(doc.eventId);
+        if (stagedEventIds.has(eventId)) {
+          const err = new Error(`E11000 duplicate key error on eventId: ${eventId}`) as Error & { code?: number };
+          err.code = 11000;
+          throw err;
+        }
+        stagedEventIds.add(eventId);
+        stagedOutbox.push(doc);
         return docs;
       },
     };
@@ -124,10 +134,13 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
       runInTransaction: async (work) => {
         stagedReceipts = new Map(committedReceipts);
         stagedOutbox = [...committedOutbox];
+        stagedEventIds = new Set(seenEventIds);
         const res = await work({ session: fakeSession });
         committedReceipts.clear();
         for (const [k, v] of stagedReceipts.entries()) committedReceipts.set(k, v);
         committedOutbox.splice(0, committedOutbox.length, ...stagedOutbox);
+        seenEventIds.clear();
+        for (const id of stagedEventIds) seenEventIds.add(id);
         return res;
       },
     });
@@ -168,6 +181,25 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
 
     expect(second.deduplicated).toBe(true);
     expect(committedOutbox).toHaveLength(1);
+
+    // Distinct idempotencyKey after restart must emit a distinct unique eventId (no E11000 collision)
+    const third = await serviceAfterRestart.publish({
+      idempotencyKey: "den118-atomic-002",
+      short: validShortInput(),
+      approval: {
+        status: "approved",
+        approvedBy: "ali",
+        approvedAt: "2026-12-15T01:58:00Z",
+        confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-001"),
+      },
+      platforms: ["x"],
+      requestedMode: "dry-run",
+    });
+
+    expect(third.deduplicated).toBe(false);
+    expect(third.outboxEvent.eventId).not.toBe(first.outboxEvent.eventId);
+    expect(committedOutbox).toHaveLength(2);
+    expect(committedReceipts.size).toBe(2);
   });
 
   it("rolls back both outbox event and idempotency receipt when transactional save fails", async () => {

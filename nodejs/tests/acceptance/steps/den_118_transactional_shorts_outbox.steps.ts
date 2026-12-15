@@ -105,37 +105,45 @@ When("Shorts dispatch persists its receipt and outbox event in one transaction",
 
   let stagedOutbox: Array<Record<string, unknown>> = [];
   let stagedReceipts = new Map<string, Record<string, unknown>>();
-  const commitService = new ShortsPublishingService(
-    createDefaultShortsAdapters(),
-    createMongoShortsPublishingDeps({
-      channelModes: dryRunChannels(),
-      idempotency: new MongoShortsPublishIdempotencyStore({
-        findOne: (f: { idempotencyKey: string }) => ({
-          lean: async () => state.committedReceipts.get(f.idempotencyKey) ?? null,
-        }),
-        create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
-          assert.ok(opts?.session, "expected MongoDB transaction session on receipt create");
-          stagedReceipts.set(String(docs[0].idempotencyKey), docs[0]);
-          return docs;
-        },
-      } as never),
-      outbox: new MongoShortsOutboxStore({
-        create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
-          assert.ok(opts?.session, "expected MongoDB transaction session on outbox create");
-          stagedOutbox.push(docs[0]);
-          return docs;
-        },
-      } as never),
-      runInTransaction: async (work) => {
-        stagedOutbox = [...state.committedOutbox];
-        stagedReceipts = new Map(state.committedReceipts);
-        const result = await work({ session: { id: "bdd-commit-session" } });
-        state.committedOutbox = stagedOutbox;
-        state.committedReceipts = stagedReceipts;
-        return result;
+  const committedEventIds = new Set<string>();
+  let stagedEventIds = new Set<string>();
+  const txDeps = createMongoShortsPublishingDeps({
+    channelModes: dryRunChannels(),
+    idempotency: new MongoShortsPublishIdempotencyStore({
+      findOne: (f: { idempotencyKey: string }) => ({
+        lean: async () => state.committedReceipts.get(f.idempotencyKey) ?? null,
+      }),
+      create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
+        assert.ok(opts?.session, "expected MongoDB transaction session on receipt create");
+        stagedReceipts.set(String(docs[0].idempotencyKey), docs[0]);
+        return docs;
       },
-    }),
-  );
+    } as never),
+    outbox: new MongoShortsOutboxStore({
+      create: async (docs: Array<Record<string, unknown>>, opts?: { session?: unknown }) => {
+        assert.ok(opts?.session, "expected MongoDB transaction session on outbox create");
+        const eid = String(docs[0].eventId);
+        if (stagedEventIds.has(eid)) {
+          throw new Error(`E11000 duplicate key error on eventId: ${eid}`);
+        }
+        stagedEventIds.add(eid);
+        stagedOutbox.push(docs[0]);
+        return docs;
+      },
+    } as never),
+    runInTransaction: async (work) => {
+      stagedOutbox = [...state.committedOutbox];
+      stagedReceipts = new Map(state.committedReceipts);
+      stagedEventIds = new Set(committedEventIds);
+      const result = await work({ session: { id: "bdd-commit-session" } });
+      state.committedOutbox = stagedOutbox;
+      state.committedReceipts = stagedReceipts;
+      committedEventIds.clear();
+      for (const eid of stagedEventIds) committedEventIds.add(eid);
+      return result;
+    },
+  });
+  const commitService = new ShortsPublishingService(createDefaultShortsAdapters(), txDeps);
 
   state.commitResult = (await commitService.publish({
     idempotencyKey: "den118-bdd-commit",
@@ -149,6 +157,20 @@ When("Shorts dispatch persists its receipt and outbox event in one transaction",
     platforms: ["x"],
     requestedMode: "dry-run",
   })) as unknown as Record<string, unknown>;
+
+  const restartedCommitService = new ShortsPublishingService(createDefaultShortsAdapters(), txDeps);
+  await restartedCommitService.publish({
+    idempotencyKey: "den118-bdd-commit-2",
+    short: shortInput,
+    approval: {
+      status: "approved",
+      approvedBy: "ali",
+      approvedAt: "2026-12-15T01:58:00Z",
+      confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-bdd"),
+    },
+    platforms: ["x"],
+    requestedMode: "dry-run",
+  });
 
   let rbOutbox: Array<Record<string, unknown>> = [];
   const rollbackService = new ShortsPublishingService(
@@ -204,8 +226,9 @@ When("Shorts dispatch persists its receipt and outbox event in one transaction",
 Then("both records commit atomically or roll back together on failure", function () {
   const state = getState(this as DenAcceptanceWorld);
   assert.ok(state.commitResult, "expected commit result");
-  assert.equal(state.committedOutbox.length, 1);
-  assert.equal(state.committedReceipts.size, 1);
+  assert.equal(state.committedOutbox.length, 2);
+  assert.equal(state.committedReceipts.size, 2);
+  assert.notEqual(state.committedOutbox[0]?.eventId, state.committedOutbox[1]?.eventId);
   assert.equal(state.committedOutbox[0]?.topic, "den.shorts.dispatched.v1");
   assert.match(state.rollbackError?.message ?? "", /forced_tx_abort/);
   assert.equal(state.rollbackOutbox.length, 0);
