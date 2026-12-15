@@ -135,4 +135,79 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
       }),
     ).rejects.toBeInstanceOf(SelfOptimisationError);
   });
+
+  it("enforces bounded O(1) repository I/O budget and kill-switch flag per operation", async () => {
+    const repo = new InMemorySelfOptimisationRepository();
+    const outbox = new InMemorySelfOptimisationOutbox();
+    let repoReads = 0;
+    let repoWrites = 0;
+    const meteredRepo: typeof repo = Object.assign(Object.create(Object.getPrototypeOf(repo)), repo, {
+      async findIdempotency(key: string) {
+        repoReads += 1;
+        return repo.findIdempotency(key);
+      },
+      async getExperiment(id: string) {
+        repoReads += 1;
+        return repo.getExperiment(id);
+      },
+      async getAssignment(experimentId: string, subjectId: string) {
+        repoReads += 1;
+        return repo.getAssignment(experimentId, subjectId);
+      },
+      async saveExperiment(exp: Parameters<typeof repo.saveExperiment>[0]) {
+        repoWrites += 1;
+        return repo.saveExperiment(exp);
+      },
+      async saveAssignment(assignment: Parameters<typeof repo.saveAssignment>[0]) {
+        repoWrites += 1;
+        return repo.saveAssignment(assignment);
+      },
+    });
+
+    const disabledService = new SelfOptimisationService(
+      meteredRepo,
+      outbox,
+      () => new Date("2026-12-15T05:12:00Z"),
+      { enabled: false },
+    );
+    await expect(
+      disabledService.createExperiment({
+        idempotencyKey: "k-disabled",
+        experimentId: "exp_disabled",
+        dimension: "topics",
+        hypothesis: "Kill switch blocks mutations cleanly",
+        controlVariant: { variantId: "c", label: "Control", config: {} },
+        treatmentVariant: { variantId: "t", label: "Treatment", config: {} },
+      }),
+    ).rejects.toBeInstanceOf(SelfOptimisationError);
+    expect(repoReads).toBe(0);
+    expect(repoWrites).toBe(0);
+
+    const enabledService = new SelfOptimisationService(
+      meteredRepo,
+      outbox,
+      () => new Date("2026-12-15T05:12:00Z"),
+      { enabled: true },
+    );
+    await enabledService.createExperiment({
+      idempotencyKey: "k-io-1",
+      experimentId: "exp_io_budget",
+      dimension: "thumbnails",
+      hypothesis: "High-contrast EV thumbnails lift CTR",
+      controlVariant: { variantId: "c", label: "Control", config: {} },
+      treatmentVariant: { variantId: "t", label: "High contrast", config: {} },
+    });
+    expect(repoReads).toBeLessThanOrEqual(3);
+    expect(repoWrites).toBeLessThanOrEqual(2);
+
+    repoReads = 0;
+    repoWrites = 0;
+    await enabledService.assignSubject({
+      idempotencyKey: "k-io-assign-1",
+      experimentId: "exp_io_budget",
+      subjectId: "subj_99",
+    });
+    expect(repoReads).toBeLessThanOrEqual(4);
+    expect(repoWrites).toBeLessThanOrEqual(2);
+  });
 });
