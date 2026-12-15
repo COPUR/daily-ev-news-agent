@@ -18,6 +18,7 @@ export default {
     "tests/acceptance/steps/den_59_ai_video_shorts_publishers.steps.ts",
     "tests/acceptance/steps/den_60_engagement_growth_analytics.steps.ts",
     "tests/acceptance/steps/den_118_transactional_shorts_outbox.steps.ts",
+    "tests/acceptance/steps/den_61_self_optimisation_loop.steps.ts",
   ],
   format: [
     "progress",
