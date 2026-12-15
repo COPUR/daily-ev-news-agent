@@ -1,10 +1,15 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { platformAdminService } from "../services/platformAdmin/index.js";
 import { sendError } from "./http.js";
 
-export function createPlatformAdminRouter() {
+export interface PlatformAdminRouterDependencies {
+  authorizeAdmin?: (request: Request) => Promise<unknown>;
+}
+
+export function createPlatformAdminRouter(deps: PlatformAdminRouterDependencies = {}) {
   const router = Router();
   const service = platformAdminService();
+  const authorizeSecretAdminAccess = deps.authorizeAdmin ?? ((request: Request) => service.authorizeSecretAdminAccess(request));
 
   router.post("/authenticate", async (request, reply) => {
     try {
@@ -40,7 +45,7 @@ export function createPlatformAdminRouter() {
 
   router.get("/auth/policy", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(service.authTokenSessionPolicy());
     } catch (error) {
       sendError(reply, error);
@@ -49,7 +54,7 @@ export function createPlatformAdminRouter() {
 
   router.get("/scheduler/jobs", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(service.listSchedulerJobsOverview());
     } catch (error) {
       sendError(reply, error);
@@ -58,7 +63,7 @@ export function createPlatformAdminRouter() {
 
   router.put("/scheduler/jobs/:jobId", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(service.updateSchedulerJob({
         jobIdRaw: request.params.jobId,
         expressionRaw: (request.body as any)?.expression,
@@ -71,7 +76,7 @@ export function createPlatformAdminRouter() {
 
   router.post("/scheduler/jobs/:jobId/run", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(await service.runSchedulerJob({ jobIdRaw: request.params.jobId }));
     } catch (error) {
       sendError(reply, error);
@@ -80,7 +85,7 @@ export function createPlatformAdminRouter() {
 
   router.get("/system/config", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(service.listConfig());
     } catch (error) {
       sendError(reply, error);
@@ -89,7 +94,7 @@ export function createPlatformAdminRouter() {
 
   router.put("/system/config/:key", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(service.updateConfig(request.params.key, request.body?.value));
     } catch (error) {
       sendError(reply, error);
@@ -98,7 +103,7 @@ export function createPlatformAdminRouter() {
 
   router.get("/system/secrets", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(await service.listSecrets());
     } catch (error) {
       sendError(reply, error);
@@ -107,7 +112,7 @@ export function createPlatformAdminRouter() {
 
   router.put("/system/secrets/:key", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(await service.setSecret(request.params.key, request.body?.value));
     } catch (error) {
       sendError(reply, error);
@@ -116,7 +121,7 @@ export function createPlatformAdminRouter() {
 
   router.delete("/system/secrets/:key", async (request, reply) => {
     try {
-      await service.authorizeSecretAdminAccess(request);
+      await authorizeSecretAdminAccess(request);
       reply.json(await service.clearSecret(request.params.key));
     } catch (error) {
       sendError(reply, error);

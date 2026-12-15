@@ -910,6 +910,19 @@ EventOutboxSchema.index({ status: 1, createdAt: 1 });
 EventOutboxSchema.index({ claimedAt: 1 }, { partialFilterExpression: { status: "processing" } });
 EventOutboxSchema.index({ aggregateId: 1, version: 1 });
 
+const ShortsPublishReceiptSchema = new Schema(
+  {
+    idempotencyKey: { type: String, required: true, immutable: true },
+    shortId: { type: String, required: true },
+    dryRun: { type: Boolean, required: true },
+    results: { type: Schema.Types.Mixed, required: true },
+    outboxEvent: { type: Schema.Types.Mixed, required: true },
+  },
+  { ...baseOptions, collection: "shorts_publish_receipts", timestamps: true },
+);
+ShortsPublishReceiptSchema.index({ idempotencyKey: 1 }, { unique: true });
+ShortsPublishReceiptSchema.index({ shortId: 1, createdAt: -1 });
+
 const EventDeadLetterSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, immutable: true },
@@ -1414,6 +1427,8 @@ export const SocialConnectionModel = mongoose.models.SocialConnection || mongoos
 export const VaultTokenVersionModel = mongoose.models.VaultTokenVersion || mongoose.model("VaultTokenVersion", VaultTokenVersionSchema);
 export const VaultSecretEnvelopeModel = mongoose.models.VaultSecretEnvelope || mongoose.model("VaultSecretEnvelope", VaultSecretEnvelopeSchema);
 export const VaultAuditLogModel = mongoose.models.VaultAuditLog || mongoose.model("VaultAuditLog", VaultAuditLogSchema);
+export const ShortsPublishReceiptModel =
+  mongoose.models.ShortsPublishReceipt || mongoose.model("ShortsPublishReceipt", ShortsPublishReceiptSchema);
 
 export const authoritativeMongoModels = [
   SourceModel,
@@ -1472,4 +1487,5 @@ export const authoritativeMongoModels = [
   VaultTokenVersionModel,
   VaultSecretEnvelopeModel,
   VaultAuditLogModel,
+  ShortsPublishReceiptModel,
 ];

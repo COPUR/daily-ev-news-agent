@@ -15,8 +15,7 @@ const DEFAULT_PRICES_USD: XPublisherPricesUsd = {
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
-  if (host === "::1" || host === "[::1]") return true;
-  return isIPv4(host) && Number(host.split(".")[0]) === 127;
+  return host === "::1" || host === "[::1]" || (isIPv4(host) && Number(host.split(".")[0]) === 127);
 }
 
 export function assertSafeXApiUrl(rawUrl: string): string {
@@ -44,9 +43,11 @@ function parseBoolEnv(raw: unknown, fallback: boolean): boolean {
   if (typeof raw === "boolean") return raw;
   const val = String(raw ?? "").trim().toLowerCase();
   if (!val) return fallback;
-  if (["1", "true", "yes", "on"].includes(val)) return true;
-  if (["0", "false", "no", "off"].includes(val)) return false;
-  return fallback;
+  return ["1", "true", "yes", "on"].includes(val)
+    ? true
+    : ["0", "false", "no", "off"].includes(val)
+      ? false
+      : fallback;
 }
 
 function parseNumberEnv(raw: unknown, fallback: number, min: number, max: number): number {

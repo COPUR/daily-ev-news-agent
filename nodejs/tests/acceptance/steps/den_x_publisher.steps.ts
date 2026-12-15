@@ -165,7 +165,7 @@ function buildVaultFixture(initialAccess = "bdd-pub-access-v1", initialRefresh =
         scopes: [...nextVersion.scopes],
         status: "active",
       });
-      return true;
+      return connections.get(provider)?.activeTokenVersion === nextVersion.tokenVersion;
     },
     async markReauthRequiredAndRevoke({ provider, connectionId, nextStatus, tokenStatus }) {
       const conn = connections.get(provider);

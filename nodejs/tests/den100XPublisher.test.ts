@@ -119,7 +119,7 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
         refreshedAt: now,
         status: "active",
       });
-      return true;
+      return connections.get(provider)?.activeTokenVersion === nextVersion.tokenVersion;
     },
     async markReauthRequiredAndRevoke() {},
     async touchConnectionLastUsed() {},
