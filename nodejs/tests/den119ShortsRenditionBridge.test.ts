@@ -146,7 +146,7 @@ describe("DEN-119 Shorts run bridge alignment and POST /media-pipeline/shorts/pu
     const unapprovedRes = await request(app)
       .post("/media-pipeline/shorts/publish")
       .send({
-        idempotencyKey: "den119-route-unapproved",
+        idempotencyKey: "k1",
         short,
         approval: {
           status: "pending_approval",
