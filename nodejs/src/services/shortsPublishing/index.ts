@@ -23,6 +23,7 @@ export type {
   ShortsChannelModePort,
   ShortsOutboxPort,
   ShortsPublishIdempotencyPort,
+  ShortsPublishPersistenceContext,
   ShortsPublisherPort,
 } from "./ports.js";
 export {

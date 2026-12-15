@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { createCanonicalEventEnvelope } from "../eventing/envelope.js";
 import type { MediaPipelineRun } from "../mediaPipeline/types.js";
@@ -206,12 +207,17 @@ export function buildShortsCloudEvent(args: {
   now: Date;
 }): CloudEventsOutboxRecord {
   const occurredAt = args.now.toISOString();
+  const eventId = `shrt_${createHash("sha256")
+    .update(`den.shorts.dispatched.v1:${args.idempotencyKey}`)
+    .digest("hex")
+    .slice(0, 24)}`;
   const envelope = createCanonicalEventEnvelope({
     topic: "den.shorts.dispatched.v1",
     key: args.short.shortId,
     aggregateId: args.short.shortId,
     correlationId: args.short.sourceRunId ?? args.short.shortId,
     idempotencyKey: args.idempotencyKey,
+    eventId,
     eventIdPrefix: "shrt_",
     offset: args.offset,
     occurredAt,
