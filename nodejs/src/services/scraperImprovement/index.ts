@@ -50,4 +50,5 @@ export * from "./application.js";
 export * from "./governance.js";
 export * from "./workflow.js";
 export * from "./events.js";
+export * from "./restrictedConsumer.js";
 export { planScraperImprovementWithLlm } from "./planner.js";
