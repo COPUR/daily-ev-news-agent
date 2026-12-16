@@ -54,6 +54,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -118,7 +121,7 @@ jobs:
           MONGO_CI_CONTAINER="mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}"
           MONGO_CI_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "MONGO_CI_CONTAINER=${MONGO_CI_CONTAINER}" >> "$GITHUB_ENV"
-          docker rm -f "${MONGO_CI_CONTAINER}" mongodb-ci >/dev/null 2>&1 || true
+          docker rm -f -v "${MONGO_CI_CONTAINER}" >/dev/null 2>&1 || true
           docker run --detach --name "${MONGO_CI_CONTAINER}" --publish "127.0.0.1:${MONGO_CI_PORT}:${MONGO_CI_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_CI_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
@@ -268,6 +271,7 @@ jobs:
           LOCAL_LLM_MODEL: local-model
           OLLAMA_BASE_URL: http://127.0.0.1:8082
           OLLAMA_MODEL: local-model
+          NEWS_SOURCE_WORKER_CRON: "59 23 31 12 *"
         run: |
           set -euo pipefail
 
@@ -275,7 +279,7 @@ jobs:
           BDD_KAFKA_CONTAINER="daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}"
           BDD_KAFKA_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "BDD_KAFKA_CONTAINER=${BDD_KAFKA_CONTAINER}" >> "$GITHUB_ENV"
-          docker rm -f "${BDD_KAFKA_CONTAINER}" daily-ev-kafka >/dev/null 2>&1 || true
+          docker rm -f -v "${BDD_KAFKA_CONTAINER}" >/dev/null 2>&1 || true
           EVENTING_KAFKA_CONTAINER="${BDD_KAFKA_CONTAINER}" EVENTING_KAFKA_PORT="${BDD_KAFKA_PORT}" EVENTING_KAFKA_MEMORY="512M" npm run eventing:kafka:up
           BDD_KAFKA_PORT="${BDD_KAFKA_PORT}" node --input-type=module -e 'import { Kafka } from "kafkajs"; const k = new Kafka({ clientId: "bdd-init", brokers: [`127.0.0.1:${process.env.BDD_KAFKA_PORT}`] }); const a = k.admin(); await a.connect(); await a.createTopics({ topics: [{ topic: "pipeline.operation.requested.v1", numPartitions: 1, replicationFactor: 1 }] }); await a.disconnect();'
           export KAFKA_BROKERS_CSV="127.0.0.1:${BDD_KAFKA_PORT}"
@@ -312,7 +316,7 @@ jobs:
               tail -n 200 /tmp/mock-llm-bdd.log || true
             fi
             kill "$APP_PID" "$MOCK_PID" >/dev/null 2>&1 || true
-            docker rm -f "${BDD_KAFKA_CONTAINER:-}" >/dev/null 2>&1 || true
+            docker rm -f -v "${BDD_KAFKA_CONTAINER:-}" >/dev/null 2>&1 || true
           }
           trap cleanup_bdd EXIT
 
@@ -351,11 +355,18 @@ jobs:
 
       - name: Stop cumulative BDD Kafka
         if: always()
-        run: docker rm -f "${BDD_KAFKA_CONTAINER:-}" "daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-kafka >/dev/null 2>&1 || true
+        run: docker rm -f -v "${BDD_KAFKA_CONTAINER:-}" "daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}" >/dev/null 2>&1 || true
 
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f "${MONGO_CI_CONTAINER:-}" "mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-ci >/dev/null 2>&1 || true
+        run: docker rm -f -v "${MONGO_CI_CONTAINER:-}" "mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }}" >/dev/null 2>&1 || true
+
+      - name: Verify zero leaked anonymous Docker volumes
+        if: always()
+        run: |
+          node scripts/ci-docker-volume-guard.mjs verify \
+            --before "${{ runner.temp }}/docker-dangling-before.txt" \
+            --containers "mongodb-ci-${{ github.run_id }}-${{ github.run_attempt }},daily-ev-kafka-bdd-${{ github.run_id }}-${{ github.run_attempt }}"
 
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
@@ -375,6 +386,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -386,6 +400,12 @@ jobs:
           set -euo pipefail
           KEYCLOAK_HOST_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           KEYCLOAK_HOST_PORT="${KEYCLOAK_HOST_PORT}" npm run test:integration:keycloak-dpop
+
+      - name: Verify zero leaked anonymous Docker volumes
+        if: always()
+        run: |
+          node scripts/ci-docker-volume-guard.mjs verify \
+            --before "${{ runner.temp }}/docker-dangling-before.txt"
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
@@ -406,6 +426,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
 
+      - name: Snapshot anonymous Docker volumes
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
+
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
@@ -421,7 +444,7 @@ jobs:
           EVENTING_KAFKA_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "EVENTING_KAFKA_CONTAINER=${EVENTING_KAFKA_CONTAINER}" >> "$GITHUB_ENV"
           echo "EVENTING_KAFKA_PORT=${EVENTING_KAFKA_PORT}" >> "$GITHUB_ENV"
-          docker rm -f "${EVENTING_KAFKA_CONTAINER}" daily-ev-kafka >/dev/null 2>&1 || true
+          docker rm -f -v "${EVENTING_KAFKA_CONTAINER}" >/dev/null 2>&1 || true
           if grep -q '^KAFKA_BROKERS_CSV=' .env; then
             sed -i "s|^KAFKA_BROKERS_CSV=.*|KAFKA_BROKERS_CSV=127.0.0.1:${EVENTING_KAFKA_PORT}|" .env
           else
@@ -435,7 +458,7 @@ jobs:
           MONGO_EVENTING_CONTAINER="mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}"
           MONGO_EVENTING_PORT="$(node -e 'const net=require("node:net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
           echo "MONGO_EVENTING_CONTAINER=${MONGO_EVENTING_CONTAINER}" >> "$GITHUB_ENV"
-          docker rm -f "${MONGO_EVENTING_CONTAINER}" mongodb-eventing-ci >/dev/null 2>&1 || true
+          docker rm -f -v "${MONGO_EVENTING_CONTAINER}" >/dev/null 2>&1 || true
           docker run --detach --name "${MONGO_EVENTING_CONTAINER}" --publish "127.0.0.1:${MONGO_EVENTING_PORT}:${MONGO_EVENTING_PORT}" mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4 --replSet rs0 --port "${MONGO_EVENTING_PORT}" --bind_ip_all
           ready=0
           for i in $(seq 1 60); do
@@ -483,12 +506,19 @@ jobs:
       - name: Stop local Kafka
         if: always()
         run: |
-          npm run eventing:kafka:down || true
-          docker rm -f "${EVENTING_KAFKA_CONTAINER:-}" "daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-kafka >/dev/null 2>&1 || true
+          EVENTING_KAFKA_CONTAINER="${EVENTING_KAFKA_CONTAINER:-daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}}" npm run eventing:kafka:down || true
+          docker rm -f -v "${EVENTING_KAFKA_CONTAINER:-}" "daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }}" >/dev/null 2>&1 || true
 
       - name: Stop MongoDB replica set
         if: always()
-        run: docker rm -f "${MONGO_EVENTING_CONTAINER:-}" "mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}" mongodb-eventing-ci >/dev/null 2>&1 || true
+        run: docker rm -f -v "${MONGO_EVENTING_CONTAINER:-}" "mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}" >/dev/null 2>&1 || true
+
+      - name: Verify zero leaked anonymous Docker volumes
+        if: always()
+        run: |
+          node scripts/ci-docker-volume-guard.mjs verify \
+            --before "${{ runner.temp }}/docker-dangling-before.txt" \
+            --containers "daily-ev-kafka-${{ github.run_id }}-${{ github.run_attempt }},mongodb-eventing-ci-${{ github.run_id }}-${{ github.run_attempt }}"
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)
@@ -505,6 +535,10 @@ jobs:
           node-version: "24.20.0"
           cache: "npm"
           cache-dependency-path: nodejs/package-lock.json
+
+      - name: Snapshot anonymous Docker volumes
+        working-directory: nodejs
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Install dependencies
         working-directory: nodejs
@@ -532,14 +566,25 @@ jobs:
       - name: Run live 3-member MongoDB HA drills
         env:
           GOMEMLIMIT: 1024MiB
+          MONGO_HA_RESTORE_CONTAINER: daily-ev-news-mongo-restore-verify-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker compose -f docker-compose.mongo-ha.yml down -v >/dev/null 2>&1 || true
-          docker rm -f daily-ev-news-mongodb-1 daily-ev-news-mongodb-2 daily-ev-news-mongodb-3 >/dev/null 2>&1 || true
+          docker rm -f -v daily-ev-news-mongodb-1 daily-ev-news-mongodb-2 daily-ev-news-mongodb-3 >/dev/null 2>&1 || true
           ./scripts/drill-mongo-ha.sh --mode compose
 
       - name: Stop MongoDB HA stack
         if: always()
-        run: docker compose -f docker-compose.mongo-ha.yml down -v
+        run: |
+          docker compose -f docker-compose.mongo-ha.yml down -v --remove-orphans >/dev/null 2>&1 || true
+          docker rm -f -v "daily-ev-news-mongo-restore-verify-${{ github.run_id }}-${{ github.run_attempt }}" daily-ev-news-mongodb-1 daily-ev-news-mongodb-2 daily-ev-news-mongodb-3 >/dev/null 2>&1 || true
+
+      - name: Verify zero leaked anonymous Docker volumes
+        if: always()
+        working-directory: nodejs
+        run: |
+          node scripts/ci-docker-volume-guard.mjs verify \
+            --before "${{ runner.temp }}/docker-dangling-before.txt" \
+            --containers "daily-ev-news-mongo-restore-verify-${{ github.run_id }}-${{ github.run_attempt }},daily-ev-news-mongodb-1,daily-ev-news-mongodb-2,daily-ev-news-mongodb-3"
 
   docker-build:
     name: Docker Build
@@ -558,9 +603,20 @@ jobs:
     runs-on: [self-hosted, linux, copur-free]
     timeout-minutes: 20
     needs: docker-build
+    env:
+      COMPOSE_PROJECT_NAME: daily-ev-compose-smoke-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24.20.0"
+
+      - name: Snapshot anonymous Docker volumes
+        working-directory: nodejs
+        run: node scripts/ci-docker-volume-guard.mjs snapshot "${{ runner.temp }}/docker-dangling-before.txt"
 
       - name: Prepare env
         run: cp nodejs/.env.example nodejs/.env
@@ -586,4 +642,11 @@ jobs:
 
       - name: Stop stack
         if: always()
-        run: docker compose down -v
+        run: docker compose -p "daily-ev-compose-smoke-${{ github.run_id }}-${{ github.run_attempt }}" down -v --remove-orphans
+
+      - name: Verify zero leaked anonymous Docker volumes
+        if: always()
+        working-directory: nodejs
+        run: |
+          node scripts/ci-docker-volume-guard.mjs verify \
+            --before "${{ runner.temp }}/docker-dangling-before.txt"

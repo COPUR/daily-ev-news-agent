@@ -6,6 +6,7 @@ import {
   encryptRuntimeSecret,
   resolveRuntimeSecretMasterKey,
 } from "../infrastructure/security/runtimeSecretCrypto.js";
+import { parseSelectedEmotions } from "./mediaPipeline/tone.js";
 import { logger } from "../utils/logger.js";
 
 type ConfigSpec = {
@@ -128,6 +129,26 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "RABBITMQ_EXCHANGE", type: "string", description: "RabbitMQ exchange for event publish" },
   { key: "RABBITMQ_ROUTING_PREFIX", type: "string", description: "Optional RabbitMQ routing key prefix" },
   { key: "SUPPORTED_SCRAPE_LANGUAGES_CSV", type: "string", description: "Supported scrape languages" },
+  {
+    key: "DEN_VIDEO_EDITORIAL__CONFIG__TONE__EMOTIONS_SELECTED",
+    type: "string",
+    description: "Comma-separated editorial tone emotions (heyecan, müjde, merak, güven, aciliyet, nötr)",
+  },
+  {
+    key: "DEN_VIDEO_EDITORIAL__CONFIG__TONE__INTENSITY",
+    type: "float",
+    description: "Editorial tone intensity in [0, 1]",
+  },
+  {
+    key: "DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE",
+    type: "bool",
+    description: "Mandatory guardrail ensuring numbers and dates from sources override tone",
+  },
+  {
+    key: "DEN_VIDEO_EDITORIAL__CONFIG__TONE__TTS_STYLE_HINT",
+    type: "string",
+    description: "Optional TTS style hint used when tts_voice.style_prefix=true",
+  },
 ];
 
 const SECRET_KEYS = [
@@ -392,7 +413,18 @@ export function updateConfig(key: string, value: string) {
     );
   }
 
-  const normalized = coerce(spec, value);
+  let normalized = coerce(spec, value);
+  if (key === "DEN_VIDEO_EDITORIAL__CONFIG__TONE__EMOTIONS_SELECTED") {
+    normalized = parseSelectedEmotions(normalized).join(",");
+  } else if (key === "DEN_VIDEO_EDITORIAL__CONFIG__TONE__INTENSITY") {
+    const parsedIntensity = Number(normalized);
+    if (!Number.isFinite(parsedIntensity) || parsedIntensity < 0 || parsedIntensity > 1) {
+      throw new Error("editorial.config.tone.intensity must be between 0 and 1");
+    }
+    normalized = String(Number(parsedIntensity.toFixed(2)));
+  } else if (key === "DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE" && normalized !== "true") {
+    throw new Error("DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE must remain true");
+  }
   const map = loadEnvFileMap();
   map.set(key, normalized);
   persistEnvMap(map);

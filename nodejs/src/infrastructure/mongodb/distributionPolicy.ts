@@ -103,6 +103,7 @@ export const mongoDistributionPolicy = {
         "event_dispatch_runs",
         "channel_mode_audit",
         "vault_audit_logs",
+        "shorts_publish_receipts",
       ],
       reason: "These audit/operational histories must use bounded retention or archival before sharding is considered.",
     },

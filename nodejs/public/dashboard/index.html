@@ -1033,6 +1033,22 @@
             <span id="mediaPipelineRunStatus" class="muted"></span>
           </div>
         </header>
+        <fieldset id="toneEmotionFieldset" class="panel">
+          <legend>Editorial tone &amp; emotions (Config screen — facts override tone)</legend>
+          <div id="toneEmotionCheckboxes" class="row">
+            <label><input type="checkbox" data-tone-emotion="heyecan" /> heyecan</label>
+            <label><input type="checkbox" data-tone-emotion="müjde" /> müjde</label>
+            <label><input type="checkbox" data-tone-emotion="merak" /> merak</label>
+            <label><input type="checkbox" data-tone-emotion="güven" /> güven</label>
+            <label><input type="checkbox" data-tone-emotion="aciliyet" /> aciliyet</label>
+            <label><input type="checkbox" data-tone-emotion="nötr" /> nötr</label>
+          </div>
+          <div class="row">
+            <label>Intensity (0–1) <input id="toneIntensityInput" type="number" min="0" max="1" step="0.05" value="0.7" /></label>
+            <button id="toneSaveBtn" type="button">Save Tone Settings</button>
+            <span id="toneSaveStatus" class="muted"></span>
+          </div>
+        </fieldset>
         <pre id="mediaPipelineSettings" class="muted media-pipeline-settings"></pre>
         <div id="mediaPipelineRuns"></div>
       </section>
