@@ -19,6 +19,7 @@ export default {
     "tests/acceptance/steps/den_60_engagement_growth_analytics.steps.ts",
     "tests/acceptance/steps/den_118_transactional_shorts_outbox.steps.ts",
     "tests/acceptance/steps/den_33_coupling_fitness.steps.ts",
+    "tests/acceptance/steps/den_22_restricted_implementation_consumer.steps.ts",
   ],
   format: [
     "progress",
