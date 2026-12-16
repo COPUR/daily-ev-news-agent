@@ -96,8 +96,8 @@ describe("DEN-33 Coupling fitness (cycles, cross-context repository imports, dir
         config,
       });
       expect(result.summary.repositoryOwnershipViolationCount).toBe(1);
-      expect(result.errors.some((e: string) => e.includes("badCrossContext.ts"))).toBe(true);
-      expect(result.errors.some((e: string) => e.includes("socialVault/index.ts"))).toBe(false);
+      expect(result.errors.some((e: string) => e.includes("badCrossContext.ts ->"))).toBe(true);
+      expect(result.errors.some((e: string) => e.includes("socialVault/index.ts ->"))).toBe(false);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

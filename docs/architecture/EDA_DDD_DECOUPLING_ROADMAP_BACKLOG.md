@@ -75,7 +75,7 @@ mutating consumer; `PLAT-002` remains open.
 | DDD-EDA-017 | P0 | Service tests | Focused TDD/coverage gates run in CI | Completed |
 | DDD-EDA-018 | P1 | ADRs | Accepted decisions indexed and linked | Completed |
 | DDD-EDA-019 | P0 | MongoDB cutover | Reconciled authority; Prisma/SQLite/JSON runtimes removed | Completed |
-| DDD-EDA-020 | P0 | Coupling fitness | Configured cycles and cross-context repository imports fail CI | Partial; direct model-import coverage is incomplete |
+| DDD-EDA-020 | P0 | Coupling fitness | Configured cycles and cross-context repository imports fail CI | Completed; cycle, cross-context repository, and direct mongoose/mongodb/models.ts rules enforced in CI (legacy callers frozen to allowlist until DDD-EDA-029) |
 | DDD-EDA-021 | P0 | Dependency governance | Allowlist/inventory/storage and messaging policy enforced | Completed |
 | DDD-EDA-022 | P1 | Readiness | Secret/outbox/topology misconfiguration is deterministic | Completed |
 | DDD-EDA-023 | P1 | Blocked-source continuity | Repeated access failures preserve source intent, allow governed fixed-egress review, use tested approved-channel fallback, and prohibit access-control circumvention | Completed |
