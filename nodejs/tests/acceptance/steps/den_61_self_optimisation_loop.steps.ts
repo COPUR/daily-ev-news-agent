@@ -37,7 +37,12 @@ Given("an active self-optimisation service with baseline version 1 trend weights
   const state = getState(this as DenAcceptanceWorld);
   const repo = new InMemorySelfOptimisationRepository();
   const outbox = new InMemorySelfOptimisationOutbox();
-  const service = new SelfOptimisationService(repo, outbox, () => new Date("2026-12-15T05:12:00Z"));
+  const service = new SelfOptimisationService(
+    repo,
+    outbox,
+    () => new Date("2026-12-15T05:12:00Z"),
+    { enabled: true },
+  );
   state.service = service;
   state.outbox = outbox;
   const baseline = await service.getActiveTuning();

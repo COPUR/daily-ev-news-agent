@@ -3,6 +3,22 @@ import type { CanonicalEventEnvelope } from "../eventing/envelope.js";
 export const OPTIMISATION_DIMENSIONS = ["topics", "titles", "thumbnails", "posting_time"] as const;
 export type OptimisationDimension = (typeof OPTIMISATION_DIMENSIONS)[number];
 
+export const SELF_OPTIMISATION_IO_BUDGETS = {
+  createExperiment: { maxReads: 3, maxWrites: 2 },
+  assignSubject: { maxReads: 4, maxWrites: 2 },
+  concludeExperiment: { maxReads: 3, maxWrites: 3 },
+  rollbackTuning: { maxReads: 3, maxWrites: 2 },
+} as const;
+
+export interface SelfOptimisationTelemetryEvent {
+  op: "createExperiment" | "assignSubject" | "concludeExperiment" | "rollbackTuning";
+  durationMs: number;
+  ioReads: number;
+  ioWrites: number;
+  ok: boolean;
+  errorCode: string | null;
+}
+
 export type ExperimentStatus = "running" | "concluded";
 
 export interface ExperimentVariantSpec {

@@ -19,13 +19,14 @@ export {
   InMemorySelfOptimisationOutbox,
   InMemorySelfOptimisationRepository,
 } from "./adapters.js";
-export { SelfOptimisationService } from "./service.js";
+export { SelfOptimisationService, parseSelfOptimisationEnabled } from "./service.js";
 export type {
   SelfOptimisationOutboxPort,
   SelfOptimisationRepositoryPort,
 } from "./ports.js";
 export {
   OPTIMISATION_DIMENSIONS,
+  SELF_OPTIMISATION_IO_BUDGETS,
   type AssignSubjectCommand,
   type ConcludeExperimentCommand,
   type CreateExperimentCommand,
@@ -38,6 +39,7 @@ export {
   type RollbackTuningCommand,
   type SelfOptimisationCloudEventsHeaders,
   type SelfOptimisationOutboxEvent,
+  type SelfOptimisationTelemetryEvent,
   type TrendWeights,
   type TuningSnapshot,
   type VariantMetricSample,

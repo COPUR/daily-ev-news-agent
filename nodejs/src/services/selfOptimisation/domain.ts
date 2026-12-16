@@ -3,12 +3,21 @@ import { createCanonicalEventEnvelope } from "../eventing/envelope.js";
 import {
   OPTIMISATION_DIMENSIONS,
   type CreateExperimentCommand,
+  type ExperimentVariantSpec,
   type OptimisationDimension,
+  type PromptPatchSpec,
   type SelfOptimisationOutboxEvent,
   type TrendWeights,
   type TuningSnapshot,
   type VariantMetricSample,
 } from "./types.js";
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const TREND_WEIGHT_KEYS = ["novelty", "engagementVelocity", "sourceAuthority", "turkiyeRelevance"] as const;
+const MAX_ID_LENGTH = 128;
+const MAX_LABEL_LENGTH = 160;
+const MAX_TEXT_LENGTH = 512;
+const MAX_VARIANT_CONFIG_KEYS = 16;
 
 export type SelfOptimisationErrorCode =
   | "self_optimisation_disabled"
@@ -45,12 +54,63 @@ export function assertValidDimension(raw: unknown): OptimisationDimension {
   return value;
 }
 
-export function assertNonEmptyText(raw: unknown, field: string): string {
+export function assertNonEmptyText(raw: unknown, field: string, maxLen = MAX_ID_LENGTH): string {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) {
     throw new SelfOptimisationError(400, "invalid_experiment", `${field} is required`);
   }
+  if (/[\u0000-\u001F\u007F]/.test(value)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field} contains control characters`);
+  }
+  if (value.length > maxLen) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field} exceeds maximum length of ${maxLen}`);
+  }
   return value;
+}
+
+function assertSafeObjectKey(key: string, field: string): string {
+  const normalized = assertNonEmptyText(key, field, MAX_ID_LENGTH);
+  if (FORBIDDEN_KEYS.has(normalized) || !/^[A-Za-z0-9._:-]+$/.test(normalized)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field} contains unsafe key '${normalized}'`);
+  }
+  return normalized;
+}
+
+function validateVariantSpec(raw: unknown, field: string): ExperimentVariantSpec {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field} must be an object`);
+  }
+  const spec = raw as ExperimentVariantSpec;
+  const variantId = assertNonEmptyText(spec.variantId, `${field}.variantId`, MAX_ID_LENGTH);
+  const label = assertNonEmptyText(spec.label, `${field}.label`, MAX_LABEL_LENGTH);
+  const rawConfig = spec.config ?? {};
+  if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field}.config must be an object`);
+  }
+  const entries = Object.entries(rawConfig);
+  if (entries.length > MAX_VARIANT_CONFIG_KEYS) {
+    throw new SelfOptimisationError(400, "invalid_experiment", `${field}.config exceeds ${MAX_VARIANT_CONFIG_KEYS} keys`);
+  }
+  const safeConfig: Record<string, unknown> = {};
+  for (const [k, v] of entries) {
+    if (FORBIDDEN_KEYS.has(k)) {
+      throw new SelfOptimisationError(400, "invalid_experiment", `${field}.config contains forbidden key '${k}'`);
+    }
+    safeConfig[k] = v;
+  }
+  return { variantId, label, config: safeConfig };
+}
+
+function validatePromptPatch(raw: unknown): PromptPatchSpec | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", "promptPatch must be an object");
+  }
+  const patch = raw as PromptPatchSpec;
+  return {
+    templateId: assertSafeObjectKey(patch.templateId, "promptPatch.templateId"),
+    systemHint: assertNonEmptyText(patch.systemHint, "promptPatch.systemHint", MAX_TEXT_LENGTH),
+  };
 }
 
 export function validateCreateExperimentCommand(cmd: CreateExperimentCommand): {
@@ -58,17 +118,53 @@ export function validateCreateExperimentCommand(cmd: CreateExperimentCommand): {
   experimentId: string;
   dimension: OptimisationDimension;
   hypothesis: string;
+  controlVariant: ExperimentVariantSpec;
+  treatmentVariant: ExperimentVariantSpec;
+  weightOverrides: Partial<TrendWeights> | null;
+  promptPatch: PromptPatchSpec | null;
 } {
-  const idempotencyKey = assertNonEmptyText(cmd.idempotencyKey, "idempotencyKey");
-  const experimentId = assertNonEmptyText(cmd.experimentId, "experimentId");
+  const idempotencyKey = assertNonEmptyText(cmd.idempotencyKey, "idempotencyKey", MAX_ID_LENGTH);
+  const experimentId = assertNonEmptyText(cmd.experimentId, "experimentId", MAX_ID_LENGTH);
   const dimension = assertValidDimension(cmd.dimension);
-  const hypothesis = assertNonEmptyText(cmd.hypothesis, "hypothesis");
-  const ctrlId = assertNonEmptyText(cmd.controlVariant?.variantId, "controlVariant.variantId");
-  const treatId = assertNonEmptyText(cmd.treatmentVariant?.variantId, "treatmentVariant.variantId");
-  if (ctrlId === treatId) {
+  const hypothesis = assertNonEmptyText(cmd.hypothesis, "hypothesis", MAX_TEXT_LENGTH);
+  const controlVariant = validateVariantSpec(cmd.controlVariant, "controlVariant");
+  const treatmentVariant = validateVariantSpec(cmd.treatmentVariant, "treatmentVariant");
+  if (controlVariant.variantId === treatmentVariant.variantId) {
     throw new SelfOptimisationError(400, "invalid_experiment", "controlVariant and treatmentVariant must differ");
   }
-  return { idempotencyKey, experimentId, dimension, hypothesis };
+  const weightOverrides = validateWeightOverrides(cmd.weightOverrides);
+  const promptPatch = validatePromptPatch(cmd.promptPatch);
+  return {
+    idempotencyKey,
+    experimentId,
+    dimension,
+    hypothesis,
+    controlVariant,
+    treatmentVariant,
+    weightOverrides,
+    promptPatch,
+  };
+}
+
+export function validateWeightOverrides(
+  overrides: Partial<TrendWeights> | null | undefined,
+): Partial<TrendWeights> | null {
+  if (overrides === undefined || overrides === null) return null;
+  if (typeof overrides !== "object" || Array.isArray(overrides)) {
+    throw new SelfOptimisationError(400, "invalid_experiment", "weightOverrides must be an object");
+  }
+  const safe: Partial<TrendWeights> = {};
+  const allowed = new Set<string>(TREND_WEIGHT_KEYS);
+  for (const [k, v] of Object.entries(overrides as Record<string, unknown>)) {
+    if (FORBIDDEN_KEYS.has(k) || !allowed.has(k)) {
+      throw new SelfOptimisationError(400, "invalid_experiment", `Unsupported weightOverride key '${k}'`);
+    }
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+      throw new SelfOptimisationError(400, "invalid_experiment", `Invalid weight override for ${k}`);
+    }
+    safe[k as keyof TrendWeights] = v;
+  }
+  return safe;
 }
 
 /** Deterministically assigns a subject to control or treatment using SHA-256 bucketing. */
@@ -88,27 +184,67 @@ export function mergeTrendWeights(
   base: TrendWeights,
   overrides: Partial<TrendWeights> | null | undefined,
 ): TrendWeights {
-  if (!overrides) return { ...base };
+  const validated = validateWeightOverrides(overrides);
   const merged: TrendWeights = { ...base };
-  for (const key of ["novelty", "engagementVelocity", "sourceAuthority", "turkiyeRelevance"] as const) {
-    const val = overrides[key];
-    if (typeof val === "number") {
-      if (!Number.isFinite(val) || val < 0 || val > 1) {
-        throw new SelfOptimisationError(400, "invalid_experiment", `Invalid weight override for ${key}`);
+  if (validated) {
+    for (const key of TREND_WEIGHT_KEYS) {
+      const val = validated[key];
+      if (val !== undefined) {
+        merged[key] = val;
       }
-      merged[key] = val;
     }
   }
+  const sum = merged.novelty + merged.engagementVelocity + merged.sourceAuthority + merged.turkiyeRelevance;
+  if (!Number.isFinite(sum) || sum <= 0 || sum > 2) {
+    throw new SelfOptimisationError(400, "invalid_experiment", "Merged trend weight sum must stay in (0, 2]");
+  }
   return merged;
+}
+
+export function cloneSafePromptTemplates(
+  existing: Record<string, string>,
+  patch?: PromptPatchSpec | null,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(existing)) {
+    if (!FORBIDDEN_KEYS.has(k) && typeof v === "string") {
+      next[k] = v;
+    }
+  }
+  if (patch) {
+    const safeId = assertSafeObjectKey(patch.templateId, "promptPatch.templateId");
+    next[safeId] = assertNonEmptyText(patch.systemHint, "promptPatch.systemHint", MAX_TEXT_LENGTH);
+  }
+  return next;
 }
 
 export function validateMetricSamples(
   metricsByVariant: Record<string, VariantMetricSample>,
   winnerVariantId: string,
 ): void {
-  const sample = metricsByVariant?.[winnerVariantId];
-  if (!sample || !Number.isFinite(sample.impressions) || sample.impressions < 0 || !Number.isFinite(sample.engagements) || sample.engagements < 0) {
+  if (!metricsByVariant || typeof metricsByVariant !== "object" || Array.isArray(metricsByVariant)) {
+    throw new SelfOptimisationError(400, "invalid_variant", "metricsByVariant must be an object");
+  }
+  if (!Object.prototype.hasOwnProperty.call(metricsByVariant, winnerVariantId) || FORBIDDEN_KEYS.has(winnerVariantId)) {
     throw new SelfOptimisationError(400, "invalid_variant", `Valid metrics required for winner '${winnerVariantId}'`);
+  }
+  for (const [variantId, sample] of Object.entries(metricsByVariant)) {
+    if (FORBIDDEN_KEYS.has(variantId)) {
+      throw new SelfOptimisationError(400, "invalid_variant", `Forbidden variant key '${variantId}'`);
+    }
+    if (
+      !sample ||
+      typeof sample !== "object" ||
+      typeof sample.impressions !== "number" ||
+      !Number.isFinite(sample.impressions) ||
+      sample.impressions <= 0 ||
+      typeof sample.engagements !== "number" ||
+      !Number.isFinite(sample.engagements) ||
+      sample.engagements < 0 ||
+      sample.engagements > sample.impressions
+    ) {
+      throw new SelfOptimisationError(400, "invalid_variant", `Valid metrics required for variant '${variantId}'`);
+    }
   }
 }
 

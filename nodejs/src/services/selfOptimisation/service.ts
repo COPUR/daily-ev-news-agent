@@ -1,7 +1,9 @@
+import { env } from "../../config/env.js";
 import {
   SelfOptimisationError,
   assertNonEmptyText,
   buildSelfOptimisationOutboxEvent,
+  cloneSafePromptTemplates,
   mergeTrendWeights,
   selectDeterministicVariantId,
   validateCreateExperimentCommand,
@@ -15,8 +17,22 @@ import type {
   ExperimentAssignment,
   ExperimentRecord,
   RollbackTuningCommand,
+  SelfOptimisationTelemetryEvent,
   TuningSnapshot,
 } from "./types.js";
+
+const MAX_REASON_LENGTH = 512;
+
+export function parseSelfOptimisationEnabled(
+  optionsEnabled?: boolean,
+  source: Record<string, string | undefined> = process.env,
+): boolean {
+  if (optionsEnabled !== undefined) return Boolean(optionsEnabled);
+  if (Object.prototype.hasOwnProperty.call(source, "SELF_OPTIMISATION_ENABLED")) {
+    return String(source.SELF_OPTIMISATION_ENABLED ?? "").trim().toLowerCase() === "true";
+  }
+  return env.SELF_OPTIMISATION_ENABLED;
+}
 
 /**
  * Orchestrates idempotent A/B experiments (topics, titles, thumbnails, posting_time),
@@ -26,14 +42,23 @@ import type {
 export class SelfOptimisationService {
   private sequence = 0;
   private readonly enabled: boolean;
+  private readonly telemetry?: (event: SelfOptimisationTelemetryEvent) => void;
 
   constructor(
     private readonly repo: SelfOptimisationRepositoryPort,
     private readonly outbox: SelfOptimisationOutboxPort,
     private readonly now: () => Date = () => new Date(),
-    options: { enabled?: boolean } = {},
+    options: {
+      enabled?: boolean;
+      telemetry?: (event: SelfOptimisationTelemetryEvent) => void;
+    } = {},
   ) {
-    this.enabled = options.enabled ?? String(process.env.SELF_OPTIMISATION_ENABLED ?? "true").toLowerCase() !== "false";
+    this.enabled = parseSelfOptimisationEnabled(options.enabled);
+    this.telemetry = options.telemetry;
+  }
+
+  private emitTelemetry(event: SelfOptimisationTelemetryEvent): void {
+    this.telemetry?.(event);
   }
 
   private assertEnabled(): void {
@@ -51,36 +76,54 @@ export class SelfOptimisationService {
   }
 
   async createExperiment(command: CreateExperimentCommand): Promise<ExperimentRecord> {
-    this.assertEnabled();
-    const { idempotencyKey, experimentId, dimension, hypothesis } = validateCreateExperimentCommand(command);
-    const existing = await this.repo.findIdempotency<ExperimentRecord>(`create:${idempotencyKey}`);
-    if (existing) {
-      return { ...existing, deduplicated: true };
-    }
+    const startMs = Date.now();
+    try {
+      this.assertEnabled();
+      const {
+        idempotencyKey,
+        experimentId,
+        dimension,
+        hypothesis,
+        controlVariant,
+        treatmentVariant,
+        weightOverrides,
+        promptPatch,
+      } = validateCreateExperimentCommand(command);
+      const existing = await this.repo.findIdempotency<ExperimentRecord>(`create:${idempotencyKey}`);
+      if (existing) {
+        this.emitTelemetry({ op: "createExperiment", durationMs: Date.now() - startMs, ioReads: 1, ioWrites: 0, ok: true, errorCode: null });
+        return { ...existing, deduplicated: true };
+      }
 
-    const existingExp = await this.repo.getExperiment(experimentId);
-    if (existingExp) {
-      throw new SelfOptimisationError(400, "invalid_experiment", `Experiment '${experimentId}' already exists`);
-    }
+      const existingExp = await this.repo.getExperiment(experimentId);
+      if (existingExp) {
+        throw new SelfOptimisationError(400, "invalid_experiment", `Experiment '${experimentId}' already exists`);
+      }
 
-    const record: ExperimentRecord = {
-      experimentId,
-      dimension,
-      hypothesis,
-      status: "running",
-      controlVariant: { ...command.controlVariant },
-      treatmentVariant: { ...command.treatmentVariant },
-      weightOverrides: command.weightOverrides ? { ...command.weightOverrides } : null,
-      promptPatch: command.promptPatch ? { ...command.promptPatch } : null,
-      winnerVariantId: null,
-      appliedTuningVersion: null,
-      createdAt: this.now().toISOString(),
-      concludedAt: null,
-      deduplicated: false,
-    };
-    await this.repo.saveExperiment(record);
-    await this.repo.saveIdempotency(`create:${idempotencyKey}`, record);
-    return record;
+      const record: ExperimentRecord = {
+        experimentId,
+        dimension,
+        hypothesis,
+        status: "running",
+        controlVariant,
+        treatmentVariant,
+        weightOverrides,
+        promptPatch,
+        winnerVariantId: null,
+        appliedTuningVersion: null,
+        createdAt: this.now().toISOString(),
+        concludedAt: null,
+        deduplicated: false,
+      };
+      await this.repo.saveExperiment(record);
+      await this.repo.saveIdempotency(`create:${idempotencyKey}`, record);
+      this.emitTelemetry({ op: "createExperiment", durationMs: Date.now() - startMs, ioReads: 2, ioWrites: 2, ok: true, errorCode: null });
+      return record;
+    } catch (error) {
+      const code = error instanceof SelfOptimisationError ? error.code : "unexpected_error";
+      this.emitTelemetry({ op: "createExperiment", durationMs: Date.now() - startMs, ioReads: 0, ioWrites: 0, ok: false, errorCode: code });
+      throw error;
+    }
   }
 
   async assignSubject(command: AssignSubjectCommand): Promise<ExperimentAssignment> {
@@ -172,10 +215,10 @@ export class SelfOptimisationService {
 
     const active = await this.repo.getActiveTuning();
     const nextVersion = active.version + 1;
-    const nextPrompts = { ...active.promptTemplates };
-    if (exp.promptPatch && winnerVariantId === exp.treatmentVariant.variantId) {
-      nextPrompts[exp.promptPatch.templateId] = exp.promptPatch.systemHint;
-    }
+    const nextPrompts =
+      exp.promptPatch && winnerVariantId === exp.treatmentVariant.variantId
+        ? cloneSafePromptTemplates(active.promptTemplates, exp.promptPatch)
+        : cloneSafePromptTemplates(active.promptTemplates);
     const nextWeights =
       winnerVariantId === exp.treatmentVariant.variantId
         ? mergeTrendWeights(active.trendWeights, exp.weightOverrides)
@@ -229,7 +272,10 @@ export class SelfOptimisationService {
     this.assertEnabled();
     const idempotencyKey = assertNonEmptyText(command.idempotencyKey, "idempotencyKey");
     const actor = assertNonEmptyText(command.actor, "actor");
-    const reason = assertNonEmptyText(command.reason, "reason");
+    const reason = assertNonEmptyText(command.reason, "reason", MAX_REASON_LENGTH);
+    if (!Number.isInteger(command.targetVersion) || command.targetVersion < 1) {
+      throw new SelfOptimisationError(400, "invalid_experiment", "targetVersion must be a positive integer");
+    }
 
     const replay = await this.repo.findIdempotency<TuningSnapshot>(`rollback:${idempotencyKey}`);
     if (replay) {

@@ -1,17 +1,25 @@
 import { describe, expect, it } from "vitest";
+import { env } from "../src/config/env.js";
 import {
   InMemorySelfOptimisationOutbox,
   InMemorySelfOptimisationRepository,
   SELF_OPTIMISATION_ASYNCAPI_CONTRACT,
+  SELF_OPTIMISATION_IO_BUDGETS,
   SELF_OPTIMISATION_OPENAPI_CONTRACT,
   SelfOptimisationError,
   SelfOptimisationService,
+  type SelfOptimisationTelemetryEvent,
 } from "../src/services/selfOptimisation/index.js";
 
-function createService() {
+function createService(enabled = true) {
   const repo = new InMemorySelfOptimisationRepository();
   const outbox = new InMemorySelfOptimisationOutbox();
-  const service = new SelfOptimisationService(repo, outbox, () => new Date("2026-12-15T05:12:00Z"));
+  const service = new SelfOptimisationService(
+    repo,
+    outbox,
+    () => new Date("2026-12-15T05:12:00Z"),
+    { enabled },
+  );
   return { repo, outbox, service };
 }
 
@@ -162,7 +170,65 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
         repoWrites += 1;
         return repo.saveAssignment(assignment);
       },
+      async saveIdempotency(key: string, value: unknown) {
+        repoWrites += 1;
+        return repo.saveIdempotency(key, value);
+      },
+      async getActiveTuning() {
+        repoReads += 1;
+        return repo.getActiveTuning();
+      },
+      async getTuningVersion(version: number) {
+        repoReads += 1;
+        return repo.getTuningVersion(version);
+      },
+      async saveTuningSnapshot(snapshot: Parameters<typeof repo.saveTuningSnapshot>[0]) {
+        repoWrites += 1;
+        return repo.saveTuningSnapshot(snapshot);
+      },
     });
+
+    const prevFlag = process.env.SELF_OPTIMISATION_ENABLED;
+    try {
+      delete process.env.SELF_OPTIMISATION_ENABLED;
+      const defaultDisabledService = new SelfOptimisationService(
+        meteredRepo,
+        outbox,
+        () => new Date("2026-12-15T05:12:00Z"),
+      );
+      await expect(
+        defaultDisabledService.createExperiment({
+          idempotencyKey: "k-disabled-unset",
+          experimentId: "exp_disabled_unset",
+          dimension: "topics",
+          hypothesis: "Unset SELF_OPTIMISATION_ENABLED must fail closed",
+          controlVariant: { variantId: "c", label: "Control", config: {} },
+          treatmentVariant: { variantId: "t", label: "Treatment", config: {} },
+        }),
+      ).rejects.toMatchObject({ code: "self_optimisation_disabled", statusCode: 503 });
+
+      for (const falsyValue of ["", "0", "no", "off", " false "]) {
+        process.env.SELF_OPTIMISATION_ENABLED = falsyValue;
+        const envOffService = new SelfOptimisationService(
+          meteredRepo,
+          outbox,
+          () => new Date("2026-12-15T05:12:00Z"),
+        );
+        await expect(
+          envOffService.createExperiment({
+            idempotencyKey: `k-disabled-${falsyValue.trim() || "empty"}`,
+            experimentId: "exp_disabled_env",
+            dimension: "topics",
+            hypothesis: "Non-true SELF_OPTIMISATION_ENABLED must fail closed",
+            controlVariant: { variantId: "c", label: "Control", config: {} },
+            treatmentVariant: { variantId: "t", label: "Treatment", config: {} },
+          }),
+        ).rejects.toMatchObject({ code: "self_optimisation_disabled" });
+      }
+    } finally {
+      if (prevFlag === undefined) delete process.env.SELF_OPTIMISATION_ENABLED;
+      else process.env.SELF_OPTIMISATION_ENABLED = prevFlag;
+    }
 
     const disabledService = new SelfOptimisationService(
       meteredRepo,
@@ -183,12 +249,14 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
     expect(repoReads).toBe(0);
     expect(repoWrites).toBe(0);
 
+    const telemetryEvents: SelfOptimisationTelemetryEvent[] = [];
     const enabledService = new SelfOptimisationService(
       meteredRepo,
       outbox,
       () => new Date("2026-12-15T05:12:00Z"),
-      { enabled: true },
+      { enabled: true, telemetry: (ev) => telemetryEvents.push(ev) },
     );
+    expect(env.SELF_OPTIMISATION_ENABLED).toBe(false);
     await enabledService.createExperiment({
       idempotencyKey: "k-io-1",
       experimentId: "exp_io_budget",
@@ -197,8 +265,9 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
       controlVariant: { variantId: "c", label: "Control", config: {} },
       treatmentVariant: { variantId: "t", label: "High contrast", config: {} },
     });
-    expect(repoReads).toBeLessThanOrEqual(3);
-    expect(repoWrites).toBeLessThanOrEqual(2);
+    expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.createExperiment.maxReads);
+    expect(repoWrites).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.createExperiment.maxWrites);
+    expect(telemetryEvents.some((ev) => ev.op === "createExperiment" && ev.ok)).toBe(true);
 
     repoReads = 0;
     repoWrites = 0;
@@ -207,7 +276,110 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
       experimentId: "exp_io_budget",
       subjectId: "subj_99",
     });
-    expect(repoReads).toBeLessThanOrEqual(4);
-    expect(repoWrites).toBeLessThanOrEqual(2);
+    expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.assignSubject.maxReads);
+    expect(repoWrites).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.assignSubject.maxWrites);
+
+    repoReads = 0;
+    repoWrites = 0;
+    await enabledService.concludeExperiment({
+      idempotencyKey: "k-io-conclude-1",
+      experimentId: "exp_io_budget",
+      winnerVariantId: "t",
+      metricsByVariant: {
+        c: { impressions: 200, engagements: 10 },
+        t: { impressions: 200, engagements: 30 },
+      },
+      actor: "ali",
+    });
+    expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.concludeExperiment.maxReads);
+    expect(repoWrites).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.concludeExperiment.maxWrites);
+
+    repoReads = 0;
+    repoWrites = 0;
+    await enabledService.rollbackTuning({
+      idempotencyKey: "k-io-rb-1",
+      targetVersion: 1,
+      actor: "ali",
+      reason: "io budget check",
+    });
+    expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.rollbackTuning.maxReads);
+    expect(repoWrites).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.rollbackTuning.maxWrites);
+  });
+
+  it("rejects prototype-pollution keys, unbounded strings, invalid metric samples, and invalid rollback versions", async () => {
+    const { service } = createService(true);
+
+    await expect(
+      service.createExperiment({
+        idempotencyKey: "k-bad-proto",
+        experimentId: "exp_bad_proto",
+        dimension: "titles",
+        hypothesis: "Reject __proto__ prompt templateId",
+        controlVariant: { variantId: "c", label: "Control", config: {} },
+        treatmentVariant: { variantId: "t", label: "Treat", config: {} },
+        promptPatch: { templateId: "__proto__", systemHint: "pollute" },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_experiment" });
+
+    await expect(
+      service.createExperiment({
+        idempotencyKey: "k-bad-weight",
+        experimentId: "exp_bad_weight",
+        dimension: "topics",
+        hypothesis: "Reject non-number weight override",
+        controlVariant: { variantId: "c", label: "Control", config: {} },
+        treatmentVariant: { variantId: "t", label: "Treat", config: {} },
+        weightOverrides: { novelty: "bad" as unknown as number },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_experiment" });
+
+    await expect(
+      service.createExperiment({
+        idempotencyKey: "k-bad-len",
+        experimentId: "x".repeat(200),
+        dimension: "topics",
+        hypothesis: "Reject oversized experimentId",
+        controlVariant: { variantId: "c", label: "Control", config: {} },
+        treatmentVariant: { variantId: "t", label: "Treat", config: {} },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_experiment" });
+
+    await service.createExperiment({
+      idempotencyKey: "k-ok-metrics",
+      experimentId: "exp_bad_metrics",
+      dimension: "titles",
+      hypothesis: "Reject 0 impressions or engagements > impressions",
+      controlVariant: { variantId: "c", label: "Control", config: {} },
+      treatmentVariant: { variantId: "t", label: "Treat", config: {} },
+    });
+
+    await expect(
+      service.concludeExperiment({
+        idempotencyKey: "k-bad-m1",
+        experimentId: "exp_bad_metrics",
+        winnerVariantId: "t",
+        metricsByVariant: { t: { impressions: 0, engagements: 0 } },
+        actor: "ali",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_variant" });
+
+    await expect(
+      service.concludeExperiment({
+        idempotencyKey: "k-bad-m2",
+        experimentId: "exp_bad_metrics",
+        winnerVariantId: "t",
+        metricsByVariant: { t: { impressions: 10, engagements: 15 } },
+        actor: "ali",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_variant" });
+
+    await expect(
+      service.rollbackTuning({
+        idempotencyKey: "k-bad-rb-0",
+        targetVersion: 0,
+        actor: "ali",
+        reason: "non-positive version",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_experiment" });
   });
 });
