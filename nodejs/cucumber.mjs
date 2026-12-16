@@ -6,6 +6,7 @@ export default {
     "tests/acceptance/steps/den.steps.ts",
     "tests/acceptance/steps/den_ui_journey.steps.ts",
     "tests/acceptance/steps/den_j7_approve.steps.ts",
+    "tests/acceptance/steps/den_5n1k.steps.ts",
     "tests/acceptance/steps/den_media_config.steps.ts",
     "tests/acceptance/steps/den_vault.steps.ts",
     "tests/acceptance/steps/den_x_publisher.steps.ts",

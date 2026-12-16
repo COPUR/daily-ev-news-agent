@@ -89,7 +89,10 @@ describe("CI Docker isolation and dynamic port contract", () => {
   it("provisions and cleans up an ephemeral Kafka broker for Cumulative BDD regression", () => {
     const raw = fs.readFileSync(ciWorkflowPath, "utf8");
     const doc = parseDocument(raw).toJS() as {
-      jobs?: Record<string, { steps?: Array<{ name?: string; if?: string; run?: string }> }>;
+      jobs?: Record<
+        string,
+        { steps?: Array<{ name?: string; if?: string; env?: Record<string, string>; run?: string }> }
+      >;
     };
     const qualitySteps = doc.jobs?.quality?.steps ?? [];
     const uatSmokeStep = qualitySteps.find((step) => step.name === "UAT workflow smoke");
@@ -98,6 +101,7 @@ describe("CI Docker isolation and dynamic port contract", () => {
 
     expect(uatSmokeStep?.run).toBeDefined();
     expect(uatSmokeStep?.run).not.toContain("BDD_KAFKA_CONTAINER");
+    expect(bddStep?.env?.NEWS_SOURCE_WORKER_CRON).toBe("59 23 31 12 *");
     expect(bddStep?.run).toContain("EVENTING_KAFKA_CONTAINER");
     expect(bddStep?.run).toContain("EVENTING_KAFKA_PORT");
     expect(bddStep?.run).toContain("EVENTING_KAFKA_MEMORY");
