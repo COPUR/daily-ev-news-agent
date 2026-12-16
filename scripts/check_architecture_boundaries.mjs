@@ -12,8 +12,7 @@ const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 const IGNORE_PARTS = new Set(["node_modules", ".runtime", "dist", "coverage"]);
 
 const IMPORT_PATTERNS = [
-  /import\s+[^"']*?\s+from\s+["']([^"']+)["']/g,
-  /export\s+[^"']*?\s+from\s+["']([^"']+)["']/g,
+  /(?:import|export)\s+([^"']*?)\s+from\s+["']([^"']+)["']/g,
   /import\s*\(\s*["']([^"']+)["']\s*\)/g,
   /require\s*\(\s*["']([^"']+)["']\s*\)/g,
 ];
@@ -32,23 +31,23 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf-8"));
 }
 
-function shouldScanFile(filePath) {
-  const rel = toPosix(path.relative(ROOT, filePath));
+function shouldScanFile(filePath, rootDir) {
+  const rel = toPosix(path.relative(rootDir, filePath));
   const parts = rel.split("/");
   if (parts.some((part) => IGNORE_PARTS.has(part))) return false;
   return SOURCE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
-function walkFiles(dir, output = []) {
+function walkFiles(dir, rootDir, output = []) {
   if (!fs.existsSync(dir)) return output;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (IGNORE_PARTS.has(entry.name)) continue;
-      walkFiles(full, output);
+      walkFiles(full, rootDir, output);
       continue;
     }
-    if (entry.isFile() && shouldScanFile(full)) {
+    if (entry.isFile() && shouldScanFile(full, rootDir)) {
       output.push(full);
     }
   }
@@ -57,11 +56,21 @@ function walkFiles(dir, output = []) {
 
 function extractImports(content) {
   const imports = [];
-  for (const pattern of IMPORT_PATTERNS) {
-    let match = pattern.exec(content);
-    while (match) {
-      imports.push(match[1]);
-      match = pattern.exec(content);
+  const staticPattern = /(?:import|export)\s+([^"';]+?)\s+from\s+["']([^"']+)["']/g;
+  let match = staticPattern.exec(content);
+  while (match) {
+    const clause = normalizeText(match[1]);
+    imports.push({
+      specifier: match[2],
+      typeOnly: clause.startsWith("type ") || clause.startsWith("type{"),
+    });
+    match = staticPattern.exec(content);
+  }
+  for (const dynamicPattern of [IMPORT_PATTERNS[1], IMPORT_PATTERNS[2]]) {
+    let dyn = dynamicPattern.exec(content);
+    while (dyn) {
+      imports.push({ specifier: dyn[1], typeOnly: false });
+      dyn = dynamicPattern.exec(content);
     }
   }
   return imports;
@@ -80,28 +89,35 @@ function normalizePackageName(specifierRaw) {
   return first || null;
 }
 
-function resolveLocalImport(importerPath, specifierRaw) {
+function resolveLocalImport(importerPath, specifierRaw, rootDir) {
   const specifier = normalizeText(specifierRaw);
   if (!specifier) return null;
   if (specifier.startsWith("node:")) return null;
   if (specifier.startsWith("/")) {
-    return path.resolve(ROOT, `.${specifier}`);
+    return path.resolve(rootDir, `.${specifier}`);
   }
   if (!specifier.startsWith(".")) return null;
 
   const base = path.resolve(path.dirname(importerPath), specifier);
+  const tsStem = base.endsWith(".js")
+    ? base.slice(0, -3)
+    : base.endsWith(".mjs")
+      ? base.slice(0, -4)
+      : base.endsWith(".cjs")
+        ? base.slice(0, -4)
+        : base;
   const candidates = [
     base,
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}.js`,
-    `${base}.mjs`,
-    `${base}.cjs`,
-    path.join(base, "index.ts"),
-    path.join(base, "index.tsx"),
-    path.join(base, "index.js"),
-    path.join(base, "index.mjs"),
-    path.join(base, "index.cjs"),
+    `${tsStem}.ts`,
+    `${tsStem}.tsx`,
+    `${tsStem}.js`,
+    `${tsStem}.mjs`,
+    `${tsStem}.cjs`,
+    path.join(tsStem, "index.ts"),
+    path.join(tsStem, "index.tsx"),
+    path.join(tsStem, "index.js"),
+    path.join(tsStem, "index.mjs"),
+    path.join(tsStem, "index.cjs"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
@@ -109,6 +125,16 @@ function resolveLocalImport(importerPath, specifierRaw) {
     }
   }
   return null;
+}
+
+function isAllowlistedImporter(importerRel, rule) {
+  const exactAllowlist = Array.isArray(rule.allowedImporters)
+    ? rule.allowedImporters.map((item) => toPosix(String(item || ""))).filter(Boolean)
+    : [];
+  const allowedPrefixes = Array.isArray(rule.allowedImporterPrefixes)
+    ? rule.allowedImporterPrefixes.map((prefix) => toPosix(String(prefix || ""))).filter(Boolean)
+    : [];
+  return exactAllowlist.includes(importerRel) || allowedPrefixes.some((prefix) => startsWithPrefix(importerRel, prefix));
 }
 
 function startsWithPrefix(value, prefix) {
@@ -192,21 +218,28 @@ function detectImportCycles(graph, allowedImportCycles) {
   });
 }
 
-function runChecks() {
+export function evaluateArchitectureBoundaries(options = {}) {
+  const rootDir = options.rootDir || ROOT;
+  const srcDir = options.srcDir || path.join(rootDir, "nodejs", "src");
+  const configPath = options.configPath || CONFIG_PATH;
   const errors = [];
-  if (!fs.existsSync(CONFIG_PATH)) {
+
+  if (!options.config && !fs.existsSync(configPath)) {
     return {
-      errors: [`Missing architecture boundaries config: ${toPosix(path.relative(ROOT, CONFIG_PATH))}`],
+      errors: [`Missing architecture boundaries config: ${toPosix(path.relative(rootDir, configPath))}`],
       summary: null,
     };
   }
 
-  const config = readJson(CONFIG_PATH);
+  const config = options.config || readJson(configPath);
   const forbiddenCrossDomainImports = Array.isArray(config.forbiddenCrossDomainImports)
     ? config.forbiddenCrossDomainImports
     : [];
   const packageImportPolicies = Array.isArray(config.packageImportPolicies)
     ? config.packageImportPolicies
+    : [];
+  const repositoryOwnershipRules = Array.isArray(config.repositoryOwnershipRules)
+    ? config.repositoryOwnershipRules
     : [];
   const allowedImportCycles = new Set(
     (Array.isArray(config.allowedImportCycles) ? config.allowedImportCycles : [])
@@ -214,35 +247,38 @@ function runChecks() {
       .filter(Boolean),
   );
 
-  const files = walkFiles(SRC_DIR);
-  const fileRelativePaths = files.map((filePath) => toPosix(path.relative(ROOT, filePath)));
+  const files = walkFiles(srcDir, rootDir);
+  const fileRelativePaths = files.map((filePath) => toPosix(path.relative(rootDir, filePath)));
   const scannedFileSet = new Set(fileRelativePaths);
   const localImportGraph = new Map(fileRelativePaths.map((relativePath) => [relativePath, new Set()]));
 
   let importCount = 0;
+  let scannedFilesReadCount = 0;
   let crossDomainViolationCount = 0;
   let legacyPersistenceViolationCount = 0;
   let importCycleViolationCount = 0;
   let packageImportPolicyViolationCount = 0;
+  let repositoryOwnershipViolationCount = 0;
 
   for (const filePath of files) {
-    const importerRel = toPosix(path.relative(ROOT, filePath));
+    const importerRel = toPosix(path.relative(rootDir, filePath));
     const content = fs.readFileSync(filePath, "utf-8");
+    scannedFilesReadCount += 1;
     const imports = extractImports(content);
     importCount += imports.length;
 
-    for (const specifier of imports) {
-      const localTarget = resolveLocalImport(filePath, specifier);
-      const targetRel = localTarget ? toPosix(path.relative(ROOT, localTarget)) : null;
+    for (const { specifier, typeOnly } of imports) {
+      const localTarget = resolveLocalImport(filePath, specifier, rootDir);
+      const targetRel = localTarget ? toPosix(path.relative(rootDir, localTarget)) : null;
       const packageName = normalizePackageName(specifier);
 
       for (const policy of packageImportPolicies) {
         const guardedPackage = normalizeText(policy.packageName);
         if (!guardedPackage || packageName !== guardedPackage) continue;
-        const allowedPrefixes = Array.isArray(policy.allowedImporterPrefixes)
-          ? policy.allowedImporterPrefixes.map((prefix) => toPosix(String(prefix || ""))).filter(Boolean)
-          : [];
-        if (!allowedPrefixes.some((prefix) => startsWithPrefix(importerRel, prefix))) {
+        if (!isAllowlistedImporter(importerRel, policy)) {
+          const allowedPrefixes = Array.isArray(policy.allowedImporterPrefixes)
+            ? policy.allowedImporterPrefixes.map((prefix) => toPosix(String(prefix || ""))).filter(Boolean)
+            : [];
           packageImportPolicyViolationCount += 1;
           errors.push(
             [
@@ -254,7 +290,7 @@ function runChecks() {
         }
       }
 
-      if (targetRel && scannedFileSet.has(targetRel)) {
+      if (!typeOnly && targetRel && scannedFileSet.has(targetRel)) {
         localImportGraph.get(importerRel)?.add(targetRel);
       }
 
@@ -263,12 +299,31 @@ function runChecks() {
           const fromPrefix = toPosix(String(rule.fromPrefix || ""));
           const toPrefix = toPosix(String(rule.toPrefix || ""));
           if (!fromPrefix || !toPrefix) continue;
-          if (startsWithPrefix(importerRel, fromPrefix) && startsWithPrefix(targetRel, toPrefix)) {
+          if (
+            startsWithPrefix(importerRel, fromPrefix) &&
+            startsWithPrefix(targetRel, toPrefix) &&
+            !isAllowlistedImporter(importerRel, rule)
+          ) {
             crossDomainViolationCount += 1;
             errors.push(
               [
                 `Cross-domain boundary violation: ${importerRel} -> ${targetRel}`,
                 `rule[from=${fromPrefix}, to=${toPrefix}]`,
+                `reason=${normalizeText(rule.reason) || "n/a"}`,
+              ].join(" | "),
+            );
+          }
+        }
+
+        for (const rule of repositoryOwnershipRules) {
+          const targetPath = toPosix(String(rule.targetPath || ""));
+          if (!targetPath || targetRel !== targetPath) continue;
+          if (!isAllowlistedImporter(importerRel, rule)) {
+            repositoryOwnershipViolationCount += 1;
+            errors.push(
+              [
+                `Repository ownership boundary violation: ${importerRel} -> ${targetRel}`,
+                `owner=${(rule.allowedImporters || []).join(",") || "<none>"}`,
                 `reason=${normalizeText(rule.reason) || "n/a"}`,
               ].join(" | "),
             );
@@ -295,6 +350,7 @@ function runChecks() {
     errors,
     summary: {
       scannedFileCount: files.length,
+      scannedFilesReadCount,
       importCount,
       crossDomainRuleCount: forbiddenCrossDomainImports.length,
       crossDomainViolationCount,
@@ -302,9 +358,15 @@ function runChecks() {
       importCycleViolationCount,
       packageImportPolicyCount: packageImportPolicies.length,
       packageImportPolicyViolationCount,
+      repositoryOwnershipRuleCount: repositoryOwnershipRules.length,
+      repositoryOwnershipViolationCount,
       allowedImportCycleCount: allowedImportCycles.size,
     },
   };
+}
+
+function runChecks() {
+  return evaluateArchitectureBoundaries();
 }
 
 function parseArgs(argv) {
