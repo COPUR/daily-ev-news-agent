@@ -80,6 +80,39 @@
       "fromPrefix": "nodejs/src/services/internalAuth.ts",
       "toPrefix": "nodejs/src/infrastructure/mongodb/",
       "reason": "Internal auth application policy must use its token repository port; MongoDB belongs in the infrastructure adapter."
+    },
+    {
+      "fromPrefix": "nodejs/src/routes/",
+      "toPrefix": "nodejs/src/infrastructure/mongodb/models.ts",
+      "allowedImporters": [
+        "nodejs/src/routes/api.ts",
+        "nodejs/src/routes/health.ts",
+        "nodejs/src/routes/localLlm.ts",
+        "nodejs/src/routes/pipeline.ts",
+        "nodejs/src/routes/posts.ts",
+        "nodejs/src/routes/sources.ts",
+        "nodejs/src/routes/system.ts"
+      ],
+      "reason": "Routes must not add direct Mongoose model imports; remaining legacy routes stay pinned to allowlist until DDD-EDA-029."
+    },
+    {
+      "fromPrefix": "nodejs/src/services/",
+      "toPrefix": "nodejs/src/infrastructure/mongodb/models.ts",
+      "allowedImporters": [
+        "nodejs/src/services/catalog/mongooseAdapter.ts",
+        "nodejs/src/services/cpoPricingEngine/repository.ts",
+        "nodejs/src/services/dedupEngine/mongooseGateway.ts",
+        "nodejs/src/services/dedupEngine/repository.ts",
+        "nodejs/src/services/enrichment.ts",
+        "nodejs/src/services/eventing/outbox.ts",
+        "nodejs/src/services/newsPublishing/mongooseAdapter.ts",
+        "nodejs/src/services/newsletterStore.ts",
+        "nodejs/src/services/pipeline.ts",
+        "nodejs/src/services/publishing/mongooseAdapter.ts",
+        "nodejs/src/services/runtimeAdmin.ts",
+        "nodejs/src/services/runtimeLease.ts"
+      ],
+      "reason": "Domain/application services must depend on ports rather than importing MongoDB models directly; legacy adapters stay pinned to allowlist."
     }
   ],
   "packageImportPolicies": [
@@ -96,6 +129,109 @@
         "nodejs/src/infrastructure/x/"
       ],
       "reason": "The official X SDK is an infrastructure adapter dependency and must not enter application/domain services or routes."
+    },
+    {
+      "packageName": "mongoose",
+      "allowedImporterPrefixes": [
+        "nodejs/src/infrastructure/mongodb/"
+      ],
+      "allowedImporters": [
+        "nodejs/src/editorialMcp/editorialHitlRuntime.ts",
+        "nodejs/src/infrastructure/observability/reliabilityCollector.ts",
+        "nodejs/src/pipelineMcp/pipelineOperationsRuntime.ts",
+        "nodejs/src/routes/api.ts",
+        "nodejs/src/routes/localLlm.ts",
+        "nodejs/src/routes/sources.ts",
+        "nodejs/src/routes/system.ts",
+        "nodejs/src/services/catalog/mongooseAdapter.ts"
+      ],
+      "reason": "Mongoose stays inside infrastructure/mongodb; legacy callers remain frozen to allowlist until DDD-EDA-029."
+    },
+    {
+      "packageName": "mongodb",
+      "allowedImporterPrefixes": [
+        "nodejs/src/infrastructure/mongodb/"
+      ],
+      "allowedImporters": [
+        "nodejs/src/mcp/businessIntelligenceRuntime.ts"
+      ],
+      "reason": "MongoDB driver stays inside infrastructure/mongodb except the read-only BI MCP runtime."
+    }
+  ],
+  "repositoryOwnershipRules": [
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/channelModeAdapter.ts",
+      "allowedImporters": [
+        "nodejs/src/services/channels/index.ts"
+      ],
+      "reason": "Channel mode repository belongs exclusively to channels bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/scraperImprovementRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/scraperImprovement/index.ts"
+      ],
+      "reason": "Scraper improvement repository belongs exclusively to scraperImprovement bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/socialVaultRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/socialVault/index.ts"
+      ],
+      "reason": "Social vault repository belongs exclusively to socialVault bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/xOAuthRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/xOAuth/index.ts",
+        "nodejs/src/editorialMcp/editorialHitlRuntime.ts"
+      ],
+      "reason": "X OAuth repository belongs to xOAuth context and its HITL runtime composition."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/pipelineOperationsRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/pipelineOperations/index.ts",
+        "nodejs/src/services/pipelineOperations/runtime.ts",
+        "nodejs/src/pipelineMcp/pipelineOperationsRuntime.ts"
+      ],
+      "reason": "Pipeline operations repository belongs exclusively to pipelineOperations context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/editorialHarnessLedger.ts",
+      "allowedImporters": [
+        "nodejs/src/services/publishing/index.ts"
+      ],
+      "reason": "Editorial harness ledger belongs exclusively to publishing context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/newsletterAdapter.ts",
+      "allowedImporters": [
+        "nodejs/src/services/newsletter/index.ts"
+      ],
+      "reason": "Newsletter repository adapter belongs exclusively to newsletter bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/passkeyRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/routes/passkeyAuth.ts",
+        "nodejs/src/scripts/createPasskeyEnrollmentCode.ts"
+      ],
+      "reason": "Passkey repository belongs to passkey auth boundary and its enrollment CLI script."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthTokenRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/internalAuthBoundary.ts"
+      ],
+      "reason": "Internal auth token repository belongs exclusively to internalAuthBoundary."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthAttemptRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/internalAuthBoundary.ts"
+      ],
+      "reason": "Internal auth attempt repository belongs exclusively to internalAuthBoundary."
     }
   ],
   "allowedImportCycles": []
