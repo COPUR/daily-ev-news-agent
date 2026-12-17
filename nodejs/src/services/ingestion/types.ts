@@ -22,6 +22,8 @@ export interface IngestionSourceAttemptInput {
   consecutiveFailures: number;
   outcome: "success" | "failed" | "skipped" | "blocked";
   error: string | null;
+  disabled?: boolean;
+  disabledReason?: string | null;
 }
 
 export type ScrapeIssueCode =
