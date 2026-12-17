@@ -25,6 +25,7 @@ export default {
     "tests/acceptance/steps/den_22_restricted_implementation_consumer.steps.ts",
     "tests/acceptance/steps/den_11_feed_api_first_fallback.steps.ts",
     "tests/acceptance/steps/den_80_seven_stage_dry_run_journey.steps.ts",
+    "tests/acceptance/steps/den_70_cherry_pick_x_thread.steps.ts",
   ],
   format: [
     "progress",
