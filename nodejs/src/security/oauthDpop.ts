@@ -618,10 +618,10 @@ export function requiredOAuthScopesForRequest(
   // These read paths expose privileged operational state, so they require their
   // domain scope even when the HTTP method itself is safe. The global scopes
   // verified by createOAuthDpopAuthMiddleware remain additive.
-  if (isRouteGroup(pathName, "/system/secrets") || isRouteGroup(pathName, "/oauth/x")) {
+  if (isRouteGroup(pathName, "/system/secrets") || isRouteGroup(pathName, "/oauth/x") || isRouteGroup(pathName, "/vault")) {
     return [policy.systemSecretsScope];
   }
-  if (isRouteGroup(pathName, "/system/config") || pathName === "/auth/policy") {
+  if (isRouteGroup(pathName, "/system/config") || isRouteGroup(pathName, "/den/config") || pathName === "/auth/policy") {
     return [policy.systemConfigScope];
   }
   if (isRouteGroup(pathName, "/scheduler/jobs")) {
@@ -632,6 +632,8 @@ export function requiredOAuthScopesForRequest(
   }
   if (
     isRouteGroup(pathName, "/pipeline")
+    || isRouteGroup(pathName, "/den/pipeline")
+    || isRouteGroup(pathName, "/media/video")
     || isRouteGroup(pathName, "/media-pipeline")
     || isRouteGroup(pathName, "/cpo-pricing-engine/pipeline")
     || isRouteGroup(pathName, "/system/logs")
