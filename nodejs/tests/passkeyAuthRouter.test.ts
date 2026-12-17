@@ -271,4 +271,45 @@ describe("passkey auth router", () => {
       .expect(400)
       .expect(({ body }) => expect(body.code).toBe("passkey_origin_invalid"));
   });
+
+  it("enforces fresh passkey session and no-store header on POST /auth/passkeys/step-up", async () => {
+    const { app, authorizeRequest } = createHarness();
+
+    authorizeRequest.mockResolvedValueOnce({
+      username: "internal-admin",
+      jti: "pw-jti",
+      issuedAt: new Date(),
+      expiresAt: new Date(Date.now() + 900_000),
+      authenticationMethod: "password",
+    } as any);
+    await request(app)
+      .post("/auth/passkeys/step-up")
+      .expect(403)
+      .expect(({ body }) => expect(body.code).toBe("passkey_stepup_required"));
+
+    authorizeRequest.mockResolvedValueOnce({
+      username: "internal-admin",
+      jti: "stale-jti",
+      issuedAt: new Date(Date.now() - 600_000),
+      expiresAt: new Date(Date.now() + 300_000),
+      authenticationMethod: "passkey",
+    } as any);
+    await request(app)
+      .post("/auth/passkeys/step-up")
+      .expect(403)
+      .expect(({ body }) => expect(body.code).toBe("passkey_stepup_required"));
+
+    authorizeRequest.mockResolvedValueOnce({
+      username: "internal-admin",
+      jti: "fresh-jti",
+      issuedAt: new Date(),
+      expiresAt: new Date(Date.now() + 900_000),
+      authenticationMethod: "passkey",
+    } as any);
+    const res = await request(app).post("/auth/passkeys/step-up").expect(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body.ok).toBe(true);
+    expect(res.body.authenticationMethod).toBe("passkey");
+    expect(res.body.stepUpFreshSeconds).toBeGreaterThan(0);
+  });
 });

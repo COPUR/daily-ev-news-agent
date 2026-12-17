@@ -203,6 +203,9 @@ const schema = z.object({
   OAUTH2_JWKS_URI: z.string().optional(),
   OAUTH2_JWKS_JSON: z.string().optional(),
   OAUTH2_BYPASS_PATHS_CSV: z.string().default("/health"),
+  VAULT_STEPUP_FRESHNESS_SECONDS: z.coerce.number().int().min(30).max(300).default(300),
+  DEN_VIDEO_VOICE_MODE: z.enum(["tts", "silent"]).default("tts"),
+  MEDIA_WORK_ROOT: z.string().default(".runtime/media-pipeline"),
   OAUTH2_CLOCK_SKEW_SECONDS: z.coerce.number().default(90),
   OAUTH2_DPOP_MAX_IAT_AGE_SECONDS: z.coerce.number().default(120),
   OAUTH2_DPOP_REPLAY_TTL_SECONDS: z.coerce.number().default(300),
@@ -391,6 +394,9 @@ export const env = {
   OAUTH2_BYPASS_PATHS: parsed.OAUTH2_BYPASS_PATHS_CSV.split(",")
     .map((value) => value.trim())
     .filter(Boolean),
+  VAULT_STEPUP_FRESHNESS_SECONDS: parsed.VAULT_STEPUP_FRESHNESS_SECONDS,
+  DEN_VIDEO_VOICE_MODE: parsed.DEN_VIDEO_VOICE_MODE,
+  MEDIA_WORK_ROOT: parsed.MEDIA_WORK_ROOT.trim() || ".runtime/media-pipeline",
   CPO_PIPELINE_LOCK_ENABLED: cpoPipelineLockEnabled,
   EVENT_OUTBOX_ENABLED: eventOutboxEnabled,
   EVENT_OUTBOX_STRICT: eventOutboxStrict,

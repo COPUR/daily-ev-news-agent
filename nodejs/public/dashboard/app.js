@@ -189,6 +189,14 @@ function applyVersionStudioLayout(layout) {
 function activateTab(tabName) {
   tabs.forEach((item) => item.classList.toggle("active", item.dataset.tab === tabName));
   tabSections.forEach((section) => section.classList.toggle("active", section.id === `tab-${tabName}`));
+  document.querySelectorAll(".workspace-tablist [data-workspace]").forEach((btn, idx) => {
+    btn.setAttribute("aria-selected", "false");
+    btn.setAttribute("tabindex", idx === 0 ? "0" : "-1");
+  });
+  document.querySelectorAll(".workspace-panel").forEach((panel) => {
+    panel.hidden = true;
+    panel.classList.remove("is-active");
+  });
 }
 
 function hideSetupBlockingBanner() {
@@ -1151,7 +1159,7 @@ function bindSetupActions() {
 }
 
 function isInternalProtectedPath(pathname) {
-  const cleanPath = String(pathname || "").split("?")[0];
+  const cleanPath = String(pathname || "").split("?")[0].replace(/^\/api(?=\/|$)/, "");
   return cleanPath === "/system/config"
     || cleanPath.startsWith("/system/config/")
     || cleanPath === "/system/secrets"
@@ -1182,6 +1190,15 @@ function isInternalProtectedPath(pathname) {
     || cleanPath === "/x/api-request"
     || cleanPath === "/auth/passkeys/registration/options"
     || cleanPath === "/auth/passkeys/registration/verify"
+    || cleanPath === "/vault/providers"
+    || cleanPath.startsWith("/vault/")
+    || cleanPath === "/den/config/schema"
+    || cleanPath === "/den/pipeline/stories"
+    || cleanPath.startsWith("/den/pipeline/")
+    || cleanPath.startsWith("/den/x-publishing/")
+    || cleanPath === "/den/published"
+    || cleanPath.startsWith("/media/video/")
+    || cleanPath === "/auth/passkeys/step-up"
     || cleanPath === "/auth/passkeys"
     || (cleanPath.startsWith("/auth/passkeys/")
       && cleanPath !== "/auth/passkeys/status"
@@ -9069,6 +9086,7 @@ async function bootstrap() {
   bindDebuggerWizardActions();
   bindAdministrationWizardActions();
   bindVersionStudioActions();
+  bindWorkspaceNavigation();
   await refreshPasskeyStatus();
   try {
     await ensureTaxonomyPacksLoaded();
@@ -9213,3 +9231,725 @@ bootstrap().catch((error) => {
   // eslint-disable-next-line no-console
   console.error(error);
 });
+
+const workspaceState = {
+  activeWorkspace: null,
+  stories: [],
+  selectedStoryId: null,
+  preparedDraft: null,
+  configActionSeq: 0,
+  videoObjectUrl: null,
+};
+
+function syncWorkspaceModeBadges(publisherMode) {
+  const isLive = publisherMode === "live";
+  const globalBadge = document.getElementById("wsGlobalModeBadge");
+  const cfgBadge = document.getElementById("wsConfigDryRunBadge");
+  const hitlBadge = document.getElementById("wsHitlModeBanner");
+  [globalBadge, hitlBadge].forEach((badge) => {
+    if (!badge) return;
+    badge.textContent = isLive ? "LIVE" : "DRY RUN";
+    badge.classList.toggle("status-dry-run", !isLive);
+  });
+  if (cfgBadge) {
+    cfgBadge.textContent = isLive ? "Canlı Yayın Etkin (LIVE)" : "Güvenli Prova (Dry-Run)";
+    cfgBadge.classList.toggle("status-dry-run", !isLive);
+  }
+}
+
+async function performPasskeyStepUp() {
+  try {
+    return await fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+  } catch (error) {
+    const status = Number(error?.httpStatus || 0);
+    const code = String(error?.apiCode || "");
+    if (status !== 401 && status !== 403 && code !== "passkey_stepup_required" && code !== "auth_required") {
+      throw error;
+    }
+    await loginWithPasskey();
+    return fetchJson("/api/auth/passkeys/step-up", { method: "POST" });
+  }
+}
+
+async function loadAuthenticatedVideoAsset(videoEl, assetId, videoMeta, summaryText) {
+  const statusEl = document.getElementById("wsPipelineStatus");
+  if (!trustedApiBase) return;
+  if (workspaceState.videoObjectUrl) {
+    URL.revokeObjectURL(workspaceState.videoObjectUrl);
+    workspaceState.videoObjectUrl = null;
+  }
+  const path = `/api/media/video/${encodeURIComponent(String(assetId))}`;
+  const targetUrl = trustedApiRequestUrl(trustedApiBase, path);
+  const headers = {};
+  if (isInternalProtectedPath(path) && hasActiveInternalAuthSession(state.internalAuth)) {
+    headers.Authorization = `Bearer ${state.internalAuth.token}`;
+    if (state.authPolicy?.oauthDpopEnabled) {
+      headers["X-Internal-Authorization"] = `Bearer ${state.internalAuth.token}`;
+    }
+  }
+  try {
+    const response = await fetch(targetUrl, { headers });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    workspaceState.videoObjectUrl = objectUrl;
+    videoEl.setAttribute("src", objectUrl);
+    if (videoMeta) videoMeta.textContent = summaryText;
+  } catch (error) {
+    videoEl.removeAttribute("src");
+    if (videoMeta) {
+      videoMeta.textContent = `${summaryText} | Video yüklenemedi (${String(error instanceof Error ? error.message : error)})`;
+    }
+    if (statusEl) {
+      statusEl.textContent = `Video akışı kimlik doğrulaması bekliyor: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  }
+}
+
+function applyDashboardTheme(theme) {
+  const normalized = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", normalized);
+  const toggleBtn = document.getElementById("themeToggleBtn");
+  if (toggleBtn) {
+    const isDark = normalized === "dark";
+    toggleBtn.setAttribute("aria-pressed", String(isDark));
+    toggleBtn.setAttribute("aria-label", isDark ? "Aydınlık temaya geç" : "Karanlık temaya geç");
+    toggleBtn.textContent = isDark ? "Aydınlık Tema" : "Karanlık Tema";
+  }
+  try {
+    window.localStorage.setItem("den_dashboard_theme", normalized);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function initDashboardTheme() {
+  let saved = "light";
+  try {
+    const stored = window.localStorage.getItem("den_dashboard_theme");
+    if (stored === "dark" || stored === "light") saved = stored;
+  } catch {
+    // ignore storage errors
+  }
+  applyDashboardTheme(saved);
+}
+
+function activateWorkspace(workspaceName) {
+  workspaceState.activeWorkspace = workspaceName;
+  tabs.forEach((item) => item.classList.remove("active"));
+  tabSections.forEach((section) => section.classList.remove("active"));
+  document.querySelectorAll(".workspace-tablist [data-workspace]").forEach((btn) => {
+    const selected = btn.getAttribute("data-workspace") === workspaceName;
+    btn.setAttribute("aria-selected", String(selected));
+    btn.setAttribute("tabindex", selected ? "0" : "-1");
+  });
+  document.querySelectorAll(".workspace-panel").forEach((panel) => {
+    const isMatch = panel.id === `ws-panel-${workspaceName}`;
+    panel.hidden = !isMatch;
+    panel.classList.toggle("is-active", isMatch);
+  });
+}
+
+async function refreshWorkspaceConfig() {
+  const statusEl = document.getElementById("wsCfgStatus");
+  const loadSeq = workspaceState.configActionSeq;
+  try {
+    const cfg = await fetchJson("/api/den/config/schema");
+    if (workspaceState.configActionSeq !== loadSeq) return;
+    const minEl = document.getElementById("wsCfgMinSources");
+    const ollamaEl = document.getElementById("wsCfgOllamaModel");
+    const officialEl = document.getElementById("wsCfgRequireOfficial");
+    const trEl = document.getElementById("wsCfgTrGrounding");
+    const anonEl = document.getElementById("wsCfgAnonCount");
+    const voiceEl = document.getElementById("wsCfgVoiceMode");
+    const pollEl = document.getElementById("wsCfgXPollHours");
+    const noteEl = document.getElementById("wsCfgCustomNote");
+    const dryToggleEl = document.getElementById("wsCfgDryRunToggle");
+    const verBadge = document.getElementById("wsConfigVersionBadge");
+    if (minEl && cfg.min_sources !== undefined) minEl.value = String(cfg.min_sources);
+    if (ollamaEl && cfg.ollama_model) ollamaEl.value = String(cfg.ollama_model);
+    if (officialEl) officialEl.checked = Boolean(cfg.require_official_when_available);
+    if (trEl) trEl.checked = Boolean(cfg.tr_grounding_enabled);
+    if (anonEl && cfg.forbidden_terms_count !== undefined) anonEl.value = String(cfg.forbidden_terms_count);
+    if (voiceEl && cfg.voice_mode) voiceEl.value = String(cfg.voice_mode);
+    if (pollEl && cfg.poll_hours !== undefined) pollEl.value = String(cfg.poll_hours);
+    if (noteEl && typeof cfg.note === "string" && document.activeElement !== noteEl) noteEl.value = cfg.note;
+    if (dryToggleEl) dryToggleEl.checked = cfg.publisher_mode !== "live";
+    syncWorkspaceModeBadges(cfg.publisher_mode);
+    if (verBadge && cfg.version) verBadge.textContent = `Sürüm: ${String(cfg.version)}`;
+    if (statusEl && workspaceState.configActionSeq === loadSeq) statusEl.textContent = "Sır dışı yapılandırma yüklendi.";
+  } catch (error) {
+    if (statusEl && workspaceState.configActionSeq === loadSeq) {
+      statusEl.textContent = `Yapılandırma okunamadı: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  }
+}
+
+function selectWorkspaceStory(storyId) {
+  const stories = Array.isArray(workspaceState.stories) ? workspaceState.stories : [];
+  const story = stories.find((item) => item.id === storyId) || stories[0] || null;
+  if (!story) return;
+  workspaceState.selectedStoryId = story.id;
+  document.querySelectorAll("#wsPipelineStoryList .ws-story-btn").forEach((btn) => {
+    btn.classList.toggle("is-selected", btn.getAttribute("data-story-id") === story.id);
+  });
+
+  const groundingBadge = document.getElementById("wsPipelineGroundingBadge");
+  const anonymityBadge = document.getElementById("wsPipelineAnonymityBadge");
+  const bodyRoot = document.getElementById("wsPipeline5n1kBody");
+  const citationsRoot = document.getElementById("wsPipelineCitations");
+  const videoWrap = document.getElementById("wsPipelineVideoWrap");
+  const videoEl = document.getElementById("wsPipelineVideoPlayer");
+  const videoMeta = document.getElementById("wsPipelineVideoMeta");
+  const toHitlBtn = document.getElementById("wsPipelineToHitlBtn");
+
+  if (groundingBadge) {
+    groundingBadge.textContent = story.trGroundingStatus === "verified"
+      ? "Türkiye Bağlamı: Doğrulandı"
+      : `Türkiye Bağlamı: ${String(story.trGroundingStatus || "bekliyor")}`;
+  }
+  if (anonymityBadge) {
+    anonymityBadge.textContent = story.anonymityClean
+      ? "Anonimlik QA (@steerF0cus): Temiz"
+      : "Anonimlik QA: Kontrol Gerekli";
+  }
+  if (bodyRoot) {
+    bodyRoot.replaceChildren();
+    const heading = document.createElement("h4");
+    heading.textContent = String(story.title || "Başlıksız Haber");
+    bodyRoot.append(heading);
+    const fiveW = story.fiveW1H || {};
+    const fields = [
+      ["Kim", fiveW.who],
+      ["Ne", fiveW.what],
+      ["Nerede", fiveW.where],
+      ["Ne Zaman", fiveW.when],
+      ["Neden", fiveW.why],
+      ["Nasıl", fiveW.how],
+      ["Türkiye Bağlamı", story.turkeyContext],
+      ["Konuşma Metni", story.voiceScriptTr],
+    ];
+    const dl = document.createElement("dl");
+    dl.className = "ws-meta-list";
+    for (const [label, val] of fields) {
+      if (!val) continue;
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = String(val);
+      dl.append(dt, dd);
+    }
+    bodyRoot.append(dl);
+  }
+  if (citationsRoot) {
+    citationsRoot.replaceChildren();
+    const cites = Array.isArray(story.citations) ? story.citations : [];
+    for (const cite of cites) {
+      const safeUrl = safeExternalHref(cite?.url);
+      if (!safeUrl) continue;
+      const a = document.createElement("a");
+      a.href = safeUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = String(cite?.label || safeUrl);
+      citationsRoot.append(a, document.createTextNode(" "));
+    }
+  }
+  if (videoWrap && videoEl) {
+    if (story.videoAssetId) {
+      const summaryText = `Süre: ${Number(story.voiceDurationSec || 0)} sn | Metadata: ${story.metadataStripped ? "Temizlendi" : "Bekliyor"}`;
+      videoWrap.hidden = false;
+      if (videoMeta) videoMeta.textContent = summaryText;
+      void loadAuthenticatedVideoAsset(videoEl, story.videoAssetId, videoMeta, summaryText);
+    } else {
+      if (workspaceState.videoObjectUrl) {
+        URL.revokeObjectURL(workspaceState.videoObjectUrl);
+        workspaceState.videoObjectUrl = null;
+      }
+      videoEl.removeAttribute("src");
+      videoWrap.hidden = true;
+    }
+  }
+  if (toHitlBtn) {
+    toHitlBtn.disabled = false;
+  }
+}
+
+async function refreshWorkspacePipeline() {
+  const listRoot = document.getElementById("wsPipelineStoryList");
+  const statusEl = document.getElementById("wsPipelineStatus");
+  try {
+    const data = await fetchJson("/api/den/pipeline/stories");
+    const stages = Array.isArray(data?.stages) ? data.stages : [];
+    document.querySelectorAll("#wsPipelineStepper li.ws-step").forEach((li) => {
+      const stageId = li.getAttribute("data-stage");
+      const matched = stages.find((s) => s.id === stageId);
+      li.classList.toggle("is-complete", matched?.status === "completed");
+    });
+    const stories = Array.isArray(data?.stories) ? data.stories : [];
+    workspaceState.stories = stories;
+    if (listRoot) {
+      listRoot.replaceChildren();
+      if (!stories.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "Henüz onay kuyruğunda haber yok.";
+        listRoot.append(empty);
+      } else {
+        for (const story of stories) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ws-story-btn";
+          btn.setAttribute("data-story-id", String(story.id || ""));
+          const titleSpan = document.createElement("strong");
+          titleSpan.textContent = String(story.title || "Haber");
+          const metaSpan = document.createElement("span");
+          metaSpan.className = "muted";
+          metaSpan.textContent = `Kaynak: ${Number(story.sourceCount || 0)} | Süre: ${Number(story.voiceDurationSec || 0)} sn`;
+          btn.append(titleSpan, metaSpan);
+          btn.addEventListener("click", () => selectWorkspaceStory(String(story.id || "")));
+          listRoot.append(btn);
+        }
+      }
+    }
+    const selectEl = document.getElementById("wsHitlStorySelect");
+    if (selectEl) {
+      selectEl.replaceChildren();
+      for (const story of stories) {
+        const opt = document.createElement("option");
+        opt.value = String(story.id || "");
+        opt.textContent = String(story.title || story.id || "Haber");
+        selectEl.append(opt);
+      }
+      if (!stories.length) {
+        const opt = document.createElement("option");
+        opt.value = "story_default";
+        opt.textContent = "Varsayılan Editoryal Öykü";
+        selectEl.append(opt);
+      }
+    }
+    if (stories.length) {
+      selectWorkspaceStory(workspaceState.selectedStoryId || String(stories[0].id || ""));
+    }
+    if (statusEl) statusEl.textContent = `${stories.length} haber yüklendi.`;
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Haber hattı okunamadı: ${String(error instanceof Error ? error.message : error)}`;
+  }
+}
+
+async function refreshWorkspaceHitl() {
+  try {
+    const cfg = await fetchJson("/api/den/config/schema");
+    syncWorkspaceModeBadges(cfg?.publisher_mode);
+  } catch {
+    // Keep existing badge state if config lookup is unavailable.
+  }
+  if (!workspaceState.stories.length) {
+    await refreshWorkspacePipeline();
+  }
+}
+
+async function refreshWorkspacePublished() {
+  const listRoot = document.getElementById("wsPublishedList");
+  const statusEl = document.getElementById("wsPublishedStatus");
+  try {
+    const data = await fetchJson("/api/den/published");
+    const spend = data?.spend || {};
+    const testEl = document.getElementById("wsSpendTestValue");
+    const totalEl = document.getElementById("wsSpendTotalValue");
+    const breakerEl = document.getElementById("wsSpendBreakerState");
+    if (testEl) {
+      testEl.textContent = `$${Number(spend.testUsd || 0).toFixed(2)} / $${Number(spend.testCapUsd ?? 0.5).toFixed(2)}`;
+    }
+    if (totalEl) {
+      totalEl.textContent = `$${Number(spend.totalUsd || 0).toFixed(2)} / $${Number(spend.totalCapUsd ?? 2.8).toFixed(2)}`;
+    }
+    if (breakerEl) {
+      breakerEl.textContent = spend.breakerOpen ? "AÇIK (Durduruldu)" : "KAPALI (Güvenli)";
+    }
+    const items = Array.isArray(data?.items) ? data.items : [];
+    if (listRoot) {
+      listRoot.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "Henüz yayınlanmış veya prova kaydı yok.";
+        listRoot.append(empty);
+      } else {
+        for (const item of items) {
+          const card = document.createElement("article");
+          card.className = "ws-subcard";
+          const title = document.createElement("strong");
+          title.textContent = String(item.title || item.id || "Kayıt");
+          const stateBadge = document.createElement("span");
+          stateBadge.className = "status-chip";
+          stateBadge.textContent = item.state === "dry_run_completed"
+            ? "Prova Tamamlandı (dry_run_completed)"
+            : String(item.state || "hazır");
+          const textP = document.createElement("p");
+          textP.textContent = String(item.mainText || "");
+          const pollP = document.createElement("p");
+          pollP.className = "muted";
+          const metrics = item.ownPostMetrics || {};
+          pollP.textContent = `${String(item.pollSummary || "")} | Gösterim: ${Number(metrics.impressions || 0)} Beğeni: ${Number(metrics.likes || 0)} Yanıt: ${Number(metrics.replies || 0)}`;
+          card.append(title, document.createTextNode(" "), stateBadge, textP, pollP);
+          const safeReply = safeExternalHref(item.replyUrl);
+          if (safeReply) {
+            const link = document.createElement("a");
+            link.href = safeReply;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.textContent = "Kaynak Bağlantısı";
+            card.append(link);
+          }
+          listRoot.append(card);
+        }
+      }
+    }
+    if (statusEl) statusEl.textContent = `${items.length} yayın kaydı listelendi.`;
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Yayın defteri okunamadı: ${String(error instanceof Error ? error.message : error)}`;
+  }
+}
+
+function renderVaultProvidersAndAudits(providersData, auditsData) {
+  const providers = Array.isArray(providersData?.providers) ? providersData.providers : [];
+  const xProvider = providers.find((p) => p.providerId === "x");
+  const xConn = xProvider?.connection || null;
+  const xBadge = document.getElementById("wsVaultXStatusBadge");
+  const xAcc = document.getElementById("wsVaultXAccountMeta");
+  const xScopes = document.getElementById("wsVaultXScopesMeta");
+  const xVer = document.getElementById("wsVaultXTokenVersionMeta");
+  const xTime = document.getElementById("wsVaultXTimingMeta");
+
+  if (xBadge) {
+    xBadge.textContent = xConn && (xConn.status === "active" || xConn.status === "connected")
+      ? `Bağlı / Aktif (${String(xConn.accountHandle || "@steerF0cus")})`
+      : "Bağlı Değil";
+  }
+  if (xAcc && xConn) {
+    xAcc.textContent = `${String(xConn.accountHandle || "@steerF0cus")} (${String(xConn.accountExternalId || "")})`;
+  }
+  if (xScopes) {
+    xScopes.textContent = Array.isArray(xConn?.scopes) && xConn.scopes.length ? xConn.scopes.join(", ") : "—";
+  }
+  if (xVer) {
+    xVer.textContent = xConn?.activeTokenVersion ? `v${Number(xConn.activeTokenVersion)}` : "—";
+  }
+  if (xTime) {
+    xTime.textContent = xConn?.accessTokenExpiresAt
+      ? `Bitiş: ${String(xConn.accessTokenExpiresAt)} | Son: ${String(xConn.lastUsedAt || "—")}`
+      : "—";
+  }
+
+  const stubRoot = document.getElementById("wsVaultStubGrid");
+  if (stubRoot) {
+    stubRoot.replaceChildren();
+    const stubs = providers.filter((p) => p.providerId !== "x");
+    const fallbackStubs = stubs.length
+      ? stubs
+      : ["youtube", "meta_instagram", "meta_facebook", "linkedin", "tiktok", "threads", "bluesky", "mastodon", "telegram"].map(
+          (providerId) => ({ providerId, displayName: providerId, enabled: false, stub: true }),
+        );
+    for (const stub of fallbackStubs) {
+      const card = document.createElement("div");
+      card.className = "ws-stub-card";
+      const nameEl = document.createElement("strong");
+      nameEl.textContent = String(stub.displayName || stub.providerId);
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "muted";
+      badgeEl.textContent = stub.enabled ? "Etkin" : "Yakında (Özellik Bayrağı Kapalı)";
+      card.append(nameEl, badgeEl);
+      stubRoot.append(card);
+    }
+  }
+
+  const auditRoot = document.getElementById("wsVaultAuditList");
+  if (auditRoot) {
+    auditRoot.replaceChildren();
+    const audits = Array.isArray(auditsData?.audits) ? auditsData.audits : [];
+    for (const entry of audits.slice(0, 6)) {
+      const p = document.createElement("p");
+      p.className = "ws-mono-meta";
+      p.textContent = `#${Number(entry.seq || 0)} ${String(entry.action || "")} [${String(entry.provider || "")}] -> ${String(entry.outcome || "")}`;
+      auditRoot.append(p);
+    }
+  }
+}
+
+async function refreshWorkspaceVault() {
+  const statusEl = document.getElementById("wsVaultActionStatus");
+  try {
+    const [providersRes, auditsRes] = await Promise.all([
+      fetchJson("/api/vault/providers"),
+      fetchJson("/api/vault/audits?limit=10").catch(() => ({ audits: [] })),
+    ]);
+    renderVaultProvidersAndAudits(providersRes, auditsRes);
+    if (statusEl) statusEl.textContent = "Yalnızca meta veri görünümü etkin.";
+  } catch (error) {
+    if (statusEl) statusEl.textContent = `Kasa meta verisi okunamadı: ${String(error instanceof Error ? error.message : error)}`;
+  }
+}
+
+function updateStepUpUi(stepUpRes) {
+  const seconds = Number(stepUpRes?.stepUpFreshSeconds || 300);
+  const countdownEl = document.getElementById("wsVaultStepUpCountdown");
+  const headerBadge = document.getElementById("wsStepUpBadge");
+  if (countdownEl) countdownEl.textContent = `Etkin (${seconds} sn)`;
+  if (headerBadge) headerBadge.textContent = `Kasa Adım-Onayı: Etkin (${seconds} sn)`;
+}
+
+function bindWorkspaceNavigation() {
+  initDashboardTheme();
+  renderVaultProvidersAndAudits({ providers: [] }, { audits: [] });
+
+  document.getElementById("themeToggleBtn")?.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme") || "light";
+    applyDashboardTheme(current === "dark" ? "light" : "dark");
+  });
+
+  const tablist = document.querySelector(".workspace-tablist[role='tablist']");
+  const workspaceTabs = Array.from(document.querySelectorAll(".workspace-tablist [data-workspace]"));
+  const openWorkspaceAndRefresh = async (workspaceName) => {
+    if (!workspaceName) return;
+    activateWorkspace(workspaceName);
+    if (workspaceName === "config") await refreshWorkspaceConfig();
+    if (workspaceName === "pipeline") await refreshWorkspacePipeline();
+    if (workspaceName === "hitl") await refreshWorkspaceHitl();
+    if (workspaceName === "published") await refreshWorkspacePublished();
+    if (workspaceName === "vault") await refreshWorkspaceVault();
+  };
+
+  workspaceTabs.forEach((tabBtn) => {
+    tabBtn.addEventListener("click", () => {
+      void openWorkspaceAndRefresh(tabBtn.getAttribute("data-workspace"));
+    });
+  });
+
+  tablist?.addEventListener("keydown", (event) => {
+    if (!workspaceTabs.length) return;
+    const currentIndex = workspaceTabs.indexOf(document.activeElement);
+    let nextIndex = -1;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1 + workspaceTabs.length) % workspaceTabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + workspaceTabs.length) % workspaceTabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = workspaceTabs.length - 1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const target = workspaceTabs[nextIndex];
+    target.focus();
+    void openWorkspaceAndRefresh(target.getAttribute("data-workspace"));
+  });
+
+  // Config workspace actions
+  document.getElementById("wsCfgRefreshBtn")?.addEventListener("click", () => {
+    void refreshWorkspaceConfig();
+  });
+  document.getElementById("wsCfgSaveBtn")?.addEventListener("click", async () => {
+    workspaceState.configActionSeq += 1;
+    const statusEl = document.getElementById("wsCfgStatus");
+    const noteValue = String(document.getElementById("wsCfgCustomNote")?.value || "");
+    if (/(sk-[A-Za-z0-9_-]{8,}|bearer\s+\S+|-----begin|oauth_token_secret)/i.test(noteValue)) {
+      if (statusEl) statusEl.textContent = "Gizli anahtar/sır içeren değer engellendi (reddedildi).";
+      return;
+    }
+    try {
+      const payload = {
+        min_sources: Number(document.getElementById("wsCfgMinSources")?.value || 2),
+        poll_hours: Number(document.getElementById("wsCfgXPollHours")?.value || 24),
+        voice_mode: String(document.getElementById("wsCfgVoiceMode")?.value || "tts"),
+        require_official_when_available: Boolean(document.getElementById("wsCfgRequireOfficial")?.checked),
+        tr_grounding_enabled: Boolean(document.getElementById("wsCfgTrGrounding")?.checked),
+        note: noteValue,
+      };
+      const saved = await fetchJson("/api/den/config/schema", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      syncWorkspaceModeBadges(saved?.publisher_mode);
+      if (statusEl) statusEl.textContent = "Sır dışı yapılandırma kaydedildi.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Yapılandırma reddedildi: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+
+  // Pipeline workspace actions
+  document.getElementById("wsPipelineRefreshBtn")?.addEventListener("click", () => {
+    void refreshWorkspacePipeline();
+  });
+  document.getElementById("wsPipelineRunBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsPipelineStatus");
+    if (statusEl) statusEl.textContent = "Haber hattı çalıştırma akışı başlatılıyor...";
+    try {
+      await startPipelineRun("tr");
+      setPipelinePanelVisible(false);
+      hidePipelineModal();
+      await refreshWorkspacePipeline();
+      if (statusEl) statusEl.textContent = "Haber hattı çalıştırıldı; aşamalar güncellendi.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Hat başlatılamadı: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+  document.getElementById("wsPipelineToHitlBtn")?.addEventListener("click", () => {
+    const selectEl = document.getElementById("wsHitlStorySelect");
+    if (selectEl && workspaceState.selectedStoryId) {
+      selectEl.value = workspaceState.selectedStoryId;
+    }
+    void openWorkspaceAndRefresh("hitl");
+  });
+
+  // HITL workspace actions
+  document.getElementById("wsHitlPrepareBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsHitlStatus");
+    const storyId = String(document.getElementById("wsHitlStorySelect")?.value || workspaceState.selectedStoryId || "story_default");
+    try {
+      const prepared = await fetchJson("/api/den/x-publishing/prepare", {
+        method: "POST",
+        body: JSON.stringify({ storyId }),
+      });
+      workspaceState.preparedDraft = prepared;
+      if (prepared?.mode) syncWorkspaceModeBadges(prepared.mode);
+      const mainEl = document.getElementById("wsHitlMainText");
+      const hashEl = document.getElementById("wsHitlContentHash");
+      const pollList = document.getElementById("wsHitlPollOptions");
+      const replyEl = document.getElementById("wsHitlReplyText");
+      const linkEl = document.getElementById("wsHitlSourceLink");
+      const checkboxEl = document.getElementById("wsHitlConfirmCheckbox");
+      const approveBtn = document.getElementById("wsHitlApprovePublishBtn");
+      if (mainEl) mainEl.textContent = String(prepared?.mainPostText || "");
+      if (hashEl) hashEl.textContent = `contentHash: ${String(prepared?.contentHash || "")}`;
+      if (pollList) {
+        pollList.replaceChildren();
+        const opts = Array.isArray(prepared?.pollOptions) ? prepared.pollOptions : [];
+        for (const opt of opts) {
+          const li = document.createElement("li");
+          li.textContent = String(opt);
+          pollList.append(li);
+        }
+      }
+      if (replyEl) replyEl.textContent = String(prepared?.replyText || "");
+      const safeSrc = safeExternalHref(prepared?.sourceUrl);
+      if (linkEl && safeSrc) {
+        linkEl.href = safeSrc;
+        linkEl.classList.remove("hidden");
+      }
+      if (checkboxEl) {
+        checkboxEl.disabled = false;
+        checkboxEl.checked = false;
+      }
+      if (approveBtn) approveBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Taslak hazır (pending_approval). Gönderim yapılmadı.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Taslak hazırlanamadı: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+
+  document.getElementById("wsHitlConfirmCheckbox")?.addEventListener("change", (event) => {
+    const approveBtn = document.getElementById("wsHitlApprovePublishBtn");
+    if (approveBtn) {
+      approveBtn.disabled = !(event.target?.checked && workspaceState.preparedDraft);
+    }
+  });
+
+  document.getElementById("wsHitlUnlockPasskeyBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsHitlStatus");
+    try {
+      const stepRes = await performPasskeyStepUp();
+      updateStepUpUi(stepRes);
+      if (statusEl) statusEl.textContent = "Passkey adım-onayı açıldı.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = String(error instanceof Error ? error.message : error);
+    }
+  });
+
+  document.getElementById("wsHitlApprovePublishBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsHitlStatus");
+    const draft = workspaceState.preparedDraft;
+    if (!draft) return;
+    try {
+      const result = await fetchJson("/api/den/x-publishing/approve-and-post-to-x", {
+        method: "POST",
+        body: JSON.stringify({
+          storyId: draft.storyId,
+          contentHash: draft.contentHash,
+          mainPostText: draft.mainPostText,
+          sourceUrl: draft.sourceUrl,
+        }),
+      });
+      if (statusEl) statusEl.textContent = `Durum: ${String(result?.status || "dry_run_completed")}`;
+    } catch (error) {
+      const unlockBtn = document.getElementById("wsHitlUnlockPasskeyBtn");
+      if (unlockBtn) unlockBtn.hidden = false;
+      if (statusEl) statusEl.textContent = `Yayın onayı bekliyor: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+
+  // Published ledger actions
+  document.getElementById("wsPublishedRefreshBtn")?.addEventListener("click", () => {
+    void refreshWorkspacePublished();
+  });
+
+  // Vault workspace actions
+  document.getElementById("wsVaultRefreshBtn")?.addEventListener("click", () => {
+    void refreshWorkspaceVault();
+  });
+  document.getElementById("wsVaultStepUpBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsVaultActionStatus");
+    try {
+      const stepRes = await performPasskeyStepUp();
+      updateStepUpUi(stepRes);
+      if (statusEl) statusEl.textContent = "Passkey adım-onayı doğrulandı.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Passkey adım-onayı başarısız: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+  document.getElementById("wsVaultXConnectBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsVaultActionStatus");
+    try {
+      const connectRes = await fetchJson("/api/vault/providers/x/connect", { method: "POST" });
+      const rawAuthUrl = String(connectRes?.authorizationUrl || "").trim();
+      if (rawAuthUrl) {
+        const parsedAuthUrl = new URL(rawAuthUrl);
+        if (parsedAuthUrl.protocol === "https:" && ["x.com", "twitter.com"].includes(parsedAuthUrl.hostname)) {
+          window.location.assign(parsedAuthUrl.toString());
+          return;
+        }
+        throw new Error("Geçersiz X OAuth yetkilendirme adresi.");
+      }
+      if (connectRes?.state) {
+        await fetchJson("/api/vault/providers/x/callback", {
+          method: "POST",
+          body: JSON.stringify({ code: "pkce_auth_code", state: String(connectRes.state) }),
+        });
+        await refreshWorkspaceVault();
+        if (statusEl) statusEl.textContent = "X bağlantısı etkin.";
+        return;
+      }
+      if (statusEl) statusEl.textContent = "X OAuth 2.0 PKCE yetkilendirme URL'i hazırlandı.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Bağlantı başlatılamadı: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+  document.getElementById("wsVaultXRefreshBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsVaultActionStatus");
+    try {
+      await fetchJson("/api/vault/providers/x/refresh", { method: "POST" });
+      await refreshWorkspaceVault();
+      if (statusEl) statusEl.textContent = "X erişim jetonu döndürüldü.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `Yenileme başarısız: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+  document.getElementById("wsVaultXRevokeBtn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("wsVaultActionStatus");
+    try {
+      await fetchJson("/api/vault/providers/x/connection", { method: "DELETE" });
+      await refreshWorkspaceVault();
+      if (statusEl) statusEl.textContent = "X bağlantısı iptal edildi.";
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `İptal başarısız: ${String(error instanceof Error ? error.message : error)}`;
+    }
+  });
+}

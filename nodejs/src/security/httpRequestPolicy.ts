@@ -35,7 +35,12 @@ export function requiresNoStoreResponse(rawPath: string): boolean {
     || path === "/local-llm"
     || path.startsWith("/local-llm/")
     || path === "/epdk"
-    || path.startsWith("/epdk/");
+    || path.startsWith("/epdk/")
+    || path === "/den"
+    || path.startsWith("/den/")
+    || path.startsWith("/media/video/")
+    || path === "/vault"
+    || path.startsWith("/vault/");
 }
 
 function containsCredentialMaterial(rawPath: string): boolean {
