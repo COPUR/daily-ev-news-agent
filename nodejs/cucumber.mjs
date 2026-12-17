@@ -21,6 +21,7 @@ export default {
     "tests/acceptance/steps/den_33_coupling_fitness.steps.ts",
     "tests/acceptance/steps/den_119_shorts_rendition_bridge.steps.ts",
     "tests/acceptance/steps/den_61_self_optimisation_loop.steps.ts",
+    "tests/acceptance/steps/den_22_restricted_implementation_consumer.steps.ts",
   ],
   format: [
     "progress",
