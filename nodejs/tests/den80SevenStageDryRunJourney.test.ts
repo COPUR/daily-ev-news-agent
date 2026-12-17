@@ -9,6 +9,12 @@ describe("DEN-80 Seven-stage family journey dry-run E2E with fakes", () => {
     expect(SEVEN_STAGE_JOURNEY_LIMITS.maxCollectedItemsPerRun).toBeLessThanOrEqual(25);
     await expect(
       runSevenStageDryRunJourney({
+        runId: "   ",
+        humanApprovalGranted: false,
+      }),
+    ).rejects.toThrow(/runId is required/i);
+    await expect(
+      runSevenStageDryRunJourney({
         runId: "den80-unsafe-live",
         dryRun: false,
         humanApprovalGranted: true,
@@ -34,8 +40,10 @@ describe("DEN-80 Seven-stage family journey dry-run E2E with fakes", () => {
     expect(held.stages.video.status).toBe("completed");
     expect(held.stages.shorts.shortReady).toBe(true);
     expect(held.stages.gate.status).toBe("held_for_human_approval");
+    expect(held.stages.gate.gateErrorCode).toBe("human_approval_required");
     expect(held.stages.publish.dryRunDispatches).toBe(0);
     expect(held.stages.publish.blockedByGate).toBe(true);
+    expect(held.stages.metrics.outboxEventsEmitted).toBe(0);
   });
 
   it("completes all seven stages in dry-run after human approval across X, YouTube Shorts, Instagram Reels, and TikTok with zero real outbound posts", async () => {

@@ -58,6 +58,8 @@ Then("all seven stages complete with zero real outbound posts across X, YouTube,
   assert.ok(state.approvedDryRunResult);
   assert.equal(state.liveHttpCallsAttempted, 0);
   assert.equal(state.heldGateResult.stages.gate.status, "held_for_human_approval");
+  assert.equal(state.heldGateResult.stages.gate.gateErrorCode, "human_approval_required");
+  assert.equal(state.heldGateResult.stages.metrics.outboxEventsEmitted, 0);
   assert.equal(state.heldGateResult.outbound.realPostsSent, 0);
   assert.equal(state.approvedDryRunResult.stages.collect.ingestedItems >= 1, true);
   assert.equal(state.approvedDryRunResult.stages.newsletter.itemCount >= 1, true);

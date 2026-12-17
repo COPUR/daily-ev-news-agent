@@ -1,4 +1,4 @@
-import type { ArticleRecord, ArticleStatus } from "../../domain/persistence.js";
+import { ArticleStatus, type ArticleRecord } from "../../domain/persistence.js";
 import type { ChannelMode, ChannelPlatform } from "../channels/ports.js";
 import {
   EngagementAnalyticsService,
@@ -223,6 +223,10 @@ function createFakeEngagementFetcher(
 export async function runSevenStageDryRunJourney(
   input: SevenStageJourneyInput,
 ): Promise<SevenStageJourneyResult> {
+  const runId = String(input.runId ?? "").trim();
+  if (!runId) {
+    throw new Error("runId is required");
+  }
   if (input.dryRun === false) {
     throw new Error("dry_run_required: DEN-80 journey cannot disable dryRun mode");
   }
@@ -306,7 +310,7 @@ export async function runSevenStageDryRunJourney(
       tags: ["EV"],
       is2026Trend: true,
       language: "tr",
-      status: "PROCESSED" as ArticleStatus,
+      status: ArticleStatus.new,
       relevanceScore: 95,
       createdAt: now,
       updatedAt: now,
@@ -412,9 +416,12 @@ export async function runSevenStageDryRunJourney(
     hook: "BYD 1000kW şarj Türkiye filoları için tanıtıldı",
     hashtags: ["EV", "Turkiye"],
   });
+  const safeSlug = runId.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const safeAlphaSlug = safeSlug.replace(/[0-9]/g, (d) => String.fromCharCode(97 + Number(d)));
   const shortPkg = {
     ...rawShortPkg,
-    shortId: `short-${input.runId.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
+    shortId: `short-${safeAlphaSlug}`,
+    sourceRunId: `run-${safeAlphaSlug}`,
   };
 
   // Stage 5 & Stage 6: DEN-62 Gate + 4-Platform Shorts & X Dry-Run Publishers
@@ -466,7 +473,14 @@ export async function runSevenStageDryRunJourney(
         },
       });
     } catch (error) {
-      capturedGateCode = error instanceof ShortsPublishError ? error.code : "human_approval_required";
+      if (error instanceof ShortsPublishError && error.code === "human_approval_required") {
+        capturedGateCode = error.code;
+      } else {
+        throw error;
+      }
+    }
+    if (capturedGateCode !== "human_approval_required") {
+      throw new Error("DEN-62 human approval gate failed to block unapproved Shorts dispatch");
     }
 
     return {
@@ -600,7 +614,10 @@ export async function runSevenStageDryRunJourney(
     windowStart: new Date(now.getTime() - 24 * 3_600_000).toISOString(),
     windowEnd: now.toISOString(),
     forceDryRun: true,
-    platforms: ["x", "youtube", "instagram", "tiktok"],
+    platforms: (["x", "youtube", "instagram", "tiktok"] as ChannelPlatform[]).slice(
+      0,
+      SEVEN_STAGE_JOURNEY_LIMITS.maxPlatformsPerRun,
+    ),
   });
 
   return {
