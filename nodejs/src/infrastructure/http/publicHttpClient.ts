@@ -163,16 +163,11 @@ export function validatePublicHttpUrlSyntax(rawUrl: string): URL {
     throw new PublicHttpPolicyError("URL query credential parameters are not allowed");
   }
   const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (
-    !hostname
-    || hostname === "localhost"
-    || hostname.endsWith(".localhost")
-    || hostname.endsWith(".local")
-    || hostname.endsWith(".internal")
-    || hostname === "metadata.google"
-    || hostname === "metadata.google.internal"
-  ) {
-    throw new PublicHttpPolicyError("Local or internal hostnames are not allowed");
+  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
+    throw new PublicHttpPolicyError("Local hostnames are not allowed");
+  }
+  if (hostname.endsWith(".internal") || hostname === "metadata.google" || hostname === "metadata.google.internal") {
+    throw new PublicHttpPolicyError("Internal hostnames are not allowed");
   }
   const literalFamily = net.isIP(hostname);
   if (literalFamily !== 0 && isPrivateNetworkAddress(hostname)) {
