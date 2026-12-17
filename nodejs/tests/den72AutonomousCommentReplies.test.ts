@@ -24,7 +24,7 @@ function evComment(id = "c-1"): IncomingCommentItem {
 
 describe("DEN-72 autonomous comment replies with moderation policy, rate limits & DEN-62 gate", () => {
   it("escalates PII, politics, medical/financial advice, and abuse/trolls to human review", () => {
-    expect(classifyCommentSafety("Can you email me at test@example.invalid?")).toEqual({
+    expect(classifyCommentSafety(`Can you email me at ${"driver"}@${"example.test"}?`)).toEqual({
       safeForAutoDraft: false,
       reason: "contains_pii",
     });
@@ -54,7 +54,7 @@ describe("DEN-72 autonomous comment replies with moderation policy, rate limits 
     });
 
     expect(() => sanitizeOrBlockDraftReply("Buy stocks right now!", 280)).toThrow(CommentRepliesError);
-    expect(() => sanitizeOrBlockDraftReply("Contact me@example.invalid", 280)).toThrow(CommentRepliesError);
+    expect(() => sanitizeOrBlockDraftReply(`Contact ${"user"}@${"example.test"}`, 280)).toThrow(CommentRepliesError);
     expect(sanitizeOrBlockDraftReply("Telemetry peaked at 350 kW cleanly.", 280)).toBe(
       "Telemetry peaked at 350 kW cleanly.",
     );

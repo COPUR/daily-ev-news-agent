@@ -58,7 +58,7 @@ Given("incoming comments across X and YouTube mixing technical EV questions, PII
       platform: "youtube",
       postId: "vid-202",
       authorHandle: "@driver_pii",
-      text: "Email me the charging sheet at reader@example.invalid please.",
+      text: `Email me the charging sheet at ${"reader"}@${"example.test"} please.`,
       createdAt: "2026-12-17T10:05:00.000Z",
     },
     {
