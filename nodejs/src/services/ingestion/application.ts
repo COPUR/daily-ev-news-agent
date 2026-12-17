@@ -1,7 +1,10 @@
+import { env } from "../../config/env.js";
+import { validatePublicHttpUrlSyntax } from "../../infrastructure/http/publicHttpClient.js";
 import { coercePublishedAt, ingestionWindowUtc, isWithinIngestionWindow } from "../newsDatePolicy.js";
 import { evaluate2026Signal, parseSourceSignalConfig } from "../taxonomy.js";
 import type { ConnectorResult, JsonRecord } from "../../types/domain.js";
 import type {
+  IngestionConnectorPort,
   IngestionConnectorRegistry,
   IngestionLoggerPort,
   IngestionPersistencePort,
@@ -10,12 +13,19 @@ import type {
 import type { IngestionRawItemInput, IngestionRunResult, IngestionSignalSnapshot, IngestionSource } from "./types.js";
 import { evaluateSourceAccess, type SourceAccessPolicy } from "./sourceAccessPolicy.js";
 
+export const INGESTION_FALLBACK_IO_BUDGETS = {
+  maxFallbackConnectorCalls: 2,
+  repeatedBlockThresholdForApiFirst: 2,
+  repeatedBlockDisableThreshold: 3,
+} as const;
+
 export interface RunIngestionApplicationArgs {
   runId: string;
   lookbackDays: number;
   respectPolling: boolean;
   requestRateLimitMs: number;
   sourceConcurrency?: number;
+  feedFallbackEnabled?: boolean;
   scrapeAdvisor?: IngestionScrapeAdvisorPort | null;
   scrapeAdvisorMinFailures?: number;
   scrapeAdvisorMaxPerRun?: number;
@@ -88,6 +98,146 @@ async function defaultDelay(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function parseApprovedFallbackUrl(rawUrl: unknown): { url: string | null; rejectedUnsafe: boolean } {
+  const candidate = String(rawUrl ?? "").trim();
+  if (!candidate) return { url: null, rejectedUnsafe: false };
+  try {
+    return { url: validatePublicHttpUrlSyntax(candidate).toString(), rejectedUnsafe: false };
+  } catch {
+    return { url: null, rejectedUnsafe: true };
+  }
+}
+
+function readConfigFallbackValues(rawValue: unknown): string[] {
+  if (Array.isArray(rawValue)) {
+    return rawValue.map((item) => String(item ?? "").trim()).filter(Boolean);
+  }
+  const single = String(rawValue ?? "").trim();
+  return single ? [single] : [];
+}
+
+function hasAnyConfiguredFallbackValue(config: JsonRecord): boolean {
+  const keys = [
+    "apiFallbackUrl",
+    "officialApiUrl",
+    "apiFallbackUrls",
+    "officialApiUrls",
+    "feedFallbackUrl",
+    "rssFallbackUrl",
+    "rssFallbackUrls",
+    "feedUrl",
+  ];
+  return keys.some((key) => readConfigFallbackValues(config[key]).length > 0);
+}
+
+type FallbackCandidate = {
+  channel: "official_api" | "official_rss";
+  url: string;
+  connector: IngestionConnectorPort;
+};
+
+function collectApprovedFallbacks(
+  config: JsonRecord,
+  connectors: IngestionConnectorRegistry,
+): { candidates: FallbackCandidate[]; rejectedUnsafe: boolean } {
+  const candidates: FallbackCandidate[] = [];
+  const seenUrls = new Set<string>();
+  let rejectedUnsafe = false;
+  const specs: Array<{ keys: string[]; connectorKey: string; channel: "official_api" | "official_rss" }> = [
+    {
+      keys: ["apiFallbackUrl", "officialApiUrl", "apiFallbackUrls", "officialApiUrls"],
+      connectorKey: "official_api",
+      channel: "official_api",
+    },
+    {
+      keys: ["feedFallbackUrl", "rssFallbackUrl", "rssFallbackUrls", "feedUrl"],
+      connectorKey: "rss",
+      channel: "official_rss",
+    },
+  ];
+  for (const spec of specs) {
+    if (candidates.length >= INGESTION_FALLBACK_IO_BUDGETS.maxFallbackConnectorCalls) break;
+    const connector = connectors[spec.connectorKey];
+    for (const key of spec.keys) {
+      for (const rawValue of readConfigFallbackValues(config[key])) {
+        if (candidates.length >= INGESTION_FALLBACK_IO_BUDGETS.maxFallbackConnectorCalls) break;
+        const checked = parseApprovedFallbackUrl(rawValue);
+        if (checked.rejectedUnsafe) rejectedUnsafe = true;
+        if (checked.url && typeof connector === "function" && !seenUrls.has(checked.url)) {
+          seenUrls.add(checked.url);
+          candidates.push({ channel: spec.channel, url: checked.url, connector });
+        }
+      }
+      if (candidates.length >= INGESTION_FALLBACK_IO_BUDGETS.maxFallbackConnectorCalls) break;
+    }
+  }
+  return { candidates, rejectedUnsafe };
+}
+
+async function tryApprovedFallbacks(args: {
+  source: IngestionSource;
+  baseConfig: JsonRecord;
+  candidates: FallbackCandidate[];
+}): Promise<{
+  result: ConnectorResult | null;
+  fallbackUsed: boolean;
+  fallbackChannel: "official_api" | "official_rss" | null;
+  fallbackSucceeded: boolean;
+  allEmptyWithoutErrors: boolean;
+  warnings: string[];
+  errors: string[];
+}> {
+  const collectedWarnings: string[] = [];
+  const collectedErrors: string[] = [];
+  let sawCandidate = false;
+  let sawError = false;
+  for (const candidate of args.candidates.slice(0, INGESTION_FALLBACK_IO_BUDGETS.maxFallbackConnectorCalls)) {
+    sawCandidate = true;
+    try {
+      const res = await candidate.connector({ ...args.baseConfig, url: candidate.url }, args.source.name);
+      collectedWarnings.push(...res.warnings);
+      collectedErrors.push(...res.errors);
+      if (res.errors.length > 0) {
+        sawError = true;
+      }
+      if (res.records.length > 0) {
+        return {
+          result: {
+            ...res,
+            warnings: [...res.warnings, `feed_api_fallback_used:${candidate.channel}`],
+          },
+          fallbackUsed: true,
+          fallbackChannel: candidate.channel,
+          fallbackSucceeded: true,
+          allEmptyWithoutErrors: false,
+          warnings: collectedWarnings,
+          errors: collectedErrors,
+        };
+      }
+    } catch (error) {
+      sawError = true;
+      collectedErrors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  return {
+    result: null,
+    fallbackUsed: sawCandidate,
+    fallbackChannel: args.candidates[0]?.channel ?? null,
+    fallbackSucceeded: false,
+    allEmptyWithoutErrors: sawCandidate && !sawError,
+    warnings: collectedWarnings,
+    errors: collectedErrors,
+  };
+}
+
+function isResultBlocked(result: ConnectorResult, scrapeAdvisorEnabled: boolean): boolean {
+  return result.records.length === 0 && (
+    result.warnings.some((warning) => /^source_blocked:.*:http_403\b/i.test(String(warning)))
+    || (!scrapeAdvisorEnabled && result.warnings.some((warning) => /^source_blocked:.*:status:403\b/i.test(String(warning))))
+    || result.errors.some((error) => /\b(403|429|blocked)\b/i.test(String(error)))
+  );
+}
+
 async function loadConnectorResult(args: {
   source: IngestionSource;
   connectors: IngestionConnectorRegistry;
@@ -148,6 +298,43 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         durationMs: Date.now() - started,
         skipReason: "source_access_disabled",
         accessDecision: access,
+      };
+      return;
+    }
+
+    const terminalDisabledReason = typeof source.lastAttemptError === "string"
+      && source.lastAttemptError.startsWith("source_disabled:")
+      ? source.lastAttemptError
+      : null;
+    if (terminalDisabledReason) {
+      await args.logger.logStep({
+        runId: args.runId,
+        level: "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `Source skipped (disabled): ${source.name} (${terminalDisabledReason})`,
+        payload: {
+          skipReason: "source_disabled",
+          sourceDisabled: true,
+          sourceDisabledReason: terminalDisabledReason,
+        },
+        durationMs: Date.now() - started,
+      });
+      sourceSummary[sourceIndex] = {
+        sourceId: source.id,
+        sourceName: source.name,
+        sourceType: source.sourceType,
+        fetched: 0,
+        ingested: 0,
+        skippedOutOfRange: 0,
+        ingestionWindow: window,
+        errors: [],
+        warnings: [],
+        skipped: true,
+        durationMs: Date.now() - started,
+        skipReason: "source_disabled",
+        sourceDisabled: true,
+        sourceDisabledReason: terminalDisabledReason,
       };
       return;
     }
@@ -221,10 +408,96 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       });
     }
 
-    const result = await loadConnectorResult({
-      source,
-      connectors: args.connectors,
-    });
+    const feedFallbackEnabled = args.feedFallbackEnabled ?? env.INGESTION_FEED_FALLBACK_ENABLED;
+    const priorFailures = Math.max(0, Number(source.consecutiveFailures ?? 0));
+    const hasConfiguredFallback = source.sourceType === "scrape" && hasAnyConfiguredFallbackValue(config);
+    const { candidates: fallbackCandidates, rejectedUnsafe: rejectedUnsafeFallback } =
+      feedFallbackEnabled && source.sourceType === "scrape"
+        ? collectApprovedFallbacks(config, args.connectors)
+        : { candidates: [], rejectedUnsafe: false };
+
+    if (rejectedUnsafeFallback) {
+      await args.logger.logStep({
+        runId: args.runId,
+        level: "warning",
+        step: "ingestion",
+        sourceId: source.id,
+        message: `Rejected unsafe fallback URL for ${source.name}`,
+        payload: {
+          warning: "rejected_unsafe_fallback_url",
+        },
+      });
+    }
+
+    let fallbackAttempted = false;
+    let fallbackUsed = false;
+    let fallbackChannel: "official_api" | "official_rss" | null = null;
+    let fallbackSucceeded = false;
+    let result: ConnectorResult | null = null;
+
+    if (
+      feedFallbackEnabled
+      && source.sourceType === "scrape"
+      && priorFailures >= INGESTION_FALLBACK_IO_BUDGETS.repeatedBlockThresholdForApiFirst
+      && fallbackCandidates.length > 0
+    ) {
+      fallbackAttempted = true;
+      const fb = await tryApprovedFallbacks({
+        source,
+        baseConfig: config,
+        candidates: fallbackCandidates,
+      });
+      fallbackUsed = fb.fallbackUsed;
+      fallbackChannel = fb.fallbackChannel;
+      fallbackSucceeded = fb.fallbackSucceeded;
+      if (fb.result) {
+        result = fb.result;
+      } else if (fb.allEmptyWithoutErrors) {
+        result = {
+          records: [],
+          warnings: [...fb.warnings, `feed_api_fallback_empty:${fb.fallbackChannel ?? "none"}`],
+          errors: [],
+        };
+      } else {
+        result = {
+          records: [],
+          warnings: [...fb.warnings, "source_blocked:feed_api_fallback_failed"],
+          errors: fb.errors.length > 0 ? fb.errors : ["source_blocked:feed_api_fallback_failed"],
+        };
+      }
+    }
+
+    if (!result) {
+      result = await loadConnectorResult({
+        source,
+        connectors: args.connectors,
+      });
+      if (
+        feedFallbackEnabled
+        && !fallbackAttempted
+        && source.sourceType === "scrape"
+        && isResultBlocked(result, Boolean(args.scrapeAdvisor))
+        && fallbackCandidates.length > 0
+      ) {
+        fallbackAttempted = true;
+        const fb = await tryApprovedFallbacks({
+          source,
+          baseConfig: config,
+          candidates: fallbackCandidates,
+        });
+        fallbackUsed = fb.fallbackUsed;
+        fallbackChannel = fb.fallbackChannel;
+        fallbackSucceeded = fb.fallbackSucceeded;
+        if (fb.result) {
+          result = fb.result;
+        } else if (fb.warnings.length > 0) {
+          result = {
+            ...result,
+            warnings: [...result.warnings, ...fb.warnings],
+          };
+        }
+      }
+    }
     const unconfigured = detectUnconfiguredConnector(result.warnings);
     if (unconfigured && result.records.length === 0 && result.errors.length === 0) {
       const nextAttemptAt = source.pollingMinutes > 0
@@ -330,12 +603,7 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       }
     }
 
-    const isBlockedSource = result.records.length === 0 && (
-      result.warnings.some((warning) => /^source_blocked:.*:http_403\b/i.test(String(warning)))
-      || (!args.scrapeAdvisor && result.warnings.some((warning) => /^source_blocked:.*:status:403\b/i.test(String(warning))))
-      || result.errors.some((error) => /\b403\b/i.test(String(error)))
-    );
-    const priorFailures = Math.max(0, Number(source.consecutiveFailures ?? 0));
+    const isBlockedSource = isResultBlocked(result, Boolean(args.scrapeAdvisor));
     const suppressRunErrors = isBlockedSource;
     const effectiveErrors = suppressRunErrors ? [] : result.errors;
     errorsCount += effectiveErrors.length;
@@ -347,6 +615,19 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
     const consecutiveFailures = (suppressRunErrors || effectiveErrors.length > 0)
       ? priorFailures + 1
       : 0;
+    const sourceDisabled = Boolean(
+      suppressRunErrors
+      && consecutiveFailures >= INGESTION_FALLBACK_IO_BUDGETS.repeatedBlockDisableThreshold,
+    );
+    const sourceDisabledReason = sourceDisabled
+      ? (rejectedUnsafeFallback
+        ? "source_disabled:repeated_block_unsafe_fallback_rejected"
+        : fallbackUsed
+          ? "source_disabled:repeated_block_feed_api_fallback_failed"
+          : (hasConfiguredFallback && !feedFallbackEnabled)
+            ? "source_disabled:repeated_block_fallback_disabled"
+            : "source_disabled:repeated_block_without_approved_feed_or_api")
+      : null;
     const retryMinutes = suppressRunErrors
       ? Math.max(source.pollingMinutes > 0 ? source.pollingMinutes : 360, 720 * Math.min(consecutiveFailures, 4))
       : effectiveErrors.length > 0
@@ -354,7 +635,8 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         : Math.max(0, source.pollingMinutes);
     const nextAttemptAt = retryMinutes > 0 ? new Date(now.getTime() + retryMinutes * 60_000) : null;
     const rawPauseReason = String(
-      result.warnings.find((w) => /^source_blocked:/i.test(String(w)))
+      sourceDisabledReason
+      || result.warnings.find((w) => /^source_blocked:/i.test(String(w)))
       || result.errors[0]
       || "http_403",
     ).slice(0, 1_000);
@@ -365,8 +647,10 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       consecutiveFailures,
       outcome: suppressRunErrors ? "blocked" : (effectiveErrors.length > 0 ? "failed" : "success"),
       error: suppressRunErrors
-        ? rawPauseReason
+        ? (sourceDisabledReason || rawPauseReason)
         : effectiveErrors.length > 0 ? String(effectiveErrors[0]).slice(0, 1_000) : null,
+      disabled: sourceDisabled,
+      disabledReason: sourceDisabledReason,
     });
     let scrapeAdvisory: JsonRecord | null = null;
     const shouldRequestScrapeAdvice = Boolean(
@@ -417,10 +701,18 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
       outcome: sourceOutcome,
       consecutiveFailures,
       nextAttemptAt: nextAttemptAt?.toISOString() ?? null,
+      fallbackUsed,
+      fallbackChannel,
+      fallbackSucceeded,
+      sourceDisabled,
+      ...(sourceDisabledReason ? { sourceDisabledReason } : {}),
       ...(scrapeAdvisory ? { scrapeAdvisory } : {}),
     };
 
     const sourceConfigUpdates = asRecord(result.sourceConfigUpdates);
+    if (fallbackUsed && source.sourceType === "scrape") {
+      delete sourceConfigUpdates.url;
+    }
     await args.persistence.updateSourceConfig(source.id, {
       ...config,
       ...sourceConfigUpdates,
@@ -498,6 +790,11 @@ export async function runIngestionApplication(args: RunIngestionApplicationArgs)
         ingestionWindow: window,
         consecutiveFailures,
         nextAttemptAt: nextAttemptAt?.toISOString() ?? null,
+        fallbackUsed,
+        fallbackChannel,
+        fallbackSucceeded,
+        sourceDisabled,
+        ...(sourceDisabledReason ? { sourceDisabledReason } : {}),
         ...(scrapeAdvisory ? { scrapeAdvisory } : {}),
       },
       durationMs: Date.now() - started,

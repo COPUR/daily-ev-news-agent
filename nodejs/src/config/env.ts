@@ -65,6 +65,7 @@ const schema = z.object({
   SCRAPER_ADVISOR_MIN_FAILURES: z.coerce.number().int().min(1).max(20).default(2),
   SCRAPER_ADVISOR_MAX_PER_RUN: z.coerce.number().int().min(0).max(10).default(2),
   SCRAPER_ADVISOR_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
+  INGESTION_FEED_FALLBACK_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_CONSUMER_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
@@ -328,6 +329,7 @@ const newsSourceDisableDummySources = parseBooleanFlag(parsed.NEWS_SOURCE_DISABL
 const newsSourceWorkerEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_ENABLED, false);
 const newsSourceWorkerLockEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_LOCK_ENABLED, true);
 const scraperAdvisorEnabled = parseBooleanFlag(parsed.SCRAPER_ADVISOR_ENABLED, false);
+const ingestionFeedFallbackEnabled = parseBooleanFlag(parsed.INGESTION_FEED_FALLBACK_ENABLED, false);
 const scraperImprovementProposalsEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED, false);
 const scraperImprovementConsumerEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_CONSUMER_ENABLED, false);
 const selfOptimisationEnabled = parseBooleanFlag(parsed.SELF_OPTIMISATION_ENABLED, false);
@@ -403,6 +405,7 @@ export const env = {
   NEWS_SOURCE_WORKER_ENABLED: newsSourceWorkerEnabled,
   NEWS_SOURCE_WORKER_LOCK_ENABLED: newsSourceWorkerLockEnabled,
   SCRAPER_ADVISOR_ENABLED: scraperAdvisorEnabled,
+  INGESTION_FEED_FALLBACK_ENABLED: ingestionFeedFallbackEnabled,
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: scraperImprovementProposalsEnabled,
   SCRAPER_IMPROVEMENT_CONSUMER_ENABLED: scraperImprovementConsumerEnabled,
   SELF_OPTIMISATION_ENABLED: selfOptimisationEnabled,

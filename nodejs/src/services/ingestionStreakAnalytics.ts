@@ -628,10 +628,15 @@ export function toStreakObservationFromRunSource(
     ? sourceSummary.errors.map((item) => String(item ?? ""))
     : [];
   const skipReason = typeof sourceSummary.skipReason === "string" ? sourceSummary.skipReason : null;
+  const disabledReason = typeof sourceSummary.sourceDisabledReason === "string"
+    ? sourceSummary.sourceDisabledReason
+    : null;
   const disabled =
     accessDecision.state === "disabled"
     || skipReason === "source_access_disabled"
-    || skipReason === "unconfigured";
+    || skipReason === "source_disabled"
+    || skipReason === "unconfigured"
+    || Boolean(sourceSummary.sourceDisabled);
 
   return {
     sourceId: String(sourceSummary.sourceId ?? ""),
@@ -639,7 +644,7 @@ export function toStreakObservationFromRunSource(
     acceptedItems: Number(sourceSummary.ingested ?? 0),
     fetchedItems: sourceSummary.fetched !== undefined ? Number(sourceSummary.fetched) : null,
     skipReason,
-    reason: typeof accessDecision.reasonCode === "string" ? accessDecision.reasonCode : null,
+    reason: typeof accessDecision.reasonCode === "string" ? accessDecision.reasonCode : disabledReason,
     disabled,
     errors,
     warnings,

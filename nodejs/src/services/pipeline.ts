@@ -128,6 +128,7 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
     respectPolling: options?.respectPolling ?? true,
     requestRateLimitMs: Math.round(env.REQUEST_RATE_LIMIT_SECONDS * 1000),
     sourceConcurrency: env.INGEST_SOURCE_CONCURRENCY,
+    feedFallbackEnabled: env.INGESTION_FEED_FALLBACK_ENABLED,
     scrapeAdvisor,
     scrapeAdvisorMinFailures: env.SCRAPER_ADVISOR_MIN_FAILURES,
     scrapeAdvisorMaxPerRun: env.SCRAPER_ADVISOR_MAX_PER_RUN,
@@ -228,13 +229,17 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
         if (updated.matchedCount !== 1) throw new Error(`Source ${sourceId} was not found.`);
       },
       async recordSourceAttempt(sourceId, attempt) {
-        const updated = await SourceModel.updateOne({ _id: sourceId }, { $set: {
+        const updateSet: Record<string, unknown> = {
           lastAttemptAt: attempt.attemptedAt,
           nextAttemptAt: attempt.nextAttemptAt,
           consecutiveFailures: attempt.consecutiveFailures,
           lastAttemptOutcome: attempt.outcome,
           lastAttemptError: attempt.error,
-        } });
+        };
+        if (attempt.disabled === true) {
+          updateSet.enabled = false;
+        }
+        const updated = await SourceModel.updateOne({ _id: sourceId }, { $set: updateSet });
         if (updated.matchedCount !== 1) throw new Error(`Source ${sourceId} was not found.`);
       },
     },
@@ -275,6 +280,11 @@ async function ingestSources(runId: string, options?: { respectPolling?: boolean
           skippedMissingPublishedAt: toNumber(sourceItem.skippedMissingPublishedAt, 0),
           warningsCount: Array.isArray(sourceItem.warnings) ? sourceItem.warnings.length : 0,
           errorsCount: Array.isArray(sourceItem.errors) ? sourceItem.errors.length : 0,
+          fallbackUsed: Boolean(sourceItem.fallbackUsed ?? false),
+          fallbackChannel: sourceItem.fallbackChannel == null ? null : String(sourceItem.fallbackChannel),
+          fallbackSucceeded: Boolean(sourceItem.fallbackSucceeded ?? false),
+          sourceDisabled: Boolean(sourceItem.sourceDisabled ?? false),
+          sourceDisabledReason: sourceItem.sourceDisabledReason == null ? null : String(sourceItem.sourceDisabledReason),
         };
       }),
     },
