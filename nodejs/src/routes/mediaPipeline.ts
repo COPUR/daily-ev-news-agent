@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import { env, resolveMediaPipelineWorkRoot } from "../config/env.js";
+import { createMongoShortsPublishingDeps } from "../infrastructure/mongodb/shortsPublishingRepository.js";
+import { channelModeService } from "../services/channels/index.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
+import {
+  ShortsPublishingService,
+  createDefaultShortsAdapters,
+  type ShortsPublishCommand,
+} from "../services/shortsPublishing/index.js";
 import {
   MediaPipelineService,
   createDefaultMediaPipelineService,
@@ -18,6 +25,7 @@ export interface MediaOperatorIdentity {
 
 export interface MediaPipelineRouterDependencies {
   service?: MediaPipelineService;
+  shortsService?: ShortsPublishingService;
   workRoot?: string;
   authorizeOperator?: (request: Request) => Promise<MediaOperatorIdentity>;
 }
@@ -44,6 +52,16 @@ async function defaultAuthorizeMediaOperator(request: Request): Promise<MediaOpe
 export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies = {}): Router {
   const workRoot = deps.workRoot || resolveMediaPipelineWorkRoot();
   const service = deps.service ?? createDefaultMediaPipelineService(workRoot);
+  let cachedShortsService: ShortsPublishingService | null = deps.shortsService ?? null;
+  const resolveShortsService = (): ShortsPublishingService => {
+    if (!cachedShortsService) {
+      cachedShortsService = new ShortsPublishingService(
+        createDefaultShortsAdapters(),
+        createMongoShortsPublishingDeps({ channelModes: channelModeService() }),
+      );
+    }
+    return cachedShortsService;
+  };
   const authorize = deps.authorizeOperator ?? defaultAuthorizeMediaOperator;
   const router = Router();
 
@@ -105,6 +123,19 @@ export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies 
       const workDir = path.join(workRoot, "work", crypto.randomUUID());
       const run = await service.start({ trigger, seed, idempotencyKey, workDir, publishEnabled: false });
       reply.status(202).json({ data: run });
+    } catch (error) {
+      sendError(reply, error);
+    }
+  });
+
+  router.post("/media-pipeline/shorts/publish", async (request: Request, reply: Response) => {
+    try {
+      await authorize(request);
+      const command = (request.body && typeof request.body === "object"
+        ? request.body
+        : {}) as ShortsPublishCommand;
+      const result = await resolveShortsService().publish(command);
+      reply.status(200).json({ data: result });
     } catch (error) {
       sendError(reply, error);
     }

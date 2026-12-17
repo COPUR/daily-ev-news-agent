@@ -260,20 +260,55 @@ export function buildShortPackageFromMediaRun(
   },
 ): ShortPackageInput {
   const renderStage = run.stages.find((s) => s.name === "render_9x16");
+  const audioQaStage = run.stages.find((s) => s.name === "audio_qa");
   const scriptStage = run.stages.find((s) => s.name === "script_dialogue");
   const renditions = Array.isArray(renderStage?.output?.renditions)
     ? (renderStage?.output?.renditions as Array<Record<string, unknown>>)
     : [];
-  const primary = renditions.find((r) => r.name === "shorts_9x16") ?? renditions[0];
+  const primary =
+    renditions.find((r) => r.profile === "shorts_9x16" || r.name === "shorts_9x16") ?? renditions[0];
   const width = typeof primary?.width === "number" ? primary.width : 1080;
   const height = typeof primary?.height === "number" ? primary.height : 1920;
-  const durationSeconds = typeof primary?.durationS === "number" ? primary.durationS : 30;
+  const timelineFit = (audioQaStage?.output?.timeline_fit ?? null) as Record<string, unknown> | null;
+  const timelineDuration =
+    typeof timelineFit?.totalDurationS === "number" &&
+    Number.isFinite(timelineFit.totalDurationS) &&
+    timelineFit.totalDurationS > 0
+      ? timelineFit.totalDurationS
+      : null;
+  const durationSeconds =
+    timelineDuration ?? (typeof primary?.durationS === "number" ? primary.durationS : 30);
   const mediaPath =
     (typeof renderStage?.output?.output_path === "string" ? renderStage.output.output_path : run.outputPath) || "";
   const scriptText =
     typeof scriptStage?.output?.script_text === "string" && scriptStage.output.script_text.trim()
       ? scriptStage.output.script_text.trim()
-      : metadata.hook;
+      : "";
+  const rawTurns = Array.isArray(scriptStage?.output?.turns)
+    ? (scriptStage.output.turns as Array<Record<string, unknown>>)
+    : [];
+
+  let captions: ShortCaptionCue[] = [];
+  if (scriptText) {
+    captions = [{ startS: 0, endS: Math.min(durationSeconds, 10), text: scriptText }];
+  } else if (rawTurns.length > 0) {
+    let cursor = 0;
+    const validTurns = rawTurns.filter((t) => typeof t?.text === "string" && t.text.trim().length > 0);
+    const defaultSlice = validTurns.length > 0 ? Math.max(1, durationSeconds / validTurns.length) : 0;
+    for (const turn of validTurns) {
+      const turnDuration =
+        typeof turn.durationS === "number" && Number.isFinite(turn.durationS) && turn.durationS > 0
+          ? turn.durationS
+          : defaultSlice;
+      const startS = Number(cursor.toFixed(3));
+      const endS = Number((cursor + turnDuration).toFixed(3));
+      captions.push({ startS, endS, text: String(turn.text).trim() });
+      cursor = endS;
+    }
+  }
+  if (captions.length === 0) {
+    captions = [{ startS: 0, endS: Math.min(durationSeconds, 10), text: metadata.hook }];
+  }
 
   return {
     shortId: `short-${run.id}`,
@@ -286,7 +321,7 @@ export function buildShortPackageFromMediaRun(
     height,
     durationSeconds,
     hook: metadata.hook,
-    captions: [{ startS: 0, endS: Math.min(durationSeconds, 10), text: scriptText }],
+    captions,
     hashtags: metadata.hashtags,
   };
 }

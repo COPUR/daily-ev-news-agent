@@ -150,7 +150,7 @@ export function isPrivateNetworkAddress(raw: string): boolean {
   return unspecified || loopback || uniqueLocal || linkLocal || siteLocal || multicast || documentation || teredo || sixToFour;
 }
 
-export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = dns.promises.lookup) {
+export function validatePublicHttpUrlSyntax(rawUrl: string): URL {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -162,11 +162,23 @@ export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = d
   if ([...url.searchParams.keys()].some((key) => /(^|_)(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)($|_)/i.test(key))) {
     throw new PublicHttpPolicyError("URL query credential parameters are not allowed");
   }
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
     throw new PublicHttpPolicyError("Local hostnames are not allowed");
   }
+  if (hostname.endsWith(".internal") || hostname === "metadata.google" || hostname === "metadata.google.internal") {
+    throw new PublicHttpPolicyError("Internal hostnames are not allowed");
+  }
+  const literalFamily = net.isIP(hostname);
+  if (literalFamily !== 0 && isPrivateNetworkAddress(hostname)) {
+    throw new PublicHttpPolicyError("URL resolves to a private or reserved network");
+  }
+  return url;
+}
 
+export async function resolvePublicHttpUrl(rawUrl: string, lookup: DnsLookup = dns.promises.lookup) {
+  const url = validatePublicHttpUrlSyntax(rawUrl);
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const literalFamily = net.isIP(hostname);
   const addresses = literalFamily
     ? [{ address: hostname, family: literalFamily }]

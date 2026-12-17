@@ -18,6 +18,11 @@ export default {
     "tests/acceptance/steps/den_59_ai_video_shorts_publishers.steps.ts",
     "tests/acceptance/steps/den_60_engagement_growth_analytics.steps.ts",
     "tests/acceptance/steps/den_118_transactional_shorts_outbox.steps.ts",
+    "tests/acceptance/steps/den_33_coupling_fitness.steps.ts",
+    "tests/acceptance/steps/den_119_shorts_rendition_bridge.steps.ts",
+    "tests/acceptance/steps/den_61_self_optimisation_loop.steps.ts",
+    "tests/acceptance/steps/den_22_restricted_implementation_consumer.steps.ts",
+    "tests/acceptance/steps/den_11_feed_api_first_fallback.steps.ts",
   ],
   format: [
     "progress",

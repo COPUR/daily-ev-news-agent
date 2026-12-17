@@ -465,6 +465,7 @@ Stages run on the external worker `COPUR/den-shorts-worker` at `MEDIA_WORKER_URL
 | `GET` | `/media-pipeline/runs` | Latest 50 media runs | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
 | `GET` | `/media-pipeline/runs/:runId` | One media run with stage results | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
 | `POST` | `/media-pipeline/runs` | Start a run; stops at human approval, never publishes | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
+| `POST` | `/media-pipeline/shorts/publish` | Validate vertical 9:16 Short and dispatch via dry-run default ports behind HITL approval | `$REPO_ROOT/nodejs/src/routes/mediaPipeline.ts` |
 
 ## 4) Contract Conventions
 
