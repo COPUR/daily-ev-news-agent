@@ -67,6 +67,7 @@ const schema = z.object({
   SCRAPER_ADVISOR_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
+  SELF_OPTIMISATION_ENABLED: z.string().default("false"),
 
   ENRICH_MAX_PER_RUN: z.coerce.number().default(250),
   ENRICH_CONCURRENCY: z.coerce.number().default(6),
@@ -327,6 +328,7 @@ const newsSourceWorkerEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_ENABL
 const newsSourceWorkerLockEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_LOCK_ENABLED, true);
 const scraperAdvisorEnabled = parseBooleanFlag(parsed.SCRAPER_ADVISOR_ENABLED, false);
 const scraperImprovementProposalsEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED, false);
+const selfOptimisationEnabled = parseBooleanFlag(parsed.SELF_OPTIMISATION_ENABLED, false);
 const newsAnalysisAiEnabled = parseBooleanFlag(parsed.NEWS_ANALYSIS_AI_ENABLED, false);
 const ollamaBaseUrl = resolveOllamaBaseUrl({
   provider: parsed.LLM_PROVIDER,
@@ -400,6 +402,7 @@ export const env = {
   NEWS_SOURCE_WORKER_LOCK_ENABLED: newsSourceWorkerLockEnabled,
   SCRAPER_ADVISOR_ENABLED: scraperAdvisorEnabled,
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: scraperImprovementProposalsEnabled,
+  SELF_OPTIMISATION_ENABLED: selfOptimisationEnabled,
   NEWS_ANALYSIS_AI_ENABLED: newsAnalysisAiEnabled,
   EVENT_BROKER_RABBITMQ_TOPICS: parsed.EVENT_BROKER_RABBITMQ_TOPICS_CSV.split(",")
     .map((value) => value.trim())
