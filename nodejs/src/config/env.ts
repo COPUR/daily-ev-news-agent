@@ -20,6 +20,16 @@ const schema = z.object({
   AUTH_MODE: z.enum(["legacy", "local-issuer", "oidc"]).default("local-issuer"),
   PUBLISHER_MODE: z.enum(["dry-run", "live"]).default("dry-run"),
   PUBLISHER_LIVE_ENABLED: z.string().default("false"),
+  X_API_BASE_URL: z.string().default("https://api.x.com"),
+  DEN_X_PUBLISHER_TEST_CAP_USD: z.coerce.number().min(0.01).max(100).default(0.5),
+  DEN_X_PUBLISHER_TOTAL_CAP_USD: z.coerce.number().min(0.05).max(1000).default(2.8),
+  DEN_X_PUBLISHER_CIRCUIT_BREAKER: z.string().default("true"),
+  DEN_X_POLL_DURATION_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+  DEN_X_MEDIA_CHUNK_BYTES: z.coerce.number().int().min(65_536).max(5_242_880).default(4_194_304),
+  DEN_X_MEDIA_STATUS_MAX_POLLS: z.coerce.number().int().min(1).max(60).default(20),
+  DEN_X_PUBLISHER_MAX_HASHTAGS: z.coerce.number().int().min(0).max(10).default(2),
+  DEN_X_PUBLISHER_MAX_EMOJI: z.coerce.number().int().min(0).max(10).default(1),
+  DEN_EDITORIAL_ANONYMITY_FORBIDDEN_TERMS: z.string().default(""),
   PIPELINE_OPERATION_MAX_SOURCES: z.coerce.number().int().min(1).max(200).default(20),
   INTERNAL_METRICS_ENABLED: z.string().default("false"),
   INTERNAL_METRICS_HOST: z.string().default("127.0.0.1"),
@@ -344,6 +354,7 @@ const ollamaBaseUrl = resolveOllamaBaseUrl({
 });
 
 const publisherLiveEnabled = parseBooleanFlag(parsed.PUBLISHER_LIVE_ENABLED, false);
+const denXPublisherCircuitBreaker = parseBooleanFlag(parsed.DEN_X_PUBLISHER_CIRCUIT_BREAKER, true);
 const resolvedHostPort = parsed.HOST_PORT ?? parsed.APP_PORT;
 const resolvedPublicBaseUrl = String(parsed.PUBLIC_BASE_URL || `http://localhost:${resolvedHostPort}`) // 12f-allow: local PUBLIC_BASE_URL fallback from HOST_PORT
   .trim()
@@ -362,6 +373,7 @@ export const env = {
   TWITTER_OAUTH2_REDIRECT_URI: resolvedTwitterOAuth2RedirectUri,
   INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS_CSV: resolvedPasskeyAllowedOriginsCsv,
   PUBLISHER_LIVE_ENABLED: publisherLiveEnabled,
+  DEN_X_PUBLISHER_CIRCUIT_BREAKER: denXPublisherCircuitBreaker,
   EXPECTED_X_USERNAME: normalizeExpectedXUsername(parsed.EXPECTED_X_USERNAME),
   LOCAL_LLM_TIMEOUT_SECONDS: Math.min(parsed.LOCAL_LLM_TIMEOUT_SECONDS, 120),
   RUNTIME_CONFIG_FILE: runtimeConfigFilePath,
