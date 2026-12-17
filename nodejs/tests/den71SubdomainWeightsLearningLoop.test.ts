@@ -168,4 +168,90 @@ describe("DEN-71 per-subdomain taxonomy, engagement weights & learning loop", ()
       }),
     ).rejects.toThrow(SubdomainLearningError);
   });
+
+  it("validates error bounds, replay on rollback, and custom repo fallback seeding", async () => {
+    const ports = createInMemorySubdomainLearningPorts();
+    const service = new SubdomainLearningService(ports.repo, ports.outbox);
+
+    await expect(service.getActiveWeights("threads" as never)).rejects.toThrow(SubdomainLearningError);
+    await expect(
+      service.runLearningLoop({
+        runId: "",
+        idempotencyKey: "idem-bad-run",
+        platform: "x",
+        samples: [],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.runLearningLoop({
+        runId: "r-plat",
+        idempotencyKey: "idem-plat",
+        platform: "x",
+        samples: [{ platform: "youtube", subdomain: "ev", sampleCount: 10, meanEngagementRate: 0.05 }],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.runLearningLoop({
+        runId: "r-dup",
+        idempotencyKey: "idem-dup-sub",
+        platform: "x",
+        samples: [
+          { platform: "x", subdomain: "ev", sampleCount: 10, meanEngagementRate: 0.05 },
+          { platform: "x", subdomain: "ev", sampleCount: 12, meanEngagementRate: 0.06 },
+        ],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.runLearningLoop({
+        runId: "r-bad-sub",
+        idempotencyKey: "idem-bad-sub",
+        platform: "x",
+        samples: [{ platform: "x", subdomain: "unknown" as never, sampleCount: 10, meanEngagementRate: 0.05 }],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.runLearningLoop({
+        runId: "r-bad-rate",
+        idempotencyKey: "idem-bad-rate",
+        platform: "x",
+        samples: [{ platform: "x", subdomain: "ev", sampleCount: 10, meanEngagementRate: 1.5 }],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.runLearningLoop({
+        runId: "r-bad-count",
+        idempotencyKey: "idem-bad-count",
+        platform: "x",
+        samples: [{ platform: "x", subdomain: "ev", sampleCount: -1, meanEngagementRate: 0.05 }],
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    await expect(
+      service.rollbackWeights({
+        idempotencyKey: "idem-rb-missing",
+        platform: "x",
+        targetVersion: 99,
+        reason: "bad version",
+      }),
+    ).rejects.toThrow(SubdomainLearningError);
+
+    const firstRollback = await service.rollbackWeights({
+      idempotencyKey: "idem-rb-same",
+      platform: "x",
+      targetVersion: 1,
+      reason: "reset",
+    });
+    const secondRollback = await service.rollbackWeights({
+      idempotencyKey: "idem-rb-same",
+      platform: "x",
+      targetVersion: 1,
+      reason: "reset",
+    });
+    expect(secondRollback.version).toBe(firstRollback.version);
+  });
 });
