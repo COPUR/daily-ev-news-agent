@@ -10,3 +10,4 @@ e0c69b1f7f2bcd395ad9de912a835926277eb33b:nodejs/tests/llmPolicyEngine.test.ts:ge
 e0c69b1f7f2bcd395ad9de912a835926277eb33b:nodejs/tests/llmPolicyEngine.test.ts:generic-api-key:71
 fac10ac03561873d475c3a220226dbbdadf38b7b:nodejs/tests/internalAuthApi.test.ts:generic-api-key:71
 fac10ac03561873d475c3a220226dbbdadf38b7b:nodejs/tests/internalAuthUnit.test.ts:generic-api-key:40
+70a76b092b9ca9b807c90f6c8a9ee1498e9af9ce:nodejs/tests/den119ShortsRenditionBridge.test.ts:generic-api-key:149
