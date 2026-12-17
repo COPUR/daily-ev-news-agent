@@ -216,4 +216,101 @@ describe("DEN-70 engagement-scored cherry-pick, newsletter & X thread composer",
       }),
     ).rejects.toThrow(CherryPickThreadError);
   });
+
+  it("handles in-memory transport defaults, duplicate/empty/env edge cases, and kill-switch env parsing", async () => {
+    const defaultPorts = createInMemoryCherryPickThreadPorts();
+    const dryRes = await defaultPorts.transport.publishPost({
+      runId: "r-default",
+      postIndex: 0,
+      text: "preview",
+      replyToPostId: null,
+      dryRun: true,
+    });
+    expect(dryRes).toEqual({ postId: "dry-1", url: null });
+
+    for (let i = 0; i < CHERRY_PICK_THREAD_LIMITS.maxOutboxEvents + 2; i += 1) {
+      await defaultPorts.outbox.append({
+        specversion: "1.0",
+        id: `ev-${i}`,
+        source: "/den/services/cherry-pick-thread",
+        type: "den.cherrypick.thread.prepared.v1",
+        subject: "s",
+        time: new Date().toISOString(),
+        datacontenttype: "application/json",
+        data: { i },
+      });
+    }
+    expect(defaultPorts.outboxEvents()).toHaveLength(CHERRY_PICK_THREAD_LIMITS.maxOutboxEvents);
+
+    const envDisabledService = new CherryPickThreadService(
+      defaultPorts.repo,
+      defaultPorts.outbox,
+      defaultPorts.transport,
+      { envSource: { CHERRY_PICK_THREAD_ENABLED: "false", X_POST_MAX_CHARS: "300" } },
+    );
+    await expect(
+      envDisabledService.run({
+        runId: "r1",
+        idempotencyKey: "idem-env-off",
+        editionDate: "2026-12-17",
+        candidates: sampleCandidates(),
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+
+    expect(resolveCherryPickMaxCharsFromEnv({ X_POST_MAX_CHARS: "300" })).toBe(300);
+
+    const activeService = new CherryPickThreadService(
+      defaultPorts.repo,
+      defaultPorts.outbox,
+      defaultPorts.transport,
+      { envSource: { X_POST_MAX_CHARS: "280" } },
+    );
+    await expect(
+      activeService.run({
+        runId: "",
+        idempotencyKey: "idem-bad",
+        editionDate: "2026-12-17",
+        candidates: sampleCandidates(),
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+
+    await expect(
+      activeService.run({
+        runId: "r-empty",
+        idempotencyKey: "idem-empty",
+        editionDate: "2026-12-17",
+        candidates: [],
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+
+    const dup = sampleCandidates()[0];
+    await expect(
+      activeService.run({
+        runId: "r-dup",
+        idempotencyKey: "idem-dup",
+        editionDate: "2026-12-17",
+        candidates: [dup, dup],
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+
+    await expect(
+      activeService.run({
+        runId: "r-bad-max",
+        idempotencyKey: "idem-bad-max",
+        editionDate: "2026-12-17",
+        candidates: sampleCandidates(),
+        maxItems: 1.5,
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+
+    await expect(
+      activeService.run({
+        runId: "r-bad-chars",
+        idempotencyKey: "idem-bad-chars",
+        editionDate: "2026-12-17",
+        candidates: sampleCandidates(),
+        maxCharsPerPost: 280.5,
+      }),
+    ).rejects.toThrow(CherryPickThreadError);
+  });
 });
