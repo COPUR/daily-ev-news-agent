@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { Given, Then, When } from "@cucumber/cucumber";
 import { runIngestionApplication } from "../../../src/services/ingestion/application.js";
 import type { IngestionConnectorRegistry, IngestionLoggerPort, IngestionPersistencePort } from "../../../src/services/ingestion/ports.js";
-import type { IngestionRawItemInput, IngestionRunResult, IngestionSource } from "../../../src/services/ingestion/types.js";
+import type { IngestionRawItemInput, IngestionRunResult, IngestionSource, IngestionSourceAttemptInput } from "../../../src/services/ingestion/types.js";
 import type { DenAcceptanceWorld } from "../support/world.js";
 
 type Den11State = {
   sources: IngestionSource[];
+  attemptsBySource: Map<string, IngestionSourceAttemptInput[]>;
   scrapeCallsForFeedSource: number;
   rssCallsForFeedSource: number;
   runResult: IngestionRunResult | null;
@@ -20,6 +21,7 @@ function getState(world: DenAcceptanceWorld): Den11State {
   if (existing) return existing;
   const created: Den11State = {
     sources: [],
+    attemptsBySource: new Map(),
     scrapeCallsForFeedSource: 0,
     rssCallsForFeedSource: 0,
     runResult: null,
@@ -69,7 +71,11 @@ When("daily ingestion runs with feed and API-first fallback enabled", async func
       return { id: `raw-${state.ingested.length}`, created: true };
     },
     async updateSourceConfig() {},
-    async recordSourceAttempt() {},
+    async recordSourceAttempt(sourceId, attempt) {
+      const list = state.attemptsBySource.get(sourceId) ?? [];
+      list.push(attempt);
+      state.attemptsBySource.set(sourceId, list);
+    },
   };
   const logger: IngestionLoggerPort = {
     async logStep() {},
@@ -130,4 +136,10 @@ Then("the unrecoverable source records an explicit source_disabled reason after 
   const disabledSummary = state.runResult.sources[1];
   assert.equal(disabledSummary.sourceDisabled, true);
   assert.ok(String(disabledSummary.sourceDisabledReason || "").startsWith("source_disabled:"));
+  const disableAttempts = state.attemptsBySource.get("src-bdd-disable") ?? [];
+  assert.equal(disableAttempts.length, 1);
+  assert.equal(disableAttempts[0]?.disabled, true);
+  assert.ok(String(disableAttempts[0]?.error || "").startsWith("source_disabled:"));
+  const feedAttempts = state.attemptsBySource.get("src-bdd-feed") ?? [];
+  assert.equal(feedAttempts[0]?.consecutiveFailures, 0);
 });
