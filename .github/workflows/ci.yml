@@ -254,7 +254,10 @@ jobs:
             exit "$UAT_STATUS"
           fi
 
-      - name: Cumulative BDD regression (@mvp or @mvp2)
+      - name: Cumulative BDD locked contract gate
+        run: npm run test:bdd:locked
+
+      - name: Cumulative BDD regression (all DEN features + ADM)
         env:
           APP_PORT: "8005"
           HOST_PORT: "8005"
@@ -340,6 +343,7 @@ jobs:
           DEN_TEST_OWNER_PASSWORD="${CI_OWNER_PW}" \
           NODE_OPTIONS=--max-old-space-size=1536 \
           npm run test:bdd:cumulative
+          npm run test:bdd:verify-manifest
 
       - name: Upload CI runtime logs
         if: always()
