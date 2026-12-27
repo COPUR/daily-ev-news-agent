@@ -26,7 +26,7 @@
     "test:journey:ui": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@DEN-J1\"",
     "test:journey:mvp2": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@DEN-J7-APPROVE\"",
     "test:bdd:cumulative": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --config cucumber.cumulative.mjs",
-    "test:bdd:locked": "node --test tests/locked/test_den_cumulative_bdd_locked.mjs",
+    "test:bdd:locked": "node --test tests/locked/test_den_cumulative_bdd_locked.mjs tests/locked/test_den126_branch_naming_fix_locked.mjs",
     "test:bdd:verify-manifest": "node ../scripts/verify_cumulative_bdd_manifest.mjs --report reports/cucumber.json",
     "test:bdd:smoke": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@mvp and (@smoke or @mvp-v0.1 or @mvp-v0.2) and not @adm-prelim and not @adm-a and not @adm-b and not @adm-c and not @adm-d and not @adm-e and not @adm-h and not @gap\"",
     "test:bdd": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@den\"",

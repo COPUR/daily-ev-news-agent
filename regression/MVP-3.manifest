@@ -85,3 +85,4 @@ DEN-BDD-069 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_
 
 [locked_regression_gates]
 DEN-LOCKED-01 | nodejs/tests/locked/test_den_cumulative_bdd_locked.mjs | sha256:1a27be4af8a72b33521e7fcc9e64b96a47ab79f27234231258cfc24022be0abe | Cumulative DEN BDD locked contract gate | PASS
+DEN-LOCKED-02 | nodejs/tests/locked/test_den126_branch_naming_fix_locked.mjs | sha256:dadfe6ab7af3131e4f1202c032f2b0d86cb36ce03cfbe5def97008e4504e7272 | DEN-126 branch naming fix locked gate | PASS
