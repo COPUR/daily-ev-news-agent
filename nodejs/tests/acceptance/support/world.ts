@@ -9,17 +9,6 @@ import { fetchWithBddTimeout, resolveBddTimeouts } from "./timeouts.js";
 const bddTimeouts = resolveBddTimeouts(process.env);
 setDefaultTimeout(bddTimeouts.stepTimeoutMs);
 
-const FROZEN_SKIP_TAGS = new Set([
-  "@adm-prelim",
-  "@adm-a",
-  "@adm-b",
-  "@adm-c",
-  "@adm-d",
-  "@adm-e",
-  "@adm-h",
-  "@gap",
-]);
-
 export type AcceptanceCredentials = {
   user: string;
   pass: string;
@@ -127,6 +116,9 @@ export class DenAcceptanceWorld extends World {
   preparedXDrafts: Array<Record<string, any>> = [];
   robotsCheckedUrls: string[] = [];
   scenarioDeadlineMs: number | null = null;
+  admChannelModes: Map<string, string> = new Map();
+  admAuditRecords: Array<{ decision: string; channel?: string; item?: number }> = [];
+  admState: Record<string, any> = {};
 
   constructor(options: IWorldOptions) {
     super(options);
@@ -226,11 +218,7 @@ export class DenAcceptanceWorld extends World {
 
 setWorldConstructor(DenAcceptanceWorld);
 
-Before(async function (this: DenAcceptanceWorld, { pickle }) {
-  const tags = new Set(pickle.tags.map((t) => t.name));
-  if ([...FROZEN_SKIP_TAGS].some((frozen) => tags.has(frozen))) {
-    return "skipped";
-  }
+Before(async function (this: DenAcceptanceWorld) {
   this.lastStatus = null;
   this.lastBody = null;
   this.latestRun = null;
@@ -240,9 +228,11 @@ Before(async function (this: DenAcceptanceWorld, { pickle }) {
   this.latestNewsletter = null;
   this.preparedXDrafts = [];
   this.robotsCheckedUrls = [];
+  this.admChannelModes = new Map();
+  this.admAuditRecords = [];
+  this.admState = {};
   this.resetPrivateHits();
   this.resetScenarioDeadline();
-  return undefined;
 });
 
 After(async function (this: DenAcceptanceWorld) {
