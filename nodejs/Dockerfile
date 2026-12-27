@@ -19,13 +19,10 @@ ENV GOMEMLIMIT=1024MiB
 RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build
 RUN npm prune --omit=dev --ignore-scripts
 
-FROM node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c
+# RULE-K8S-01: Shell-free pinned distroless runtime image (nonroot)
+FROM gcr.io/distroless/nodejs24-debian12:nonroot@sha256:6c75c6e4771c2ea5f02aaf991abdc77391acd3a580accd9d7b68651f12c60dc0
 
 WORKDIR /app
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends openssl ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build --chown=1000:1000 /app/node_modules ./node_modules
 COPY --from=build --chown=1000:1000 /app/dist ./dist
@@ -34,12 +31,9 @@ COPY --from=build --chown=1000:1000 /app/config ./config
 COPY --from=build --chown=1000:1000 /app/data ./data
 COPY --from=build --chown=1000:1000 /app/scripts ./scripts
 COPY --chown=1000:1000 package.json ./
-# Remove bundled npm CLI from runtime image to eliminate npm-toolchain CVEs.
-RUN rm -rf /usr/local/lib/node_modules/npm \
-    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 EXPOSE 8000
 
 USER 1000:1000
 
-CMD ["node", "dist/server.js"]
+CMD ["dist/server.js"]

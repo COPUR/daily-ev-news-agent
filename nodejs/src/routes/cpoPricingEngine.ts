@@ -4,6 +4,7 @@ import { CpoPricingTenantOrchestrator } from "../services/cpoPricingEngine/tenan
 import { runCpoPipelineFromSourceConfigs } from "../services/cpoPricingEngine/pipelineSourcesRunner.js";
 import { applyShardToPipelinePlan, getCpoEngineShardConfig } from "../services/cpoPricingEngine/scaling.js";
 import { env } from "../config/env.js";
+import { runWithVerifiedTenantContext } from "../middleware/tenantContext.js";
 import { logger } from "../utils/logger.js";
 
 function parseBoolean(value: unknown, fallback: boolean): boolean {
@@ -95,15 +96,17 @@ export function createCpoPricingEngineRouter() {
   });
 
   router.get("/source-configs", async (request, reply) => {
-    const tenantId = String(request.query.tenantId || "").trim() || undefined;
-    const includeDisabled = parseBoolean(request.query.includeDisabled, true);
-    const items = await cpoPricingEngineService.listSourceConfigs({
-      tenantId,
-      includeDisabled,
-    });
-    reply.json({
-      total: items.length,
-      items,
+    await runWithVerifiedTenantContext(request, reply, async (verifiedTenantId) => {
+      const tenantId = verifiedTenantId || undefined;
+      const includeDisabled = parseBoolean(request.query.includeDisabled, true);
+      const items = await cpoPricingEngineService.listSourceConfigs({
+        tenantId,
+        includeDisabled,
+      });
+      reply.json({
+        total: items.length,
+        items,
+      });
     });
   });
 
@@ -145,24 +148,26 @@ export function createCpoPricingEngineRouter() {
   });
 
   router.get("/pipeline/sources/plan", async (request, reply) => {
-    const tenantIds = normalizeTenantIds(request.query.tenantIds);
-    const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
-    const includeDisabled = parseBoolean(request.query.includeDisabled, false);
-    const basePlan = await cpoPricingEngineService.buildPipelinePlan({
-      tenantIds,
-      cpoKeys,
-      includeDisabled,
-    });
-    const shard = getCpoEngineShardConfig();
-    const scoped = applyShardToPipelinePlan(basePlan, shard);
-    reply.json({
-      ...scoped.plan,
-      execution: {
-        instanceId: shard.instanceId,
-        shardCount: shard.shardCount,
-        shardIndex: shard.shardIndex,
-        droppedTenantCountByShard: scoped.droppedTenantIds.length,
-      },
+    await runWithVerifiedTenantContext(request, reply, async (verifiedTenantId) => {
+      const tenantIds = verifiedTenantId ? [verifiedTenantId] : [];
+      const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
+      const includeDisabled = parseBoolean(request.query.includeDisabled, false);
+      const basePlan = await cpoPricingEngineService.buildPipelinePlan({
+        tenantIds,
+        cpoKeys,
+        includeDisabled,
+      });
+      const shard = getCpoEngineShardConfig();
+      const scoped = applyShardToPipelinePlan(basePlan, shard);
+      reply.json({
+        ...scoped.plan,
+        execution: {
+          instanceId: shard.instanceId,
+          shardCount: shard.shardCount,
+          shardIndex: shard.shardIndex,
+          droppedTenantCountByShard: scoped.droppedTenantIds.length,
+        },
+      });
     });
   });
 
@@ -332,17 +337,19 @@ export function createCpoPricingEngineRouter() {
   });
 
   router.get("/results/latest", async (request, reply) => {
-    const tenantId = String(request.query.tenantId || "").trim() || undefined;
-    const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
-    const includeDisabled = parseBoolean(request.query.includeDisabled, true);
-    const items = await cpoPricingEngineService.buildLatestResults({
-      tenantId,
-      cpoKeys,
-      includeDisabled,
-    });
-    reply.json({
-      total: items.length,
-      items,
+    await runWithVerifiedTenantContext(request, reply, async (verifiedTenantId) => {
+      const tenantId = verifiedTenantId || undefined;
+      const cpoKeys = normalizeCpoKeys(request.query.cpoKeys);
+      const includeDisabled = parseBoolean(request.query.includeDisabled, true);
+      const items = await cpoPricingEngineService.buildLatestResults({
+        tenantId,
+        cpoKeys,
+        includeDisabled,
+      });
+      reply.json({
+        total: items.length,
+        items,
+      });
     });
   });
 

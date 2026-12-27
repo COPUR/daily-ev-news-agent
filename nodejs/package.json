@@ -22,6 +22,7 @@
     "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.json --singleThreaded",
     "start": "node scripts/start-local.mjs",
     "test": "vitest run",
+    "test:golden-principles:locked": "node --test tests/goldenPrinciplesAdditionsLocked.test.mjs",
     "test:coverage": "vitest run --coverage",
     "test:journey:ui": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@DEN-J1\"",
     "test:journey:mvp2": "node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --tags \"@DEN-J7-APPROVE\"",

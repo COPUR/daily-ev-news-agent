@@ -58,3 +58,4 @@ SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5
 SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
 SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
 SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS
+SUITE-GOLDEN-PRINCIPLES-LOCKED | nodejs/tests/goldenPrinciplesAdditionsLocked.test.mjs | sha256:3fe8ea9a6fcda4c5fbed56da4f635c63e9621ded423d412d320bcda388e4f9a6 | 4/4 tests | PASS
