@@ -3,6 +3,7 @@ import {
   RSS_CIRCUIT_BREAKER_TRIPPED_REASON,
   RssFeedCircuitBreaker,
   createInMemoryRssCircuitBreakerPorts,
+  parseRssCircuitBreakerThreshold,
 } from "../src/services/connectors/rssCircuitBreaker.js";
 
 describe("DEN-131 RSS feed HTTP 5xx circuit breaker", () => {
@@ -79,5 +80,24 @@ describe("DEN-131 RSS feed HTTP 5xx circuit breaker", () => {
     await breaker.ingestWithFailover({ sourceId: "src-2", primaryUrl, backupUrls: [], fetchFeed });
     expect(await ports.isolation.listTrippedEndpoints()).toHaveLength(0);
     expect(ports.outboxEvents()).toHaveLength(0);
+  });
+
+  it("parses Twelve-Factor threshold from env and returns 503 when all backup feeds fail", async () => {
+    expect(parseRssCircuitBreakerThreshold(undefined, { RSS_CIRCUIT_BREAKER_THRESHOLD: "4" })).toBe(4);
+    expect(parseRssCircuitBreakerThreshold(undefined, {})).toBe(3);
+
+    const ports = createInMemoryRssCircuitBreakerPorts();
+    const breaker = new RssFeedCircuitBreaker(ports.isolation, ports.outbox, {
+      failureThreshold: 1,
+    });
+    const res = await breaker.ingestWithFailover({
+      sourceId: "src-3",
+      primaryUrl: "https://down.ev.example/rss.xml",
+      backupUrls: ["https://backup-down.ev.example/rss.xml"],
+      fetchFeed: async () => ({ statusCode: 503, items: [] }),
+    });
+    expect(res.circuitTripped).toBe(true);
+    expect(res.routedToBackup).toBe(false);
+    expect(res.statusCode).toBe(503);
   });
 });
