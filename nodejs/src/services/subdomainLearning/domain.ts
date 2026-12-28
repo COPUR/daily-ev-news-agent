@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import {
+  ANOMALOUS_ENGAGEMENT_SPIKE_REASON,
   LEARNING_PLATFORMS,
   NEWS_SUBDOMAINS,
   SUBDOMAIN_LEARNING_LIMITS,
   type LearningPlatform,
   type NewsSubdomain,
+  type QuarantinedEngagementSample,
   type SubdomainClassificationInput,
   type SubdomainEngagementSample,
   type SubdomainLearningOutboxEvent,
@@ -182,6 +184,63 @@ export function computeProposedDeltas(
   }
 
   return { deltas, nextWeights };
+}
+
+/**
+ * Pre-execution metric anomaly detection: filters engagement spikes exceeding
+ * 5x standard deviation before subdomain weight calculations.
+ */
+export function filterAnomalousEngagementSamples(
+  samples: SubdomainEngagementSample[],
+  options: {
+    runId: string;
+    platform: LearningPlatform;
+    now: Date;
+    stdDevMultiplier?: number;
+  },
+): {
+  accepted: SubdomainEngagementSample[];
+  quarantined: QuarantinedEngagementSample[];
+} {
+  if (!Array.isArray(samples)) {
+    throw new SubdomainLearningError("samples must be an array.");
+  }
+  const multiplier = options.stdDevMultiplier ?? SUBDOMAIN_LEARNING_LIMITS.anomalyStdDevMultiplier;
+  const accepted: SubdomainEngagementSample[] = [];
+  const quarantined: QuarantinedEngagementSample[] = [];
+
+  for (const sample of samples) {
+    const baselineMean = sample.baselineMean;
+    const baselineStdDev = sample.baselineStdDev;
+    if (
+      typeof baselineMean === "number" &&
+      Number.isFinite(baselineMean) &&
+      typeof baselineStdDev === "number" &&
+      Number.isFinite(baselineStdDev) &&
+      baselineStdDev > 0
+    ) {
+      const zScore = round6((sample.meanEngagementRate - baselineMean) / baselineStdDev);
+      if (zScore > multiplier) {
+        quarantined.push({
+          id: crypto.randomUUID(),
+          runId: options.runId,
+          platform: options.platform,
+          subdomain: assertValidSubdomain(sample.subdomain),
+          sampleCount: sample.sampleCount,
+          meanEngagementRate: sample.meanEngagementRate,
+          baselineMean,
+          baselineStdDev,
+          zScore,
+          reason: ANOMALOUS_ENGAGEMENT_SPIKE_REASON,
+          quarantinedAt: options.now.toISOString(),
+        });
+        continue;
+      }
+    }
+    accepted.push(sample);
+  }
+
+  return { accepted, quarantined };
 }
 
 export function buildSubdomainLearningOutboxEvent(

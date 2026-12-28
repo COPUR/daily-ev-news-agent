@@ -4,6 +4,7 @@ import {
   SUBDOMAIN_LEARNING_LIMITS,
   type LearningLoopRunResult,
   type LearningPlatform,
+  type QuarantinedEngagementSample,
   type SubdomainLearningOutboxEvent,
   type SubdomainWeightSnapshot,
 } from "./types.js";
@@ -20,6 +21,7 @@ export function createInMemorySubdomainLearningPorts() {
   }
   const runByIdempotency = new Map<string, LearningLoopRunResult>();
   const rollbackByIdempotency = new Map<string, SubdomainWeightSnapshot>();
+  const quarantinedAudit: QuarantinedEngagementSample[] = [];
   const events: SubdomainLearningOutboxEvent[] = [];
 
   const repo: SubdomainLearningRepositoryPort = {
@@ -58,6 +60,19 @@ export function createInMemorySubdomainLearningPorts() {
     },
     async saveRollbackResult(idempotencyKey, snapshot) {
       rollbackByIdempotency.set(idempotencyKey, structuredClone(snapshot));
+    },
+    async saveQuarantinedSamples(records) {
+      for (const rec of records) {
+        if (quarantinedAudit.length >= SUBDOMAIN_LEARNING_LIMITS.maxQuarantinedAuditRecords) {
+          quarantinedAudit.shift();
+        }
+        quarantinedAudit.push(structuredClone(rec));
+      }
+    },
+    async listQuarantinedSamples(platform) {
+      return quarantinedAudit
+        .filter((rec) => rec.platform === platform)
+        .map((rec) => structuredClone(rec));
     },
   };
 

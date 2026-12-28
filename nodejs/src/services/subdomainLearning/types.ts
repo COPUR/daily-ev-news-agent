@@ -14,6 +14,8 @@ export type NewsSubdomain = (typeof NEWS_SUBDOMAINS)[number];
 export const LEARNING_PLATFORMS = ["x", "youtube", "instagram", "tiktok"] as const;
 export type LearningPlatform = (typeof LEARNING_PLATFORMS)[number];
 
+export const ANOMALOUS_ENGAGEMENT_SPIKE_REASON = "ANOMALOUS_ENGAGEMENT_SPIKE_EXCEEDED" as const;
+
 export const SUBDOMAIN_LEARNING_LIMITS = {
   defaultWeight: 1.0,
   minWeight: 0.2,
@@ -23,9 +25,11 @@ export const SUBDOMAIN_LEARNING_LIMITS = {
   decayRate: 0.05,
   targetEngagementRate: 0.04,
   responseGain: 3.0,
+  anomalyStdDevMultiplier: 5,
   maxSamplesPerRun: 64,
   maxHistoryPerPlatform: 100,
   maxOutboxEvents: 256,
+  maxQuarantinedAuditRecords: 500,
 } as const;
 
 export type SubdomainClassificationInput = {
@@ -38,6 +42,22 @@ export type SubdomainEngagementSample = {
   subdomain: NewsSubdomain;
   sampleCount: number;
   meanEngagementRate: number;
+  baselineMean?: number;
+  baselineStdDev?: number;
+};
+
+export type QuarantinedEngagementSample = {
+  id: string;
+  runId: string;
+  platform: LearningPlatform;
+  subdomain: NewsSubdomain;
+  sampleCount: number;
+  meanEngagementRate: number;
+  baselineMean: number;
+  baselineStdDev: number;
+  zScore: number;
+  reason: typeof ANOMALOUS_ENGAGEMENT_SPIKE_REASON;
+  quarantinedAt: string;
 };
 
 export type SubdomainWeightSnapshot = {
@@ -77,6 +97,7 @@ export type LearningLoopRunResult = {
   dryRun: boolean;
   applied: boolean;
   deltas: SubdomainWeightDelta[];
+  quarantinedSamples: QuarantinedEngagementSample[];
   snapshot: SubdomainWeightSnapshot;
   createdAt: string;
 };
@@ -91,7 +112,8 @@ export type RollbackWeightsCommand = {
 export type SubdomainLearningOutboxEventType =
   | "den.learning.weights.proposed.v1"
   | "den.learning.weights.applied.v1"
-  | "den.learning.weights.rolled_back.v1";
+  | "den.learning.weights.rolled_back.v1"
+  | "news.subdomain.metrics_quarantined.v1";
 
 export type SubdomainLearningOutboxEvent = {
   specversion: "1.0";
