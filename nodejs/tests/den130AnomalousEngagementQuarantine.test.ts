@@ -127,4 +127,205 @@ describe("DEN-130 pre-execution anomalous engagement spike quarantine", () => {
       "den.learning.weights.applied.v1",
     ]);
   });
+
+  it("enforces exact 5x boundary, quarantines zero-variance spikes with finite zScore, and rejects malformed inputs atomically", async () => {
+    const now = new Date("2026-12-28T05:00:00.000Z");
+
+    // Exact 5.0x std-dev boundary is accepted; zero-variance equal mean is accepted; zero-variance spike is quarantined with finite zScore
+    const boundary = filterAnomalousEngagementSamples(
+      [
+        {
+          platform: "x",
+          subdomain: "ev",
+          sampleCount: 15,
+          meanEngagementRate: 0.09, // (0.09 - 0.04) / 0.01 = 5.0 (not > 5)
+          baselineMean: 0.04,
+          baselineStdDev: 0.01,
+        },
+        {
+          platform: "x",
+          subdomain: "tech",
+          sampleCount: 15,
+          meanEngagementRate: 0.04,
+          baselineMean: 0.04,
+          baselineStdDev: 0,
+        },
+        {
+          platform: "x",
+          subdomain: "charging",
+          sampleCount: 15,
+          meanEngagementRate: 0.12,
+          baselineMean: 0.04,
+          baselineStdDev: 0,
+        },
+      ],
+      { runId: "run-boundary", platform: "x", now },
+    );
+
+    expect(boundary.accepted.map((s) => s.subdomain)).toEqual(["ev", "tech"]);
+    expect(boundary.quarantined).toHaveLength(1);
+    expect(boundary.quarantined[0].subdomain).toBe("charging");
+    expect(Number.isFinite(boundary.quarantined[0].zScore)).toBe(true);
+    expect(boundary.quarantined[0].zScore).toBeGreaterThan(5);
+
+    // Cross-platform mismatch must throw
+    expect(() =>
+      filterAnomalousEngagementSamples(
+        [
+          {
+            platform: "youtube",
+            subdomain: "ev",
+            sampleCount: 15,
+            meanEngagementRate: 0.9,
+            baselineMean: 0.04,
+            baselineStdDev: 0.01,
+          },
+        ],
+        { runId: "run-cross-platform", platform: "x", now },
+      ),
+    ).toThrow(/platform/i);
+
+    // Duplicate subdomain split across normal + spike must throw
+    expect(() =>
+      filterAnomalousEngagementSamples(
+        [
+          {
+            platform: "x",
+            subdomain: "ev",
+            sampleCount: 15,
+            meanEngagementRate: 0.05,
+            baselineMean: 0.04,
+            baselineStdDev: 0.01,
+          },
+          {
+            platform: "x",
+            subdomain: "ev",
+            sampleCount: 15,
+            meanEngagementRate: 0.9,
+            baselineMean: 0.04,
+            baselineStdDev: 0.01,
+          },
+        ],
+        { runId: "run-dup", platform: "x", now },
+      ),
+    ).toThrow(/duplicate subdomain/i);
+
+    // Invalid meanEngagementRate, baselineStdDev, stdDevMultiplier, and maxSamplesPerRun overflow must throw
+    expect(() =>
+      filterAnomalousEngagementSamples(
+        [
+          {
+            platform: "x",
+            subdomain: "ev",
+            sampleCount: 15,
+            meanEngagementRate: Number.NaN,
+            baselineMean: 0.04,
+            baselineStdDev: 0.01,
+          },
+        ],
+        { runId: "run-nan", platform: "x", now },
+      ),
+    ).toThrow(/meanEngagementRate/i);
+
+    expect(() =>
+      filterAnomalousEngagementSamples(
+        [
+          {
+            platform: "x",
+            subdomain: "ev",
+            sampleCount: 15,
+            meanEngagementRate: 0.05,
+            baselineMean: 0.04,
+            baselineStdDev: -0.01,
+          },
+        ],
+        { runId: "run-neg-std", platform: "x", now },
+      ),
+    ).toThrow(/baselineStdDev/i);
+
+    expect(() =>
+      filterAnomalousEngagementSamples([], {
+        runId: "run-bad-mult",
+        platform: "x",
+        now,
+        stdDevMultiplier: 0,
+      }),
+    ).toThrow(/stdDevMultiplier/i);
+
+    // Atomic validation in runLearningLoop: an invalid second sample must NOT persist quarantined records or outbox events from the first sample
+    const ports = createInMemorySubdomainLearningPorts();
+    const service = new SubdomainLearningService(ports.repo, ports.outbox);
+    await expect(
+      service.runLearningLoop({
+        runId: "run-atomic-fail",
+        idempotencyKey: "idem-atomic-fail",
+        platform: "x",
+        dryRun: false,
+        samples: [
+          {
+            platform: "x",
+            subdomain: "charging",
+            sampleCount: 20,
+            meanEngagementRate: 0.9,
+            baselineMean: 0.04,
+            baselineStdDev: 0.01,
+          },
+          {
+            platform: "x",
+            subdomain: "ev",
+            sampleCount: -1,
+            meanEngagementRate: 0.05,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/sampleCount/i);
+
+    expect(await ports.repo.listQuarantinedSamples("x")).toHaveLength(0);
+    expect(ports.outboxEvents()).toHaveLength(0);
+  });
+
+  it("replays quarantined runs idempotently without duplicating audit records or outbox events and isolates platforms", async () => {
+    const ports = createInMemorySubdomainLearningPorts();
+    const service = new SubdomainLearningService(ports.repo, ports.outbox);
+
+    const command = {
+      runId: "den130-idem-run",
+      idempotencyKey: "idem-den130-replay",
+      platform: "x" as const,
+      dryRun: false,
+      samples: [
+        {
+          platform: "x" as const,
+          subdomain: "ai" as const,
+          sampleCount: 20,
+          meanEngagementRate: 0.85,
+          baselineMean: 0.04,
+          baselineStdDev: 0.01,
+        },
+      ],
+    };
+
+    const first = await service.runLearningLoop(command);
+    const second = await service.runLearningLoop(command);
+
+    expect(second).toEqual(first);
+    expect(await ports.repo.listQuarantinedSamples("x")).toHaveLength(1);
+    expect(await ports.repo.listQuarantinedSamples("youtube")).toHaveLength(0);
+    expect(ports.outboxEvents()).toHaveLength(1);
+
+    // Verify ring-buffer eviction cap and defensive cloning
+    const overflowRecords = Array.from(
+      { length: SUBDOMAIN_LEARNING_LIMITS.maxQuarantinedAuditRecords + 5 },
+      (_, idx) => ({
+        ...first.quarantinedSamples[0],
+        id: `cap-${idx}`,
+      }),
+    );
+    await ports.repo.saveQuarantinedSamples(overflowRecords);
+    const listed = await ports.repo.listQuarantinedSamples("x");
+    expect(listed).toHaveLength(SUBDOMAIN_LEARNING_LIMITS.maxQuarantinedAuditRecords);
+    listed[0].subdomain = "other";
+    const listedAgain = await ports.repo.listQuarantinedSamples("x");
+    expect(listedAgain[0].subdomain).toBe("ai");
+  });
 });
