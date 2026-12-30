@@ -111,21 +111,20 @@
       "rationale": "Exactly pinned dashboard chart runtime, exposed only through the versioned same-origin vendor asset route."
     },
     {
-      "name": "cheerio",
-      "owner": "ingestion",
-      "usage": [
-        "src/services/connectors/scrape.ts",
-        "src/services/retrievalTools.ts"
-      ],
-      "rationale": "HTML parsing for scrape connectors."
-    },
-    {
       "name": "cors",
       "owner": "platform",
       "usage": [
         "src/server.ts"
       ],
       "rationale": "HTTP CORS middleware."
+    },
+    {
+      "name": "css-what",
+      "owner": "ingestion",
+      "usage": [
+        "src/infrastructure/html/htmlDocumentParser.ts"
+      ],
+      "rationale": "Bounded CSS selector syntax pre-validation before DOM queries in the JSDOM HTML document parser."
     },
     {
       "name": "dotenv",
@@ -157,9 +156,10 @@
       "name": "jsdom",
       "owner": "content",
       "usage": [
+        "src/infrastructure/html/htmlDocumentParser.ts",
         "src/services/retrievalTools.ts"
       ],
-      "rationale": "DOM emulation for readability extraction."
+      "rationale": "HTML5 DOM parsing for scrape/CPO connectors and readability extraction."
     },
     {
       "name": "kafkajs",
