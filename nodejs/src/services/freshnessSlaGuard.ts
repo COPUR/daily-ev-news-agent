@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 export type FeedFreshnessErrorCode =
+  | "MISSING_ARTICLE_ID"
   | "MISSING_TIMESTAMP"
   | "INVALID_TIMESTAMP"
   | "STALE_ARTICLE"
@@ -87,11 +88,18 @@ export const FRESHNESS_SLA_DEFAULTS = {
   maxFutureSkewMinutes: 15,
 } as const;
 
+function parseEnvNumber(raw: string | undefined): number {
+  if (typeof raw !== "string") return Number.NaN;
+  const trimmed = raw.trim();
+  if (!trimmed) return Number.NaN;
+  return Number(trimmed);
+}
+
 export function parseFreshnessSlaConfig(
   overrides: { freshnessWindowHours?: number; maxFutureSkewMinutes?: number } = {},
   envSource: Record<string, string | undefined> = process.env,
 ): { freshnessWindowHours: number; maxFutureSkewMinutes: number } {
-  const envHours = Number(envSource.DEN_FEED_FRESHNESS_SLA_HOURS);
+  const envHours = parseEnvNumber(envSource.DEN_FEED_FRESHNESS_SLA_HOURS);
   const freshnessWindowHours =
     typeof overrides.freshnessWindowHours === "number" &&
     Number.isFinite(overrides.freshnessWindowHours) &&
@@ -101,7 +109,7 @@ export function parseFreshnessSlaConfig(
         ? envHours
         : FRESHNESS_SLA_DEFAULTS.freshnessWindowHours;
 
-  const envSkew = Number(envSource.DEN_FEED_MAX_FUTURE_SKEW_MINUTES);
+  const envSkew = parseEnvNumber(envSource.DEN_FEED_MAX_FUTURE_SKEW_MINUTES);
   const maxFutureSkewMinutes =
     typeof overrides.maxFutureSkewMinutes === "number" &&
     Number.isFinite(overrides.maxFutureSkewMinutes) &&
@@ -193,12 +201,21 @@ export class EvNewsFeedFreshnessSlaGuardService {
   ):
     | { ok: true; ageMinutes: number }
     | { ok: false; reason: FeedFreshnessErrorCode; message: string; ageMinutes: number | null } {
+    const articleId = typeof article.articleId === "string" ? article.articleId.trim() : "";
+    if (!articleId) {
+      return {
+        ok: false,
+        reason: "MISSING_ARTICLE_ID",
+        message: "Article candidate is missing a non-empty articleId.",
+        ageMinutes: null,
+      };
+    }
     const raw = typeof article.publishedAt === "string" ? article.publishedAt.trim() : "";
     if (!raw) {
       return {
         ok: false,
         reason: "MISSING_TIMESTAMP",
-        message: `Article '${article.articleId}' is missing publishedAt timestamp.`,
+        message: `Article '${articleId}' is missing publishedAt timestamp.`,
         ageMinutes: null,
       };
     }
@@ -207,7 +224,7 @@ export class EvNewsFeedFreshnessSlaGuardService {
       return {
         ok: false,
         reason: "INVALID_TIMESTAMP",
-        message: `Article '${article.articleId}' has invalid publishedAt timestamp '${raw}'.`,
+        message: `Article '${articleId}' has invalid publishedAt timestamp '${raw}'.`,
         ageMinutes: null,
       };
     }
@@ -217,7 +234,7 @@ export class EvNewsFeedFreshnessSlaGuardService {
       return {
         ok: false,
         reason: "FUTURE_TIMESTAMP",
-        message: `Article '${article.articleId}' timestamp '${raw}' exceeds allowed future skew.`,
+        message: `Article '${articleId}' timestamp '${raw}' exceeds allowed future skew.`,
         ageMinutes,
       };
     }
@@ -225,7 +242,7 @@ export class EvNewsFeedFreshnessSlaGuardService {
       return {
         ok: false,
         reason: "STALE_ARTICLE",
-        message: `Article '${article.articleId}' exceeds freshness SLA (${ageMinutes}m > ${this.slaWindowMinutes}m).`,
+        message: `Article '${articleId}' exceeds freshness SLA (${ageMinutes}m > ${this.slaWindowMinutes}m).`,
         ageMinutes,
       };
     }
@@ -239,10 +256,11 @@ export class EvNewsFeedFreshnessSlaGuardService {
     ageMinutes: number | null,
     now: Date,
   ): Promise<StaleSuppressionTelemetryRecord> {
+    const normalizedArticleId = String(article.articleId || "").trim() || "unknown-article";
     const record: StaleSuppressionTelemetryRecord = {
       id: crypto.randomUUID(),
       digestId,
-      articleId: article.articleId,
+      articleId: normalizedArticleId,
       sourceUrl: article.sourceUrl,
       publishedAt: article.publishedAt ?? null,
       ageMinutes,
@@ -256,12 +274,12 @@ export class EvNewsFeedFreshnessSlaGuardService {
       id: crypto.randomUUID(),
       source: "/den/services/freshness-sla-guard",
       type: "den.news.article.stale_suppressed.v1",
-      subject: `${digestId}:${article.articleId}`,
+      subject: `${digestId}:${normalizedArticleId}`,
       time: now.toISOString(),
       datacontenttype: "application/json",
       data: {
         digestId,
-        articleId: article.articleId,
+        articleId: normalizedArticleId,
         sourceUrl: article.sourceUrl,
         publishedAt: article.publishedAt ?? null,
         ageMinutes,
@@ -279,6 +297,14 @@ export class EvNewsFeedFreshnessSlaGuardService {
     fresh: FreshnessArticleCandidate[];
     suppressed: StaleSuppressionTelemetryRecord[];
   }> {
+    const trimmedDigestId = String(digestId || "").trim();
+    if (!trimmedDigestId || !Array.isArray(articles)) {
+      throw new FeedFreshnessSlaError(
+        "EMPTY_DIGEST",
+        "Digest must include a non-empty digestId and an article list.",
+      );
+    }
+
     const now = this.currentDate();
     const nowMs = now.getTime();
     const fresh: FreshnessArticleCandidate[] = [];
@@ -287,10 +313,10 @@ export class EvNewsFeedFreshnessSlaGuardService {
     for (const article of articles) {
       const check = this.evaluateArticle(article, nowMs);
       if (check.ok) {
-        fresh.push(article);
+        fresh.push(structuredClone({ ...article, articleId: article.articleId.trim() }));
       } else {
         const record = await this.recordSuppression(
-          digestId,
+          trimmedDigestId,
           article,
           check.reason,
           check.ageMinutes,
@@ -314,6 +340,7 @@ export class EvNewsFeedFreshnessSlaGuardService {
 
     const now = this.currentDate();
     const nowMs = now.getTime();
+    const normalizedArticles: FreshnessArticleCandidate[] = [];
 
     // Phase 1: Validate every article atomically before any persistence (fail-closed)
     for (const article of request.articles) {
@@ -328,17 +355,19 @@ export class EvNewsFeedFreshnessSlaGuardService {
           reason: check.reason,
           recordedAt: now.toISOString(),
         });
-        throw new FeedFreshnessSlaError(check.reason, check.message, article.articleId);
+        const errArticleId = String(article.articleId || "").trim() || undefined;
+        throw new FeedFreshnessSlaError(check.reason, check.message, errArticleId);
       }
+      normalizedArticles.push(structuredClone({ ...article, articleId: article.articleId.trim() }));
     }
 
     // Phase 2: Atomic commit after full validation
-    await this.store.commitSelectedArticles(request.articles);
+    await this.store.commitSelectedArticles(normalizedArticles);
     await this.store.saveAuditRecord({
       id: crypto.randomUUID(),
       digestId,
       outcome: "SELECTED",
-      articleCount: request.articles.length,
+      articleCount: normalizedArticles.length,
       recordedAt: now.toISOString(),
     });
     await this.outbox.append({
@@ -351,15 +380,15 @@ export class EvNewsFeedFreshnessSlaGuardService {
       datacontenttype: "application/json",
       data: {
         digestId,
-        selectedCount: request.articles.length,
+        selectedCount: normalizedArticles.length,
         slaWindowMinutes: this.slaWindowMinutes,
       },
     });
 
     return {
       digestId,
-      selectedCount: request.articles.length,
-      selectedArticleIds: request.articles.map((a) => a.articleId),
+      selectedCount: normalizedArticles.length,
+      selectedArticleIds: normalizedArticles.map((a) => a.articleId),
       evaluatedAt: now.toISOString(),
     };
   }
