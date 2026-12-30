@@ -77,11 +77,22 @@ describe("htmlDocumentParser (JSDOM-backed HTML query adapter)", () => {
     expect(articleContainer.find("time[datetime]").first().attr("datetime")).toBe("2026-12-30T08:30:00Z");
     expect($(linkNode).closest("section").length).toBe(0);
 
-    // Deduplicated descendant search across overlapping selections
+    // Deduplicated descendant, child, and closest queries across overlapping selections
     expect($("div.card, div.row").find("span").length).toBe(1);
+    expect($("div.row, div.row").children().length).toBe(3);
+    expect($("div.row, div.row").children("div").length).toBe(2);
+    expect($("a.story-link, time").closest("article").length).toBe(1);
 
-    // Null/empty/invalid selector safety
-    expect($(null).length).toBe(0);
+    // Null/empty/invalid selector safety & empty selection methods
+    const empty = $(null);
+    expect(empty.length).toBe(0);
+    expect(empty.first().length).toBe(0);
+    expect(empty.text()).toBe("");
+    expect(empty.attr("href")).toBeUndefined();
+    expect(empty.find("").length).toBe(0);
+    expect(row.children("").length).toBe(0);
+    expect($(linkNode).closest("").length).toBe(0);
+    expect($("").length).toBe(0);
     expect($(undefined).length).toBe(0);
     expect($(articleContainer).length).toBe(1);
     expect($(":::invalid-selector").length).toBe(0);
