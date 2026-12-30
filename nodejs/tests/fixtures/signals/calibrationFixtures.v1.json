@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "description": "Approved source-specific signal threshold and term-pack calibration fixture corpus for LOG-REL-002 (DEN-13). Measures false-negative rate and topic precision across calibrated news sources.",
+  "cases": [
+    {
+      "id": "tesla-fsd-v13-highway-end-to-end",
+      "sourceName": "NotATeslaApp",
+      "title": "Tesla releases FSD v13.4 with highway end-to-end neural controller",
+      "summary": "The release unifies highway and city driving under one end-to-end neural network.",
+      "url": "https://www.notateslaapp.com/software-updates/fsd-v13-4-highway",
+      "expectedAccepted": true,
+      "expectedTopic": "AV",
+      "expectedTrendPack": "tesla_end_to_end_neural_pillars"
+    },
+    {
+      "id": "tesla-fsd-unsupervised-cybercab-fleet",
+      "sourceName": "Tesla Oracle",
+      "title": "Tesla expands unsupervised FSD Cybercab robotaxi validation fleet in Austin",
+      "summary": "Driverless Cybercab units complete urban autonomous trips without safety driver.",
+      "url": "https://www.teslaoracle.com/2026/08/cybercab-unsupervised-fsd-austin/",
+      "expectedAccepted": true,
+      "expectedTopic": "AV",
+      "expectedTrendPack": "tesla_supervised_vs_unsupervised_l4"
+    },
+    {
+      "id": "tesla-fsd-tracker-miles-per-disengagement",
+      "sourceName": "(Not An) FSD Tracker",
+      "title": "Community FSD v13.5 telemetry hits record miles per disengagement on urban commutes",
+      "summary": "Crowdsourced critical disengagement rate drops 38% across 120,000 autonomous miles.",
+      "url": "https://notanfsdtracker.com/releases/v13-5-disengagement-telemetry",
+      "expectedAccepted": true,
+      "expectedTopic": "AV",
+      "expectedTrendPack": "tesla_zero_intervention_commute"
+    },
+    {
+      "id": "tesla-banish-autopark-summon",
+      "sourceName": "NotATeslaApp",
+      "title": "Tesla rolls out Banish autonomous parking lot drop-off update",
+      "summary": "Vehicles now navigate multi-level garages using reverse smart summon perception.",
+      "url": "https://www.notateslaapp.com/news/2350/tesla-banish-autonomous-parking",
+      "expectedAccepted": true,
+      "expectedTopic": "AV",
+      "expectedTrendPack": "tesla_actually_smart_summon"
+    },
+    {
+      "id": "nvidia-cosmos-world-foundation-thor",
+      "sourceName": "NVIDIA Newsroom",
+      "title": "NVIDIA unveils Cosmos world foundation model for Drive Thor vehicle software platforms",
+      "summary": "OEMs adopt Drive Thor physical AI simulation and sensor-to-actuator neural policies.",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-cosmos-drive-thor-autonomous",
+      "expectedAccepted": true,
+      "expectedTopic": "VEHICLE_SOFTWARE",
+      "expectedTrendPack": "nvidia_vla"
+    },
+    {
+      "id": "nvidia-halos-drive-os-safety",
+      "sourceName": "NVIDIA Newsroom",
+      "title": "NVIDIA introduces Halos end-to-end safety system and Drive OS 7 for autonomous vehicles",
+      "summary": "Certified automotive software middleware pairs with distilled edge perception models.",
+      "url": "https://nvidianews.nvidia.com/news/nvidia-halos-drive-os-7-safety",
+      "expectedAccepted": true,
+      "expectedTopic": "VEHICLE_SOFTWARE",
+      "expectedTrendPack": "nvidia_teacher_to_edge_distillation"
+    },
+    {
+      "id": "openai-operator-computer-use-guardrails",
+      "sourceName": "OpenAI Newsroom",
+      "title": "Hardening computer-using agents against prompt injection in autonomous workflows",
+      "summary": "New runtime privilege boundaries isolate browser and tool execution against prompt injection.",
+      "url": "https://openai.com/index/hardening-computer-using-agents/",
+      "expectedAccepted": true,
+      "expectedTopic": "OTHER",
+      "expectedTrendPack": "openai_agentic_security"
+    },
+    {
+      "id": "openai-deep-research-async-horizon",
+      "sourceName": "OpenAI Research",
+      "title": "Evaluating asynchronous research agents on multi-hour engineering benchmarks",
+      "summary": "Autonomous tool-use trajectories sustain coherent state across extended research sessions.",
+      "url": "https://openai.com/index/async-research-agents-benchmarks/",
+      "expectedAccepted": true,
+      "expectedTopic": "OTHER",
+      "expectedTrendPack": "openai_long_horizon_tasks"
+    },
+    {
+      "id": "electrek-800v-solid-state-pack",
+      "sourceName": "Electrek RSS",
+      "title": "CATL unveils 800V fast-charging LFP battery pack with 1,000 km EV range",
+      "summary": "New Shenxing Plus cell chemistry delivers 4C charging across mass-market electric vehicles.",
+      "url": "https://electrek.co/2026/08/15/catl-800v-lfp-battery-pack/",
+      "expectedAccepted": true,
+      "expectedTopic": "BATTERY",
+      "expectedTrendPack": "ev_battery_cell_chemistry"
+    },
+    {
+      "id": "insideevs-sdv-zonal-ota-architecture",
+      "sourceName": "InsideEVs RSS",
+      "title": "Rivian details zonal architecture and OTA vehicle software stack for R2 platform",
+      "summary": "Software-defined vehicle consolidation cuts wiring harnesses and speeds over-the-air updates.",
+      "url": "https://insideevs.com/news/730100/rivian-r2-zonal-sdv-architecture/",
+      "expectedAccepted": true,
+      "expectedTopic": "SDV",
+      "expectedTrendPack": "sdv_zonal_ota_software"
+    },
+    {
+      "id": "energy-storage-grid-bess-bms",
+      "sourceName": "Energy-Storage.News",
+      "title": "600 MWh utility BESS deployment integrates cell-level BMS thermal runaway diagnostics",
+      "summary": "Grid battery storage operator pairs LFP enclosures with predictive battery management telemetry.",
+      "url": "https://www.energy-storage.news/600mwh-bess-bms-diagnostics/",
+      "expectedAccepted": true,
+      "expectedTopic": "BMS",
+      "expectedTrendPack": "ev_battery_cell_chemistry"
+    },
+    {
+      "id": "cnevpost-megawatt-charging-corridor",
+      "sourceName": "CnevPost",
+      "title": "BYD deploys 1000kW megawatt flash charging stations across highway EV corridors",
+      "summary": "Ultra-fast DC charging network pairs dual-gun liquid-cooled dispensers with buffer storage.",
+      "url": "https://cnevpost.com/2026/08/16/byd-1000kw-megawatt-charging/",
+      "expectedAccepted": true,
+      "expectedTopic": "EV",
+      "expectedTrendPack": "ev_megawatt_charging_grid"
+    },
+    {
+      "id": "wayve-embodied-driving-world-model",
+      "sourceName": "Wayve News",
+      "title": "Wayve demonstrates GAIA-2 world model generalization for urban autonomous driving",
+      "summary": "End-to-end embodied AI foundation model adapts to unseen European city layouts.",
+      "url": "https://wayve.ai/press/gaia-2-urban-autonomous-driving/",
+      "expectedAccepted": true,
+      "expectedTopic": "AV",
+      "expectedTrendPack": "nvidia_vla"
+    },
+    {
+      "id": "tesla-giveaway-merch-noise",
+      "sourceName": "NotATeslaApp",
+      "title": "Sponsored giveaway: win custom Tesla floor mats and merch bundle",
+      "summary": "Enter our seasonal accessory giveaway for Model Y cabin organizers.",
+      "url": "https://www.notateslaapp.com/deals/floor-mats-giveaway",
+      "expectedAccepted": false,
+      "expectedTopic": "OTHER",
+      "expectedSkipReasonPrefix": "exclude_keyword:"
+    },
+    {
+      "id": "tesla-oracle-accessory-review-noise",
+      "sourceName": "Tesla Oracle",
+      "title": "Accessory review: roof sunshade and center console tray for summer road trips",
+      "summary": "Hands-on accessory review covering cabin storage organizers.",
+      "url": "https://www.teslaoracle.com/2026/08/roof-sunshade-accessory-review/",
+      "expectedAccepted": false,
+      "expectedTopic": "OTHER",
+      "expectedSkipReasonPrefix": "exclude_keyword:"
+    },
+    {
+      "id": "nvidia-geforce-gaming-sale-noise",
+      "sourceName": "NVIDIA Newsroom",
+      "title": "GeForce gaming laptop summer promotional bundle launches for PC gamers",
+      "summary": "Retailers discount RTX gaming laptop configurations with seasonal game codes.",
+      "url": "https://nvidianews.nvidia.com/news/geforce-gaming-laptop-bundle",
+      "expectedAccepted": false,
+      "expectedTopic": "OTHER",
+      "expectedSkipReasonPrefix": "exclude_keyword:"
+    },
+    {
+      "id": "openai-office-lease-low-signal-noise",
+      "sourceName": "OpenAI Newsroom",
+      "title": "Quarterly workplace facilities and real estate expansion update",
+      "summary": "New regional office floors open in Zurich and Dublin for administrative teams.",
+      "url": "https://openai.com/index/regional-office-expansion/",
+      "expectedAccepted": false,
+      "expectedTopic": "OTHER",
+      "expectedSkipReasonPrefix": "signal_score_below_min:"
+    },
+    {
+      "id": "electrek-ebike-coupon-roundup-noise",
+      "sourceName": "Electrek RSS",
+      "title": "Weekend coupon roundup: save on folding commuter e-scooters and patio solar lights",
+      "summary": "Affiliate deal roundup on portable folding scooters and backyard accessories.",
+      "url": "https://electrek.co/2026/08/16/weekend-scooter-deals/",
+      "expectedAccepted": false,
+      "expectedTopic": "OTHER",
+      "expectedSkipReasonPrefix": "exclude_keyword:"
+    }
+  ]
+}
