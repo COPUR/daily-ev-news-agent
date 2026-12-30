@@ -5,6 +5,7 @@ export default defineConfig({
     include: [
       "tests/dedupEngineDomain.test.ts",
       "tests/dedupEngineService.test.ts",
+      "tests/den199EvNewsSourceDedupRecoveryGuard.test.ts",
     ],
     coverage: {
       enabled: true,
@@ -14,6 +15,7 @@ export default defineConfig({
       include: [
         "src/services/dedupEngine/domain.ts",
         "src/services/dedupEngine/service.ts",
+        "src/services/dedupEngine/sourceDedupRecoveryGuard.ts",
       ],
       thresholds: {
         lines: 95,

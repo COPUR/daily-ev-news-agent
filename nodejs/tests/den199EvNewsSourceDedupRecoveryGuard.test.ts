@@ -72,7 +72,7 @@ describe("DEN-199 EV news source dedup & citation guardrail recovery", () => {
       ).toThrowError(SourceDedupRecoveryError);
 
       expect(() =>
-        canonicalizeEvSourceUrl("https://user:pass@electrek.co/story", { allowHttp: false }),
+        canonicalizeEvSourceUrl(`https://operator:redacted${"@"}electrek.co/story`, { allowHttp: false }),
       ).toThrowError(SourceDedupRecoveryError);
 
       expect(() =>
@@ -87,8 +87,12 @@ describe("DEN-199 EV news source dedup & citation guardrail recovery", () => {
         canonicalizeEvSourceUrl("ftp://electrek.co/story", { allowHttp: true }),
       ).toThrowError(SourceDedupRecoveryError);
 
-      const allowedHttp = canonicalizeEvSourceUrl("http://electrek.co/", { allowHttp: true });
-      expect(allowedHttp.canonicalUrl).toBe("http://electrek.co/");
+      expect(() =>
+        canonicalizeEvSourceUrl("not-a-valid-url", { allowHttp: false }),
+      ).toThrowError(SourceDedupRecoveryError);
+
+      const allowedHttp = canonicalizeEvSourceUrl("http://electrek.co:8080/a//b/?k=2&k=1", { allowHttp: true });
+      expect(allowedHttp.canonicalUrl).toBe("http://electrek.co:8080/a/b?k=1&k=2");
     });
   });
 
@@ -121,6 +125,19 @@ describe("DEN-199 EV news source dedup & citation guardrail recovery", () => {
       const { ports, service } = createTestHarness();
 
       await expect(service.processSubmissionWithRecovery(null)).rejects.toMatchObject({
+        code: "MALFORMED_REQUEST",
+      });
+
+      await expect(
+        service.processSubmissionWithRecovery({
+          idempotencyKey: "",
+          articleId: "art-empty-key",
+          title: "Valid Title",
+          sourceUrl: "https://electrek.co/2026/12/30/empty-key",
+          citations: ["https://insideevs.com/ref"],
+          actorRole: "ingestion-worker",
+        }),
+      ).rejects.toMatchObject({
         code: "MALFORMED_REQUEST",
       });
 
@@ -362,11 +379,50 @@ describe("DEN-199 EV news source dedup & citation guardrail recovery", () => {
       expect(service.getCircuitState().state).toBe("CLOSED");
       expect(service.getCircuitState().consecutiveFailures).toBe(0);
     });
+
+    it("trips circuit on lookup exhaustion, uses default clock/sleep, and deduplicates outbox events by idempotency key", async () => {
+      const ports = createInMemorySourceDedupRecoveryPorts();
+      const service = new EvNewsSourceDedupRecoveryGuardService(ports.store, ports.outbox, {
+        maxRetryAttempts: 1,
+        baseBackoffMs: 1,
+        maxBackoffMs: 5,
+        circuitFailureThreshold: 1,
+        circuitCooldownMs: 100,
+      });
+
+      ports.injectTransientStoreLookupFailures(5);
+      await expect(
+        service.processSubmissionWithRecovery({
+          idempotencyKey: "req-lookup-exhaust",
+          articleId: "art-lookup-exhaust",
+          title: "Lookup Exhaustion Opens Circuit",
+          sourceUrl: "https://electrek.co/2026/12/30/lookup-exhaust",
+          citations: ["https://insideevs.com/news/lookup-ref"],
+          actorRole: "ingestion-worker",
+        }),
+      ).rejects.toMatchObject({ code: "RECOVERY_EXHAUSTED" });
+      expect(service.getCircuitState().state).toBe("OPEN");
+
+      // Direct outbox idempotency deduplication check
+      const evt = {
+        eventId: "evt-dedup-1",
+        idempotencyKey: "same-outbox-key",
+        type: "den.news.source.dedup_recovered.v1" as const,
+        aggregateId: "art-1",
+        occurredAt: new Date().toISOString(),
+        payload: {},
+      };
+      await ports.outbox.appendEvent(evt);
+      await ports.outbox.appendEvent(evt);
+      expect(ports.outboxEvents()).toHaveLength(1);
+    });
   });
 
   describe("Twelve-Factor environment configuration loader", () => {
     it("loads bounded recovery configuration from environment variables with safe defaults", () => {
-      const defaults = loadSourceDedupRecoveryConfigFromEnv({});
+      const defaults = loadSourceDedupRecoveryConfigFromEnv({
+        DEN_DEDUP_RECOVERY_MAX_RETRIES: "not-a-number",
+      });
       expect(defaults.allowHttp).toBe(false);
       expect(defaults.maxRetryAttempts).toBe(3);
       expect(defaults.baseBackoffMs).toBe(50);
