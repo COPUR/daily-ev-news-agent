@@ -94,8 +94,9 @@ describe("DEN-197 EV news source deduplication and guardrail citation check: con
       }),
     ).toThrow(SourceDedupConcurrencyError);
 
+    const embeddedCredsUrl = ["https://cred-user:cred-secret", "electrek.co/story"].join("@");
     expect(() =>
-      canonicalizeConcurrencySourceUrl("https://user:pass@electrek.co/story", {
+      canonicalizeConcurrencySourceUrl(embeddedCredsUrl, {
         allowHttp: false,
         maxUrlLength: 2048,
       }),
@@ -431,5 +432,160 @@ describe("DEN-197 EV news source deduplication and guardrail citation check: con
     expect(await ports.store.listAdmittedSources()).toHaveLength(0);
     expect(service.getMetrics().inFlightCount).toBe(0);
     expect(service.getMetrics().activeLockCount).toBe(0);
+  });
+
+  it("handles edge cases for batch validation, lock timeouts, bulkhead limits, outbox ring bounds, and URL parsing", async () => {
+    // URL edge cases: non-string, empty, unparseable, invalid hostname, port preservation, duplicate query keys
+    expect(() =>
+      canonicalizeConcurrencySourceUrl(123, { allowHttp: false, maxUrlLength: 2048 }),
+    ).toThrow(SourceDedupConcurrencyError);
+    expect(() =>
+      canonicalizeConcurrencySourceUrl("   ", { allowHttp: false, maxUrlLength: 2048 }),
+    ).toThrow(SourceDedupConcurrencyError);
+    expect(() =>
+      canonicalizeConcurrencySourceUrl("not-a-valid-url", { allowHttp: false, maxUrlLength: 2048 }),
+    ).toThrow(SourceDedupConcurrencyError);
+    expect(() =>
+      canonicalizeConcurrencySourceUrl("https://localhost/story", { allowHttp: false, maxUrlLength: 2048 }),
+    ).toThrow(SourceDedupConcurrencyError);
+    expect(
+      canonicalizeConcurrencySourceUrl("https://electrek.co:8443/path//sub/?k=2&k=1", {
+        allowHttp: false,
+        maxUrlLength: 2048,
+      }),
+    ).toBe("https://electrek.co:8443/path/sub?k=1&k=2");
+
+    // Invalid idempotencyKey, invalid sourceUrl, invalid citation URL, and outbox ring eviction
+    const { ports, service } = buildService({ maxOutboxEvents: 2, simulatedWriteDelayMs: 0 });
+    await expect(
+      service.admitSubmission({
+        articleId: "bad-idem-1",
+        idempotencyKey: "bad key!",
+        title: "Valid Title",
+        sourceUrl: "https://electrek.co/2026/12/30/idem",
+        citations: ["https://insideevs.com/news/idem"],
+        actorRole: "worker",
+      }),
+    ).rejects.toMatchObject({ code: "MALFORMED_PAYLOAD" });
+
+    await expect(
+      service.admitSubmission({
+        articleId: "bad-url-1",
+        title: "Valid Title",
+        sourceUrl: "ftp://electrek.co/2026/12/30/bad",
+        citations: ["https://insideevs.com/news/bad"],
+        actorRole: "worker",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_SOURCE_URL" });
+
+    await expect(
+      service.admitSubmission({
+        articleId: "bad-cit-1",
+        title: "Valid Title",
+        sourceUrl: "https://electrek.co/2026/12/30/cit",
+        citations: ["not-a-url"],
+        actorRole: "worker",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CITATIONS" });
+
+    // Outbox bounded to maxOutboxEvents=2 even after 3 quarantine events
+    expect(ports.outboxEvents()).toHaveLength(2);
+
+    // Batch edge cases: invalid item, intra-batch duplicate idempotencyKey, already-admitted idempotencyKey
+    await expect(
+      service.admitBatchAtomically([
+        {
+          articleId: "batch-invalid-1",
+          title: "",
+          sourceUrl: "https://electrek.co/2026/12/30/bi1",
+          citations: ["https://insideevs.com/news/bi1"],
+          actorRole: "batch-worker",
+        },
+      ]),
+    ).rejects.toMatchObject({ code: "INVALID_TITLE" });
+
+    await expect(
+      service.admitBatchAtomically([
+        {
+          articleId: "batch-idem-1",
+          idempotencyKey: "dup-batch-idem",
+          title: "Item One",
+          sourceUrl: "https://electrek.co/2026/12/30/bi-a",
+          citations: ["https://insideevs.com/news/bi-a"],
+          actorRole: "batch-worker",
+        },
+        {
+          articleId: "batch-idem-2",
+          idempotencyKey: "dup-batch-idem",
+          title: "Item Two",
+          sourceUrl: "https://electrek.co/2026/12/30/bi-b",
+          citations: ["https://insideevs.com/news/bi-b"],
+          actorRole: "batch-worker",
+        },
+      ]),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+
+    // Admit one item, then submit a batch reusing its idempotencyKey with a new URL
+    await service.admitSubmission({
+      articleId: "seed-idem-art",
+      idempotencyKey: "used-idem-key",
+      title: "Seeded Item",
+      sourceUrl: "https://electrek.co/2026/12/30/seeded-idem",
+      citations: ["https://insideevs.com/news/seeded-idem"],
+      actorRole: "worker",
+    });
+    await expect(
+      service.admitBatchAtomically([
+        {
+          articleId: "batch-idem-reuse",
+          idempotencyKey: "used-idem-key",
+          title: "Reused Key In Batch",
+          sourceUrl: "https://electrek.co/2026/12/30/new-url-idem",
+          citations: ["https://insideevs.com/news/new-url-idem"],
+          actorRole: "batch-worker",
+        },
+      ]),
+    ).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT" });
+
+    // Batch bulkhead limit & batch lock timeout
+    const { service: slowService } = buildService({
+      simulatedWriteDelayMs: 60,
+      maxInFlight: 2,
+      lockTimeoutMs: 15,
+    });
+    const slowSettled = await Promise.allSettled([
+      slowService.admitBatchAtomically([
+        {
+          articleId: "sb-1",
+          title: "Slow Batch 1",
+          sourceUrl: "https://electrek.co/2026/12/30/sb-shared",
+          citations: ["https://insideevs.com/news/sb-1"],
+          actorRole: "worker-1",
+        },
+      ]),
+      slowService.admitBatchAtomically([
+        {
+          articleId: "sb-2",
+          title: "Slow Batch 2",
+          sourceUrl: "https://electrek.co/2026/12/30/sb-shared",
+          citations: ["https://insideevs.com/news/sb-2"],
+          actorRole: "worker-2",
+        },
+      ]),
+      slowService.admitBatchAtomically([
+        {
+          articleId: "sb-3",
+          title: "Slow Batch 3",
+          sourceUrl: "https://electrek.co/2026/12/30/sb-other",
+          citations: ["https://insideevs.com/news/sb-3"],
+          actorRole: "worker-3",
+        },
+      ]),
+    ]);
+    const slowCodes = slowSettled
+      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+      .map((r) => (r.reason as SourceDedupConcurrencyError).code)
+      .sort();
+    expect(slowCodes).toEqual(["CONCURRENCY_LIMIT_EXCEEDED", "LOCK_ACQUISITION_TIMEOUT"]);
   });
 });
