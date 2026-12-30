@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   EvNewsFeedFreshnessSlaGuardService,
@@ -7,10 +9,29 @@ import {
 } from "../src/services/freshnessSlaGuard.js";
 
 describe("DEN-137 EV news feed freshness SLA check and stale-article suppression", () => {
-  it("parses Twelve-Factor freshness SLA configuration with defaults and bounds", () => {
+  it("parses Twelve-Factor freshness SLA configuration with defaults, blank-env safety, and bounds", () => {
     expect(parseFreshnessSlaConfig({}, {})).toEqual({
       freshnessWindowHours: 24,
       maxFutureSkewMinutes: 15,
+    });
+    // Blank strings in env must NOT coerce to 0 for maxFutureSkewMinutes
+    expect(
+      parseFreshnessSlaConfig(
+        {},
+        { DEN_FEED_FRESHNESS_SLA_HOURS: "  ", DEN_FEED_MAX_FUTURE_SKEW_MINUTES: "" },
+      ),
+    ).toEqual({
+      freshnessWindowHours: 24,
+      maxFutureSkewMinutes: 15,
+    });
+    expect(
+      parseFreshnessSlaConfig(
+        {},
+        { DEN_FEED_FRESHNESS_SLA_HOURS: "48", DEN_FEED_MAX_FUTURE_SKEW_MINUTES: "0" },
+      ),
+    ).toEqual({
+      freshnessWindowHours: 48,
+      maxFutureSkewMinutes: 0,
     });
     expect(
       parseFreshnessSlaConfig(
@@ -55,13 +76,28 @@ describe("DEN-137 EV news feed freshness SLA check and stale-article suppression
     expect(ports.outboxEvents().map((e) => e.type)).toEqual(["den.news.freshness_sla.verified.v1"]);
   });
 
-  it("fails closed on stale, missing, invalid, or future-skewed timestamps with structured suppression telemetry and zero state corruption", async () => {
+  it("fails closed on stale, missing, invalid, blank-articleId, or future-skewed timestamps with structured suppression telemetry and zero state corruption", async () => {
     const ports = createInMemoryFreshnessSlaPorts();
     const service = new EvNewsFeedFreshnessSlaGuardService(ports.store, ports.outbox, {
       freshnessWindowHours: 24,
       maxFutureSkewMinutes: 15,
       now: () => new Date("2026-12-30T00:00:00.000Z"),
     });
+
+    // Blank articleId
+    await expect(
+      service.validateAndSelectFreshDigest({
+        digestId: "den137-blank-id",
+        articles: [
+          {
+            articleId: "   ",
+            title: "No ID",
+            sourceUrl: "https://electrek.co/no-id",
+            publishedAt: "2026-12-29T22:00:00.000Z",
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "MISSING_ARTICLE_ID" });
 
     // Stale article (> 24h old)
     await expect(
@@ -106,6 +142,7 @@ describe("DEN-137 EV news feed freshness SLA check and stale-article suppression
     expect(await ports.store.listSelectedArticles()).toHaveLength(0);
     const telemetry = await ports.store.listSuppressionTelemetry();
     expect(telemetry.map((t) => t.reason)).toEqual([
+      "MISSING_ARTICLE_ID",
       "STALE_ARTICLE",
       "MISSING_TIMESTAMP",
       "INVALID_TIMESTAMP",
@@ -113,21 +150,40 @@ describe("DEN-137 EV news feed freshness SLA check and stale-article suppression
     ]);
   });
 
-  it("supports non-blocking pipeline suppression filtering returning fresh and suppressed sets with telemetry", async () => {
+  it("supports non-blocking pipeline suppression filtering with digestId validation and defensive cloning", async () => {
     const ports = createInMemoryFreshnessSlaPorts();
     const service = new EvNewsFeedFreshnessSlaGuardService(ports.store, ports.outbox, {
       freshnessWindowHours: 12,
       now: () => new Date("2026-12-30T00:00:00.000Z"),
     });
 
+    await expect(service.filterFreshArticles("   ", [])).rejects.toMatchObject({
+      code: "EMPTY_DIGEST",
+    });
+
+    const inputArticle = {
+      articleId: "f1",
+      title: "Recent",
+      sourceUrl: "https://electrek.co/1",
+      publishedAt: "2026-12-29T18:00:00.000Z",
+    };
     const filtered = await service.filterFreshArticles("den137-filter-1", [
-      { articleId: "f1", title: "Recent", sourceUrl: "https://electrek.co/1", publishedAt: "2026-12-29T18:00:00.000Z" },
+      inputArticle,
       { articleId: "s1", title: "Stale", sourceUrl: "https://electrek.co/2", publishedAt: "2026-12-29T00:00:00.000Z" },
     ]);
 
     expect(filtered.fresh.map((a) => a.articleId)).toEqual(["f1"]);
+    inputArticle.title = "Mutated";
+    expect(filtered.fresh[0].title).toBe("Recent");
     expect(filtered.suppressed).toHaveLength(1);
     expect(filtered.suppressed[0].reason).toBe("STALE_ARTICLE");
     expect(await ports.store.listSuppressionTelemetry()).toHaveLength(1);
+  });
+
+  it("documents DEN_FEED_FRESHNESS_SLA_HOURS and DEN_FEED_MAX_FUTURE_SKEW_MINUTES in nodejs/.env.example (12-Factor Factor III)", () => {
+    const envExamplePath = path.resolve(process.cwd(), ".env.example");
+    const envExample = fs.readFileSync(envExamplePath, "utf8");
+    expect(envExample).toMatch(/^DEN_FEED_FRESHNESS_SLA_HOURS=24$/m);
+    expect(envExample).toMatch(/^DEN_FEED_MAX_FUTURE_SKEW_MINUTES=15$/m);
   });
 });

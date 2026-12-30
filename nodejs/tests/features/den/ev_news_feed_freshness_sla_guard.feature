@@ -15,3 +15,9 @@ Feature: EV news feed freshness SLA check and stale-article suppression
     Given a malformed or out-of-policy request for "DEN-137"
     When the DEN domain validates the request
     Then it fails closed with an explicit error and zero state corruption
+
+  @p0 @negative
+  Scenario: Future-skewed EV news article timestamp is suppressed without partial selection
+    Given a future-skewed timestamp request for "DEN-137"
+    When the DEN domain validates the request
+    Then it fails closed with freshness error "FUTURE_TIMESTAMP" and zero state corruption

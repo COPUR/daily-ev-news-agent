@@ -19,9 +19,17 @@ type Den137Ctx = {
   initialSelectedCount: number;
 };
 
-let ctx: Den137Ctx;
+const contexts = new WeakMap<object, Den137Ctx>();
 
-Given("the DEN service domain follows choreography reference {string}", (choreographyRef: string) => {
+function getContext(world: object): Den137Ctx {
+  const ctx = contexts.get(world);
+  if (!ctx) {
+    throw new Error("DEN-137 scenario context was not initialized");
+  }
+  return ctx;
+}
+
+Given("the DEN service domain follows choreography reference {string}", function (this: object, choreographyRef: string) {
   const refPath = path.resolve(process.cwd(), "..", choreographyRef);
   assert.ok(fs.existsSync(refPath), `Missing choreography reference: ${choreographyRef}`);
   const ports = createInMemoryFreshnessSlaPorts();
@@ -29,17 +37,18 @@ Given("the DEN service domain follows choreography reference {string}", (choreog
     freshnessWindowHours: 24,
     now: () => new Date("2026-12-30T00:00:00.000Z"),
   });
-  ctx = {
+  contexts.set(this, {
     ports,
     service,
     request: null,
     result: null,
     error: null,
     initialSelectedCount: 0,
-  };
+  });
 });
 
-When("a valid domain request for {string} is processed", async (cardId: string) => {
+When("a valid domain request for {string} is processed", async function (this: object, cardId: string) {
+  const ctx = getContext(this);
   ctx.request = {
     digestId: `${cardId}-digest-1`,
     articles: [
@@ -60,7 +69,8 @@ When("a valid domain request for {string} is processed", async (cardId: string) 
   ctx.result = await ctx.service.validateAndSelectFreshDigest(ctx.request);
 });
 
-Then("the operation completes atomically and records an auditable outcome", async () => {
+Then("the operation completes atomically and records an auditable outcome", async function (this: object) {
+  const ctx = getContext(this);
   assert.ok(ctx.result);
   assert.equal(ctx.result.selectedCount, 2);
   const selected = await ctx.ports.store.listSelectedArticles();
@@ -71,13 +81,13 @@ Then("the operation completes atomically and records an auditable outcome", asyn
   assert.ok(ctx.ports.outboxEvents().some((e) => e.type === "den.news.freshness_sla.verified.v1"));
 });
 
-Given("a malformed or out-of-policy request for {string}", async (cardId: string) => {
+Given("a malformed or out-of-policy request for {string}", async function (this: object, cardId: string) {
   const ports = createInMemoryFreshnessSlaPorts();
   const service = new EvNewsFeedFreshnessSlaGuardService(ports.store, ports.outbox, {
     freshnessWindowHours: 24,
     now: () => new Date("2026-12-30T00:00:00.000Z"),
   });
-  ctx = {
+  contexts.set(this, {
     ports,
     service,
     request: {
@@ -100,10 +110,44 @@ Given("a malformed or out-of-policy request for {string}", async (cardId: string
     result: null,
     error: null,
     initialSelectedCount: (await ports.store.listSelectedArticles()).length,
-  };
+  });
 });
 
-When("the DEN domain validates the request", async () => {
+Given("a future-skewed timestamp request for {string}", async function (this: object, cardId: string) {
+  const ports = createInMemoryFreshnessSlaPorts();
+  const service = new EvNewsFeedFreshnessSlaGuardService(ports.store, ports.outbox, {
+    freshnessWindowHours: 24,
+    maxFutureSkewMinutes: 15,
+    now: () => new Date("2026-12-30T00:00:00.000Z"),
+  });
+  contexts.set(this, {
+    ports,
+    service,
+    request: {
+      digestId: `${cardId}-future-digest-1`,
+      articles: [
+        {
+          articleId: "fresh-ok",
+          title: "Fresh EV Article",
+          sourceUrl: "https://electrek.co/2026/12/29/fresh",
+          publishedAt: "2026-12-29T23:30:00.000Z",
+        },
+        {
+          articleId: "future-skewed",
+          title: "Future Clock Skew Story",
+          sourceUrl: "https://electrek.co/2026/12/30/future",
+          publishedAt: "2026-12-30T03:00:00.000Z",
+        },
+      ],
+    },
+    result: null,
+    error: null,
+    initialSelectedCount: (await ports.store.listSelectedArticles()).length,
+  });
+});
+
+When("the DEN domain validates the request", async function (this: object) {
+  const ctx = getContext(this);
   try {
     ctx.result = await ctx.service.validateAndSelectFreshDigest(ctx.request!);
   } catch (err) {
@@ -111,7 +155,8 @@ When("the DEN domain validates the request", async () => {
   }
 });
 
-Then("it fails closed with an explicit error and zero state corruption", async () => {
+Then("it fails closed with an explicit error and zero state corruption", async function (this: object) {
+  const ctx = getContext(this);
   assert.ok(ctx.error instanceof FeedFreshnessSlaError, "Expected explicit FeedFreshnessSlaError");
   assert.equal(ctx.error.code, "STALE_ARTICLE");
   const selected = await ctx.ports.store.listSelectedArticles();
@@ -122,3 +167,18 @@ Then("it fails closed with an explicit error and zero state corruption", async (
   assert.equal(telemetry[0].articleId, "stale-old");
   assert.ok(ctx.ports.outboxEvents().some((e) => e.type === "den.news.article.stale_suppressed.v1"));
 });
+
+Then(
+  "it fails closed with freshness error {string} and zero state corruption",
+  async function (this: object, expectedCode: string) {
+    const ctx = getContext(this);
+    assert.ok(ctx.error instanceof FeedFreshnessSlaError, "Expected explicit FeedFreshnessSlaError");
+    assert.equal(ctx.error.code, expectedCode);
+    const selected = await ctx.ports.store.listSelectedArticles();
+    assert.equal(selected.length, ctx.initialSelectedCount, "Zero partial articles may be selected on failure");
+    const telemetry = await ctx.ports.store.listSuppressionTelemetry();
+    assert.equal(telemetry.length, 1);
+    assert.equal(telemetry[0].reason, expectedCode);
+    assert.ok(ctx.ports.outboxEvents().some((e) => e.type === "den.news.article.stale_suppressed.v1"));
+  },
+);
