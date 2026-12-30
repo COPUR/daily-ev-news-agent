@@ -58,3 +58,4 @@ SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5
 SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
 SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
 SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS
+SUITE-DEN-145-FRESHNESS-SLA | nodejs/tests/features/den/ev_news_feed_freshness_sla_guard.feature + nodejs/tests/den145EvNewsFeedFreshnessSlaGuard.test.ts | 2/2 Gherkin scenarios + 4/4 unit tests | PASS
