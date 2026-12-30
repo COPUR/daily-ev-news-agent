@@ -142,4 +142,17 @@ describe("DEN-164: visibility-based free CI runner selection", () => {
       }
     }
   });
+
+  it("ensures ci.yml installs Playwright Chromium before Cumulative BDD regression for ephemeral ubuntu-latest runners", () => {
+    const parsed = parseStrictWorkflow(REPO_ROOT, ".github/workflows/ci.yml");
+    const steps: Array<{ name?: string; run?: string }> = parsed.doc.jobs?.quality?.steps || [];
+    const installIdx = steps.findIndex(
+      (step) => typeof step.run === "string" && step.run.includes("playwright install") && step.run.includes("chromium"),
+    );
+    const bddIdx = steps.findIndex((step) => step.name === "Cumulative BDD regression (@mvp or @mvp2)");
+
+    expect(bddIdx, "Cumulative BDD regression step must exist in ci.yml quality job").toBeGreaterThan(-1);
+    expect(installIdx, "Playwright Chromium install step must exist before Cumulative BDD regression").toBeGreaterThan(-1);
+    expect(installIdx).toBeLessThan(bddIdx);
+  });
 });
