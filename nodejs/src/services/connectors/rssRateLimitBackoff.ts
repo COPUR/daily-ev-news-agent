@@ -67,6 +67,27 @@ export type RssRateLimitFetchResult = {
   expiresAt: string | null;
 };
 
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase();
+}
+
+function parseHttpFeedHost(feedUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(feedUrl);
+  } catch {
+    throw new Error(`Invalid feedUrl: expected an HTTP(S) URL, received "${feedUrl}"`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`Invalid feedUrl protocol "${parsed.protocol}": only http: and https: are supported`);
+  }
+  const host = normalizeHost(parsed.hostname);
+  if (!host) {
+    throw new Error(`Invalid feedUrl: missing hostname in "${feedUrl}"`);
+  }
+  return host;
+}
+
 export function calculateBackoffWindowSeconds(
   retryAfter: string | number | null | undefined,
   now: Date,
@@ -90,7 +111,10 @@ export function calculateBackoffWindowSeconds(
   } else if (typeof retryAfter === "string" && retryAfter.trim().length > 0) {
     const trimmed = retryAfter.trim();
     if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-      candidate = Math.ceil(Number(trimmed));
+      const parsedSec = Number(trimmed);
+      if (Number.isFinite(parsedSec) && parsedSec > 0) {
+        candidate = Math.ceil(parsedSec);
+      }
     } else {
       const parsedDateMs = Date.parse(trimmed);
       if (Number.isFinite(parsedDateMs) && parsedDateMs > now.getTime()) {
@@ -108,14 +132,15 @@ export function createInMemoryRssRateLimitPorts() {
 
   const store: RssRateLimitStorePort = {
     async saveHostBackoff(record) {
-      records.set(record.host, structuredClone(record));
+      const host = normalizeHost(record.host);
+      records.set(host, structuredClone({ ...record, host }));
     },
     async getHostBackoff(host) {
-      const found = records.get(host);
+      const found = records.get(normalizeHost(host));
       return found ? structuredClone(found) : null;
     },
     async clearHostBackoff(host) {
-      records.delete(host);
+      records.delete(normalizeHost(host));
     },
   };
 
@@ -150,7 +175,11 @@ export class RssRateLimitBackoffHandler {
   }
 
   async fetchWithBackoff(input: RssRateLimitFetchInput): Promise<RssRateLimitFetchResult> {
-    const host = new URL(input.feedUrl).hostname.toLowerCase();
+    const sourceId = input.sourceId.trim();
+    if (!sourceId) {
+      throw new Error("sourceId must be a non-empty string");
+    }
+    const host = parseHttpFeedHost(input.feedUrl);
     const now = this.currentDate();
     const active = await this.store.getHostBackoff(host);
 
@@ -158,7 +187,7 @@ export class RssRateLimitBackoffHandler {
       const expiresMs = Date.parse(active.expiresAt);
       if (Number.isFinite(expiresMs) && now.getTime() < expiresMs) {
         return {
-          sourceId: input.sourceId,
+          sourceId,
           host,
           statusCode: 429,
           items: [],
@@ -172,18 +201,19 @@ export class RssRateLimitBackoffHandler {
 
     const response = await input.fetchFeed(input.feedUrl);
     if (response.statusCode === 429) {
+      const responseNow = this.currentDate();
       const backoffSeconds = calculateBackoffWindowSeconds(
         response.retryAfter,
-        now,
+        responseNow,
         this.options.envSource,
       );
-      const expiresAt = new Date(now.getTime() + backoffSeconds * 1000).toISOString();
+      const expiresAt = new Date(responseNow.getTime() + backoffSeconds * 1000).toISOString();
       const record: HostBackoffRecord = {
         host,
-        sourceId: input.sourceId,
+        sourceId,
         status: RSS_RATE_LIMIT_STATUS_THROTTLED,
         backoffSeconds,
-        throttledAt: now.toISOString(),
+        throttledAt: responseNow.toISOString(),
         expiresAt,
       };
       await this.store.saveHostBackoff(record);
@@ -192,11 +222,11 @@ export class RssRateLimitBackoffHandler {
         id: crypto.randomUUID(),
         source: "/den/services/connectors/rss-rate-limit-backoff",
         type: RSS_RATE_LIMIT_EVENT_TYPE,
-        subject: `${input.sourceId}:${host}`,
-        time: now.toISOString(),
+        subject: `${sourceId}:${host}`,
+        time: responseNow.toISOString(),
         datacontenttype: "application/json",
         data: {
-          sourceId: input.sourceId,
+          sourceId,
           host,
           status: RSS_RATE_LIMIT_STATUS_THROTTLED,
           backoffSeconds,
@@ -204,7 +234,7 @@ export class RssRateLimitBackoffHandler {
         },
       });
       return {
-        sourceId: input.sourceId,
+        sourceId,
         host,
         statusCode: 429,
         items: [],
@@ -215,10 +245,10 @@ export class RssRateLimitBackoffHandler {
     }
 
     return {
-      sourceId: input.sourceId,
+      sourceId,
       host,
       statusCode: response.statusCode,
-      items: response.items,
+      items: Array.isArray(response.items) ? [...response.items] : [],
       throttled: false,
       paused: false,
       expiresAt: null,
