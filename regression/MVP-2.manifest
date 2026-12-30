@@ -56,5 +56,8 @@ SUITE-TDD-SERVICES | npm run test:tdd:services (node-only 5/5, news-date 14/14, 
 SUITE-TDD-MCP | npm run test:tdd:mcp | 11/11 files, 48/48 tests | PASS
 SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5 files, 32/32 tests | PASS
 SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
-SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
+SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 9 workflow files, 40 pinned actions, 5 base images, 22 compose images | PASS
 SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS
+SUITE-DEN-182-BDD | node --import tsx ./node_modules/@cucumber/cucumber/bin/cucumber.js --config cucumber.mjs --tags "@DEN-182" | 3/3 scenarios, 27/27 steps (idempotent replay, stale suppression, conflicting key rejection) | PASS
+SUITE-VITEST-DEN182 | npx vitest run --exclude tests/mongodbNativePersistence.test.ts --coverage | 236/237 files passed (1 pre-existing skipped), 1375/1376 tests passed, 89.41% lines (freshnessSlaIdempotencyGuard.ts 96.42% lines; all touched >= 91.58% lines) | PASS
+SUITE-SHIFT-LEFT-DEN182 | shiftleft.test.mjs (23/23) + lockscan + images + zerosec + secrets + npm audit (nodejs & ui) | 0 npm vulns, 0 blocking/recorded OSV CVEs, 0 blocking zerosec, 0 leaks | PASS
