@@ -45,7 +45,7 @@ jobs:
       - verify
       - codeql
       - secret-scan
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -151,7 +151,7 @@ jobs:
             platform: linux/amd64
           - id: arm64
             platform: linux/arm64
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -228,7 +228,7 @@ jobs:
       - build-platforms
     environment:
       name: production-release
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -768,7 +768,7 @@ jobs:
       - prepare
       - admit-and-promote
     if: ${{ always() && needs.prepare.result == 'success' && needs['admit-and-promote'].result != 'success' }}
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read

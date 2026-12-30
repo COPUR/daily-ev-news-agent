@@ -154,14 +154,15 @@ function evaluateAtom(token: string, ctx: VisibilityContext): unknown {
     return ctx.vars?.[varMatch[1]];
   }
 
-  const singleQuoted = trimmed.match(/^'((?:[^']|'')*)'$/);
-  if (singleQuoted) {
-    return singleQuoted[1].replace(/''/g, "'");
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replaceAll("''", "'");
   }
 
-  const fromJsonMatch = trimmed.match(/^fromJSON\(\s*'((?:[^']|'')*)'\s*\)$/);
-  if (fromJsonMatch) {
-    return JSON.parse(fromJsonMatch[1].replace(/''/g, "'"));
+  if (trimmed.startsWith("fromJSON(") && trimmed.endsWith(")")) {
+    const inner = trimmed.slice("fromJSON(".length, -1).trim();
+    if (inner.length >= 2 && inner.startsWith("'") && inner.endsWith("'")) {
+      return JSON.parse(inner.slice(1, -1).replaceAll("''", "'"));
+    }
   }
 
   throw new Error(`Unsupported GitHub Actions expression atom: ${trimmed}`);
