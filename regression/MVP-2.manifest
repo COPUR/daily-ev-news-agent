@@ -31,6 +31,9 @@ DEN-J7-APPROVE-S1 | nodejs/tests/features/den/10_den_j7_approve.feature:18 | @mv
 DEN-J7-APPROVE-S2-X | nodejs/tests/features/den/10_den_j7_approve.feature:35 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Non-owner operator cannot switch a channel to live (platform=x) | PASS
 DEN-J7-APPROVE-S2-YT | nodejs/tests/features/den/10_den_j7_approve.feature:36 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Non-owner operator cannot switch a channel to live (platform=youtube) | PASS
 DEN-J7-APPROVE-S3 | nodejs/tests/features/den/10_den_j7_approve.feature:39 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 | Owner approves an X draft and triggers publish in dry-run | PASS
+# Golden Principles Additions (@mvp @UC-DEN-10)
+DEN-127-S1 | nodejs/tests/features/den/31_den_golden_principles_additions.feature:4 | @mvp @den @UC-DEN-10 @p0 @regression | Applicability ADR and Postgres TLS/pooling controls exist | PASS
+DEN-127-S2 | nodejs/tests/features/den/31_den_golden_principles_additions.feature:9 | @mvp @den @UC-DEN-10 @p0 @regression | CPO pricing tenant routes fail closed and compliance audit logs events | PASS
 
 [bdd_scenarios_preserved_frozen_adm_gap]
 # Preserved intact (not deleted or weakened); excluded by pre-existing FROZEN_SKIP_TAGS / @gap
@@ -55,7 +58,13 @@ SUITE-VITEST-FULL | npx vitest run --exclude tests/mongodbNativePersistence.test
 SUITE-TDD-SERVICES | npm run test:tdd:services (node-only 5/5, news-date 14/14, cpo-engine 77/77, dedup-engine 16/16) | 112/112 tests | PASS
 SUITE-TDD-MCP | npm run test:tdd:mcp | 11/11 files, 48/48 tests | PASS
 SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5 files, 32/32 tests | PASS
-SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
-SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
+SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 6/6 tests | PASS
+SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 9 workflow files, 40 pinned actions, 5 base images, 22 compose images | PASS
 SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS
 SUITE-GOLDEN-PRINCIPLES-LOCKED | nodejs/tests/goldenPrinciplesAdditionsLocked.test.mjs | sha256:3fe8ea9a6fcda4c5fbed56da4f635c63e9621ded423d412d320bcda388e4f9a6 | 4/4 tests | PASS
+SUITE-BDD-GOLDEN-PRINCIPLES | cucumber --tags @UC-DEN-10 | 2/2 scenarios, 18/18 steps (14/14 cumulative @mvp/@mvp2 dry-run resolved) | PASS
+SUITE-VITEST-PR100 | npx vitest run --exclude tests/mongodbNativePersistence.test.ts --coverage | 236/237 files passed (1 skipped pre-existing), 1381/1382 tests passed, 89.38% lines | PASS
+SUITE-MONGO-PERSISTENCE | npx vitest run tests/mongodbNativePersistence.test.ts (live MongoDB 8.0.38 rs0 + mongo:indexes/reconcile/query-plans/distribution-readiness) | 1/1 file, 3/3 tests | PASS
+SUITE-DPOP-INTEGRATION | npm run test:integration:keycloak-dpop (live Keycloak 26.7 + Postgres 16.14 TLS verify-full) | PASS
+SUITE-DISTROLESS-SMOKE | read-only nonroot distroless runtime (/health, exec healthcheck, fail-closed 403, shell-free, Trivy 0 CRITICAL) | PASS
+SUITE-SHIFT-LEFT | shiftleft.mjs lockscan, images, image-scan, secrets, zerosec + shiftleft.test.mjs (23/23) | PASS
