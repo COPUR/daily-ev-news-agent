@@ -1,5 +1,5 @@
 import axios from "axios";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument } from "../../infrastructure/html/htmlDocumentParser.js";
 import { env } from "../../config/env.js";
 import { formatError } from "../../utils/errors.js";
 import { normalizeUrl } from "../../utils/url.js";
@@ -67,7 +67,7 @@ function extractTimedFeeSteps(text: string): CpoTimedFeeStep[] {
 
 function extractZesTariffs(html: string): { lines: CpoTariffLine[]; warnings: string[] } {
   const warnings: string[] = [];
-  const $ = cheerio.load(html);
+  const $ = loadHtmlDocument(html);
   const lines: CpoTariffLine[] = [];
 
   const cards = $("div.py-6.px-4.rounded-2xl.border").toArray();
@@ -131,7 +131,7 @@ function extractZesPolicies(html: string): {
   policy: CpoPolicy;
   notes: string[];
 } {
-  const $ = cheerio.load(html);
+  const $ = loadHtmlDocument(html);
   const prose = $("div.prose").first();
   const paragraphTexts = prose
     .find("p")

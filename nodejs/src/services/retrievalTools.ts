@@ -1,5 +1,5 @@
 import http from "node:http";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument, type HtmlDocumentQuery } from "../infrastructure/html/htmlDocumentParser.js";
 import { Readability } from "@mozilla/readability";
 import { JSDOM } from "jsdom";
 import { env } from "../config/env.js";
@@ -468,7 +468,7 @@ function parseDateFromText(raw: string): Date | null {
   return null;
 }
 
-function inferPublishedAt(args: { normalizedUrl: string; $: cheerio.CheerioAPI; node: any }): Date | null {
+function inferPublishedAt(args: { normalizedUrl: string; $: HtmlDocumentQuery; node: Element }): Date | null {
   // #1 URL pattern
   const fromUrl = parseDateFromUrl(args.normalizedUrl);
   if (fromUrl) return fromUrl;
@@ -723,7 +723,7 @@ export function extractUrlsFromHtml(args: {
   denyPatterns?: string[];
   limit?: number;
 }): RetrievedLink[] {
-  const $ = cheerio.load(args.html);
+  const $ = loadHtmlDocument(args.html);
   const selectors = args.selectors && args.selectors.length > 0 ? args.selectors : ["a[href]"];
   const allow = (args.allowPatterns ?? []).map((value) => value.toLowerCase());
   const deny = (args.denyPatterns ?? []).map((value) => value.toLowerCase());
