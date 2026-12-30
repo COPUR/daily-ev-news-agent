@@ -15,3 +15,9 @@ Feature: EV news source deduplication and guardrail citation check
     Given a malformed or out-of-policy request for "DEN-136"
     When the DEN domain validates the request
     Then it fails closed with an explicit error and zero state corruption
+
+  @p0 @negative
+  Scenario: In-batch duplicate with reordered query parameters is quarantined atomically
+    Given an in-batch duplicate digest request for "DEN-136" with reordered query parameters
+    When the DEN domain validates the request
+    Then it fails closed with error code "DUPLICATE_SOURCE_URL" and zero state corruption
