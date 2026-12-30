@@ -12,7 +12,7 @@ const REPO_ROOT = path.resolve(process.cwd(), "..");
 const TEMPLATES_SHA = "c23da44285ef376cea0b9b9218dbf4dca2e76b8a";
 
 describe("PLT-98 CI quality gates", () => {
-  it("wires all three reusable workflows SHA-pinned with read-only contents permission and vars.CI_RUNNER fallback", () => {
+  it("wires all three reusable workflows SHA-pinned with read-only contents permission and visibility-based runner selection", () => {
     for (const file of [
       ".github/workflows/twelve-factor-lint.yml",
       ".github/workflows/test-first-evidence.yml",
@@ -21,7 +21,9 @@ describe("PLT-98 CI quality gates", () => {
       const content = fs.readFileSync(path.join(REPO_ROOT, file), "utf8");
       expect(content).toContain("contents: read");
       expect(content).toContain(`@${TEMPLATES_SHA}`);
-      expect(content).toContain("runner: ${{ vars.CI_RUNNER || 'copur-free' }}");
+      expect(content).toContain(
+        "runner: ${{ github.event.repository.private && 'copur-free' || 'ubuntu-latest' }}",
+      );
     }
   });
 
