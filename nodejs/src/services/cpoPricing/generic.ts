@@ -1,5 +1,5 @@
 import axios from "axios";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument } from "../../infrastructure/html/htmlDocumentParser.js";
 import { env } from "../../config/env.js";
 import { formatError } from "../../utils/errors.js";
 import { normalizeUrl } from "../../utils/url.js";
@@ -112,7 +112,7 @@ export function parseGenericCpoPricingFromHtml(html: string): {
 } {
   const warnings: string[] = [];
   const notes: string[] = [];
-  const $ = cheerio.load(String(html || ""));
+  const $ = loadHtmlDocument(String(html || ""));
   const lines: CpoTariffLine[] = [];
 
   const counters: Record<CpoConnectorType, number> = {
@@ -287,7 +287,7 @@ export function parseGenericCpoPricingFromHtml(html: string): {
 }
 
 function extractSourceUpdatedAtFromHtml(html: string): string | null {
-  const $ = cheerio.load(String(html || ""));
+  const $ = loadHtmlDocument(String(html || ""));
   const candidates = [
     $("meta[property='article:modified_time']").attr("content"),
     $("meta[property='article:published_time']").attr("content"),
