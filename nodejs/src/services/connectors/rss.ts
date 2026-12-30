@@ -1,5 +1,5 @@
 import Parser from "rss-parser";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument } from "../../infrastructure/html/htmlDocumentParser.js";
 import { env } from "../../config/env.js";
 import type { ConnectorResult } from "../../types/domain.js";
 import { SCRAPER_HTTP_RETRY_POLICY, secureGetText } from "../../infrastructure/http/publicHttpClient.js";
@@ -66,7 +66,7 @@ function looksLikeHtml(payload: string, contentType?: string): boolean {
 }
 
 export function discoverFeedCandidatesFromHtml(html: string, baseUrl: string): string[] {
-  const $ = cheerio.load(html);
+  const $ = loadHtmlDocument(html);
   const discovered = new Set<string>();
   const addCandidate = (href?: string) => {
     if (!href) return;
