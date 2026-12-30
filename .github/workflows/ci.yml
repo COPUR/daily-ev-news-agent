@@ -17,7 +17,7 @@ permissions:
 jobs:
   quality:
     name: Quality (Node 24 LTS)
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       MONGODB_REQUIRE_REPLICA_SET: "true"
@@ -254,6 +254,17 @@ jobs:
             exit "$UAT_STATUS"
           fi
 
+      - name: Ensure Playwright Chromium is installed for cumulative BDD
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          if [ "${REPO_PRIVATE}" = "true" ]; then
+            npx playwright install chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+
       - name: Cumulative BDD regression (@mvp or @mvp2)
         env:
           APP_PORT: "8005"
@@ -370,7 +381,7 @@ jobs:
 
   keycloak-dpop-contract:
     name: Keycloak 26.7 DPoP Contract
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -409,7 +420,7 @@ jobs:
 
   eventing-smoke:
     name: Eventing Topology Smoke (Kafka)
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     needs: quality
     defaults:
@@ -522,7 +533,7 @@ jobs:
 
   mongo-ha-drill:
     name: MongoDB HA Drill (3-Member rs0)
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     needs: quality
     steps:
@@ -588,7 +599,7 @@ jobs:
 
   docker-build:
     name: Docker Build
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     needs: [quality, eventing-smoke, keycloak-dpop-contract, mongo-ha-drill]
     steps:
@@ -600,7 +611,7 @@ jobs:
 
   compose-smoke:
     name: Compose Smoke
-    runs-on: [self-hosted, linux, copur-free]
+    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","linux","copur-free"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     needs: docker-build
     env:
