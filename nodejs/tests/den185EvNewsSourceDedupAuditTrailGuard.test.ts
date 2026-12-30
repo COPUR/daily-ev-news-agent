@@ -325,6 +325,64 @@ describe("DEN-185 EV news source dedup & citation guardrail: audit trail", () =>
     await expect(service.assertAuditChainIntegrity()).rejects.toMatchObject({
       code: "AUDIT_CHAIN_TAMPERED",
     });
+
+    // prevHash tampering on entry 2
+    const ports2 = createInMemorySourceDedupAuditPorts();
+    const svc2 = new EvNewsSourceDedupAuditTrailGuardService(ports2.store, ports2.outbox, {
+      verifiedDomains: ["electrek.co", "insideevs.com"],
+      maxChainEntries: 2,
+    });
+    await svc2.evaluateAndAuditSubmission({
+      articleId: "c1",
+      title: "C1",
+      sourceUrl: "https://electrek.co:8443/c1",
+      citations: ["https://insideevs.com/c1"],
+      actorRole: "ingestion-worker",
+    });
+    await svc2.transitionArticleState({
+      articleId: "c1",
+      targetState: "QUARANTINED",
+      actorRole: "owner",
+    });
+    // Exceeding configured maxChainEntries fails closed
+    await expect(
+      svc2.evaluateAndAuditSubmission({
+        articleId: "c2",
+        title: "C2",
+        sourceUrl: "https://electrek.co/c2",
+        citations: ["https://insideevs.com/c2"],
+        actorRole: "ingestion-worker",
+      }),
+    ).rejects.toMatchObject({ code: "AUDIT_CHAIN_TAMPERED" });
+
+    ports2.tamperAuditEntryForTest(1, { prevHash: "f".repeat(64) });
+    expect((await svc2.verifyAuditChain()).valid).toBe(false);
+
+    ports2.tamperAuditEntryForTest(0, { sequence: 99 });
+    expect((await svc2.verifyAuditChain()).brokenAtSequence).toBe(99);
+
+    // Malformed citation URL & transition input guards
+    await expect(
+      svc2.transitionArticleState({ articleId: "c1", targetState: "PUBLISHED", actorRole: "  " }),
+    ).rejects.toMatchObject({ code: "INVALID_ACTOR" });
+    await expect(
+      svc2.transitionArticleState({ articleId: "  ", targetState: "PUBLISHED", actorRole: "owner" }),
+    ).rejects.toMatchObject({ code: "MISSING_ARTICLE_ID" });
+
+    const ports3 = createInMemorySourceDedupAuditPorts();
+    const svc3 = new EvNewsSourceDedupAuditTrailGuardService(ports3.store, ports3.outbox, {
+      verifiedDomains: ["electrek.co", "insideevs.com"],
+    });
+    await expect(
+      svc3.evaluateAndAuditSubmission({
+        articleId: "malformed-cit",
+        title: "Bad Citation URL",
+        sourceUrl: "https://electrek.co/ok",
+        citations: ["not-a-valid-url"],
+        actorRole: "ingestion-worker",
+      }),
+    ).rejects.toMatchObject({ code: "UNVERIFIED_CITATION_DOMAIN" });
+    expect(ports3.outboxEvents()).toHaveLength(1);
   });
 
   it("documents DEN_DEDUP_AUDIT_* environment variables in nodejs/.env.example (12-Factor Factor III)", () => {
