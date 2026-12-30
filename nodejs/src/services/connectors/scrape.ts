@@ -1,6 +1,6 @@
 import type { ConnectorResult } from "../../types/domain.js";
 import { env } from "../../config/env.js";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument } from "../../infrastructure/html/htmlDocumentParser.js";
 import { extractUrlsFromHtml, fetchWebsiteHtml, urlRetrievalTool } from "../retrievalTools.js";
 import { discoverFeedCandidatesFromHtml, fetchRss } from "./rss.js";
 import { ingestionWindowBoundsUtc, ingestionWindowUtc, isPaginationLikeTitle, isPaginationLikeUrl } from "../newsDatePolicy.js";
@@ -107,7 +107,7 @@ async function canFetch(url: string): Promise<boolean> {
 
 export function parsePublishedAtFromArticleHtml(html: string, finalUrl: string): Date | null {
   try {
-    const $ = cheerio.load(html);
+    const $ = loadHtmlDocument(html);
     const candidates = [
       $("meta[property='article:published_time']").attr("content"),
       $("meta[property='og:published_time']").attr("content"),
@@ -161,7 +161,7 @@ export function parsePublishedAtFromArticleHtml(html: string, finalUrl: string):
 
 function parseTitleFromArticleHtml(html: string): string | null {
   try {
-    const $ = cheerio.load(html);
+    const $ = loadHtmlDocument(html);
     const candidates = [
       $("meta[property='og:title']").attr("content"),
       $("meta[name='title']").attr("content"),
