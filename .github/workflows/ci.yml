@@ -165,6 +165,9 @@ jobs:
       - name: Service TDD coverage guards
         run: npm run test:tdd:services
 
+      - name: Golden principles additions locked gate
+        run: npm run test:golden-principles:locked
+
       - name: Build
         env:
           NODE_OPTIONS: --max-old-space-size=1024

@@ -148,4 +148,19 @@ describe("local Keycloak DPoP contract", () => {
     expect(runnerScript).toContain("mem_limit: 1280m");
     expect(runnerScript).toContain("rm -f");
   });
+
+  it("enforces verify-full TLS with prepared-statement safety between Keycloak and Postgres", () => {
+    const runnerScript = fs.readFileSync(
+      path.join(repositoryRoot, "scripts/run_keycloak_dpop_integration.sh"),
+      "utf8",
+    );
+    expect(compose).toContain("sslmode=verify-full");
+    expect(compose).toContain("sslrootcert=");
+    expect(compose).toContain("prepareThreshold=0");
+    expect(runnerScript).toContain("ssl=on");
+    expect(runnerScript).toContain("ssl_cert_file=");
+    expect(runnerScript).toContain("ssl_key_file=");
+    expect(runnerScript).toContain("ca.crt");
+    expect(runnerScript).toContain("DNS:keycloak-db");
+  });
 });
