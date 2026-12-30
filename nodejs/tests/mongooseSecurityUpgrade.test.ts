@@ -14,8 +14,20 @@ describe("DEN-174 / PR #126 mongoose 9.13.5 security upgrade & lockfile hygiene"
       packages?: Record<string, { version?: string }>;
     };
 
-    expect(pkg.dependencies?.mongoose).toBe("^9.13.5");
-    expect(lock.packages?.["node_modules/mongoose"]?.version).toBe("9.13.5");
+    const parseSemver = (v: string): [number, number, number] => {
+      const m = v.replace(/^\^/, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+      if (!m) throw new Error(`Invalid semver: ${v}`);
+      return [Number(m[1]), Number(m[2]), Number(m[3])];
+    };
+    const [pkgMaj, pkgMin, pkgPat] = parseSemver(String(pkg.dependencies?.mongoose || ""));
+    const [lockMaj, lockMin, lockPat] = parseSemver(
+      String(lock.packages?.["node_modules/mongoose"]?.version || ""),
+    );
+
+    expect(pkgMaj).toBe(9);
+    expect(pkgMin > 13 || (pkgMin === 13 && pkgPat >= 5)).toBe(true);
+    expect(lockMaj).toBe(9);
+    expect(lockMin > 13 || (lockMin === 13 && lockPat >= 5)).toBe(true);
     expect(pkg.dependencies?.cheerio).toBeUndefined();
     expect(lock.packages?.["node_modules/cheerio"]).toBeUndefined();
     expect(lock.packages?.["node_modules/domutils"]).toBeUndefined();

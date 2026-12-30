@@ -102,15 +102,15 @@
     "amqplib": "^2.0.1",
     "axios": "^1.19.0",
     "chart.js": "4.5.1",
-    "cheerio": "^1.2.0",
     "cors": "^2.8.6",
+    "css-what": "8.1.0",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "jose": "^6.2.8",
-    "jsdom": "^30.0.1",
+    "jsdom": "^31.3.0",
     "kafkajs": "^2.2.4",
     "mongodb": "^7.5.0",
-    "mongoose": "^9.13.5",
+    "mongoose": "^9.14.1",
     "node-cron": "^4.6.0",
     "openai": "^7.3.0",
     "pino": "^10.3.1",
@@ -126,7 +126,7 @@
     "@types/amqplib": "^0.10.8",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/jsdom": "^28.0.3",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^24.13.3",
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^4.1.12",
@@ -140,7 +140,10 @@
   "overrides": {
     "css-what": "8.1.0",
     "glob": "^14.0.9",
-    "minimatch": "^11.0.12",
-    "protobufjs": "7.6.6"
+    "hono": "^4.13.28",
+    "minimatch": "^11.0.31",
+    "parse5": "^8.1.1",
+    "protobufjs": "7.6.6",
+    "semver": "^7.8.6"
   }
 }
