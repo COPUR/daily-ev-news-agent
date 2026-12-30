@@ -1,5 +1,5 @@
 import axios from "axios";
-import * as cheerio from "cheerio";
+import { loadHtmlDocument } from "../../infrastructure/html/htmlDocumentParser.js";
 import { env } from "../../config/env.js";
 import { formatError } from "../../utils/errors.js";
 import { normalizeUrl } from "../../utils/url.js";
@@ -269,7 +269,7 @@ export async function reviewSolarsarjPricing(): Promise<CpoPricingReviewResult> 
 
   const notes = [...parsed.notes];
   if (title) {
-    const textTitle = cheerio.load(`<div>${title}</div>`).text().trim();
+    const textTitle = loadHtmlDocument(`<div>${title}</div>`).text().trim();
     if (textTitle) notes.push(`page_title:${textTitle}`);
   }
 

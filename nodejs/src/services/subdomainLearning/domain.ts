@@ -187,8 +187,9 @@ export function computeProposedDeltas(
 }
 
 /**
- * Pre-execution metric anomaly detection: filters engagement spikes exceeding
- * 5x standard deviation before subdomain weight calculations.
+ * Pre-execution metric anomaly detection: validates the full sample batch
+ * atomically and filters engagement spikes exceeding 5x standard deviation
+ * before subdomain weight calculations.
  */
 export function filterAnomalousEngagementSamples(
   samples: SubdomainEngagementSample[],
@@ -205,27 +206,73 @@ export function filterAnomalousEngagementSamples(
   if (!Array.isArray(samples)) {
     throw new SubdomainLearningError("samples must be an array.");
   }
+  if (samples.length > SUBDOMAIN_LEARNING_LIMITS.maxSamplesPerRun) {
+    throw new SubdomainLearningError(
+      `samples exceeds maxSamplesPerRun (${SUBDOMAIN_LEARNING_LIMITS.maxSamplesPerRun}).`,
+    );
+  }
+  const platform = assertValidPlatform(options.platform);
   const multiplier = options.stdDevMultiplier ?? SUBDOMAIN_LEARNING_LIMITS.anomalyStdDevMultiplier;
+  if (!Number.isFinite(multiplier) || multiplier <= 0) {
+    throw new SubdomainLearningError("stdDevMultiplier must be a finite positive number.");
+  }
+
+  const seenSubdomains = new Set<NewsSubdomain>();
   const accepted: SubdomainEngagementSample[] = [];
   const quarantined: QuarantinedEngagementSample[] = [];
 
   for (const sample of samples) {
+    const samplePlatform = assertValidPlatform(sample.platform);
+    if (samplePlatform !== platform) {
+      throw new SubdomainLearningError(
+        `Sample platform '${samplePlatform}' does not match run platform '${platform}'.`,
+      );
+    }
+    const subdomain = assertValidSubdomain(sample.subdomain);
+    if (seenSubdomains.has(subdomain)) {
+      throw new SubdomainLearningError(`Duplicate subdomain sample: ${subdomain}.`);
+    }
+    seenSubdomains.add(subdomain);
+
+    if (!Number.isInteger(sample.sampleCount) || sample.sampleCount < 0) {
+      throw new SubdomainLearningError(`sampleCount for '${subdomain}' must be a non-negative integer.`);
+    }
+    if (
+      !Number.isFinite(sample.meanEngagementRate) ||
+      sample.meanEngagementRate < 0 ||
+      sample.meanEngagementRate > 1
+    ) {
+      throw new SubdomainLearningError(
+        `meanEngagementRate for '${subdomain}' must be a finite number in [0, 1].`,
+      );
+    }
+
     const baselineMean = sample.baselineMean;
     const baselineStdDev = sample.baselineStdDev;
-    if (
-      typeof baselineMean === "number" &&
-      Number.isFinite(baselineMean) &&
-      typeof baselineStdDev === "number" &&
-      Number.isFinite(baselineStdDev) &&
-      baselineStdDev > 0
-    ) {
-      const zScore = round6((sample.meanEngagementRate - baselineMean) / baselineStdDev);
-      if (zScore > multiplier) {
+    if (baselineMean !== undefined && (!Number.isFinite(baselineMean) || baselineMean < 0 || baselineMean > 1)) {
+      throw new SubdomainLearningError(
+        `baselineMean for '${subdomain}' must be a finite number in [0, 1].`,
+      );
+    }
+    if (baselineStdDev !== undefined && (!Number.isFinite(baselineStdDev) || baselineStdDev < 0)) {
+      throw new SubdomainLearningError(
+        `baselineStdDev for '${subdomain}' must be a finite non-negative number.`,
+      );
+    }
+
+    if (typeof baselineMean === "number" && typeof baselineStdDev === "number") {
+      const zeroVarianceSpike = baselineStdDev === 0 && sample.meanEngagementRate > baselineMean;
+      const zScore = zeroVarianceSpike
+        ? Math.max(round6((sample.meanEngagementRate - baselineMean) * 1_000_000), round6(multiplier + 1))
+        : baselineStdDev > 0
+          ? round6((sample.meanEngagementRate - baselineMean) / baselineStdDev)
+          : 0;
+      if (zeroVarianceSpike || zScore > multiplier) {
         quarantined.push({
           id: crypto.randomUUID(),
           runId: options.runId,
-          platform: options.platform,
-          subdomain: assertValidSubdomain(sample.subdomain),
+          platform,
+          subdomain,
           sampleCount: sample.sampleCount,
           meanEngagementRate: sample.meanEngagementRate,
           baselineMean,
