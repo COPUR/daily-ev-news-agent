@@ -28,6 +28,7 @@ export default {
     "tests/acceptance/steps/den_70_cherry_pick_x_thread.steps.ts",
     "tests/acceptance/steps/den_71_subdomain_weights_learning_loop.steps.ts",
     "tests/acceptance/steps/den_72_autonomous_comment_replies.steps.ts",
+    "tests/acceptance/steps/den_147_ev_news_feed_freshness_sla_guard.steps.ts",
   ],
   format: [
     "progress",
