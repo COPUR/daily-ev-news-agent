@@ -1,0 +1,88 @@
+# Regression Manifest — DEN MVP-3 (Cumulative All-Features + ADM)
+# Family: DEN (Daily EV News)
+# Card: DEN-126
+# UseCaseId: UC-DEN-01 | FeatureSetId: DEN-FS-BDD-01 | FeatureId: DEN-F-BDD-01
+# Cumulative Rule: MVP-3 executes 100% of DEN domain and ADM feature files with zero skips.
+
+[metadata]
+family=DEN
+milestone=MVP-3
+card=DEN-126
+cumulative_command=npm run test:bdd:cumulative
+locked_test=test_den_cumulative_bdd_locked.mjs
+locked_test_sha256=1a27be4af8a72b33521e7fcc9e64b96a47ab79f27234231258cfc24022be0abe
+
+[bdd_scenarios_cumulative]
+DEN-BDD-001 | nodejs/tests/features/den/00_mvp_operator_journey.feature:9 | @mvp @den @DEN-J1 @p0 @e2e @smoke @mvp-v0.1 | Operator signs in with passkey, runs collect dry-run, sees dashboard results, and opens newsletter draft | PASS
+DEN-BDD-002 | nodejs/tests/features/den/01_collect_news.feature:17 | @mvp @den @DEN-S1 @UC-NEWS-03 @UC-NEWS-04 @UC-NEWS-02 @p0 @e2e @smoke @mvp-v0.1 | Scheduled run ingests and deduplicates stories | PASS
+DEN-BDD-003 | nodejs/tests/features/den/01_collect_news.feature:25 | @mvp @den @DEN-S1 @UC-NEWS-03 @UC-NEWS-04 @UC-NEWS-02 @p0 @regression @mvp-v0.2 | Pages disallowed by robots.txt are not fetched | PASS
+DEN-BDD-004 | nodejs/tests/features/den/01_collect_news.feature:31 | @mvp @den @DEN-S1 @UC-NEWS-03 @UC-NEWS-04 @UC-NEWS-02 @p1 @regression @mvp-v0.3 | Feed fallback is used when HTML scraping fails | PASS
+DEN-BDD-005 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:20 | @mvp @den @DEN-S2 @UC-NEWS-08 @UC-NEWS-25 @UC-NEWS-26 @UC-NEWS-17 @p0 @e2e @smoke @mvp-v0.1 | Top stories become a newsletter and an X thread preview | PASS
+DEN-BDD-006 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:28 | @mvp @den @DEN-S2 @UC-NEWS-08 @UC-NEWS-25 @UC-NEWS-26 @UC-NEWS-17 @p0 @regression @mvp-v0.2 | Nothing is posted without human approval | PASS
+DEN-BDD-007 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:35 | @mvp @den @DEN-S2 @UC-NEWS-08 @UC-NEWS-25 @UC-NEWS-26 @UC-NEWS-17 @p1 @regression @mvp-v0.3 | Post text respects X limits and hashtag rules [1] | PASS
+DEN-BDD-008 | nodejs/tests/features/den/02_newsletter_and_x_thread.feature:35 | @mvp @den @DEN-S2 @UC-NEWS-08 @UC-NEWS-25 @UC-NEWS-26 @UC-NEWS-17 @p1 @regression @mvp-v0.3 | Post text respects X limits and hashtag rules [2] | PASS
+DEN-BDD-009 | nodejs/tests/features/den/10_den_j7_approve.feature:18 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 @UC-NEWS-14 @UC-NEWS-16 @UC-NEWS-17 @UC-NEWS-22 @UC-NEWS-26 | Operator reviews prepared newsletter and X thread; unapproved post is refused | PASS
+DEN-BDD-010 | nodejs/tests/features/den/10_den_j7_approve.feature:27 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 @UC-NEWS-14 @UC-NEWS-16 @UC-NEWS-17 @UC-NEWS-22 @UC-NEWS-26 | Non-owner operator cannot switch a channel to live [1] | PASS
+DEN-BDD-011 | nodejs/tests/features/den/10_den_j7_approve.feature:27 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 @UC-NEWS-14 @UC-NEWS-16 @UC-NEWS-17 @UC-NEWS-22 @UC-NEWS-26 | Non-owner operator cannot switch a channel to live [2] | PASS
+DEN-BDD-012 | nodejs/tests/features/den/10_den_j7_approve.feature:39 | @mvp2 @den @DEN-J7-APPROVE @p0 @e2e @mvp-v0.2 @UC-NEWS-14 @UC-NEWS-16 @UC-NEWS-17 @UC-NEWS-22 @UC-NEWS-26 | Owner approves an X draft and triggers publish in dry-run | PASS
+DEN-BDD-013 | nodejs/tests/features/den/11_den_98_5n1k_rewrite.feature:9 | @den @DEN-98 @p1 @5n1k | Tesla FSD Europe fixture produces valid grounded 5N1K and 15-45s voice script | PASS
+DEN-BDD-014 | nodejs/tests/features/den/11_den_98_5n1k_rewrite.feature:17 | @den @DEN-98 @p1 @5n1k | Paid LLM configuration is rejected | PASS
+DEN-BDD-015 | nodejs/tests/features/den/11_den_98_5n1k_rewrite.feature:22 | @den @DEN-98 @p1 @5n1k | Invented TOGG or Türkiye local approval in output is rejected | PASS
+DEN-BDD-016 | nodejs/tests/features/den/11_den_vault.feature:6 | @mvp3 @den @DEN-97 @p0 @e2e @security | Connect X via the UI with passkey | PASS
+DEN-BDD-017 | nodejs/tests/features/den/11_den_vault.feature:12 | @mvp3 @den @DEN-97 @p0 @e2e @security | Token refresh rotation | PASS
+DEN-BDD-018 | nodejs/tests/features/den/11_den_vault.feature:17 | @mvp3 @den @DEN-97 @p0 @e2e @security | Revoke | PASS
+DEN-BDD-019 | nodejs/tests/features/den/12_den_100_x_publisher.feature:6 | @mvp3 @den @DEN-100 @p0 @security | Dry-run default validates chunked video, no-URL main post, single-URL source reply, and 24h poll without calling X | PASS
+DEN-BDD-020 | nodejs/tests/features/den/12_den_100_x_publisher.feature:14 | @mvp3 @den @DEN-100 @p0 @security | Live authorized publish executes X v2 upload, 401 single-flight vault refresh retry, reply, poll, and own-post metrics | PASS
+DEN-BDD-021 | nodejs/tests/features/den/12_den_100_x_publisher.feature:21 | @mvp3 @den @DEN-100 @p0 @security | Budget circuit breaker halts dispatch before exceeding test cap or cumulative total cap | PASS
+DEN-BDD-022 | nodejs/tests/features/den/12_den_100_x_publisher.feature:26 | @mvp3 @den @DEN-100 @p0 @security | Content guardrails reject URL in main post, multi-URL reply, poll URL or media, and anonymity leaks | PASS
+DEN-BDD-023 | nodejs/tests/features/den/13_den_99_media_tts_config.feature:3 | @mvp3 @den @DEN-99 @p0 @media | Default Twelve-Factor settings produce shorts_9x16, voice.mode default, subtitles, metadata strip, and shared duration caps | PASS
+DEN-BDD-024 | nodejs/tests/features/den/13_den_99_media_tts_config.feature:8 | @mvp3 @den @DEN-99 @p0 @media | Clone voice mode and x_portrait_720x1280 profile propagate validated settings and shared anonymity terms to worker stages | PASS
+DEN-BDD-025 | nodejs/tests/features/den/13_den_99_media_tts_config.feature:13 | @mvp3 @den @DEN-99 @p0 @media | Path traversal in voice reference path or inverted duration bounds fail closed before stage dispatch | PASS
+DEN-BDD-026 | nodejs/tests/features/den/14_den_105_thematic_assets.feature:4 | @den @DEN-105 | Store only reusable licences | PASS
+DEN-BDD-027 | nodejs/tests/features/den/14_den_105_thematic_assets.feature:9 | @den @DEN-105 | Respect source rate limits | PASS
+DEN-BDD-028 | nodejs/tests/features/den/14_den_105_thematic_assets.feature:14 | @den @DEN-105 | Store credentials stay secret | PASS
+DEN-BDD-029 | nodejs/tests/features/den/15_den_106_background_compositing.feature:4 | @den @DEN-106 @media | Render with themed backgrounds | PASS
+DEN-BDD-030 | nodejs/tests/features/den/15_den_106_background_compositing.feature:9 | @den @DEN-106 @media | Captions stay in the safe zone | PASS
+DEN-BDD-031 | nodejs/tests/features/den/15_den_106_background_compositing.feature:14 | @den @DEN-106 @media | Output profile | PASS
+DEN-BDD-032 | nodejs/tests/features/den/16_den_101_tone_emotion.feature:4 | @den @DEN-101 @media | Editor selects emotions | PASS
+DEN-BDD-033 | nodejs/tests/features/den/16_den_101_tone_emotion.feature:10 | @den @DEN-101 @media | Facts are never changed by tone | PASS
+DEN-BDD-034 | nodejs/tests/features/den/17_den_102_dialogue_script.feature:3 | @DEN-102 | Generate a dialogue for a verified story | PASS
+DEN-BDD-035 | nodejs/tests/features/den/17_den_102_dialogue_script.feature:10 | @DEN-102 | Fit to duration without speeding up speech | PASS
+DEN-BDD-036 | nodejs/tests/features/den/18_den_103_two_voice_tts_fidelity.feature:3 | @DEN-103 | Clone only consented voices | PASS
+DEN-BDD-037 | nodejs/tests/features/den/18_den_103_two_voice_tts_fidelity.feature:8 | @DEN-103 | Similarity gate | PASS
+DEN-BDD-038 | nodejs/tests/features/den/19_den_104_anti_clipping_audio_qa.feature:7 | @DEN @DEN-104 @media | Detect a clipped onset | PASS
+DEN-BDD-039 | nodejs/tests/features/den/19_den_104_anti_clipping_audio_qa.feature:12 | @DEN @DEN-104 @media | Final audio passes QA | PASS
+DEN-BDD-040 | nodejs/tests/features/den/20_den_59_ai_video_shorts_publishers.feature:7 | @DEN @DEN-J4 @DEN-59 @publishing | Block Shorts dispatch until human approval is granted | PASS
+DEN-BDD-041 | nodejs/tests/features/den/20_den_59_ai_video_shorts_publishers.feature:12 | @DEN @DEN-J4 @DEN-59 @publishing | Idempotent dry-run dispatch across all four platforms with CloudEvents outbox | PASS
+DEN-BDD-042 | nodejs/tests/features/den/21_den_60_engagement_growth_analytics.feature:7 | @DEN @DEN-J5 @DEN-60 @analytics | Enforce per-platform rate limit before calling external fetchers | PASS
+DEN-BDD-043 | nodejs/tests/features/den/21_den_60_engagement_growth_analytics.feature:12 | @DEN @DEN-J5 @DEN-60 @analytics | Idempotent 4-platform dry-run metrics ingestion and KPI dashboard summary | PASS
+DEN-BDD-044 | nodejs/tests/features/den/22_den_118_transactional_shorts_outbox.feature:7 | @DEN @DEN-J4 @DEN-118 @publishing | Atomic outbox and idempotency persistence | PASS
+DEN-BDD-045 | nodejs/tests/features/den/23_den_119_shorts_rendition_bridge.feature:7 | @DEN @DEN-J4 @DEN-119 @publishing | Extract rendition profile, timeline duration, and structured turns | PASS
+DEN-BDD-046 | nodejs/tests/features/den/24_den_61_self_optimisation_loop.feature:7 | @DEN @DEN-J6 @DEN-61 @optimisation | Create and assign an A/B experiment then conclude with reversible tuning feedback | PASS
+DEN-BDD-047 | nodejs/tests/features/den/25_den_33_coupling_fitness.feature:7 | @den @DEN-33 @DDD-EDA-020 | Architecture fitness checker allows valid bounded-context barrels and rejects cycles, cross-context repositories, and direct model leaks | PASS
+DEN-BDD-048 | nodejs/tests/features/den/26_den_22_restricted_implementation_consumer.feature:7 | @den @DEN-22 @PLAT-006 | Approved implementation event produces immutable SHA-256 patch and audit evidence, recovers stale crash claims, and blocks unsafe paths | PASS
+DEN-BDD-049 | nodejs/tests/features/den/27_den_11_feed_api_first_fallback.feature:7 | @den @DEN-11 @LOG-REL-001 | Repeatedly blocked scrape source falls back feed-first for accepted records while a third blocked run without fallback sets an explicit disabled reason | PASS
+DEN-BDD-050 | nodejs/tests/features/den/28_den_80_seven_stage_dry_run_journey.feature:4 | @den @DEN-80 @p1 @e2e | Execute all 7 DEN pipeline stages in dry-run with fakes holding outbound publishing at DEN-62 gate | PASS
+DEN-BDD-051 | nodejs/tests/features/den/29_den_70_cherry_pick_x_thread.feature:4 | @den @DEN-70 @p1 @e2e | Engagement-scored cherry-pick builds a newsletter and attributed X thread within env char limits | PASS
+DEN-BDD-052 | nodejs/tests/features/den/29_den_70_cherry_pick_x_thread.feature:10 | @den @DEN-70 @p1 @e2e | DEN-62 human-approval gate blocks live X thread dispatch without explicit operator approval | PASS
+DEN-BDD-053 | nodejs/tests/features/den/30_den_71_subdomain_weights_learning_loop.feature:4 | @den @DEN-71 @p1 @e2e | Learning loop previews bounded weight updates in dry-run, applies a new version, rolls back, and feeds DEN-S2 scoring | PASS
+DEN-BDD-054 | nodejs/tests/features/den/31_den_72_autonomous_comment_replies.feature:4 | @den @DEN-72 @p1 @e2e | Safe EV technical comments draft replies in dry-run while sensitive comments escalate to human review | PASS
+DEN-BDD-055 | nodejs/tests/features/den/31_den_72_autonomous_comment_replies.feature:10 | @den @DEN-72 @p1 @e2e | DEN-62 approval gate, per-platform rate limits, daily cap, and kill-switch protect live reply dispatch | PASS
+DEN-BDD-056 | nodejs/tests/features/den/32_den_cumulative_bdd_all_features.feature:4 | @mvp @den @UC-DEN-01 @p0 @regression | CI cumulative BDD suite runs all DEN domain and ADM feature files | PASS
+DEN-BDD-057 | nodejs/tests/features/den/32_den_cumulative_bdd_all_features.feature:11 | @mvp @den @UC-DEN-01 @p0 @regression | Cumulative gate rejects skipped or unexecuted scenarios | PASS
+DEN-BDD-058 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:15 | @mvp @den @DEN-S2 @adm-b @p0 @regression @mvp-v0.2 @UC-NEWS-22 | Owner approval is audited and still publishes nothing while dry-run holds | PASS
+DEN-BDD-059 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:23 | @mvp @den @DEN-S2 @adm-b @p1 @regression @mvp-v0.2 @UC-NEWS-15 | Every Short keeps the source attribution of its story | PASS
+DEN-BDD-060 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:29 | @mvp @den @DEN-S2 @adm-c @p1 @regression @mvp-v0.2 @UC-NEWS-03 | Ingested news events use the CloudEvents envelope | PASS
+DEN-BDD-061 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:36 | @mvp @den @DEN-S2 @adm-c @p1 @regression @mvp-v0.3 @UC-NEWS-09 @UC-NEWS-10 | Subscriber addresses are masked in DEN logs and events | PASS
+DEN-BDD-062 | nodejs/tests/features/den/adm/01_adm_b_c_business_and_information.feature:42 | @mvp @den @DEN-S2 @adm-a @p1 @e2e @mvp-v0.3 @UC-NEWS-18 @gap | The editor sees the week's production status on the dashboard | PASS
+DEN-BDD-063 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:16 | @mvp @den @DEN-S3 @adm-e @p0 @regression @mvp-v0.2 @UC-NEWS-13 | A 5-minute video renders locally in under one hour | PASS
+DEN-BDD-064 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:24 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.2 @UC-NEWS-12 | Synthesised audio records the pinned model revision | PASS
+DEN-BDD-065 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:29 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.2 @UC-NEWS-13 @gap | A failing render job is retried and then dead-lettered | PASS
+DEN-BDD-066 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:37 | @mvp @den @DEN-S3 @adm-d @p1 @regression @mvp-v0.3 @UC-NEWS-28 | Platform API calls stay within the per-platform rate budget | PASS
+DEN-BDD-067 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:44 | @mvp @den @DEN-S3 @adm-g @p1 @regression @mvp-v0.1 @UC-NEWS-03 @gap | The EV News agent publishes an API contract | PASS
+DEN-BDD-068 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:49 | @mvp @den @DEN-S3 @adm-prelim @p0 @regression @mvp-v0.2 @UC-NEWS-12 | EV News journeys stay inside the product family | PASS
+DEN-BDD-069 | nodejs/tests/features/den/adm/02_adm_d_e_g_technology_local_first_governance.feature:54 | @mvp @den @DEN-S3 @adm-h @p1 @regression @mvp-v0.3 @UC-NEWS-22 | Switching a channel live is an audited owner decision | PASS
+
+[locked_regression_gates]
+DEN-LOCKED-01 | nodejs/tests/locked/test_den_cumulative_bdd_locked.mjs | sha256:1a27be4af8a72b33521e7fcc9e64b96a47ab79f27234231258cfc24022be0abe | Cumulative DEN BDD locked contract gate | PASS
+DEN-LOCKED-02 | nodejs/tests/locked/test_den126_branch_naming_fix_locked.mjs | sha256:dadfe6ab7af3131e4f1202c032f2b0d86cb36ce03cfbe5def97008e4504e7272 | DEN-126 branch naming fix locked gate | PASS

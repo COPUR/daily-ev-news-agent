@@ -262,12 +262,16 @@ Given("{int} deduplicated stories with engagement scores are stored for today", 
 });
 
 Given("channel {string} is in mode {string}", async function (this: DenAcceptanceWorld, channel: string, mode: string) {
-  assert.equal(channel, "x");
-  assert.equal(mode, "dry-run");
-  await this.ensureAuthenticated();
-  const res = await this.api("GET", "/oauth/x/status", undefined, { auth: true });
-  assert.equal(res.status, 200);
-  assert.equal(res.body?.dryRun, true, `Expected /api/oauth/x/status dryRun=true, got ${JSON.stringify(res.body)}`);
+  if (channel === "x" && mode === "dry-run") {
+    await this.ensureAuthenticated();
+    const res = await this.api("GET", "/oauth/x/status", undefined, { auth: true });
+    assert.equal(res.status, 200);
+    assert.equal(res.body?.dryRun, true, `Expected /api/oauth/x/status dryRun=true, got ${JSON.stringify(res.body)}`);
+    this.admChannelModes.set(channel, mode);
+    return;
+  }
+  const actualMode = this.admChannelModes.get(channel);
+  assert.equal(actualMode, mode, `Expected channel "${channel}" to be in mode "${mode}", got "${actualMode}"`);
 });
 
 Given("today's newsletter has been assembled from the top {int} stories by score", async function (this: DenAcceptanceWorld, _count: number) {
@@ -400,39 +404,3 @@ Then("the prepared post has at most {int} characters and at most {int} hashtags"
   const tags = text.match(/#[\p{L}\p{N}_]+/gu) ?? [];
   assert.ok(tags.length <= maxTags, `Expected <= ${maxTags} hashtags, got ${tags.length}`);
 });
-
-// Frozen ADM Iteration 1 / @gap steps (scenarios with @adm-prelim..@adm-e, @adm-h, @gap are skipped in Before hook)
-const FROZEN_ADM_PATTERNS = [
-  /^the owner approves item \d+ for publishing$/,
-  /^an audit record is written for decision ".*"$/,
-  /^main video ".*" with \d+ news segments has been rendered$/,
-  /^Shorts are cut from main video ".*"$/,
-  /^every Short carries the source attribution of its story$/,
-  /^every emitted event carries the CloudEvents attributes ".*"$/,
-  /^subscribers ".*" have confirmed double opt-in$/,
-  /^the approved edition is dispatched to confirmed subscribers$/,
-  /^personal data ".*" is masked in logs and events$/,
-  /^the editor opens the EV News dashboard$/,
-  /^the dashboard shows the status of stages ".*"$/,
-  /^the local TTS model ".*" is available at a pinned revision$/,
-  /^a \d+-minute script with a synthesised voice track is ready$/,
-  /^the video is rendered with segments and lower-thirds$/,
-  /^rendering finishes on the local machine in under \d+ minutes$/,
-  /^no external ".*" service is called$/,
-  /^the anchor voice is synthesised locally for the script$/,
-  /^the synthesised audio records the model revision it was produced with$/,
-  /^the local renderer fails every attempt$/,
-  /^the render job is retried and then dead-lettered$/,
-  /^no event ".*" is emitted$/,
-  /^publication ".*" exists on platforms ".*" in dry-run$/,
-  /^platform ".*" allows \d+ requests per minute$/,
-  /^engagement is collected for publication ".*"$/,
-  /^no more than \d+ requests per minute are sent to platform ".*"$/,
-  /^repository ".*" publishes an API contract for ".*"$/,
-  /^no call leaves the ".*" product family$/,
-  /^the owner switches channel ".*" to ".*"$/,
-];
-
-for (const pattern of FROZEN_ADM_PATTERNS) {
-  Given(pattern, async () => undefined);
-}
