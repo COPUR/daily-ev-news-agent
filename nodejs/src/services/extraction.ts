@@ -5,12 +5,31 @@ import { textRetrievalTool } from "./retrievalTools.js";
 const NUMBER_PATTERN = /\b(\d+(?:\.\d+)?)\s*(kwh|gwh|mwh|km|miles|usd|\$|eur|cny|tl|units|vehicles|percent|%)\b/gi;
 
 const TOPIC_RULES: Array<{ topic: Topic; keywords: string[] }> = [
-  { topic: Topic.AV, keywords: ["autonomous", "self-driving", "robotaxi", "driverless", "otonom", "fsd"] },
-  { topic: Topic.VEHICLE_SOFTWARE, keywords: ["vehicle software", "automotive software", "ota", "middleware"] },
-  { topic: Topic.BMS, keywords: ["bms", "battery management", "batarya yönetim"] },
+  {
+    topic: Topic.AV,
+    keywords: [
+      "autonomous vehicle",
+      "autonomous vehicles",
+      "autonomous driving",
+      "autonomous parking",
+      "autonomous miles",
+      "autonomous trips",
+      "autonomous fleet",
+      "self-driving",
+      "robotaxi",
+      "driverless",
+      "otonom araç",
+      "otonom sürüş",
+      "fsd",
+      "autopilot",
+      "cybercab",
+    ],
+  },
+  { topic: Topic.SDV, keywords: ["software-defined vehicle", "sdv", "zonal architecture", "zonal", "over-the-air", "yazılım tanımlı araç"] },
+  { topic: Topic.VEHICLE_SOFTWARE, keywords: ["vehicle software", "automotive software", "drive thor", "drive os", "ota", "middleware"] },
+  { topic: Topic.BMS, keywords: ["bms", "battery management", "thermal runaway", "cell-level bms", "batarya yönetim"] },
   { topic: Topic.BATTERY, keywords: ["battery", "batarya", "cell", "cathode", "anode", "lfp", "nmc", "bess", "energy storage", "battery storage"] },
-  { topic: Topic.SDV, keywords: ["software-defined vehicle", "sdv", "yazılım tanımlı araç"] },
-  { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "şarj"] },
+  { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "megawatt charging", "şarj"] },
 ];
 
 const COMPANY_HINTS = [

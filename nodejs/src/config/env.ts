@@ -76,6 +76,8 @@ const schema = z.object({
   SCRAPER_ADVISOR_MAX_PER_RUN: z.coerce.number().int().min(0).max(10).default(2),
   SCRAPER_ADVISOR_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),
   INGESTION_FEED_FALLBACK_ENABLED: z.string().default("false"),
+  DEN_SIGNAL_CALIBRATION_MAX_SCORE: z.coerce.number().min(1).max(100).default(25),
+  DEN_SIGNAL_CALIBRATION_STRICT: z.string().default("true"),
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_CONSUMER_ENABLED: z.string().default("false"),
   SCRAPER_IMPROVEMENT_TIMEOUT_SECONDS: z.coerce.number().int().min(5).max(120).default(60),

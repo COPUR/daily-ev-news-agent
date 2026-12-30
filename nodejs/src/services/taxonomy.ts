@@ -4,6 +4,7 @@ export type TrendGroupId =
   | "nvidia_physical_ai"
   | "tesla_fsd"
   | "openai_agentic"
+  | "ev_energy_sdv"
   | "general";
 
 export interface TrendPackDefinition {
@@ -73,6 +74,14 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "vision-language-action",
       "vla policy",
       "vla model",
+      "world foundation model",
+      "world model",
+      "cosmos world",
+      "nvidia cosmos",
+      "sensor to actuator",
+      "sensor-to-actuator",
+      "embodied ai foundation",
+      "gaia-2",
     ],
   },
   {
@@ -86,6 +95,7 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "hardware software co-design",
       "system co-design",
       "co-design loop",
+      "drive thor",
     ],
   },
   {
@@ -99,6 +109,9 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "edge distillation",
       "teacher student edge",
       "distilled edge model",
+      "distilled edge perception",
+      "nvidia halos",
+      "drive os",
     ],
   },
   {
@@ -133,9 +146,13 @@ const TREND_PACKS: TrendPackDefinition[] = [
     keywords: [
       "actually smart summon",
       "smart summon",
+      "reverse smart summon",
       "ass feature",
       "summon behavior",
       "parking lot summon",
+      "banish",
+      "autonomous parking",
+      "autopark",
     ],
   },
   {
@@ -149,6 +166,11 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "supervised l4",
       "level 4 supervision",
       "l4 autonomy",
+      "unsupervised fsd",
+      "supervised fsd",
+      "cybercab",
+      "robotaxi validation",
+      "driverless cybercab",
     ],
   },
   {
@@ -162,6 +184,10 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "end-to-end neural",
       "e2e neural stack",
       "neural planner",
+      "neural controller",
+      "fsd v13",
+      "fsd v14",
+      "highway end-to-end",
     ],
   },
   {
@@ -174,6 +200,10 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "zero intervention commute",
       "intervention-free commute",
       "zero intervention drive",
+      "miles per disengagement",
+      "critical disengagement",
+      "disengagement rate",
+      "miles between interventions",
     ],
   },
   {
@@ -187,6 +217,10 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "long horizon planning",
       "multi-step horizon",
       "multi-hour task",
+      "multi-hour engineering",
+      "asynchronous research agents",
+      "tool-use trajectories",
+      "deep research",
     ],
   },
   {
@@ -200,6 +234,10 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "agent safety controls",
       "tool abuse mitigation",
       "sandboxed agents",
+      "computer-using agents",
+      "computer use",
+      "prompt injection",
+      "privilege boundaries",
     ],
   },
   {
@@ -225,6 +263,54 @@ const TREND_PACKS: TrendPackDefinition[] = [
       "stateful memory",
       "context compaction",
       "memory summarization loop",
+    ],
+  },
+  {
+    id: "ev_battery_cell_chemistry",
+    groupId: "ev_energy_sdv",
+    groupLabel: "EV/Battery & SDV",
+    label: "Battery Cell Chemistry & BESS",
+    keywords: [
+      "lfp battery",
+      "lfp enclosures",
+      "solid-state battery",
+      "800v fast-charging",
+      "4c charging",
+      "5c charging",
+      "cell chemistry",
+      "utility bess",
+      "grid battery storage",
+      "thermal runaway diagnostics",
+      "shenxing",
+    ],
+  },
+  {
+    id: "ev_megawatt_charging_grid",
+    groupId: "ev_energy_sdv",
+    groupLabel: "EV/Battery & SDV",
+    label: "Megawatt Charging & Grid",
+    keywords: [
+      "megawatt charging",
+      "megawatt flash charging",
+      "1000kw",
+      "ultra-fast dc charging",
+      "liquid-cooled dispensers",
+      "nacs corridor",
+      "v2g bidirectional",
+    ],
+  },
+  {
+    id: "sdv_zonal_ota_software",
+    groupId: "ev_energy_sdv",
+    groupLabel: "EV/Battery & SDV",
+    label: "SDV Zonal & OTA Software",
+    keywords: [
+      "software-defined vehicle",
+      "zonal architecture",
+      "ota vehicle software",
+      "over-the-air updates",
+      "automotive middleware",
+      "sdv consolidation",
     ],
   },
   {
@@ -345,13 +431,17 @@ export function listTrendPacks() {
   }));
 }
 
+export function resolveKnownTermPackId(rawValue: string): string | null {
+  return PACK_LOOKUP.get(normalizeToken(rawValue)) ?? null;
+}
+
 function resolveTermPackIds(rawTermPacks: string[]): string[] {
   if (!rawTermPacks.length) {
     return TREND_PACKS.map((pack) => pack.id);
   }
   const seen = new Set<string>();
   for (const value of rawTermPacks) {
-    const mapped = PACK_LOOKUP.get(normalizeToken(value));
+    const mapped = resolveKnownTermPackId(value);
     if (mapped) seen.add(mapped);
   }
   return [...seen];

@@ -177,6 +177,84 @@ describe("DEN-13 [LOG-REL-002] source-specific signal thresholds and term-pack c
       }),
     ).toThrowError(expect.objectContaining({ code: "KEYWORD_LIST_TOO_LARGE" }));
 
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        includeKeywords: [{ bad: true }],
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_SIGNAL_KEYWORD" }));
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        includeKeywords: 42,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_SIGNAL_KEYWORD" }));
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        includeKeywords: ["x".repeat(SIGNAL_CALIBRATION_LIMITS.maxKeywordLength + 1)],
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_SIGNAL_KEYWORD" }));
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        termPacks: [123],
+      }),
+    ).toThrowError(expect.objectContaining({ code: "UNKNOWN_TERM_PACK" }));
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        termPacks: 123,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "UNKNOWN_TERM_PACK" }));
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig({
+        minSignalScore: true,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_SIGNAL_THRESHOLD" }));
+
+    const csvParsed = validateAndCalibrateSourceSignalConfig(
+      {
+        includeKeywords: "fsd, cybercab",
+        excludeKeywords: "giveaway, merch",
+        termPacks: "tesla_actually_smart_summon, tesla_zero_intervention_commute",
+        minSignalScore: 1.5,
+      },
+      { allowEmptyTermPacksAsAll: false },
+    );
+    expect(csvParsed.termPacks).toEqual(["tesla_actually_smart_summon", "tesla_zero_intervention_commute"]);
+
+    const emptyAllowedFalse = validateAndCalibrateSourceSignalConfig({}, { allowEmptyTermPacksAsAll: false });
+    expect(emptyAllowedFalse.termPacks).toEqual([]);
+
+    expect(() =>
+      evaluateSignalCalibrationFixtures({
+        fixtures: {
+          version: 1,
+          cases: [
+            {
+              id: "missing-source",
+              sourceName: "NonExistentCatalogSource",
+              title: "Test",
+              expectedAccepted: true,
+              expectedTopic: Topic.EV,
+            },
+          ],
+        },
+        catalog: NEWS_SOURCE_CATALOG,
+        classifyTopicFn: classifyTopic,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_SIGNAL_CONFIG" }));
+
+    const emptyReport = evaluateSignalCalibrationFixtures({
+      fixtures: { version: 1, cases: [] },
+      catalog: NEWS_SOURCE_CATALOG,
+      classifyTopicFn: classifyTopic,
+    });
+    expect(emptyReport.falseNegativeRate).toBe(0);
+    expect(emptyReport.falsePositiveRate).toBe(0);
+    expect(emptyReport.topicPrecision).toBe(1);
+
     // Catalog validator also enforces signal config validity on every catalog entry
     const baseSource = NEWS_SOURCE_CATALOG[0];
     expect(() =>

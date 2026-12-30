@@ -8,7 +8,8 @@ import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
 import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
-import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
+import { validateAndCalibrateSourceSignalConfig } from "../services/signalCalibration.js";
+import { evaluate2026Signal, listTrendPacks } from "../services/taxonomy.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { computeSimhash, localEmbedding } from "../utils/text.js";
 import { normalizeUrl } from "../utils/url.js";
@@ -197,6 +198,7 @@ export function createSourcesRouter() {
           : {};
       const config = { ...baseConfig, ...patchConfig };
       if (config) assertNoSecretsInJson(config, "config");
+      const signalConfig = validateAndCalibrateSourceSignalConfig(config);
 
       const previewLimit = Math.max(1, Math.min(Number(body.limit ?? 25), 100));
 
@@ -213,7 +215,6 @@ export function createSourcesRouter() {
         connectorResult = { records: [], warnings: [], errors: [`Unsupported sourceType: ${sourceType}`] };
       }
 
-      const signalConfig = parseSourceSignalConfig(config);
       const enrichedItems = connectorResult.records.map((record) => {
         const signal = evaluate2026Signal(
           {
@@ -271,7 +272,10 @@ export function createSourcesRouter() {
       }
 
       const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
-      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      if (payload.config !== undefined && payload.config !== null) {
+        assertNoSecretsInJson(payload.config, "config");
+        validateAndCalibrateSourceSignalConfig(payload.config);
+      }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
 
       const created = await SourceModel.create({
@@ -300,7 +304,10 @@ export function createSourcesRouter() {
       }
 
       const payload = request.body as any;
-      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      if (payload.config !== undefined && payload.config !== null) {
+        assertNoSecretsInJson(payload.config, "config");
+        validateAndCalibrateSourceSignalConfig(payload.config);
+      }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
       const priority =
         payload.priority !== undefined

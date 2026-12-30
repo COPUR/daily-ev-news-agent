@@ -56,7 +56,7 @@ function loadFixtures(): SignalCalibrationFixtureSet {
   return JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8")) as SignalCalibrationFixtureSet;
 }
 
-Given("the repository COPUR/daily-ev-news-agent at main", function () {
+Given(/^the repository COPUR\/daily-ev-news-agent at main$/, function () {
   const state = getState(this as DenAcceptanceWorld);
   state.fixtures = loadFixtures();
   assert.equal(state.fixtures.version, 1);
