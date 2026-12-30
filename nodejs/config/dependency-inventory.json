@@ -39,15 +39,17 @@
       "name": "@opentelemetry/api",
       "owner": "platform-observability",
       "usage": [
-        "src/utils/logger.ts"
+        "src/utils/logger.ts",
+        "src/infrastructure/observability/pipelineRunTracing.ts",
+        "src/infrastructure/observability/otelCollectorSelection.ts"
       ],
-      "rationale": "Vendor-neutral active span context for structured trace-log correlation."
+      "rationale": "Vendor-neutral active span context and correlation attributes across pipeline, outbox, and AI harness ledger."
     },
     {
       "name": "@opentelemetry/auto-instrumentations-node",
       "owner": "platform-observability",
       "usage": [
-        "src/infrastructure/observability/instrumentation.ts"
+        "src/infrastructure/observability/otelCollectorSelection.ts"
       ],
       "rationale": "OpenTelemetry instrumentation for inbound HTTP and approved infrastructure adapters; prompt capture is explicitly disabled."
     },
@@ -55,17 +57,17 @@
       "name": "@opentelemetry/exporter-trace-otlp-http",
       "owner": "platform-observability",
       "usage": [
-        "src/infrastructure/observability/instrumentation.ts"
+        "src/infrastructure/observability/otelCollectorSelection.ts"
       ],
-      "rationale": "OTLP/HTTP trace export to the cluster OpenTelemetry Collector."
+      "rationale": "OTLP/HTTP trace export to the selected OpenTelemetry Collector -> Grafana Tempo boundary."
     },
     {
       "name": "@opentelemetry/sdk-node",
       "owner": "platform-observability",
       "usage": [
-        "src/infrastructure/observability/instrumentation.ts"
+        "src/infrastructure/observability/otelCollectorSelection.ts"
       ],
-      "rationale": "OpenTelemetry Node SDK lifecycle and context propagation."
+      "rationale": "OpenTelemetry Node SDK lifecycle and W3C tracecontext propagation."
     },
     {
       "name": "@simplewebauthn/server",

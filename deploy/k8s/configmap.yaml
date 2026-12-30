@@ -28,6 +28,15 @@ data:
   APP_TRUST_PROXY_CIDRS_CSV: "REPLACE_WITH_EXACT_INGRESS_PROXY_CIDR"
   CORS_ALLOWED_ORIGINS_CSV: "REPLACE_WITH_DEPLOYED_DPOP_SPA_HTTPS_ORIGIN"
   LOG_LEVEL: "info"
+  OTEL_COLLECTOR_PROFILE: "otel-collector-tempo"
+  OTEL_TRACE_BACKEND: "grafana-tempo"
+  OTEL_SERVICE_NAME: "daily-ev-news-agent"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "https://otel-collector.observability-agents.svc.cluster.local:4318"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+  OTEL_TRACES_SAMPLER: "parentbased_traceidratio"
+  OTEL_TRACES_SAMPLER_ARG: "0.25"
+  OTEL_PROPAGATORS: "tracecontext,baggage"
+  OTEL_RESOURCE_ATTRIBUTES: "service.namespace=daily-ev-news,deployment.environment.name=production"
   # Production configuration changes are deployment/rollout operations. This
   # path is deliberately on the read-only image and no writable mount is
   # attached. Controlled local overlays may replace both settings explicitly.

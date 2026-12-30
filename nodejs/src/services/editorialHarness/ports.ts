@@ -13,6 +13,8 @@ export type StartAiHarnessRunInput = {
   pipelineRunId?: string | null;
   articleId?: string | null;
   correlationId: string;
+  traceId?: string | null;
+  spanId?: string | null;
   provider: string;
   model?: string | null;
   inputSha256: string;

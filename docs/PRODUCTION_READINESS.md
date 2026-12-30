@@ -10,8 +10,9 @@
 - Newsletter authorization and per-item X publication remain human approval
   points with the existing dedupe and delivery safeguards.
 - Editorial harness runs are default-off, tool-free, redacted, ledgered,
-  circuit-broken after repeated provider failures, and observable through
-  dashboard metrics.
+  circuit-broken after repeated provider failures, observable through dashboard
+  metrics, and correlated with pipeline and outbox traces via the selected
+  OpenTelemetry Collector + Grafana Tempo boundary (`ADR-0023`).
 - Public readiness coalesces concurrent probes, requires a writable MongoDB
   primary, and observes the durable broker lifecycle under a bounded response
   deadline. Production requires an authenticated TLS RabbitMQ path.
@@ -35,7 +36,6 @@ environment decision and evidence outside this repository:
 | Backlog | Required cutover | Completion evidence |
 | --- | --- | --- |
 | HARN-008 | Product decision to expose a shadow recommendation in review without making it an authorization input. | Editorial acceptance test and signed workflow decision. |
-| HARN-009 | Select and operate an OpenTelemetry collector and trace backend. | Exported traces correlated with ledger IDs in the selected backend. |
 | REL-001 | Replace the local single-node `rs0` profile with a production MongoDB replica set before a multi-pod worker. | Restored backup, migration rehearsal, primary failover, and multi-replica failure drill. |
 | REL-002 | Enable MongoDB TLS/authentication and least-privilege workload/backup identities. | Rotation and denied-access tests pass without a shared admin credential. |
 | REL-003 | Establish retained snapshot/PITR and isolated restore rehearsals. | RPO/RTO, checksum, restore, and reconciliation evidence pass. |

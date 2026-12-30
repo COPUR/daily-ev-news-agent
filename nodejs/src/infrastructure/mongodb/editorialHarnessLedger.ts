@@ -40,6 +40,8 @@ export class MongooseEditorialHarnessLedger implements EditorialHarnessLedgerPor
       pipelineRunId: normalizedText(input.pipelineRunId, 160),
       articleId: input.articleId ?? null,
       correlationId: normalizedText(input.correlationId, 160) || "unknown",
+      traceId: normalizedText(input.traceId, 128),
+      spanId: normalizedText(input.spanId, 64),
       provider: normalizedText(input.provider, 120),
       model: normalizedText(input.model, 240),
       inputSha256: normalizedText(input.inputSha256, 128) || "unknown",

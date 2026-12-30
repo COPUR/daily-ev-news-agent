@@ -7,7 +7,7 @@ import {
 } from "../llmGateway/index.js";
 import { containsPublishingSecret, redactPublishingData } from "../newsPublishing/guardrails.js";
 import {
-  EDITORIAL_RECOMMENDATION_TASK_ID,
+   EDITORIAL_RECOMMENDATION_TASK_ID,
   EDITORIAL_RECOMMENDATION_TASK_VERSION,
   editorialRecommendationSchema,
   type EditorialRecommendation,
@@ -15,6 +15,7 @@ import {
   type EditorialRecommendationResult,
 } from "./contracts.js";
 import type { EditorialHarnessLedgerPort } from "./ports.js";
+import { withEditorialHarnessTrace } from "../../infrastructure/observability/otelCollectorSelection.js";
 
 const SENSITIVE_QUERY_KEY_RE = /(token|secret|signature|credential|password|api[_-]?key|access[_-]?key)/i;
 const URL_LITERAL_RE = /https?:\/\/[^\s"'<>]+/gi;
@@ -194,126 +195,146 @@ export class EditorialRecommendationService {
     const injectionSignals = sourceInjectionSignals({ title, summary });
     const evidence = { articleId: input.articleId, title, summary, sourceUrl, topic, language: input.language, injectionSignals };
     const inputSha256 = sha256(evidence);
-    const run = this.ledger
-      ? await this.ledger.startRun({
-          taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
-          taskVersion: EDITORIAL_RECOMMENDATION_TASK_VERSION,
-          policyVersion: llmPolicyVersion(),
-          pipelineRunId: input.pipelineRunId,
-          articleId: input.articleId,
-          correlationId: String(input.correlationId || input.pipelineRunId || `article:${input.articleId}`),
-          provider: this.options.provider,
-          model: this.options.model,
-          inputSha256,
-          inputPreview: redactedPreview(evidence),
-          metadata: { sourceInjectionSignals: injectionSignals, toolMode: "none" },
-        })
-      : null;
-    let nextSequence = 1;
-    const appendStep = async (inputStep: Omit<Parameters<EditorialHarnessLedgerPort["appendStep"]>[0], "runId" | "sequence">) => {
-      if (!run || !this.ledger) return;
-      const sequence = nextSequence;
-      nextSequence += 1;
-      await this.ledger.appendStep({ runId: run.id, sequence, ...inputStep });
-    };
+    const correlationId = String(input.correlationId || input.pipelineRunId || `article:${input.articleId}`);
 
-    try {
-      await appendStep({
-        name: "context.assembled",
-        status: "completed",
-        outputSha256: inputSha256,
-        preview: redactedPreview({ articleId: input.articleId, sourceUrl, injectionSignals }),
-      });
-      const response = await this.gateway.executeTask({
-        provider: this.options.provider,
-        model: this.options.model,
-        endpointUrl: this.options.endpointUrl,
-        timeoutMs: this.options.timeoutMs,
-        temperature: 0.1,
-        maxTokens: 420,
-        task: {
-          id: EDITORIAL_RECOMMENDATION_TASK_ID,
-          toolMode: "none",
-        },
-        messages: [
-          {
-            role: "system",
-            content: "You are a guarded EV-news editorial recommendation service. Source fidelity and the output contract are mandatory.",
-          },
-          {
-            role: "user",
-            content: buildEvidenceMessage({
-              title,
-              summary,
-              sourceUrl,
-              topic,
-              language: input.language,
-              injectionSignals,
-            }),
-          },
-        ],
-      });
-      const responseSha256 = sha256(response.content);
-      await appendStep({
-        name: "llm.completed",
-        status: "completed",
-        outputSha256: responseSha256,
-        durationMs: response.durationMs,
-        preview: redactedPreview({ provider: response.provider, model: response.model, content: response.content }),
-      });
-      const recommendation = parseAndValidateEditorialRecommendation(response.content, sourceUrl, `${title}\n${summary}`);
-      const outputSha256 = sha256(recommendation);
-      await appendStep({
-        name: "output.validated",
-        status: "completed",
-        inputSha256: responseSha256,
-        outputSha256,
-        preview: redactedPreview(recommendation),
-      });
-      if (run && this.ledger) {
-        await this.ledger.completeRun({
-          runId: run.id,
-          durationMs: Math.max(0, Date.now() - run.startedAt.getTime()),
-          provider: response.provider,
-          model: response.model,
-          outputSha256,
-          outputPreview: redactedPreview(recommendation),
-          metadata: { sourceInjectionSignals: injectionSignals, toolMode: response.task.toolMode },
-        });
-      }
-      return {
-        recommendation,
+    return withEditorialHarnessTrace(
+      {
         taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
         taskVersion: EDITORIAL_RECOMMENDATION_TASK_VERSION,
-        sourceUrl,
-        sourceInjectionSignals: injectionSignals,
-        provider: response.provider,
-        model: response.model,
-        durationMs: response.durationMs,
-        policyAudit: response.policyAudit ?? null,
-      };
-    } catch (error) {
-      if (run && this.ledger) {
-        const failure = failureDetails(error);
+        correlationId,
+        pipelineRunId: input.pipelineRunId,
+        provider: this.options.provider,
+      },
+      async (traceControl) => {
+        const run = this.ledger
+          ? await this.ledger.startRun({
+              taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+              taskVersion: EDITORIAL_RECOMMENDATION_TASK_VERSION,
+              policyVersion: llmPolicyVersion(),
+              pipelineRunId: input.pipelineRunId,
+              articleId: input.articleId,
+              correlationId,
+              traceId: traceControl.traceId,
+              spanId: traceControl.spanId,
+              provider: this.options.provider,
+              model: this.options.model,
+              inputSha256,
+              inputPreview: redactedPreview(evidence),
+              metadata: { sourceInjectionSignals: injectionSignals, toolMode: "none" },
+            })
+          : null;
+        if (run) {
+          traceControl.setLedgerId(run.id);
+        }
+        let nextSequence = 1;
+        const appendStep = async (inputStep: Omit<Parameters<EditorialHarnessLedgerPort["appendStep"]>[0], "runId" | "sequence">) => {
+          if (!run || !this.ledger) return;
+          const sequence = nextSequence;
+          nextSequence += 1;
+          await this.ledger.appendStep({ runId: run.id, sequence, ...inputStep });
+        };
+
         try {
           await appendStep({
-            name: "run.terminated",
-            status: failure.status,
-            errorCode: failure.code,
-            errorMessage: failure.message,
+            name: "context.assembled",
+            status: "completed",
+            outputSha256: inputSha256,
+            preview: redactedPreview({ articleId: input.articleId, sourceUrl, injectionSignals }),
           });
-          await this.ledger.failRun({
-            runId: run.id,
-            status: failure.status,
-            durationMs: Math.max(0, Date.now() - run.startedAt.getTime()),
-            errorCode: failure.code,
-            errorMessage: failure.message,
+          const response = await this.gateway.executeTask({
+            provider: this.options.provider,
+            model: this.options.model,
+            endpointUrl: this.options.endpointUrl,
+            timeoutMs: this.options.timeoutMs,
+            temperature: 0.1,
+            maxTokens: 420,
+            task: {
+              id: EDITORIAL_RECOMMENDATION_TASK_ID,
+              toolMode: "none",
+            },
+            messages: [
+              {
+                role: "system",
+                content: "You are a guarded EV-news editorial recommendation service. Source fidelity and the output contract are mandatory.",
+              },
+              {
+                role: "user",
+                content: buildEvidenceMessage({
+                  title,
+                  summary,
+                  sourceUrl,
+                  topic,
+                  language: input.language,
+                  injectionSignals,
+                }),
+              },
+            ],
           });
-        } catch {
-          // Preserve the original model or validation failure if ledger finalization is unavailable.
+          const responseSha256 = sha256(response.content);
+          await appendStep({
+            name: "llm.completed",
+            status: "completed",
+            outputSha256: responseSha256,
+            durationMs: response.durationMs,
+            preview: redactedPreview({ provider: response.provider, model: response.model, content: response.content }),
+          });
+          const recommendation = parseAndValidateEditorialRecommendation(response.content, sourceUrl, `${title}\n${summary}`);
+          const outputSha256 = sha256(recommendation);
+          await appendStep({
+            name: "output.validated",
+            status: "completed",
+            inputSha256: responseSha256,
+            outputSha256,
+            preview: redactedPreview(recommendation),
+          });
+          if (run && this.ledger) {
+            await this.ledger.completeRun({
+              runId: run.id,
+              durationMs: Math.max(0, Date.now() - run.startedAt.getTime()),
+              provider: response.provider,
+              model: response.model,
+              outputSha256,
+              outputPreview: redactedPreview(recommendation),
+              metadata: { sourceInjectionSignals: injectionSignals, toolMode: response.task.toolMode },
+            });
+          }
+          traceControl.setOutcomeStatus("completed");
+          return {
+            recommendation,
+            taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+            taskVersion: EDITORIAL_RECOMMENDATION_TASK_VERSION,
+            sourceUrl,
+            sourceInjectionSignals: injectionSignals,
+            provider: response.provider,
+            model: response.model,
+            durationMs: response.durationMs,
+            policyAudit: response.policyAudit ?? null,
+          };
+        } catch (error) {
+          const failure = failureDetails(error);
+          traceControl.setOutcomeStatus(failure.status, failure.code);
+          if (run && this.ledger) {
+            try {
+              await appendStep({
+                name: "run.terminated",
+                status: failure.status,
+                errorCode: failure.code,
+                errorMessage: failure.message,
+              });
+              await this.ledger.failRun({
+                runId: run.id,
+                status: failure.status,
+                durationMs: Math.max(0, Date.now() - run.startedAt.getTime()),
+                errorCode: failure.code,
+                errorMessage: failure.message,
+              });
+            } catch {
+              // Preserve the original model or validation failure if ledger finalization is unavailable.
+            }
+          }
+          throw error;
         }
-      }
-      throw error;
-    }
+      },
+    );
   }
 }

@@ -1,5 +1,6 @@
 import net from "node:net";
 import { validateHaMongoUri } from "../infrastructure/mongodb/haTopology.js";
+import { validateOtelCollectorBackendSelection } from "../infrastructure/observability/otelCollectorSelection.js";
 import {
   normalizeIssuerBoundJwksUri,
   normalizeOAuthPublicOrigin,
@@ -8,6 +9,15 @@ import {
 
 type RuntimeSecurityConfiguration = {
   NODE_ENV: string;
+  OTEL_COLLECTOR_PROFILE?: string;
+  OTEL_TRACE_BACKEND?: string;
+  OTEL_SERVICE_NAME?: string;
+  OTEL_EXPORTER_OTLP_ENDPOINT?: string;
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT?: string;
+  OTEL_EXPORTER_OTLP_PROTOCOL?: string;
+  OTEL_TRACES_SAMPLER?: string;
+  OTEL_TRACES_SAMPLER_ARG?: string | number;
+  OTEL_SDK_DISABLED?: string | boolean;
   AUTH_MODE?: string;
   APP_PORT?: number;
   INTERNAL_METRICS_ENABLED?: boolean;
@@ -311,6 +321,22 @@ export function productionSecurityConfigurationErrors(config: RuntimeSecurityCon
   const masterKey = String(config.RUNTIME_SECRETS_MASTER_KEY || "");
   if (masterKey && (Buffer.byteLength(masterKey, "utf8") < 32 || hasDeploymentPlaceholder(masterKey))) {
     errors.push("RUNTIME_SECRETS_MASTER_KEY must contain at least 32 non-placeholder bytes");
+  }
+  try {
+    validateOtelCollectorBackendSelection({
+      NODE_ENV: config.NODE_ENV,
+      OTEL_COLLECTOR_PROFILE: config.OTEL_COLLECTOR_PROFILE,
+      OTEL_TRACE_BACKEND: config.OTEL_TRACE_BACKEND,
+      OTEL_SERVICE_NAME: config.OTEL_SERVICE_NAME,
+      OTEL_EXPORTER_OTLP_ENDPOINT: config.OTEL_EXPORTER_OTLP_ENDPOINT,
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: config.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+      OTEL_EXPORTER_OTLP_PROTOCOL: config.OTEL_EXPORTER_OTLP_PROTOCOL,
+      OTEL_TRACES_SAMPLER: config.OTEL_TRACES_SAMPLER,
+      OTEL_TRACES_SAMPLER_ARG: config.OTEL_TRACES_SAMPLER_ARG == null ? undefined : String(config.OTEL_TRACES_SAMPLER_ARG),
+      OTEL_SDK_DISABLED: config.OTEL_SDK_DISABLED == null ? undefined : String(config.OTEL_SDK_DISABLED),
+    });
+  } catch (error) {
+    errors.push(String(error instanceof Error ? error.message : error));
   }
   return errors;
 }

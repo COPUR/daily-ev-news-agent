@@ -658,7 +658,7 @@ export async function runPipeline(options?: RunPipelineOptions): Promise<Pipelin
   const runId = options?.runId || crypto.randomUUID();
   const trigger = options?.trigger || RunTrigger.manual;
   return withPipelineRunTrace(
-    { runId, trigger },
+    { runId, trigger, correlationId: runId },
     () => runPipelineExecution({ ...options, runId, trigger }),
   );
 }
@@ -670,7 +670,7 @@ export async function runPipelineWithAcceptance(
   const runId = options.runId || crypto.randomUUID();
   const trigger = options.trigger || RunTrigger.manual;
   return withPipelineRunTrace(
-    { runId, trigger },
+    { runId, trigger, correlationId: runId },
     () => runPipelineExecution({ ...options, runId, trigger, onAccepted }),
   );
 }
@@ -728,7 +728,7 @@ export async function startPipelineRunAsync(options?: RunPipelineOptions): Promi
   });
 
   const execution = withPipelineRunTrace(
-    { runId, trigger },
+    { runId, trigger, correlationId: runId },
     () => runPipelineExecution({
       ...options,
       runId,

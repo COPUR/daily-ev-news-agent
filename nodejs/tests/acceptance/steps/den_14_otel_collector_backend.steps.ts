@@ -130,7 +130,7 @@ function getState(world: DenAcceptanceWorld): Den14WorldState {
   return created;
 }
 
-Given("the repository COPUR/daily-ev-news-agent at main", function () {
+Given(/^the repository COPUR\/daily-ev-news-agent at main$/, function () {
   const state = getState(this as DenAcceptanceWorld);
   const collectorValuesPath = path.join(REPO_ROOT, "k8s", "observability", "values", "otel-collector.yaml");
   assert.ok(fs.existsSync(collectorValuesPath), "Expected k8s/observability/values/otel-collector.yaml to exist");
@@ -138,7 +138,7 @@ Given("the repository COPUR/daily-ev-news-agent at main", function () {
 });
 
 When(
-  'the change for "[HARN-009] Select OpenTelemetry collector/backend" is applied',
+  /^the change for "\[HARN-009\] Select OpenTelemetry collector\/backend" is applied$/,
   async function () {
     const state = getState(this as DenAcceptanceWorld);
     await resetTelemetryRuntimeForTest();
@@ -304,7 +304,7 @@ Then("the acceptance checks for DEN-14 pass and a pull request to main is opened
 });
 
 Given(
-  'an input that violates the rules of "[HARN-009] Select OpenTelemetry collector/backend"',
+  /^an input that violates the rules of "\[HARN-009\] Select OpenTelemetry collector\/backend"$/,
   async function () {
     const state = getState(this as DenAcceptanceWorld);
     await resetTelemetryRuntimeForTest();

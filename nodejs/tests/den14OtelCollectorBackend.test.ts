@@ -274,7 +274,7 @@ describe("DEN-14 / HARN-009 OpenTelemetry collector & backend selection and trac
       };
 
       let propagatedHeaders: Record<string, string> = {};
-      await withPipelineRunTrace({ runId: "pipe-run-777", trigger: "scheduled" }, async () => {
+      await withPipelineRunTrace({ runId: "pipe-run-777", trigger: "scheduled", correlationId: "pipe-run-777" }, async () => {
         await withOutboxDispatchTrace(
           {
             eventId: "outbox-evt-777",
