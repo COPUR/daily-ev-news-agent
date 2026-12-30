@@ -137,6 +137,22 @@ describe("DEN-198 EV news feed freshness SLA concurrency guard", () => {
 
       await expect(
         service.evaluateAndSelectFreshDigest({
+          digestId: "   ",
+          actorRole: "ingestion-worker",
+          workerId: "w-1",
+          articles: [
+            {
+              articleId: "a1",
+              title: "Fresh",
+              sourceUrl: "https://electrek.co/fresh",
+              publishedAt: "2026-12-30T12:00:00.000Z",
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "EMPTY_DIGEST" });
+
+      await expect(
+        service.evaluateAndSelectFreshDigest({
           digestId: "d-empty",
           actorRole: "ingestion-worker",
           workerId: "w-1",
@@ -323,11 +339,19 @@ describe("DEN-198 EV news feed freshness SLA concurrency guard", () => {
       });
       expect(lease2.fencingToken).toBeGreaterThan(lease1.fencingToken);
 
-      await service.releaseDigestLease({
+      const released = await service.releaseDigestLease({
         digestId: "digest-lease-1",
         workerId: "worker-b",
         fencingToken: lease2.fencingToken,
       });
+      expect(released).toBe(true);
+
+      const releasedAgain = await service.releaseDigestLease({
+        digestId: "digest-lease-1",
+        workerId: "worker-b",
+        fencingToken: lease2.fencingToken,
+      });
+      expect(releasedAgain).toBe(false);
     });
 
     it("rejects stale expectedVersion and stale fencingToken without corrupting committed state", async () => {
@@ -500,6 +524,23 @@ describe("DEN-198 EV news feed freshness SLA concurrency guard", () => {
           },
         }),
       ).rejects.toMatchObject({ code: "CONCURRENCY_RETRIES_EXHAUSTED" });
+
+      // Non-conflict error is rethrown immediately without retrying
+      await expect(
+        service.updateDigestWithCasRetry({
+          digestId: "digest-cas",
+          actorRole: "ingestion-worker",
+          workerId: "stale-submitter",
+          buildArticles: () => [
+            {
+              articleId: "too-old",
+              title: "Stale Story",
+              sourceUrl: "https://electrek.co/too-old",
+              publishedAt: "2026-12-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "STALE_ARTICLE" });
     });
   });
 
