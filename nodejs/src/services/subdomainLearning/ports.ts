@@ -1,6 +1,7 @@
 import type {
   LearningLoopRunResult,
   LearningPlatform,
+  QuarantinedEngagementSample,
   SubdomainLearningOutboxEvent,
   SubdomainWeightSnapshot,
 } from "./types.js";
@@ -14,6 +15,8 @@ export interface SubdomainLearningRepositoryPort {
   saveRunResult(result: LearningLoopRunResult): Promise<void>;
   findRollbackByIdempotencyKey(idempotencyKey: string): Promise<SubdomainWeightSnapshot | null>;
   saveRollbackResult(idempotencyKey: string, snapshot: SubdomainWeightSnapshot): Promise<void>;
+  saveQuarantinedSamples(records: QuarantinedEngagementSample[]): Promise<void>;
+  listQuarantinedSamples(platform: LearningPlatform): Promise<QuarantinedEngagementSample[]>;
 }
 
 export interface SubdomainLearningOutboxPort {

@@ -3,6 +3,7 @@ import {
   buildSubdomainLearningOutboxEvent,
   computeProposedDeltas,
   createSeedSnapshot,
+  filterAnomalousEngagementSamples,
   SubdomainLearningError,
 } from "./domain.js";
 import type {
@@ -99,13 +100,54 @@ export class SubdomainLearningService {
     }
 
     const { snapshot: active, persisted } = await this.getCurrentOrSeed(platform);
+    const now = this.currentDate();
+    const { accepted, quarantined } = filterAnomalousEngagementSamples(command.samples, {
+      runId,
+      platform,
+      now,
+    });
+
+    if (quarantined.length > 0) {
+      await this.repo.saveQuarantinedSamples(quarantined);
+      await this.outbox.append(
+        buildSubdomainLearningOutboxEvent(
+          "news.subdomain.metrics_quarantined.v1",
+          `${platform}:${runId}`,
+          {
+            runId,
+            platform,
+            quarantinedCount: quarantined.length,
+            subdomains: quarantined.map((q) => q.subdomain),
+            reason: quarantined[0].reason,
+            retainedVersion: active.version,
+          },
+          now,
+        ),
+      );
+    }
+
+    if (accepted.length === 0 && quarantined.length > 0) {
+      const result: LearningLoopRunResult = {
+        runId,
+        idempotencyKey,
+        platform,
+        dryRun: command.dryRun ?? true,
+        applied: false,
+        deltas: [],
+        quarantinedSamples: quarantined,
+        snapshot: active,
+        createdAt: now.toISOString(),
+      };
+      await this.repo.saveRunResult(result);
+      return result;
+    }
+
     const { deltas, nextWeights } = computeProposedDeltas(
       active.weights,
       platform,
-      command.samples,
+      accepted,
     );
     const dryRun = command.dryRun ?? true;
-    const now = this.currentDate();
 
     if (dryRun) {
       const previewSnapshot: SubdomainWeightSnapshot = {
@@ -121,6 +163,7 @@ export class SubdomainLearningService {
         dryRun: true,
         applied: false,
         deltas,
+        quarantinedSamples: quarantined,
         snapshot: previewSnapshot,
         createdAt: now.toISOString(),
       };
@@ -164,6 +207,7 @@ export class SubdomainLearningService {
       dryRun: false,
       applied: true,
       deltas,
+      quarantinedSamples: quarantined,
       snapshot: nextSnapshot,
       createdAt: now.toISOString(),
     };
