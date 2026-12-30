@@ -91,7 +91,9 @@ export function createInMemoryRssCircuitBreakerPorts() {
     async saveTrippedEndpoint(record) {
       if (isolated.length >= RSS_CIRCUIT_BREAKER_DEFAULTS.maxIsolationRecords) {
         const removed = isolated.shift();
-        if (removed) isolatedSet.delete(removed.endpointUrl);
+        if (removed && !isolated.some((entry) => entry.endpointUrl === removed.endpointUrl)) {
+          isolatedSet.delete(removed.endpointUrl);
+        }
       }
       isolated.push(structuredClone(record));
       isolatedSet.add(record.endpointUrl);
@@ -120,6 +122,15 @@ export function createInMemoryRssCircuitBreakerPorts() {
   };
 }
 
+function isHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export class RssFeedCircuitBreaker {
   private readonly failureThreshold: number;
   private readonly consecutive5xxByEndpoint = new Map<string, number>();
@@ -145,25 +156,37 @@ export class RssFeedCircuitBreaker {
 
   private async tryBackupFeeds(
     input: RssCircuitIngestionInput,
+    sourceId: string,
+    primaryUrl: string,
     consecutive5xxCount: number,
   ): Promise<RssCircuitIngestionResult> {
-    for (const backupUrl of input.backupUrls) {
-      const res = await input.fetchFeed(backupUrl);
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        return {
-          sourceId: input.sourceId,
-          usedFeedUrl: backupUrl,
-          statusCode: res.statusCode,
-          items: res.items,
-          routedToBackup: true,
-          circuitTripped: true,
-          consecutive5xxCount,
-        };
+    const seen = new Set<string>([primaryUrl]);
+    for (const rawBackupUrl of input.backupUrls) {
+      const backupUrl = String(rawBackupUrl ?? "").trim();
+      if (!backupUrl || seen.has(backupUrl) || !isHttpUrl(backupUrl)) {
+        continue;
+      }
+      seen.add(backupUrl);
+      try {
+        const res = await input.fetchFeed(backupUrl);
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          return {
+            sourceId,
+            usedFeedUrl: backupUrl,
+            statusCode: res.statusCode,
+            items: res.items,
+            routedToBackup: true,
+            circuitTripped: true,
+            consecutive5xxCount,
+          };
+        }
+      } catch {
+        continue;
       }
     }
     return {
-      sourceId: input.sourceId,
-      usedFeedUrl: input.primaryUrl,
+      sourceId,
+      usedFeedUrl: primaryUrl,
       statusCode: 503,
       items: [],
       routedToBackup: false,
@@ -173,23 +196,32 @@ export class RssFeedCircuitBreaker {
   }
 
   async ingestWithFailover(input: RssCircuitIngestionInput): Promise<RssCircuitIngestionResult> {
-    const alreadyTripped = await this.isolation.isEndpointTripped(input.primaryUrl);
-    if (alreadyTripped) {
-      const count = this.consecutive5xxByEndpoint.get(input.primaryUrl) ?? this.failureThreshold;
-      return this.tryBackupFeeds(input, count);
+    const sourceId = String(input.sourceId ?? "").trim();
+    if (!sourceId) {
+      throw new Error("sourceId must be a non-empty string.");
+    }
+    const primaryUrl = String(input.primaryUrl ?? "").trim();
+    if (!primaryUrl || !isHttpUrl(primaryUrl)) {
+      throw new Error("primaryUrl must be a valid HTTP or HTTPS URL.");
     }
 
-    const primaryRes = await input.fetchFeed(input.primaryUrl);
+    const alreadyTripped = await this.isolation.isEndpointTripped(primaryUrl);
+    if (alreadyTripped) {
+      const count = this.consecutive5xxByEndpoint.get(primaryUrl) ?? this.failureThreshold;
+      return this.tryBackupFeeds(input, sourceId, primaryUrl, count);
+    }
+
+    const primaryRes = await input.fetchFeed(primaryUrl);
     if (primaryRes.statusCode >= 500 && primaryRes.statusCode <= 599) {
-      const nextCount = (this.consecutive5xxByEndpoint.get(input.primaryUrl) ?? 0) + 1;
-      this.consecutive5xxByEndpoint.set(input.primaryUrl, nextCount);
+      const nextCount = (this.consecutive5xxByEndpoint.get(primaryUrl) ?? 0) + 1;
+      this.consecutive5xxByEndpoint.set(primaryUrl, nextCount);
 
       if (nextCount >= this.failureThreshold) {
         const now = this.currentDate();
         const record: TrippedFeedEndpointRecord = {
           id: crypto.randomUUID(),
-          sourceId: input.sourceId,
-          endpointUrl: input.primaryUrl,
+          sourceId,
+          endpointUrl: primaryUrl,
           consecutive5xxCount: nextCount,
           lastStatusCode: primaryRes.statusCode,
           reason: RSS_CIRCUIT_BREAKER_TRIPPED_REASON,
@@ -201,24 +233,24 @@ export class RssFeedCircuitBreaker {
           id: crypto.randomUUID(),
           source: "/den/services/connectors/rss-circuit-breaker",
           type: RSS_CIRCUIT_BREAKER_EVENT_TYPE,
-          subject: `${input.sourceId}:${input.primaryUrl}`,
+          subject: `${sourceId}:${primaryUrl}`,
           time: now.toISOString(),
           datacontenttype: "application/json",
           data: {
-            sourceId: input.sourceId,
-            endpointUrl: input.primaryUrl,
+            sourceId,
+            endpointUrl: primaryUrl,
             consecutive5xxCount: nextCount,
             lastStatusCode: primaryRes.statusCode,
             reason: RSS_CIRCUIT_BREAKER_TRIPPED_REASON,
             backupFeedsAvailable: input.backupUrls.length,
           },
         });
-        return this.tryBackupFeeds(input, nextCount);
+        return this.tryBackupFeeds(input, sourceId, primaryUrl, nextCount);
       }
 
       return {
-        sourceId: input.sourceId,
-        usedFeedUrl: input.primaryUrl,
+        sourceId,
+        usedFeedUrl: primaryUrl,
         statusCode: primaryRes.statusCode,
         items: [],
         routedToBackup: false,
@@ -227,18 +259,16 @@ export class RssFeedCircuitBreaker {
       };
     }
 
-    if (primaryRes.statusCode >= 200 && primaryRes.statusCode < 300) {
-      this.consecutive5xxByEndpoint.set(input.primaryUrl, 0);
-    }
+    this.consecutive5xxByEndpoint.set(primaryUrl, 0);
 
     return {
-      sourceId: input.sourceId,
-      usedFeedUrl: input.primaryUrl,
+      sourceId,
+      usedFeedUrl: primaryUrl,
       statusCode: primaryRes.statusCode,
       items: primaryRes.items,
       routedToBackup: false,
       circuitTripped: false,
-      consecutive5xxCount: this.consecutive5xxByEndpoint.get(input.primaryUrl) ?? 0,
+      consecutive5xxCount: 0,
     };
   }
 }
