@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { parseZesPricingFromHtml } from "../src/services/cpoPricing/zes.js";
+import axios from "axios";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseZesPricingFromHtml, reviewZesPricing } from "../src/services/cpoPricing/zes.js";
 
 describe("zes pricing parser", () => {
   it("extracts AC/DC/HPC tariffs and policy fields", () => {
@@ -92,5 +93,40 @@ describe("zes pricing parser", () => {
       effective_from: "2026-01-07",
     });
     expect(parsed.notes).toContain("effective_from:2026-01-07");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports warnings on empty HTML and reviews live responses with error handling", async () => {
+    const empty = parseZesPricingFromHtml("<div></div>");
+    expect(empty.lines).toEqual([]);
+    expect(empty.warnings).toContain("zes_no_tariff_lines_found");
+
+    vi.spyOn(axios, "get").mockResolvedValueOnce({
+      status: 200,
+      data: `
+        <div class="py-6 px-4 rounded-2xl border">
+          <div>AC Soket Tarifesi</div>
+          <div class="flex items-center">
+            <div>22 kW</div>
+            <div>10,50 TL/kWh</div>
+          </div>
+        </div>
+      `,
+    } as never);
+    const ok = await reviewZesPricing();
+    expect(ok.cpoKey).toBe("zes");
+    expect(ok.lines).toHaveLength(1);
+    expect(ok.warnings).toEqual([]);
+
+    vi.spyOn(axios, "get").mockResolvedValueOnce({ status: 503, data: "" } as never);
+    const statusFail = await reviewZesPricing();
+    expect(statusFail.warnings).toContain("zes_page_fetch_failed:status:503");
+
+    vi.spyOn(axios, "get").mockRejectedValueOnce(new Error("timeout"));
+    const netFail = await reviewZesPricing();
+    expect(netFail.warnings.some((w) => w.startsWith("zes_page_fetch_failed:"))).toBe(true);
   });
 });
