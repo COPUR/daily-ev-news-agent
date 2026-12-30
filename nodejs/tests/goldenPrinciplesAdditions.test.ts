@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import express from "express";
 import request from "supertest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -288,5 +290,26 @@ describe("RULE-SEC-11 tenantContext", () => {
       planSpy.mockRestore();
       latestSpy.mockRestore();
     }
+  });
+});
+
+describe("RULE-K8S-01 distroless runtime & shell-free healthcheck contract", () => {
+  it("pins a multi-arch shell-free distroless Node 24 runtime with /nodejs/bin on PATH and non-root USER 1000:1000", () => {
+    const repoRoot = path.resolve(process.cwd(), "..");
+    const dockerfile = fs.readFileSync(path.join(repoRoot, "nodejs", "Dockerfile"), "utf8");
+    expect(dockerfile).toMatch(
+      /^FROM gcr\.io\/distroless\/nodejs24-debian13:nonroot@sha256:[a-f0-9]{64}$/m,
+    );
+    expect(dockerfile).toMatch(/^ENV PATH="\/nodejs\/bin:/m);
+    expect(dockerfile).toMatch(/^USER 1000:1000$/m);
+    expect(dockerfile).toMatch(/^CMD \["dist\/server\.js"\]$/m);
+  });
+
+  it("uses exec-form CMD healthcheck in docker-compose.prod.yml for shell-free distroless compatibility", () => {
+    const repoRoot = path.resolve(process.cwd(), "..");
+    const prodCompose = fs.readFileSync(path.join(repoRoot, "docker-compose.prod.yml"), "utf8");
+    expect(prodCompose).not.toContain("CMD-SHELL");
+    expect(prodCompose).toMatch(/^\s*- CMD\s*$/m);
+    expect(prodCompose).toMatch(/^\s*- node\s*$/m);
   });
 });

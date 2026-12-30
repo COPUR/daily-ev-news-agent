@@ -19,8 +19,10 @@ ENV GOMEMLIMIT=1024MiB
 RUN NODE_OPTIONS="--max-old-space-size=2048" npm run build
 RUN npm prune --omit=dev --ignore-scripts
 
-# RULE-K8S-01: Shell-free pinned distroless runtime image (nonroot)
-FROM gcr.io/distroless/nodejs24-debian12:nonroot@sha256:6c75c6e4771c2ea5f02aaf991abdc77391acd3a580accd9d7b68651f12c60dc0
+# RULE-K8S-01: Shell-free pinned multi-arch distroless runtime image (nonroot, 0 CRITICAL CVEs)
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
+
+ENV PATH="/nodejs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 WORKDIR /app
 

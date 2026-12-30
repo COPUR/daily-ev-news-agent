@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import mongoose, { Schema } from "mongoose";
+import { registerComplianceAuditPlugin } from "./complianceAuditPlugin.js";
 import {
   AiHarnessRunStatus,
   AiHarnessStepStatus,
@@ -10,6 +11,8 @@ import {
   SourceType,
   Topic,
 } from "../../domain/persistence.js";
+
+registerComplianceAuditPlugin(mongoose);
 
 const baseOptions: Record<string, unknown> = {
   versionKey: false,

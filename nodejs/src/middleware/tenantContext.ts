@@ -23,10 +23,9 @@ export interface TenantContextState {
 }
 
 const tenantStorage = new AsyncLocalStorage<TenantContextState>();
-let activeFallbackTenantId: string | null = null;
 
 export function getCurrentTenantId(): string | null {
-  return tenantStorage.getStore()?.tenantId ?? activeFallbackTenantId;
+  return tenantStorage.getStore()?.tenantId ?? null;
 }
 
 export function clearTenantContext(): void {
@@ -34,7 +33,6 @@ export function clearTenantContext(): void {
   if (store) {
     store.tenantId = null;
   }
-  activeFallbackTenantId = null;
 }
 
 export function isValidTenantId(value: string): boolean {
@@ -111,7 +109,6 @@ export async function runWithVerifiedTenantContext(
 
   const state: TenantContextState = { tenantId: resolution.tenantId };
   await tenantStorage.run(state, async () => {
-    activeFallbackTenantId = resolution.tenantId;
     try {
       await handler(resolution.tenantId);
     } finally {

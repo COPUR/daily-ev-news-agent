@@ -84,6 +84,12 @@ export function complianceAuditPlugin(schema: Schema): void {
   }
 }
 
-export function registerComplianceAuditPlugin(mongooseInstance: { plugin: (fn: (schema: Schema) => void) => unknown }): void {
+export function registerComplianceAuditPlugin(mongooseInstance: {
+  plugin: (fn: (schema: Schema) => void) => unknown;
+  plugins?: Array<[unknown, unknown]>;
+}): void {
+  if (Array.isArray(mongooseInstance.plugins) && mongooseInstance.plugins.some(([fn]) => fn === complianceAuditPlugin)) {
+    return;
+  }
   mongooseInstance.plugin(complianceAuditPlugin);
 }
