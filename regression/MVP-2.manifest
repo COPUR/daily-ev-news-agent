@@ -58,3 +58,4 @@ SUITE-HARNESS | npm run verify:fast (build + 13 guardrails + test:harness) | 5/5
 SUITE-DPOP-CONTRACT | npm run test:keycloak-dpop-contract | 1/1 file, 4/4 tests | PASS
 SUITE-SUPPLY-CHAIN | npm run supply-chain:guardrails | 4 workflow files, 33 pinned actions, 5 base images, 22 compose images | PASS
 SUITE-HYGIENE-SECRETS | node scripts/check_repo_hygiene.mjs && gitleaks protect --staged | 0 hygiene violations, 0 leaks | PASS
+SUITE-DEN-155-PR66-AUDIT-REMEDIATION | nodejs/tests/htmlDocumentParser.test.ts + nodejs/tests/cpoZesParser.test.ts + npm audit (0 vulns: hono 4.13.28, jsdom 31.3.0, parse5 8.1.1, css-what 8.1.0, mongoose 9.14.1, minimatch 11.0.31, semver 7.8.6; cheerio/domutils removed) | 235/236 Vitest files (1370 passed, 0 failed, 89.3%+ lines), 0 npm audit vulnerabilities | PASS
