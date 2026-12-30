@@ -84,26 +84,38 @@ const TRACKING_PARAM_PREFIXES = ["utm_"];
 const TRACKING_PARAM_EXACT = new Set(["fbclid", "gclid", "mc_cid", "mc_eid"]);
 const PRIVATE_HOST_PATTERNS = [
   /^localhost$/i,
+  /\.localhost$/i,
+  /\.local$/i,
+  /\.internal$/i,
+  /^0\./,
   /^127\./,
   /^10\./,
+  /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   /^192\.168\./,
   /^169\.254\./,
   /^172\.(?:1[6-9]|2\d|3[01])\./,
-  /^\[::1\]$/,
+  /^\[::1?\]$/,
+  /^\[fe[89ab][0-9a-f]:/i,
+  /^\[f[cd][0-9a-f]{2}:/i,
+  /^\[::ffff:/i,
 ];
+
+function normalizeHostname(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/\.+$/, "");
+}
 
 export function parseVerifiedDomains(
   override?: string[],
   envSource: Record<string, string | undefined> = process.env,
 ): string[] {
   if (Array.isArray(override)) {
-    return override.map((d) => d.trim().toLowerCase()).filter(Boolean);
+    return override.map((d) => normalizeHostname(d)).filter(Boolean);
   }
   const raw = String(envSource.DEN_VERIFIED_SOURCE_DOMAINS_CSV || "").trim();
   if (!raw) return [];
   return raw
     .split(",")
-    .map((d) => d.trim().toLowerCase())
+    .map((d) => normalizeHostname(d))
     .filter(Boolean);
 }
 
@@ -131,6 +143,25 @@ export function canonicalizeSourceUrl(rawUrl: string): string {
     );
   }
 
+  if (parsed.username || parsed.password) {
+    throw new SourceDedupGuardError(
+      "MALFORMED_SOURCE_URL",
+      "Embedded credentials are not permitted in source URLs",
+      undefined,
+      trimmed,
+    );
+  }
+
+  const host = normalizeHostname(parsed.hostname);
+  if (!host) {
+    throw new SourceDedupGuardError(
+      "MALFORMED_SOURCE_URL",
+      `Missing hostname in source URL: ${trimmed}`,
+      undefined,
+      trimmed,
+    );
+  }
+
   parsed.hash = "";
   const keptParams = new URLSearchParams();
   for (const [key, value] of parsed.searchParams.entries()) {
@@ -142,21 +173,22 @@ export function canonicalizeSourceUrl(rawUrl: string): string {
       keptParams.append(key, value);
     }
   }
+  keptParams.sort();
   const queryString = keptParams.toString();
   const normalizedPath = parsed.pathname.replace(/\/+$/, "") || "";
-  const host = parsed.hostname.toLowerCase();
   const port = parsed.port ? `:${parsed.port}` : "";
   return `${protocol}//${host}${port}${normalizedPath}${queryString ? `?${queryString}` : ""}`;
 }
 
 function isHostVerified(host: string, verifiedDomains: string[]): boolean {
-  if (PRIVATE_HOST_PATTERNS.some((pat) => pat.test(host))) {
+  const normalized = normalizeHostname(host);
+  if (!normalized || PRIVATE_HOST_PATTERNS.some((pat) => pat.test(normalized))) {
     return false;
   }
   if (verifiedDomains.length === 0) {
     return true;
   }
-  return verifiedDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  return verifiedDomains.some((domain) => normalized === domain || normalized.endsWith(`.${domain}`));
 }
 
 export function createInMemorySourceDedupGuardPorts() {
@@ -237,10 +269,11 @@ export class EvNewsSourceDedupGuardService {
     articleCount: number,
   ): Promise<never> {
     const now = this.currentDate();
+    const articleId = String(article.articleId || "").trim() || "unknown-article";
     await this.store.saveQuarantinedCitation({
       id: crypto.randomUUID(),
       digestId,
-      articleId: article.articleId,
+      articleId,
       sourceUrl: article.sourceUrl,
       canonicalUrl,
       reason,
@@ -259,18 +292,18 @@ export class EvNewsSourceDedupGuardService {
       id: crypto.randomUUID(),
       source: "/den/services/dedup-engine/source-dedup-guard",
       type: "den.news.source.quarantined.v1",
-      subject: `${digestId}:${article.articleId}`,
+      subject: `${digestId}:${articleId}`,
       time: now.toISOString(),
       datacontenttype: "application/json",
       data: {
         digestId,
-        articleId: article.articleId,
+        articleId,
         sourceUrl: article.sourceUrl,
         canonicalUrl,
         reason,
       },
     });
-    throw new SourceDedupGuardError(reason, message, article.articleId, article.sourceUrl);
+    throw new SourceDedupGuardError(reason, message, articleId, article.sourceUrl);
   }
 
   async publishVerifiedDigest(request: DigestPublishRequest): Promise<DigestPublishResult> {
@@ -284,6 +317,17 @@ export class EvNewsSourceDedupGuardService {
 
     // Phase 1: Validate every article before mutating any state (fail-closed, atomic)
     for (const article of request.articles) {
+      if (!String(article.articleId || "").trim()) {
+        await this.rejectAndQuarantine(
+          digestId,
+          article,
+          null,
+          "MALFORMED_SOURCE_URL",
+          "Article candidate must include a non-empty articleId",
+          request.articles.length,
+        );
+      }
+
       let canonicalUrl: string;
       try {
         canonicalUrl = canonicalizeSourceUrl(article.sourceUrl);
@@ -312,7 +356,7 @@ export class EvNewsSourceDedupGuardService {
         );
       }
 
-      if (!isHostVerified(parsed.hostname.toLowerCase(), this.verifiedDomains)) {
+      if (!isHostVerified(parsed.hostname, this.verifiedDomains)) {
         await this.rejectAndQuarantine(
           digestId,
           article,

@@ -19,7 +19,7 @@ describe("DEN-136 EV news source deduplication and guardrail citation check", ()
       "insideevs.com",
     ]);
     expect(parseVerifiedDomains(undefined, {})).toEqual([]);
-    expect(() => canonicalizeSourceUrl("https://user:secret@electrek.co/2026/ev-story")).toThrow(
+    expect(() => canonicalizeSourceUrl("https://user:pass@ev-news.example.com/2026/ev-story")).toThrow(
       SourceDedupGuardError,
     );
     expect(() => canonicalizeSourceUrl("javascript:alert(1)")).toThrow(SourceDedupGuardError);
