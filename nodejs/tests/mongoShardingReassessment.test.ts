@@ -393,9 +393,107 @@ describe("PLAT-004 MongoDB sharding reassessment and activation gates", () => {
 
       const unknownCollection = runMongoShardingReassessmentCli(["--collection", "sources"], {});
       expect(unknownCollection.exitCode).toBe(1);
+
+      const badFlag = runMongoShardingReassessmentCli(["--unknown-flag"], {});
+      expect(badFlag.exitCode).toBe(1);
+
+      const customDb = runMongoShardingReassessmentCli(
+        ["--dry-run", "--database", "daily_ev_news_agent_staging", "--collection", "catalog_products"],
+        {},
+      );
+      expect(customDb.exitCode).toBe(0);
+      expect(JSON.parse(customDb.output).database).toBe("daily_ev_news_agent_staging");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("enforces fail-closed validation on invalid modes, mitigations, failback methods, query sampling teardown, and ADR metadata", () => {
+    expect(() =>
+      buildConfigureQueryAnalyzerCommand({
+        database: "daily_ev_news_agent",
+        collection: "catalog_products",
+        mode: "sampled" as "full",
+        samplesPerSecond: 2,
+      }),
+    ).toThrow(/Unsupported configureQueryAnalyzer mode/i);
+
+    expect(() =>
+      evaluateUniquenessStrategy({
+        collection: "catalog_products",
+        existingUniqueIndexes: [{ name: "id_1", key: { id: 1 }, unique: true }],
+        mitigations: [
+          {
+            indexName: "id_1",
+            strategy: "drop-index" as "compound-prefix-migration",
+            verified: true,
+            notes: "invalid",
+          },
+        ],
+      }),
+    ).toThrow(/Unsupported uniqueness mitigation strategy/i);
+
+    expect(() =>
+      evaluateFailbackPlan({
+        method: "manual-copy" as "unshardCollection",
+        backupChecksumVerified: true,
+        reconciliationRequired: true,
+        rpoSeconds: 0,
+        rtoMinutes: 30,
+        abortTriggers: ["t1", "t2"],
+      }),
+    ).toThrow(/Unsupported failback method/i);
+
+    const noTeardown = makeBaseRequest();
+    noTeardown.querySampling.windowHours = 0.5;
+    noTeardown.querySampling.teardownCommandPrepared = false;
+    const deferredTeardown = reassessMongoSharding(noTeardown);
+    expect(deferredTeardown.status).toBe("deferred");
+    expect(deferredTeardown.pillars.querySampling.passed).toBe(false);
+    expect(deferredTeardown.pillars.querySampling.violations).toHaveLength(2);
+
+    const badAdrId = makeBaseRequest();
+    badAdrId.adrApproval = {
+      adrId: "BAD",
+      headSha: "da98573b755ad6ddcfc237624de60bea117f2104",
+      approvedAt: "2026-12-31T01:00:00Z",
+      approvers: [
+        { role: "data-architect", verdict: "APPROVE" },
+        { role: "technology-architect", verdict: "APPROVE" },
+      ],
+    };
+    expect(() => reassessMongoSharding(badAdrId)).toThrow(/ADR-XXXX/);
+
+    const badSha = makeBaseRequest();
+    badSha.adrApproval = { ...badAdrId.adrApproval, adrId: "ADR-0023", headSha: "short" };
+    expect(() => reassessMongoSharding(badSha)).toThrow(/40-char SHA/);
+
+    const badDate = makeBaseRequest();
+    badDate.adrApproval = { ...badAdrId.adrApproval, adrId: "ADR-0023", approvedAt: "not-a-date" };
+    expect(() => reassessMongoSharding(badDate)).toThrow(/ISO timestamp/);
+
+    const oneApprover = makeBaseRequest();
+    oneApprover.adrApproval = {
+      ...badAdrId.adrApproval,
+      adrId: "ADR-0023",
+      approvers: [{ role: "data-architect", verdict: "APPROVE" }],
+    };
+    expect(() => reassessMongoSharding(oneApprover)).toThrow(/at least two/i);
+
+    const rejectVerdict = makeBaseRequest();
+    rejectVerdict.adrApproval = {
+      ...badAdrId.adrApproval,
+      adrId: "ADR-0023",
+      approvers: [
+        { role: "data-architect", verdict: "APPROVE" },
+        { role: "technology-architect", verdict: "REQUEST_CHANGES" },
+      ],
+    };
+    expect(() => reassessMongoSharding(rejectVerdict)).toThrow(/APPROVE verdict/);
+
+    const badMetric = makeBaseRequest();
+    badMetric.activationGates.storageUtilizationPct = Number.NaN;
+    expect(() => reassessMongoSharding(badMetric)).toThrow(/finite number/i);
   });
 
   it("documents all PLAT-004 DoD topics in ADR-0023 and indexes it in docs/architecture/adr/README.md", () => {

@@ -54,6 +54,7 @@
     "mongo:query-plans": "tsx src/scripts/verifyMongoQueryPlans.ts",
     "mongo:distribution-policy": "tsx src/scripts/verifyMongoDistributionPolicy.ts",
     "mongo:distribution-readiness": "tsx src/scripts/verifyMongoDistributionReadiness.ts",
+    "mongo:sharding-reassess": "tsx src/scripts/reassessMongoSharding.ts",
     "storage:guardrails": "node ../scripts/check_mongodb_decommission.mjs",
     "docs:guardrails": "node ../scripts/check_docs_integrity.mjs",
     "observability:guardrails": "../scripts/check_observability_manifests.sh",

@@ -17,7 +17,7 @@ Keep the repository publish-safe and production-safe by default:
 - CI step: `.github/workflows/ci.yml`
 - Allowed names:
   - exact: `main`, `master`, `develop`
-  - prefixes: `feature/`, `bugfix/`, `hotfix/`, `release/`, `chore/`, `docs/`, `refactor/`, `test/`, `codex/`, `dependabot/`
+  - prefixes: `feat/`, `feature/`, `bugfix/`, `hotfix/`, `release/`, `chore/`, `docs/`, `refactor/`, `test/`, `codex/`, `dependabot/`, `deploy/`
 
 2. Repo hygiene control (anonymity + security literals)
 - Script: `scripts/check_repo_hygiene.mjs`

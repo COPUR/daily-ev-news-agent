@@ -30,6 +30,13 @@ This folder contains accepted architecture decisions for DDD/EDA extraction phas
 | [ADR-0020](../ADR-0020-MCP-ROOTS-AND-STATEFUL-STREAMABLE-HTTP.md) | MCP security | Accepted | MCP Roots and stateful Streamable HTTP |
 | [ADR-0021](../ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md) | Pipeline operations | Accepted | Governed Pipeline Operations MCP |
 
+## Proposed ADRs Awaiting Approval
+
+| ADR | Phase | Status | Title |
+|---|---|---|---|
+| [ADR-0022](../ADR-0022-5N1K-MEDIA-X-VAULT-PLATFORM.md) | Media & Vault | Proposed | 5N1K Turkish Media/X Pipeline, Social Credentials Vault & 5-Screen Dashboard Platform |
+| [ADR-0023](../ADR-0023-MONGODB-SHARDING-REASSESSMENT-AND-ACTIVATION-GATES.md) | Distribution (`PLAT-004`) | Proposed | MongoDB Sharding Reassessment, Activation Gates, and Operational Governance |
+
 ## Template
 
 Use this structure for new ADRs:
