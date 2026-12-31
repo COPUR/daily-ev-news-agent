@@ -83,15 +83,27 @@ function parseCliArgs(argv: readonly string[]): {
       continue;
     }
     if (token === "--collection") {
-      collection = String(argv[++i] || "").trim();
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) {
+        throw new ShardingReassessmentError("missing_cli_value", "--collection requires a collection name");
+      }
+      collection = value.trim();
       continue;
     }
     if (token === "--database") {
-      database = String(argv[++i] || "").trim();
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) {
+        throw new ShardingReassessmentError("missing_cli_value", "--database requires a database name");
+      }
+      database = value.trim();
       continue;
     }
     if (token === "--input") {
-      inputPath = String(argv[++i] || "").trim();
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) {
+        throw new ShardingReassessmentError("missing_cli_value", "--input requires a JSON file path");
+      }
+      inputPath = value.trim();
       continue;
     }
     throw new ShardingReassessmentError("unknown_cli_flag", `Unsupported CLI flag: "${token}"`);

@@ -397,6 +397,10 @@ describe("PLAT-004 MongoDB sharding reassessment and activation gates", () => {
       const badFlag = runMongoShardingReassessmentCli(["--unknown-flag"], {});
       expect(badFlag.exitCode).toBe(1);
 
+      const missingInput = runMongoShardingReassessmentCli(["--input"], {});
+      expect(missingInput.exitCode).toBe(1);
+      expect(JSON.parse(missingInput.output).code).toBe("missing_cli_value");
+
       const customDb = runMongoShardingReassessmentCli(
         ["--dry-run", "--database", "daily_ev_news_agent_staging", "--collection", "catalog_products"],
         {},

@@ -116,8 +116,9 @@ MongoDB enforces global uniqueness across shards **only** when the shard key is 
 | `posted_news` | `{ articleId: "hashed" }` | `id_1`, `dedupeKey_1`, `xPostId_1` | `proxy-unique-collection` (unsharded authority index) + `application-idempotency-guard` |
 | `catalog_products` | `{ vendorCode: 1, id: 1 }` | `id_1`, `vendorCode_1_sku_1` | `compound-prefix-migration` or `proxy-unique-collection` |
 | `catalog_import_jobs` | `{ vendorCode: 1, id: 1 }` | `id_1`, `vendorCode_1_idempotencyKey_1` | `compound-prefix-migration` or `proxy-unique-collection` |
-| `catalog_outbox_events` / `event_outbox` | `{ aggregateId: "hashed" }` | `eventId_1`, `topic_1_idempotencyKey_1` | `proxy-unique-collection` + `application-idempotency-guard` |
-| `cpo_*` (9 collections) | `{ cpoKey: 1, id: 1 }` | `id_1` | `compound-prefix-migration` (`{ cpoKey: 1, id: 1 }`) |
+| `catalog_outbox_events` | `{ aggregateId: "hashed" }` | `id_1`, `aggregateId_1_aggregateVersion_1_eventType_1`, `broker.id_1` | `proxy-unique-collection` + `application-idempotency-guard` |
+| `event_outbox` | `{ aggregateId: "hashed" }` | `eventId_1`, `topic_1_idempotencyKey_1` | `proxy-unique-collection` + `application-idempotency-guard` |
+| `cpo_*` (9 collections) | `{ cpoKey: 1, id: 1 }` | `id_1` (plus `cpoKey_1_fingerprint_1` on `cpo_pricing_snapshots` and `cpo_policy_snapshots`) | `compound-prefix-migration` (`{ cpoKey: 1, id: 1 }`) or `proxy-unique-collection` |
 
 No unique index may be dropped silently to satisfy `shardCollection`. Every incompatible non-`_id` unique index must have a **verified** mitigation strategy before activation passes.
 
