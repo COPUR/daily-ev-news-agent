@@ -273,11 +273,11 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         const aliSession = await auth.authenticatePasskeySubject("ali", fakeReq);
         const testSession = await auth.authenticate("den-test-operator", "test-operator-password", fakeReq);
 
-        // Ali's passkey session must STILL be active!
+        // the owner's passkey session must STILL be active!
         const aliAuthorized = await auth.authorizeBearerToken(aliSession.token);
         expect(aliAuthorized.username).toBe("ali");
 
-        // Logging out the test session must NOT revoke Ali's passkey session!
+        // Logging out the test session must NOT revoke the owner's passkey session!
         await auth.logout({
           ...fakeReq,
           headers: { authorization: `Bearer ${testSession.token}` },

@@ -627,7 +627,7 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
     ).toThrow(XPublisherGuardrailError);
 
     // Inspect recorded chunked FormData sizes from the 6 MiB upload test above? Covered per test below.
-    // Turkish anonymity word-boundary matching: must NOT block "maliyet/kalite/analiz/faaliyet" for term "ali"
+    // Turkish anonymity word-boundary matching: must NOT block "maliyet/kalite/analiz/faaliyet" for the owner-identifying term
     expect(() =>
       validatePublishPackageContent(
         {

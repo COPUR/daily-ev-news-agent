@@ -1,6 +1,6 @@
 ---
 status: accepted
-approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
+approved-by: the owner (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 relates-to: ADR-0028, ADR-0027
 ---

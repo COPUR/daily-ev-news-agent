@@ -2,7 +2,7 @@
 
 Continues the numbering in `docs/architecture/` (ADR-0010..0022) and `docs/architecture/adr/` (ADR-0001..0009).
 Renumbered on 2026-12-09 to follow ADR-0022 on master (was ADR-0022..0029); ADR-0030 is reserved for native macOS MongoDB.
-Status: `accepted` — approved by Ali Çopur on 2026-12-09 in place of the four-architect BDAT Phase-0 review.
+Status: `accepted` — approved by the owner on 2026-12-09 in place of the four-architect BDAT Phase-0 review.
 
 | ADR | Title |
 |---|---|
