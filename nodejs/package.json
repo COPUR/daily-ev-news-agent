@@ -36,7 +36,7 @@
     "test:keycloak-dpop-contract": "vitest run tests/keycloakDpopContract.test.ts",
     "test:integration:keycloak-dpop": "../scripts/run_keycloak_dpop_integration.sh",
     "test:node-only": "vitest run --config vitest.node-only.config.ts",
-    "test:harness": "vitest run tests/editorialHarness.test.ts tests/editorialHarnessFixtures.test.ts tests/editorialShadowRunner.test.ts tests/publishingApplicationService.test.ts tests/llmGatewayService.test.ts",
+    "test:harness": "vitest run tests/editorialHarness.test.ts tests/editorialHarnessFixtures.test.ts tests/editorialShadowRunner.test.ts tests/publishingApplicationService.test.ts tests/llmGatewayService.test.ts tests/den31SharedInferencePlane.test.ts",
     "test:tdd:mcp": "vitest run tests/businessIntelligenceService.test.ts tests/businessIntelligenceMcp.test.ts tests/xApprovalService.test.ts tests/editorialHitlMcp.test.ts tests/mcpToolNotifications.test.ts tests/mcpCliNotifications.test.ts tests/mcpRootAuthorization.test.ts tests/mcpClientRoots.test.ts tests/pipelineOperationsService.test.ts tests/pipelineOperationsDispatcher.test.ts tests/pipelineOperationsMcp.test.ts",
     "harness:guardrails": "node ../scripts/check_ai_harness_guardrails.mjs",
     "test:tdd:news-date": "vitest run --config vitest.news-date-policy.config.ts",

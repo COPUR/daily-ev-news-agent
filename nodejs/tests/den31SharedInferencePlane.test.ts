@@ -290,5 +290,43 @@ describe("DEN-31 [HARN-013] Shared Inference Plane", () => {
       expect(d2.status).toBe("deferred");
       expect((await store.listAudit()).length).toBe(2);
     });
+
+    it("records deferred verdicts idempotently without activating the plane and supports residency/rollout drivers", async () => {
+      const store = createInMemorySharedInferenceStateStore();
+      const gateway = new LlmGatewayService([createLocalStrategy()]);
+      const service = new SharedInferencePlaneService({ store, gateway });
+
+      const lowDemand = validMeasurement({
+        measurementId: "meas-low-1",
+        distinctActiveModels: 1,
+        peakConcurrentRequests: 2,
+        p95LatencyMs: 500,
+        latencySloMs: 2000,
+        gpuUtilizationPct: 10,
+      });
+
+      await expect(service.activatePlane({ config: validConfig(), measurement: lowDemand }))
+        .rejects.toThrow(/remains deferred/i);
+      await expect(service.activatePlane({ config: validConfig(), measurement: lowDemand }))
+        .rejects.toThrow(/remains deferred/i);
+      expect((await store.listAudit()).length).toBe(1);
+      expect((await service.getState()).status).toBe("deferred");
+
+      const residencyVerdict = await service.activatePlane({
+        config: validConfig({ backend: "llm-d" }),
+        measurement: validMeasurement({
+          measurementId: "meas-residency-1",
+          distinctActiveModels: 1,
+          peakConcurrentRequests: 2,
+          p95LatencyMs: 500,
+          latencySloMs: 2000,
+          gpuUtilizationPct: 10,
+          dataResidencyRequired: true,
+          controlledRolloutRequired: true,
+        }),
+      });
+      expect(residencyVerdict.decision).toBe("admitted");
+      expect(residencyVerdict.satisfiedDrivers).toEqual(["data-residency", "controlled-rollout"]);
+    });
   });
 });
