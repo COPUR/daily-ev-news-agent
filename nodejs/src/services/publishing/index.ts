@@ -1,6 +1,7 @@
 import { newsletterService } from "../newsletter/index.js";
 import { MongooseEditorialHarnessLedger } from "../../infrastructure/mongodb/editorialHarnessLedger.js";
-import { EditorialShadowRunner } from "../editorialHarness/index.js";
+import { createHarnessSecretManagerFromEnv } from "../../infrastructure/security/harnessSecretStore.js";
+import { EditorialShadowRunner, editorialShadowRuntimeConfig } from "../editorialHarness/index.js";
 import { llmGateway } from "../llmGateway/index.js";
 import { generateDailyPost } from "../postGeneration.js";
 import { scoreArticle, selectTopArticles } from "../ranking.js";
@@ -26,7 +27,12 @@ export function publishingService() {
           await newsletterService().upsertPipelineDraft(args);
         },
       },
-      new EditorialShadowRunner(llmGateway(), new MongooseEditorialHarnessLedger()),
+      new EditorialShadowRunner(
+        llmGateway(),
+        new MongooseEditorialHarnessLedger(),
+        editorialShadowRuntimeConfig,
+        createHarnessSecretManagerFromEnv(),
+      ),
     );
   }
   return singleton;

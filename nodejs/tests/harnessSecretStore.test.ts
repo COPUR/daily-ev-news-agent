@@ -208,6 +208,68 @@ describe("ScopedSecretLeaseManager (HARN-012)", () => {
     expect(manager.activeLeaseCount()).toBe(0);
     expect(store.revokedLeaseIds()).toContain(lease.leaseId);
   });
+
+  it("enforces constructor policy bounds, task revocation, expiry eviction, and strict backend lease validation", async () => {
+    let nowMs = Date.parse("2026-12-31T12:00:00.000Z");
+    const store = new InMemoryHarnessSecretStoreAdapter({
+      now: () => nowMs,
+      secretsByScope: { "llm:openai": "sk-test-edge" },
+    });
+
+    expect(() => harnessScopeForProvider("unknown" as never)).toThrow(EditorialHarnessSecretError);
+    expect(() => new ScopedSecretLeaseManager(store, { workerId: "   " })).toThrow(EditorialHarnessSecretError);
+    expect(() => new ScopedSecretLeaseManager(store, { workerId: "w1", maxTtlSeconds: 5 })).toThrow(EditorialHarnessSecretError);
+    expect(() => new ScopedSecretLeaseManager(store, { workerId: "w1", maxTtlSeconds: 120, defaultTtlSeconds: 200 })).toThrow(
+      EditorialHarnessSecretError,
+    );
+
+    const manager = new ScopedSecretLeaseManager(store, {
+      workerId: "w1",
+      defaultTtlSeconds: 60,
+      now: () => nowMs,
+    });
+    const lease = await manager.acquireForTask({
+      taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+      provider: "openai",
+      correlationId: "corr-task-rev",
+    });
+    await manager.revokeForTask(EDITORIAL_RECOMMENDATION_TASK_ID, "openai");
+    await manager.revokeForTask(EDITORIAL_RECOMMENDATION_TASK_ID, "openai");
+    expect(store.revokedLeaseIds()).toContain(lease.leaseId);
+
+    await manager.acquireForTask({
+      taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+      provider: "openai",
+      correlationId: "corr-evict",
+    });
+    nowMs += 65_000;
+    expect(manager.activeLeaseCount()).toBe(0);
+
+    const invalidLeaseCases: Array<Partial<Parameters<HarnessSecretStorePort["acquireScopedSecret"]>[0]> & { lease: unknown }> = [
+      { lease: null },
+      { lease: { leaseId: "", scope: "llm:openai", provider: "openai", secretValue: "s", issuedAt: new Date(nowMs), expiresAt: new Date(nowMs + 60_000), renewable: false, storeKind: "managed_store" } },
+      { lease: { leaseId: "l1", scope: "llm:openai", provider: "openai", secretValue: "  ", issuedAt: new Date(nowMs), expiresAt: new Date(nowMs + 60_000), renewable: false, storeKind: "managed_store" } },
+      { lease: { leaseId: "l2", scope: "llm:anthropic", provider: "openai", secretValue: "s", issuedAt: new Date(nowMs), expiresAt: new Date(nowMs + 60_000), renewable: false, storeKind: "managed_store" } },
+      { lease: { leaseId: "l3", scope: "llm:openai", provider: "openai", secretValue: "s", issuedAt: new Date(nowMs), expiresAt: new Date(nowMs - 1_000), renewable: false, storeKind: "managed_store" } },
+    ];
+    for (const item of invalidLeaseCases) {
+      const badStore: HarnessSecretStorePort = {
+        storeKind: "managed_store",
+        async acquireScopedSecret() {
+          return item.lease as never;
+        },
+        async revokeLease() {},
+      };
+      const badManager = new ScopedSecretLeaseManager(badStore, { workerId: "w1", now: () => nowMs });
+      await expect(
+        badManager.acquireForTask({
+          taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+          provider: "openai",
+          correlationId: "corr-invalid-lease",
+        }),
+      ).rejects.toThrow(EditorialHarnessSecretError);
+    }
+  });
 });
 
 describe("OpenBaoHarnessSecretStoreAdapter (HARN-012)", () => {
@@ -303,6 +365,106 @@ describe("OpenBaoHarnessSecretStoreAdapter (HARN-012)", () => {
       AI_HARNESS_SECRET_STORE_ROLE: "editorial-harness-worker",
     });
     expect(memoryMgr).toBeInstanceOf(ScopedSecretLeaseManager);
+
+    const openBaoMgr = createHarnessSecretManagerFromEnv({
+      AI_HARNESS_SECRET_STORE_MODE: "openbao",
+      AI_HARNESS_SECRET_STORE_URL: "https://vault.internal:8200",
+      AI_HARNESS_SECRET_STORE_TOKEN: "bao-token",
+      AI_HARNESS_SECRET_STORE_MOUNT: "v1/ai-harness",
+      AI_HARNESS_SECRET_STORE_ROLE: "editorial-harness-worker",
+      AI_HARNESS_SECRET_TTL_SECONDS: 120,
+    });
+    expect(openBaoMgr).toBeInstanceOf(ScopedSecretLeaseManager);
+  });
+
+  it("handles malformed URLs, transport failures, non-JSON responses, revoke failures, and unprovisioned in-memory scopes", async () => {
+    expect(
+      () => new OpenBaoHarnessSecretStoreAdapter({ baseUrl: "not-a-url", token: "tok" }),
+    ).toThrow(EditorialHarnessSecretError);
+    expect(
+      () => new OpenBaoHarnessSecretStoreAdapter({ baseUrl: "https://user:pass@vault.internal:8200", token: "tok" }),
+    ).toThrow(EditorialHarnessSecretError);
+
+    const transportErrorAdapter = new OpenBaoHarnessSecretStoreAdapter({
+      baseUrl: "https://vault.internal:8200",
+      token: "tok",
+      fetchImpl: vi.fn(async () => {
+        throw new Error("ECONNREFUSED");
+      }) as unknown as typeof fetch,
+    });
+    await expect(
+      transportErrorAdapter.acquireScopedSecret({
+        workerId: "w1",
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: "openai",
+        scope: "llm:openai",
+        correlationId: "c1",
+        ttlSeconds: 60,
+      }),
+    ).rejects.toThrow(EditorialHarnessSecretError);
+
+    const nonJsonAdapter = new OpenBaoHarnessSecretStoreAdapter({
+      baseUrl: "https://vault.internal:8200",
+      token: "tok",
+      fetchImpl: vi.fn(async () => new Response("not-json", { status: 200 })) as unknown as typeof fetch,
+    });
+    await expect(
+      nonJsonAdapter.acquireScopedSecret({
+        workerId: "w1",
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: "openai",
+        scope: "llm:openai",
+        correlationId: "c2",
+        ttlSeconds: 60,
+      }),
+    ).rejects.toThrow(EditorialHarnessSecretError);
+
+    const missingFieldsAdapter = new OpenBaoHarnessSecretStoreAdapter({
+      baseUrl: "https://vault.internal:8200",
+      token: "tok",
+      fetchImpl: vi.fn(async () => new Response(JSON.stringify({ lease_id: "" }), { status: 200 })) as unknown as typeof fetch,
+    });
+    await expect(
+      missingFieldsAdapter.acquireScopedSecret({
+        workerId: "w1",
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: "openai",
+        scope: "llm:openai",
+        correlationId: "c3",
+        ttlSeconds: 60,
+      }),
+    ).rejects.toThrow(EditorialHarnessSecretError);
+
+    const revokeFailAdapter = new OpenBaoHarnessSecretStoreAdapter({
+      baseUrl: "https://vault.internal:8200",
+      token: "tok",
+      fetchImpl: vi.fn(async () => new Response("err", { status: 500 })) as unknown as typeof fetch,
+    });
+    await expect(revokeFailAdapter.revokeLease("lease-1")).rejects.toThrow(EditorialHarnessSecretError);
+
+    const memStore = new InMemoryHarnessSecretStoreAdapter();
+    await expect(
+      memStore.acquireScopedSecret({
+        workerId: "w1",
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: "openai",
+        scope: "llm:openai",
+        correlationId: "c4",
+        ttlSeconds: 60,
+      }),
+    ).rejects.toThrow(EditorialHarnessSecretError);
+
+    memStore.setAvailable(false);
+    await expect(
+      memStore.acquireScopedSecret({
+        workerId: "w1",
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: "openai",
+        scope: "llm:openai",
+        correlationId: "c5",
+        ttlSeconds: 60,
+      }),
+    ).rejects.toThrow(EditorialHarnessSecretError);
   });
 });
 

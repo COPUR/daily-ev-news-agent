@@ -15,6 +15,7 @@ import {
   type EditorialRecommendationResult,
 } from "./contracts.js";
 import type { EditorialHarnessLedgerPort } from "./ports.js";
+import { redactSecretLeaseMetadata, type ScopedSecretLease } from "./secretStore.js";
 
 const SENSITIVE_QUERY_KEY_RE = /(token|secret|signature|credential|password|api[_-]?key|access[_-]?key)/i;
 const URL_LITERAL_RE = /https?:\/\/[^\s"'<>]+/gi;
@@ -34,6 +35,8 @@ export type EditorialRecommendationServiceOptions = {
   provider: LlmGatewayProvider;
   model?: string;
   endpointUrl?: string;
+  apiKey?: string;
+  secretLease?: Pick<ScopedSecretLease, "leaseId" | "scope" | "storeKind" | "expiresAt">;
   timeoutMs?: number;
 };
 
@@ -206,7 +209,11 @@ export class EditorialRecommendationService {
           model: this.options.model,
           inputSha256,
           inputPreview: redactedPreview(evidence),
-          metadata: { sourceInjectionSignals: injectionSignals, toolMode: "none" },
+          metadata: {
+            sourceInjectionSignals: injectionSignals,
+            toolMode: "none",
+            ...(this.options.secretLease ? redactSecretLeaseMetadata(this.options.secretLease) : {}),
+          },
         })
       : null;
     let nextSequence = 1;
@@ -228,6 +235,7 @@ export class EditorialRecommendationService {
         provider: this.options.provider,
         model: this.options.model,
         endpointUrl: this.options.endpointUrl,
+        apiKey: this.options.apiKey,
         timeoutMs: this.options.timeoutMs,
         temperature: 0.1,
         maxTokens: 420,

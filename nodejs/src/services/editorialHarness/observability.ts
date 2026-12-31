@@ -15,3 +15,11 @@ export function logEditorialHarnessCircuitOpen(attributes: {
 }): void {
   console.warn(JSON.stringify({ domain: "editorial_harness", ...attributes, msg: "editorial_harness_circuit_open" }));
 }
+
+export function logEditorialHarnessSecretFailure(attributes: {
+  pipelineRunId: string;
+  provider: string;
+  errorCode: string;
+}): void {
+  console.warn(JSON.stringify({ domain: "editorial_harness", ...attributes, msg: "editorial_harness_secret_acquisition_failed" }));
+}

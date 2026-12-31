@@ -1,7 +1,17 @@
 import { env } from "../../config/env.js";
 import { LlmPolicyViolationError, type LlmGatewayPort, type LlmGatewayProvider } from "../llmGateway/index.js";
-import { logEditorialHarnessCircuitOpen, logEditorialHarnessShadowFailure } from "./observability.js";
+import { EDITORIAL_RECOMMENDATION_TASK_ID } from "./contracts.js";
+import {
+  logEditorialHarnessCircuitOpen,
+  logEditorialHarnessSecretFailure,
+  logEditorialHarnessShadowFailure,
+} from "./observability.js";
 import type { EditorialHarnessLedgerPort } from "./ports.js";
+import {
+  EditorialHarnessSecretError,
+  type ScopedSecretLease,
+  type ScopedSecretLeaseManager,
+} from "./secretStore.js";
 import { EditorialHarnessError, EditorialRecommendationService } from "./service.js";
 
 export type EditorialShadowRuntimeConfig = {
@@ -12,6 +22,8 @@ export type EditorialShadowRuntimeConfig = {
   maxArticles: number;
   circuitFailureThreshold: number;
   circuitCooldownMs: number;
+  secretStoreMode?: "disabled" | "openbao" | "memory";
+  secretTtlSeconds?: number;
 };
 
 export type EditorialShadowArticle = {
@@ -42,6 +54,8 @@ export function editorialShadowRuntimeConfig(): EditorialShadowRuntimeConfig {
     maxArticles: env.AI_HARNESS_SHADOW_MAX_ARTICLES,
     circuitFailureThreshold: env.AI_HARNESS_CIRCUIT_FAILURE_THRESHOLD,
     circuitCooldownMs: env.AI_HARNESS_CIRCUIT_COOLDOWN_SECONDS * 1_000,
+    secretStoreMode: env.AI_HARNESS_SECRET_STORE_MODE,
+    secretTtlSeconds: env.AI_HARNESS_SECRET_TTL_SECONDS,
   };
 }
 
@@ -58,7 +72,11 @@ function normalizeCircuitCooldown(value: unknown): number {
 }
 
 function isProviderFailure(error: unknown): boolean {
-  return !(error instanceof EditorialHarnessError) && !(error instanceof LlmPolicyViolationError);
+  return (
+    !(error instanceof EditorialHarnessError) &&
+    !(error instanceof LlmPolicyViolationError) &&
+    !(error instanceof EditorialHarnessSecretError)
+  );
 }
 
 export class EditorialShadowRunner {
@@ -68,7 +86,43 @@ export class EditorialShadowRunner {
     private readonly gateway: Pick<LlmGatewayPort, "executeTask">,
     private readonly ledger: EditorialHarnessLedgerPort,
     private readonly config: () => EditorialShadowRuntimeConfig = editorialShadowRuntimeConfig,
+    private readonly secretManager: ScopedSecretLeaseManager | null = null,
   ) {}
+
+  private async resolveScopedSecret(
+    config: EditorialShadowRuntimeConfig,
+    pipelineRunId: string,
+  ): Promise<{ lease: ScopedSecretLease | null; aborted: boolean }> {
+    const mode = config.secretStoreMode ?? "disabled";
+    if (mode === "disabled" && !this.secretManager) {
+      return { lease: null, aborted: false };
+    }
+    if (!this.secretManager) {
+      logEditorialHarnessSecretFailure({
+        pipelineRunId,
+        provider: config.provider,
+        errorCode: "secret_store_manager_unconfigured",
+      });
+      return { lease: null, aborted: true };
+    }
+    try {
+      const lease = await this.secretManager.acquireForTask({
+        taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+        provider: config.provider,
+        correlationId: pipelineRunId,
+        ttlSeconds: config.secretTtlSeconds,
+      });
+      return { lease, aborted: false };
+    } catch (error) {
+      const errorCode = error instanceof EditorialHarnessSecretError ? error.code : "secret_store_acquire_failed";
+      logEditorialHarnessSecretFailure({
+        pipelineRunId,
+        provider: config.provider,
+        errorCode,
+      });
+      return { lease: null, aborted: true };
+    }
+  }
 
   async observe(args: { pipelineRunId: string; articles: EditorialShadowArticle[] }): Promise<void> {
     const config = this.config();
@@ -86,12 +140,17 @@ export class EditorialShadowRunner {
       return;
     }
 
+    const { lease, aborted } = await this.resolveScopedSecret(config, args.pipelineRunId);
+    if (aborted) return;
+
     const articles = args.articles.slice(0, normalizeMaxArticles(config.maxArticles));
     for (const article of articles) {
       try {
         const service = new EditorialRecommendationService(this.gateway, {
           provider: config.provider,
           model: config.model,
+          apiKey: lease?.secretValue,
+          secretLease: lease ?? undefined,
           timeoutMs: config.timeoutMs,
         }, this.ledger);
         await service.recommend({
