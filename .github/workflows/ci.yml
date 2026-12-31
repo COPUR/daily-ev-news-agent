@@ -505,6 +505,9 @@ jobs:
           npm run eventing:kafka:status
           npm run eventing:kafka:topics
 
+      - name: Run end-to-end eventing mutation, outbox, duplicate, and crash-after-effect smoke
+        run: npm run eventing:smoke:e2e
+
       - name: Upload eventing artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -513,6 +516,7 @@ jobs:
           retention-days: 7
           path: |
             nodejs/.runtime/*.log
+            nodejs/.runtime/eventing-e2e-evidence.json
 
       - name: Stop local Kafka
         if: always()

@@ -29,6 +29,7 @@ Why:
 | `pricing.aggregation.completed` | CPO orchestrator | `tenantId` | Process event |
 | `pricing.notification.created` | CPO orchestrator | `tenantId` | Domain/integration event |
 | `scraper.improvement.implementation.requested.v1` | Scraper improvement application | `proposalId` | Internal application command |
+| `pipeline.operation.requested.v1` | Pipeline operations service | `commandId` | Transactional command/outbox event verified by `eventing:smoke:e2e` |
 
 Notes:
 - Scheduler command/events (`scheduler.*`) are in-memory scheduler journal events, not Kafka topics.
@@ -71,6 +72,12 @@ Replay dead letters during init:
 
 ```bash
 npm run eventing:init:replay
+```
+
+Run end-to-end business mutation, outbox dispatch, consume, duplicate, crash-after-effect, and dead-letter replay verification (writes `nodejs/.runtime/eventing-e2e-evidence.json`):
+
+```bash
+npm run eventing:smoke:e2e
 ```
 
 Shutdown:

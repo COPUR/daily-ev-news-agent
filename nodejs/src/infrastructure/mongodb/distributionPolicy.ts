@@ -101,6 +101,8 @@ export const mongoDistributionPolicy = {
         "event_dead_letters",
         "event_replay_audit",
         "event_dispatch_runs",
+        "event_consumer_inbox",
+        "event_consumer_audit",
         "channel_mode_audit",
         "vault_audit_logs",
         "shorts_publish_receipts",

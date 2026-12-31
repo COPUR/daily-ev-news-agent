@@ -62,9 +62,15 @@ Stages:
      - disables existing sources for deterministic pipeline timing
      - runs `npm run test:uat`
 2. **Eventing Topology Smoke**
-   - Start the local Kafka-compatible broker
+   - Start the local Kafka-compatible broker and MongoDB replica set (`rs0`)
    - Initialize and validate declared topics/readiness
-   - This is not an end-to-end outbox/consumer/idempotency test
+   - Run `npm run eventing:smoke:e2e` to prove transactional business mutation +
+     outbox write, Kafka dispatch, idempotent consume via `event_consumer_inbox`,
+     crash-after-effect recovery before offset commit, duplicate delivery
+     suppression, and dead-letter replay audit (`event_replay_audit` +
+     `event_consumer_audit`)
+   - Upload `nodejs/.runtime/eventing-e2e-evidence.json` (with SHA-256 evidence
+     digest) alongside runtime logs as CI artifacts
 3. **Docker Build**
    - Build Node image from `./nodejs/Dockerfile`
 4. **Compose Smoke**
@@ -249,6 +255,7 @@ It is not an implemented workflow in this repository.
 - `cd nodejs && npm run mongo:reconcile`
 - `cd nodejs && npm run mongo:query-plans`
 - `cd nodejs && npm run mongo:distribution-readiness`
+- `cd nodejs && npm run eventing:smoke:e2e`
 - `cd nodejs && npm run test:uat`
 
 ## Branch naming standard
@@ -258,6 +265,7 @@ Allowed exact branches:
 - `develop`
 
 Allowed prefixes:
+- `feat/<slug>`
 - `feature/<slug>`
 - `bugfix/<slug>`
 - `hotfix/<slug>`
@@ -268,6 +276,7 @@ Allowed prefixes:
 - `test/<slug>`
 - `codex/<slug>`
 - `dependabot/<slug>`
+- `deploy/<slug>`
 
 Slug format:
 - lowercase segments, numbers allowed, separators: `.`, `_`, `-`, `/`

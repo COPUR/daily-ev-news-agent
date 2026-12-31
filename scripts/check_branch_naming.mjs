@@ -20,6 +20,7 @@ if (!branch) {
 
 const allowedExact = new Set(["main", "master", "develop"]);
 const allowedPrefixes = [
+  "feat/",
   "feature/",
   "bugfix/",
   "hotfix/",

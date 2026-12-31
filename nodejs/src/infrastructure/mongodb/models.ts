@@ -987,6 +987,65 @@ const EventConsumerOffsetSchema = new Schema(
 );
 EventConsumerOffsetSchema.index({ consumerId: 1, topic: 1 }, { unique: true });
 
+const EventConsumerInboxSchema = new Schema(
+  {
+    consumerGroup: { type: String, required: true, immutable: true },
+    idempotencyKey: { type: String, required: true, immutable: true },
+    eventId: { type: String, required: true },
+    topic: { type: String, required: true },
+    aggregateId: { type: String, required: true },
+    correlationId: { type: String, required: true },
+    status: { type: String, enum: ["processing", "completed", "failed"], required: true, default: "processing" },
+    claimId: { type: String, required: true },
+    claimedBy: { type: String, required: true },
+    claimedAt: { type: Date, required: true },
+    completedAt: { type: Date, default: null },
+    effectId: { type: String, default: null },
+    effectResult: { type: Schema.Types.Mixed, default: null },
+    deliveryAttempts: { type: Number, required: true, default: 1, min: 1 },
+    duplicateCount: { type: Number, required: true, default: 0, min: 0 },
+    lastError: { type: String, default: null },
+  },
+  { ...baseOptions, collection: "event_consumer_inbox", timestamps: true },
+);
+EventConsumerInboxSchema.index({ consumerGroup: 1, idempotencyKey: 1 }, { unique: true });
+EventConsumerInboxSchema.index({ consumerGroup: 1, status: 1, claimedAt: 1 });
+EventConsumerInboxSchema.index({ eventId: 1 });
+
+const EventConsumerAuditSchema = new Schema(
+  {
+    auditId: { type: String, required: true, unique: true, immutable: true },
+    consumerGroup: { type: String, required: true, immutable: true },
+    consumerId: { type: String, required: true, immutable: true },
+    eventId: { type: String, required: true, immutable: true },
+    idempotencyKey: { type: String, required: true, immutable: true },
+    topic: { type: String, required: true, immutable: true },
+    aggregateId: { type: String, required: true, immutable: true },
+    correlationId: { type: String, required: true, immutable: true },
+    decision: {
+      type: String,
+      enum: [
+        "applied",
+        "duplicate_ignored",
+        "crash_redelivery_deduplicated",
+        "stale_lease_recovered",
+        "failed",
+        "rejected_invalid",
+      ],
+      required: true,
+      immutable: true,
+    },
+    effectId: { type: String, default: null, immutable: true },
+    partition: { type: Number, default: null, immutable: true },
+    offset: { type: String, default: null, immutable: true },
+    reasonCode: { type: String, required: true, immutable: true },
+    occurredAt: { type: Date, required: true, immutable: true },
+  },
+  { ...baseOptions, collection: "event_consumer_audit", timestamps: false },
+);
+EventConsumerAuditSchema.index({ consumerGroup: 1, idempotencyKey: 1, occurredAt: 1 });
+EventConsumerAuditSchema.index({ correlationId: 1, occurredAt: 1 });
+
 const CpoSourceConfigSchema = new Schema(
   {
     id: { type: String, required: true, unique: true, immutable: true },
@@ -1407,6 +1466,8 @@ export const EventDeadLetterModel = mongoose.models.EventDeadLetter || mongoose.
 export const EventReplayAuditModel = mongoose.models.EventReplayAudit || mongoose.model("EventReplayAudit", EventReplayAuditSchema);
 export const EventDispatchRunModel = mongoose.models.EventDispatchRun || mongoose.model("EventDispatchRun", EventDispatchRunSchema);
 export const EventConsumerOffsetModel = mongoose.models.EventConsumerOffset || mongoose.model("EventConsumerOffset", EventConsumerOffsetSchema);
+export const EventConsumerInboxModel = mongoose.models.EventConsumerInbox || mongoose.model("EventConsumerInbox", EventConsumerInboxSchema);
+export const EventConsumerAuditModel = mongoose.models.EventConsumerAudit || mongoose.model("EventConsumerAudit", EventConsumerAuditSchema);
 export const CpoSourceConfigModel = mongoose.models.CpoSourceConfig || mongoose.model("CpoSourceConfig", CpoSourceConfigSchema);
 export const CpoRegistryModel = mongoose.models.CpoRegistry || mongoose.model("CpoRegistry", CpoRegistrySchema);
 export const CpoPricingSnapshotModel = mongoose.models.CpoPricingSnapshot || mongoose.model("CpoPricingSnapshot", CpoPricingSnapshotSchema);
@@ -1467,6 +1528,8 @@ export const authoritativeMongoModels = [
   EventReplayAuditModel,
   EventDispatchRunModel,
   EventConsumerOffsetModel,
+  EventConsumerInboxModel,
+  EventConsumerAuditModel,
   CpoSourceConfigModel,
   CpoRegistryModel,
   CpoPricingSnapshotModel,

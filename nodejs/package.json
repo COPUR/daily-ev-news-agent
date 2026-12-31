@@ -74,6 +74,7 @@
     "eventing:kafka:topics": "node scripts/eventing-local.mjs topics",
     "eventing:init": "node scripts/eventing-local.mjs init",
     "eventing:init:replay": "node scripts/eventing-local.mjs init --replay-dead",
+    "eventing:smoke:e2e": "tsx src/scripts/runEventingE2eSmoke.ts",
     "run:cpo-review": "tsx src/scripts/reviewCpoPricing.ts",
     "arch:guardrails": "node ../scripts/check_architecture_boundaries.mjs",
     "migration:guardrails": "node ../scripts/check_migration_guardrails.mjs",
@@ -139,11 +140,12 @@
   },
   "overrides": {
     "css-what": "8.1.0",
-    "glob": "^14.0.9",
+    "glob": "^15.0.20",
     "hono": "^4.13.28",
     "minimatch": "^11.0.31",
     "parse5": "^8.1.1",
     "protobufjs": "7.6.6",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "ws": "^8.23.4"
   }
 }
