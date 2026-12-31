@@ -26,5 +26,5 @@ Status values: `done`, `ready`, `blocked`, `later`.
 | ENG-002 | P0 | done | Actionable fast verification | Local composite command fails on type, boundary, dependency, or harness contract regressions. |
 | ENG-003 | P1 | done | Machine-readable guardrail output | Guardrail scripts expose stable diagnostic IDs and remediation text for automation. |
 | ENG-004 | P1 | done | Architecture fitness extensions | Guardrails forbid direct provider, publishing, outbox, and persistence boundary bypasses outside the dedicated ledger adapter. |
-| ENG-005 | P2 | later | Advisory semantic review | Scoped, non-blocking model review identifies semantic duplication and overengineering after deterministic checks. |
+| ENG-005 | P2 | done | Advisory semantic review | Scoped, non-blocking model review identifies semantic duplication and overengineering after deterministic checks. |
 | ENG-006 | P2 | later | Continuous drift sensors | Scheduled checks report dependency, architecture, coverage, and deployment-policy drift. |

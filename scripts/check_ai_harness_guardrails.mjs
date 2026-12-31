@@ -5,7 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const HARNESS_DIR = path.join(ROOT, "nodejs", "src", "services", "editorialHarness");
+const HARNESS_DIRS = [
+  path.join(ROOT, "nodejs", "src", "services", "editorialHarness"),
+  path.join(ROOT, "nodejs", "src", "services", "semanticReview"),
+];
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs"]);
 const IMPORT_PATTERN = /(?:import\s+[^"']*?\s+from|export\s+[^"']*?\s+from|import\s*\()\s*["']([^"']+)["']/g;
 
@@ -52,7 +55,7 @@ function extractImports(content) {
 }
 
 function main() {
-  const files = walkFiles(HARNESS_DIR);
+  const files = HARNESS_DIRS.flatMap((dir) => walkFiles(dir));
   const violations = [];
 
   for (const filePath of files) {
