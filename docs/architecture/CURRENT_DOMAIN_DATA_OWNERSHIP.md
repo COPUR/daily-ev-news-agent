@@ -15,14 +15,16 @@ delivery state. It is an implementation inventory, not a proposal for a future
 database split.
 
 The source of truth for this inventory is
-`nodejs/src/infrastructure/mongodb/models.ts`. At the evidence date, that file is
-the only production TypeScript file under `nodejs/src/` that declares Mongoose
-models. It contains 47 explicit `collection` bindings and 47 model registrations.
+`nodejs/src/infrastructure/mongodb/models.ts`, synchronized with the
+machine-readable `contextMap.collections` registry in
+`nodejs/config/architecture-boundaries.json`. All 57 registered Mongoose models
+and collections are validated on every CI run by
+`scripts/check_architecture_boundaries.mjs` so unassigned, stale, or multiply
+assigned collections fail closed.
 
-This document closes the collection-ownership catalogue needed by
-`DDD-EDA-029`; it does **not** by itself satisfy that backlog item's route/port or
-machine-enforced fitness-rule exit criteria. The remaining boundary drift is
-listed below.
+`DDD-EDA-029` completed the route/application boundary extraction and closed
+the route allowlist and ESM boundary-checklist bypasses; remaining non-route
+service-adapter items are listed below.
 
 ## Record-role taxonomy
 
@@ -95,6 +97,15 @@ exported with the corresponding `Model` suffix (for example, `Source` is
 | 46 | `CpoNotification` | `cpo_notifications` | CPO pricing | Domain authority | Domain notification generated from a reviewed comparison and its acknowledgement state |
 | 47 | `DataMigrationRun` | `data_migration_runs` | Data migration and reconciliation | Operational evidence | Versioned source fingerprint, counts, status, and immutable migration failure evidence |
 | 48 | `InternalAuthAttemptState` | `internal_auth_attempt_states` | Identity and administration | Operational authority | TTL-bound, keyed account/source request-rate and failed-password lock state shared by all replicas |
+| 49 | `ChannelConfig` | `channel_configs` | Publishing | Operational authority | Per-platform dry-run vs live channel mode state |
+| 50 | `ChannelModeAudit` | `channel_mode_audit` | Publishing | Operational evidence | Immutable audit trail of channel mode transitions |
+| 51 | `VaultCredential` | `vault_credentials` | Identity and administration | Operational authority | Encrypted social/external platform credential metadata |
+| 52 | `OAuthPkceAttempt` | `oauth_pkce_attempts` | Identity and administration | Operational authority | Ephemeral PKCE attempt state for social vault OAuth flows |
+| 53 | `SocialConnection` | `social_connections` | Identity and administration | Operational authority | Connected social account state and refresh lifecycle |
+| 54 | `VaultTokenVersion` | `vault_token_versions` | Identity and administration | Operational authority | Rotatable vault token version records |
+| 55 | `VaultSecretEnvelope` | `vault_secret_envelopes` | Identity and administration | Operational authority | Encrypted secret envelope payload |
+| 56 | `VaultAuditLog` | `vault_audit_logs` | Identity and administration | Operational evidence | Immutable vault access and mutation audit records |
+| 57 | `ShortsPublishReceipt` | `shorts_publish_receipts` | Publishing | Operational evidence | Transactional idempotency receipt for Shorts publish dispatches |
 
 ### Count reconciliation
 
@@ -103,24 +114,24 @@ exported with the corresponding `Model` suffix (for example, `Source` is
 | Source acquisition | 3 |
 | Content and editorial | 1 |
 | Deduplication | 2 |
-| Publishing | 4 |
+| Publishing | 7 |
 | Newsletter | 1 |
 | Catalog | 7 |
 | CPO pricing | 11 |
 | Workflow operations | 4 |
-| Identity and administration | 6 |
+| Identity and administration | 12 |
 | Event delivery | 5 |
 | Model gateway and harness | 3 |
 | Data migration and reconciliation | 1 |
-| **Total** | **48** |
+| **Total** | **57** |
 
 | Record role | Collections |
 | --- | ---: |
 | Domain authority | 22 |
-| Operational authority | 14 |
-| Operational evidence | 8 |
+| Operational authority | 20 |
+| Operational evidence | 11 |
 | Technical delivery | 4 |
-| **Total** | **48** |
+| **Total** | **57** |
 
 ## Ownership rules and non-owners
 
@@ -178,14 +189,13 @@ pair command emits 47 rows matching the catalogue above.
 
 ## Unresolved code and documentation drift
 
-1. **The route/application boundary remains open.** A current scan finds direct
-   imports of `infrastructure/mongodb/models` in seven route adapters:
-   `routes/api.ts`, `routes/health.ts`, `routes/localLlm.ts`, `routes/pipeline.ts`,
-   `routes/posts.ts`, `routes/sources.ts`, and `routes/system.ts`. The catalogue
-   and DDD refactor plan now name all seven; the routes still must move to bounded
-   application command/query ports, and the machine-readable context-map check
-   must deny all seven import paths before `DDD-EDA-029` can meet its stated exit
-   criterion.
+1. **The route/application boundary (`DDD-EDA-029`) is closed.** All HTTP
+   routes (`api`, `health`, `localLlm`, `mediaPipeline`, `passkeyAuth`,
+   `pipeline`, `posts`, `sources`, and `system`) invoke bounded application
+   command/query ports with zero direct `mongoose` or
+   `infrastructure/mongodb/*` imports, and `scripts/check_architecture_boundaries.mjs`
+   plus `scripts/check_boundary_checklist.mjs` enforce zero route bypasses and
+   the 57-collection machine-readable `contextMap` on every CI run.
 2. **Adapter placement remains inconsistent.** Several modules under
    `nodejs/src/services/` import Mongoose models directly. Some are explicitly
    named adapters/repositories; others (`pipeline.ts`, `newsletterStore.ts`,
@@ -203,11 +213,11 @@ pair command emits 47 rows matching the catalogue above.
    `x_oauth_attempts`, and `x_oauth_connections`. Historical counts/hashes must
    remain unchanged; current operational reconciliation and capacity policy must
    use the 47-model inventory.
-4. **Wildcard ownership is now expanded but not yet machine-readable.** The DDD
-   context map uses `catalog_*` and `cpo_*`. This catalogue resolves those
-   wildcards to seven Catalog and eleven CPO collections, but a CI fitness rule
-   still needs an executable owner map to detect new unassigned or multiply
-   assigned collections.
+4. **Machine-readable ownership is enforced.** All 57 collections (including
+   all seven Catalog and eleven CPO collections) are declared in
+   `nodejs/config/architecture-boundaries.json` under `contextMap.collections`
+   and checked bi-directionally against `models.ts` in CI to reject unassigned,
+   stale, or duplicate ownership.
 5. **Dispatch offsets are not consumer idempotency.**
    `event_consumer_offsets` records a dispatcher marker only. It must not be
    documented or used as a durable inbox claim for a downstream mutation;

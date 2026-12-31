@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "forbiddenCrossDomainImports": [
     {
       "fromPrefix": "nodejs/src/services/",
@@ -83,17 +83,9 @@
     },
     {
       "fromPrefix": "nodejs/src/routes/",
-      "toPrefix": "nodejs/src/infrastructure/mongodb/models.ts",
-      "allowedImporters": [
-        "nodejs/src/routes/api.ts",
-        "nodejs/src/routes/health.ts",
-        "nodejs/src/routes/localLlm.ts",
-        "nodejs/src/routes/pipeline.ts",
-        "nodejs/src/routes/posts.ts",
-        "nodejs/src/routes/sources.ts",
-        "nodejs/src/routes/system.ts"
-      ],
-      "reason": "Routes must not add direct Mongoose model imports; remaining legacy routes stay pinned to allowlist until DDD-EDA-029."
+      "toPrefix": "nodejs/src/infrastructure/mongodb/",
+      "allowedImporters": [],
+      "reason": "HTTP routes must invoke application command/query ports and never import infrastructure/mongodb directly (DDD-EDA-029)."
     },
     {
       "fromPrefix": "nodejs/src/services/",
@@ -139,13 +131,9 @@
         "nodejs/src/editorialMcp/editorialHitlRuntime.ts",
         "nodejs/src/infrastructure/observability/reliabilityCollector.ts",
         "nodejs/src/pipelineMcp/pipelineOperationsRuntime.ts",
-        "nodejs/src/routes/api.ts",
-        "nodejs/src/routes/localLlm.ts",
-        "nodejs/src/routes/sources.ts",
-        "nodejs/src/routes/system.ts",
         "nodejs/src/services/catalog/mongooseAdapter.ts"
       ],
-      "reason": "Mongoose stays inside infrastructure/mongodb; legacy callers remain frozen to allowlist until DDD-EDA-029."
+      "reason": "Mongoose stays inside infrastructure/mongodb; HTTP routes must never import mongoose directly (DDD-EDA-029)."
     },
     {
       "packageName": "mongodb",
@@ -160,6 +148,13 @@
   ],
   "repositoryOwnershipRules": [
     {
+      "targetPath": "nodejs/src/infrastructure/mongodb/businessIntelligenceReadRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/mcp/businessIntelligenceRuntime.ts"
+      ],
+      "reason": "Business intelligence read repository belongs exclusively to the BI MCP runtime."
+    },
+    {
       "targetPath": "nodejs/src/infrastructure/mongodb/channelModeAdapter.ts",
       "allowedImporters": [
         "nodejs/src/services/channels/index.ts"
@@ -167,35 +162,18 @@
       "reason": "Channel mode repository belongs exclusively to channels bounded context."
     },
     {
-      "targetPath": "nodejs/src/infrastructure/mongodb/scraperImprovementRepository.ts",
+      "targetPath": "nodejs/src/infrastructure/mongodb/contentArticleRepository.ts",
       "allowedImporters": [
-        "nodejs/src/services/scraperImprovement/index.ts"
+        "nodejs/src/services/content/index.ts"
       ],
-      "reason": "Scraper improvement repository belongs exclusively to scraperImprovement bounded context."
+      "reason": "Content article repository belongs exclusively to content bounded context."
     },
     {
-      "targetPath": "nodejs/src/infrastructure/mongodb/socialVaultRepository.ts",
+      "targetPath": "nodejs/src/infrastructure/mongodb/dedupClusterQueryRepository.ts",
       "allowedImporters": [
-        "nodejs/src/services/socialVault/index.ts"
+        "nodejs/src/services/dedupEngine/index.ts"
       ],
-      "reason": "Social vault repository belongs exclusively to socialVault bounded context."
-    },
-    {
-      "targetPath": "nodejs/src/infrastructure/mongodb/xOAuthRepository.ts",
-      "allowedImporters": [
-        "nodejs/src/services/xOAuth/index.ts",
-        "nodejs/src/editorialMcp/editorialHitlRuntime.ts"
-      ],
-      "reason": "X OAuth repository belongs to xOAuth context and its HITL runtime composition."
-    },
-    {
-      "targetPath": "nodejs/src/infrastructure/mongodb/pipelineOperationsRepository.ts",
-      "allowedImporters": [
-        "nodejs/src/services/pipelineOperations/index.ts",
-        "nodejs/src/services/pipelineOperations/runtime.ts",
-        "nodejs/src/pipelineMcp/pipelineOperationsRuntime.ts"
-      ],
-      "reason": "Pipeline operations repository belongs exclusively to pipelineOperations context."
+      "reason": "Dedup cluster query repository belongs exclusively to dedupEngine bounded context."
     },
     {
       "targetPath": "nodejs/src/infrastructure/mongodb/editorialHarnessLedger.ts",
@@ -203,6 +181,49 @@
         "nodejs/src/services/publishing/index.ts"
       ],
       "reason": "Editorial harness ledger belongs exclusively to publishing context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/healthReadinessRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/health/index.ts"
+      ],
+      "reason": "Health readiness repository belongs exclusively to health bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthAttemptRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/internalAuthBoundary.ts"
+      ],
+      "reason": "Internal auth attempt repository belongs exclusively to internalAuthBoundary."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthTokenRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/internalAuthBoundary.ts"
+      ],
+      "reason": "Internal auth token repository belongs exclusively to internalAuthBoundary."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/localLlmWorkspaceRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/localLlmWorkspace/index.ts"
+      ],
+      "reason": "Local LLM workspace repository belongs exclusively to localLlmWorkspace bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/newsSourceCatalogAdapter.ts",
+      "allowedImporters": [
+        "nodejs/src/server.ts",
+        "nodejs/src/scripts/syncNewsSourcesToMongo.ts"
+      ],
+      "reason": "News source catalog sync adapter belongs to server composition and sync CLI script."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/newsSourcesRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/newsSources/index.ts"
+      ],
+      "reason": "News sources repository belongs exclusively to newsSources bounded context."
     },
     {
       "targetPath": "nodejs/src/infrastructure/mongodb/newsletterAdapter.ts",
@@ -214,25 +235,300 @@
     {
       "targetPath": "nodejs/src/infrastructure/mongodb/passkeyRepository.ts",
       "allowedImporters": [
-        "nodejs/src/routes/passkeyAuth.ts",
+        "nodejs/src/services/passkeyAuth/index.ts",
         "nodejs/src/scripts/createPasskeyEnrollmentCode.ts"
       ],
-      "reason": "Passkey repository belongs to passkey auth boundary and its enrollment CLI script."
+      "reason": "Passkey repository belongs exclusively to passkeyAuth application boundary and its enrollment CLI script (DDD-EDA-029)."
     },
     {
-      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthTokenRepository.ts",
+      "targetPath": "nodejs/src/infrastructure/mongodb/pipelineOperationsRepository.ts",
       "allowedImporters": [
-        "nodejs/src/services/internalAuthBoundary.ts"
+        "nodejs/src/services/pipelineOperations/index.ts",
+        "nodejs/src/services/pipelineOperations/runtime.ts",
+        "nodejs/src/pipelineMcp/pipelineOperationsRuntime.ts"
       ],
-      "reason": "Internal auth token repository belongs exclusively to internalAuthBoundary."
+      "reason": "Pipeline operations repository belongs exclusively to pipelineOperations context."
     },
     {
-      "targetPath": "nodejs/src/infrastructure/mongodb/internalAuthAttemptRepository.ts",
+      "targetPath": "nodejs/src/infrastructure/mongodb/pipelineRunsRepository.ts",
       "allowedImporters": [
-        "nodejs/src/services/internalAuthBoundary.ts"
+        "nodejs/src/services/pipelineRuns/index.ts"
       ],
-      "reason": "Internal auth attempt repository belongs exclusively to internalAuthBoundary."
+      "reason": "Pipeline runs query repository belongs exclusively to pipelineRuns bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/publishingQueryRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/publishing/index.ts"
+      ],
+      "reason": "Publishing query repository belongs exclusively to publishing bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/scraperImprovementRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/scraperImprovement/index.ts"
+      ],
+      "reason": "Scraper improvement repository belongs exclusively to scraperImprovement bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/shortsPublishingRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/shortsPublishing/index.ts"
+      ],
+      "reason": "Shorts publishing repository belongs exclusively to shortsPublishing bounded context (DDD-EDA-029)."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/socialVaultRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/socialVault/index.ts"
+      ],
+      "reason": "Social vault repository belongs exclusively to socialVault bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/systemObservabilityRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/systemObservability/index.ts"
+      ],
+      "reason": "System observability repository belongs exclusively to systemObservability bounded context."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/xApprovalRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/editorialMcp/editorialHitlRuntime.ts"
+      ],
+      "reason": "X approval repository belongs exclusively to the editorial HITL runtime."
+    },
+    {
+      "targetPath": "nodejs/src/infrastructure/mongodb/xOAuthRepository.ts",
+      "allowedImporters": [
+        "nodejs/src/services/xOAuth/index.ts",
+        "nodejs/src/editorialMcp/editorialHitlRuntime.ts"
+      ],
+      "reason": "X OAuth repository belongs to xOAuth context and its HITL runtime composition."
     }
   ],
+  "contextMap": {
+    "version": 1,
+    "contexts": {
+      "source_acquisition": {
+        "kind": "core",
+        "servicePrefixes": [
+          "nodejs/src/services/newsSources/",
+          "nodejs/src/services/ingestion/",
+          "nodejs/src/services/scraperImprovement/",
+          "nodejs/src/services/connectors/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/newsSourcesRepository.ts",
+          "nodejs/src/infrastructure/mongodb/newsSourceCatalogAdapter.ts",
+          "nodejs/src/infrastructure/mongodb/scraperImprovementRepository.ts"
+        ]
+      },
+      "content_editorial": {
+        "kind": "core",
+        "servicePrefixes": [
+          "nodejs/src/services/content/",
+          "nodejs/src/services/fiveN1kRewrite/",
+          "nodejs/src/services/editorialStyle/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/contentArticleRepository.ts"
+        ]
+      },
+      "deduplication": {
+        "kind": "supporting",
+        "servicePrefixes": [
+          "nodejs/src/services/dedupEngine/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/dedupClusterQueryRepository.ts",
+          "nodejs/src/services/dedupEngine/mongooseGateway.ts",
+          "nodejs/src/services/dedupEngine/repository.ts"
+        ]
+      },
+      "publishing": {
+        "kind": "core",
+        "servicePrefixes": [
+          "nodejs/src/services/publishing/",
+          "nodejs/src/services/newsPublishing/",
+          "nodejs/src/services/channels/",
+          "nodejs/src/services/xOAuth/",
+          "nodejs/src/services/xApproval/",
+          "nodejs/src/services/xPublisher/",
+          "nodejs/src/services/shortsPublishing/",
+          "nodejs/src/services/cherryPickThread/",
+          "nodejs/src/services/commentReplies/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/publishingQueryRepository.ts",
+          "nodejs/src/infrastructure/mongodb/channelModeAdapter.ts",
+          "nodejs/src/infrastructure/mongodb/editorialHarnessLedger.ts",
+          "nodejs/src/infrastructure/mongodb/shortsPublishingRepository.ts",
+          "nodejs/src/infrastructure/mongodb/xApprovalRepository.ts",
+          "nodejs/src/infrastructure/mongodb/xOAuthRepository.ts",
+          "nodejs/src/services/publishing/mongooseAdapter.ts",
+          "nodejs/src/services/newsPublishing/mongooseAdapter.ts"
+        ]
+      },
+      "newsletter": {
+        "kind": "supporting",
+        "servicePrefixes": [
+          "nodejs/src/services/newsletter/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/newsletterAdapter.ts"
+        ]
+      },
+      "catalog": {
+        "kind": "supporting",
+        "servicePrefixes": [
+          "nodejs/src/services/catalog/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/services/catalog/mongooseAdapter.ts"
+        ]
+      },
+      "cpo_pricing": {
+        "kind": "core",
+        "servicePrefixes": [
+          "nodejs/src/services/cpoPricingEngine/",
+          "nodejs/src/services/cpoPricing/",
+          "nodejs/src/services/epdkStations/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/services/cpoPricingEngine/repository.ts"
+        ]
+      },
+      "workflow_operations": {
+        "kind": "generic_platform",
+        "servicePrefixes": [
+          "nodejs/src/services/pipelineOperations/",
+          "nodejs/src/services/pipelineRuns/",
+          "nodejs/src/services/mediaPipeline/",
+          "nodejs/src/services/sevenStageJourney/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/pipelineOperationsRepository.ts",
+          "nodejs/src/infrastructure/mongodb/pipelineRunsRepository.ts"
+        ]
+      },
+      "identity_administration": {
+        "kind": "generic_platform",
+        "servicePrefixes": [
+          "nodejs/src/services/passkeyAuth/",
+          "nodejs/src/services/internalAuth/",
+          "nodejs/src/services/platformAdmin/",
+          "nodejs/src/services/socialVault/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/passkeyRepository.ts",
+          "nodejs/src/infrastructure/mongodb/internalAuthTokenRepository.ts",
+          "nodejs/src/infrastructure/mongodb/internalAuthAttemptRepository.ts",
+          "nodejs/src/infrastructure/mongodb/socialVaultRepository.ts"
+        ]
+      },
+      "event_delivery": {
+        "kind": "generic_platform",
+        "servicePrefixes": [
+          "nodejs/src/services/eventing/"
+        ],
+        "persistenceModules": []
+      },
+      "model_gateway_harness": {
+        "kind": "generic_platform",
+        "servicePrefixes": [
+          "nodejs/src/services/llmGateway/",
+          "nodejs/src/services/localLlmWorkspace/",
+          "nodejs/src/services/editorialHarness/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/localLlmWorkspaceRepository.ts"
+        ]
+      },
+      "data_migration": {
+        "kind": "generic_platform",
+        "servicePrefixes": [],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/localLlmOwnershipMigration.ts"
+        ]
+      },
+      "observability": {
+        "kind": "generic_platform",
+        "servicePrefixes": [
+          "nodejs/src/services/health/",
+          "nodejs/src/services/systemObservability/",
+          "nodejs/src/services/businessIntelligence/",
+          "nodejs/src/services/engagementAnalytics/",
+          "nodejs/src/services/selfOptimisation/",
+          "nodejs/src/services/subdomainLearning/",
+          "nodejs/src/services/thematicAssets/"
+        ],
+        "persistenceModules": [
+          "nodejs/src/infrastructure/mongodb/healthReadinessRepository.ts",
+          "nodejs/src/infrastructure/mongodb/systemObservabilityRepository.ts",
+          "nodejs/src/infrastructure/mongodb/businessIntelligenceReadRepository.ts"
+        ]
+      }
+    },
+    "collections": [
+      { "model": "Source", "collection": "sources", "owner": "source_acquisition", "role": "domain_authority" },
+      { "model": "RawItem", "collection": "raw_items", "owner": "source_acquisition", "role": "domain_authority" },
+      { "model": "Article", "collection": "articles", "owner": "content_editorial", "role": "domain_authority" },
+      { "model": "DedupCluster", "collection": "dedup_clusters", "owner": "deduplication", "role": "domain_authority" },
+      { "model": "DedupRun", "collection": "dedup_runs", "owner": "deduplication", "role": "operational_evidence" },
+      { "model": "DailyPost", "collection": "daily_posts", "owner": "publishing", "role": "domain_authority" },
+      { "model": "PipelineRun", "collection": "pipeline_runs", "owner": "workflow_operations", "role": "operational_authority" },
+      { "model": "PipelineOperationCommand", "collection": "pipeline_operation_commands", "owner": "workflow_operations", "role": "operational_authority" },
+      { "model": "PipelineOperationAudit", "collection": "pipeline_operation_audit", "owner": "workflow_operations", "role": "operational_evidence" },
+      { "model": "PipelineLog", "collection": "pipeline_logs", "owner": "workflow_operations", "role": "operational_evidence" },
+      { "model": "ScraperImprovementProposal", "collection": "scraper_improvement_proposals", "owner": "source_acquisition", "role": "operational_authority" },
+      { "model": "PostedNews", "collection": "posted_news", "owner": "publishing", "role": "domain_authority" },
+      { "model": "AiHarnessRun", "collection": "ai_harness_runs", "owner": "model_gateway_harness", "role": "operational_evidence" },
+      { "model": "InternalAuthToken", "collection": "internal_auth_tokens", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "InternalAuthAttemptState", "collection": "internal_auth_attempt_states", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "InternalAuthPasskey", "collection": "internal_auth_passkeys", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "InternalAuthPasskeyChallenge", "collection": "internal_auth_passkey_challenges", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "RuntimeSecret", "collection": "runtime_secrets", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "XOAuthAttempt", "collection": "x_oauth_attempts", "owner": "publishing", "role": "operational_authority" },
+      { "model": "XOAuthConnection", "collection": "x_oauth_connections", "owner": "publishing", "role": "operational_authority" },
+      { "model": "NewsletterDocument", "collection": "newsletter_documents", "owner": "newsletter", "role": "domain_authority" },
+      { "model": "LocalLlmPromptRun", "collection": "local_llm_prompt_runs", "owner": "model_gateway_harness", "role": "operational_evidence" },
+      { "model": "LocalLlmChatSession", "collection": "local_llm_chat_sessions", "owner": "model_gateway_harness", "role": "operational_authority" },
+      { "model": "CatalogVendor", "collection": "catalog_vendors", "owner": "catalog", "role": "domain_authority" },
+      { "model": "CatalogCategory", "collection": "catalog_categories", "owner": "catalog", "role": "domain_authority" },
+      { "model": "CatalogWarehouse", "collection": "catalog_warehouses", "owner": "catalog", "role": "domain_authority" },
+      { "model": "CatalogProduct", "collection": "catalog_products", "owner": "catalog", "role": "domain_authority" },
+      { "model": "CatalogImportJob", "collection": "catalog_import_jobs", "owner": "catalog", "role": "operational_authority" },
+      { "model": "CatalogMigrationRun", "collection": "catalog_migration_runs", "owner": "catalog", "role": "operational_authority" },
+      { "model": "CatalogOutboxEvent", "collection": "catalog_outbox_events", "owner": "catalog", "role": "technical_delivery" },
+      { "model": "RuntimeLease", "collection": "runtime_leases", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "EventOutbox", "collection": "event_outbox", "owner": "event_delivery", "role": "technical_delivery" },
+      { "model": "EventDeadLetter", "collection": "event_dead_letters", "owner": "event_delivery", "role": "technical_delivery" },
+      { "model": "EventReplayAudit", "collection": "event_replay_audit", "owner": "event_delivery", "role": "operational_evidence" },
+      { "model": "EventDispatchRun", "collection": "event_dispatch_runs", "owner": "event_delivery", "role": "operational_evidence" },
+      { "model": "EventConsumerOffset", "collection": "event_consumer_offsets", "owner": "event_delivery", "role": "technical_delivery" },
+      { "model": "CpoSourceConfig", "collection": "cpo_source_configs", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoRegistry", "collection": "cpo_registry", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPricingSnapshot", "collection": "cpo_pricing_snapshots", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPricingProduct", "collection": "cpo_pricing_products", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPricingLine", "collection": "cpo_pricing_lines", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPolicySnapshot", "collection": "cpo_policy_snapshots", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPolicyClause", "collection": "cpo_policy_clauses", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoReviewEvent", "collection": "cpo_review_events", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoPriceComparison", "collection": "cpo_price_comparisons", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoComparisonLine", "collection": "cpo_comparison_lines", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "CpoNotification", "collection": "cpo_notifications", "owner": "cpo_pricing", "role": "domain_authority" },
+      { "model": "DataMigrationRun", "collection": "data_migration_runs", "owner": "data_migration", "role": "operational_evidence" },
+      { "model": "ChannelConfig", "collection": "channel_configs", "owner": "publishing", "role": "operational_authority" },
+      { "model": "ChannelModeAudit", "collection": "channel_mode_audit", "owner": "publishing", "role": "operational_evidence" },
+      { "model": "VaultCredential", "collection": "vault_credentials", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "OAuthPkceAttempt", "collection": "oauth_pkce_attempts", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "SocialConnection", "collection": "social_connections", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "VaultTokenVersion", "collection": "vault_token_versions", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "VaultSecretEnvelope", "collection": "vault_secret_envelopes", "owner": "identity_administration", "role": "operational_authority" },
+      { "model": "VaultAuditLog", "collection": "vault_audit_logs", "owner": "identity_administration", "role": "operational_evidence" },
+      { "model": "ShortsPublishReceipt", "collection": "shorts_publish_receipts", "owner": "publishing", "role": "operational_evidence" }
+    ]
+  },
   "allowedImportCycles": []
 }

@@ -2,12 +2,10 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import { env, resolveMediaPipelineWorkRoot } from "../config/env.js";
-import { createMongoShortsPublishingDeps } from "../infrastructure/mongodb/shortsPublishingRepository.js";
-import { channelModeService } from "../services/channels/index.js";
 import { platformAdminService } from "../services/platformAdmin/index.js";
 import {
   ShortsPublishingService,
-  createDefaultShortsAdapters,
+  createDefaultShortsPublishingService,
   type ShortsPublishCommand,
 } from "../services/shortsPublishing/index.js";
 import {
@@ -55,10 +53,7 @@ export function createMediaPipelineRouter(deps: MediaPipelineRouterDependencies 
   let cachedShortsService: ShortsPublishingService | null = deps.shortsService ?? null;
   const resolveShortsService = (): ShortsPublishingService => {
     if (!cachedShortsService) {
-      cachedShortsService = new ShortsPublishingService(
-        createDefaultShortsAdapters(),
-        createMongoShortsPublishingDeps({ channelModes: channelModeService() }),
-      );
+      cachedShortsService = createDefaultShortsPublishingService();
     }
     return cachedShortsService;
   };

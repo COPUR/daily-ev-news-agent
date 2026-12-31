@@ -1,7 +1,5 @@
 import { Router, type Request, type Response } from "express";
 import { env } from "../config/env.js";
-import { MongoPasskeyRepository } from "../infrastructure/mongodb/passkeyRepository.js";
-import { SimpleWebAuthnAdapter } from "../infrastructure/webauthn/simpleWebAuthnAdapter.js";
 import {
   InternalAuthError,
   isPrivateOrLoopbackRequest,
@@ -9,7 +7,11 @@ import {
   type InternalAuthContext,
 } from "../services/internalAuth.js";
 import { internalAuthBoundary } from "../services/internalAuthBoundary.js";
-import { PasskeyAuthApplicationService, PasskeyAuthError } from "../services/passkeyAuth/service.js";
+import {
+  defaultPasskeyAuthService,
+  PasskeyAuthApplicationService,
+  PasskeyAuthError,
+} from "../services/passkeyAuth/index.js";
 import { FixedWindowRateLimiter } from "../security/fixedWindowRateLimiter.js";
 import { canonicalizeClientIp } from "../security/clientIp.js";
 import { auditUnexpectedPasskeyRouteFailure } from "../infrastructure/security/passkeyRouteAudit.js";
@@ -29,7 +31,6 @@ type PasskeyRouterOverrides = Partial<PasskeyRouterDependencies> & {
   service?: PasskeyAuthApplicationService;
 };
 
-let singleton: PasskeyAuthApplicationService | null = null;
 const statusRateLimiter = new FixedWindowRateLimiter(
   env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_MAX_REQUESTS,
   env.INTERNAL_AUTH_PASSKEY_RATE_LIMIT_WINDOW_SECONDS * 1000,
@@ -63,26 +64,6 @@ function assertDefaultCeremonyRequestAllowed(request: Request, ceremony: string)
       `Passkey ceremony rate limit exceeded. Retry in ${decision.retryAfterSeconds}s`,
     );
   }
-}
-
-function defaultService(): PasskeyAuthApplicationService {
-  if (!singleton) {
-    singleton = new PasskeyAuthApplicationService(
-      new MongoPasskeyRepository(),
-      new SimpleWebAuthnAdapter(),
-      {
-        username: String(env.INTERNAL_AUTH_USERNAME || ""),
-        rpName: String(env.INTERNAL_AUTH_PASSKEY_RP_NAME || "Daily EV News Agent"),
-        allowedOrigins: env.INTERNAL_AUTH_PASSKEY_ALLOWED_ORIGINS,
-        bootstrapEnabled: env.INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED,
-        challengeTtlMs: Math.max(
-          30_000,
-          Math.min(Number(env.INTERNAL_AUTH_PASSKEY_CHALLENGE_TTL_SECONDS || 120) * 1000, 300_000),
-        ),
-      },
-    );
-  }
-  return singleton;
 }
 
 function routeError(statusCode: number, code: string, message: string) {
@@ -146,7 +127,7 @@ function hasInternalSessionHeader(request: Request): boolean {
 
 export function createPasskeyAuthRouter(overrides: PasskeyRouterOverrides = {}) {
   const router = Router();
-  const getService = overrides.getService || (overrides.service ? () => overrides.service! : defaultService);
+  const getService = overrides.getService || (overrides.service ? () => overrides.service! : defaultPasskeyAuthService);
   const dependencies: PasskeyRouterDependencies = {
     getService,
     enabled: overrides.enabled ?? env.INTERNAL_AUTH_PASSKEY_ENABLED,

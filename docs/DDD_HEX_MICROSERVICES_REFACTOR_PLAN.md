@@ -5,13 +5,13 @@ Last reviewed: 2026-09-01
 ## Outcome
 
 The Node runtime is organized as a modular monolith, not as a collection of
-prematurely distributed microservices. The target boundary is: Express routes are
-HTTP adapters, application services own use cases, domain modules own invariants,
-and Mongoose repositories are infrastructure adapters. Most extracted modules
-follow this rule, but legacy routes still import MongoDB models directly. That
-debt is explicitly tracked as `DDD-EDA-029`; it is not described as completed.
-Keeping the target local retains transaction boundaries while leaving
-independently scalable workers possible when measured demand justifies them.
+prematurely distributed microservices. The enforced boundary is: Express routes
+are HTTP adapters, application services own use cases, domain modules own
+invariants, and Mongoose repositories are infrastructure adapters. All HTTP
+routes invoke application command/query ports with zero direct `mongoose` or
+`infrastructure/mongodb/*` imports (`DDD-EDA-029` completed). Keeping the target
+local retains transaction boundaries while leaving independently scalable
+workers possible when measured demand justifies them.
 
 ## Context map
 
@@ -37,8 +37,9 @@ fact and integration event remain owned by the context that produced them.
 | Generic platform | Observability | Derived metrics, traces, logs, dashboards, and correlation views only | None; telemetry derives from context-owned state and audit ledgers |
 
 The [current domain data ownership catalogue](architecture/CURRENT_DOMAIN_DATA_OWNERSHIP.md)
-expands every wildcard into all 48 registered Mongoose collections, assigns one
-owner and one record role to each, and records the remaining code/guardrail drift.
+expands every wildcard into all 57 registered Mongoose collections, assigns one
+owner and one record role to each, and is enforced by the machine-readable
+`contextMap` in `nodejs/config/architecture-boundaries.json`.
 
 ## Target dependency rule
 
@@ -73,12 +74,14 @@ flowchart LR
 - Shared authorities use indexed opaque references; bounded aggregate-owned
   values may be embedded. There is no SQL-shaped compatibility adapter.
 
-Current exception: `routes/api.ts`, `routes/health.ts`, `routes/localLlm.ts`,
-`routes/pipeline.ts`, `routes/posts.ts`, `routes/sources.ts`, and
-`routes/system.ts` still have direct Mongoose/model access. The existing boundary
-check does not catch every import through `infrastructure/mongodb/models.ts`.
-Until `DDD-EDA-029` closes both the code and guardrail gap, this diagram is the
-enforced target, not a statement that every route already conforms.
+`DDD-EDA-029` closed the legacy route exception: `routes/api.ts`,
+`routes/health.ts`, `routes/localLlm.ts`, `routes/mediaPipeline.ts`,
+`routes/passkeyAuth.ts`, `routes/pipeline.ts`, `routes/posts.ts`,
+`routes/sources.ts`, and `routes/system.ts` all invoke application command/query
+ports, and both `check_architecture_boundaries.mjs` (via the machine-readable
+`contextMap`) and `check_boundary_checklist.mjs` reject any route import of
+`mongoose`, `mongodb`, or `infrastructure/mongodb/*` as well as cross-context
+persistence imports with zero route allowlist bypasses.
 
 ## Aggregate and transaction rules
 
@@ -135,9 +138,8 @@ envelope, but it cannot reinterpret the business fact.
 ## Implemented baseline
 
 - Domain routers were extracted from the API composition surface.
-- Ingestion, content, deduplication, publishing, newsletter, LLM, platform-admin,
-  catalog, and CPO modules have explicit ports on their extracted paths; known
-  legacy route exceptions remain.
+- All HTTP routes invoke bounded application command/query ports with zero
+  direct `mongoose` or `infrastructure/mongodb/*` imports (`DDD-EDA-029`).
 - Prisma/SQLite and local JSON authorities were decommissioned.
 - Native Mongoose adapters, replica-set transactions, strict schemas, indexes,
   reconciliation, query-plan guards, and distribution policy are active.
@@ -149,8 +151,6 @@ envelope, but it cannot reinterpret the business fact.
 
 ## Known active gaps
 
-- `DDD-EDA-029`: legacy route-to-Mongoose paths and the corresponding static-check
-  bypass must move behind application command/query ports.
 - `PLAT-002`: every external consumer that mutates authority needs a durable inbox
   claim plus duplicate and crash-after-effect tests.
 - `PLAT-001`: CI checks required diagram source/render presence but does not yet

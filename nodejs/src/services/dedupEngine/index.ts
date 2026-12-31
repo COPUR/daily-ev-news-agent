@@ -1,5 +1,7 @@
 import { env } from "../../config/env.js";
+import { MongoDedupClusterQueryRepository } from "../../infrastructure/mongodb/dedupClusterQueryRepository.js";
 import { createConfiguredDedupAiJudge } from "./aiJudge.js";
+import { DedupClusterQueryService } from "./clusterQueryService.js";
 import { DEFAULT_DEDUP_DECISION_POLICY } from "./domain.js";
 import { MongooseDedupArticleGateway } from "./mongooseGateway.js";
 import { DedupEngineMongoRepository } from "./repository.js";
@@ -18,3 +20,14 @@ export const dedupEngineService = new DedupEngineService(
   createConfiguredDedupAiJudge(),
   dedupDecisionPolicy,
 );
+
+let clusterQuerySingleton: DedupClusterQueryService | null = null;
+
+export function dedupClusterQueryService(): DedupClusterQueryService {
+  if (!clusterQuerySingleton) {
+    clusterQuerySingleton = new DedupClusterQueryService(new MongoDedupClusterQueryRepository());
+  }
+  return clusterQuerySingleton;
+}
+
+export { DedupClusterQueryService };

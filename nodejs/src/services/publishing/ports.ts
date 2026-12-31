@@ -81,3 +81,28 @@ export interface PublishingEditorialShadowPort {
     articles: PublishingEditorialShadowArticle[];
   }): Promise<void>;
 }
+
+export interface DailyPostQueryItem {
+  position: number;
+  [key: string]: unknown;
+}
+
+export interface DailyPostQueryView {
+  id: string;
+  _id?: undefined;
+  items: DailyPostQueryItem[];
+  [key: string]: unknown;
+}
+
+export interface PlatformOverviewStats {
+  sources: number;
+  articles: number;
+  runs: number;
+  duplicates: number;
+}
+
+export interface PublishingQueryPort {
+  findLatestDailyPost(): Promise<Record<string, any> | null>;
+  findDailyPostByDate(postDate: string): Promise<Record<string, any> | null>;
+  countPlatformOverview(): Promise<PlatformOverviewStats>;
+}

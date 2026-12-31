@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "scanRoots": [
     "nodejs/src/routes",
     "nodejs/src/services"
@@ -11,7 +11,8 @@
     "coverage"
   ],
   "repositoryFileNameRegexes": [
-    "(?:^|/)(?:repository|prismaAdapter|storeAdapter|prismaGateway)\\.(?:ts|tsx|js|mjs|cjs)$",
+    "(?:^|/)infrastructure/mongodb/.*\\.(?:ts|tsx|js|mjs|cjs)$",
+    "(?:^|/)(?:[a-z0-9_-]*[Rr]epository|mongooseAdapter|mongooseGateway|storeAdapter)\\.(?:ts|tsx|js|mjs|cjs)$",
     "(?:^|/)newsletterStore\\.ts$"
   ],
   "allowRouteRepositoryImporters": [],

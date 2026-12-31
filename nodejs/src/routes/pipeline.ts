@@ -1,13 +1,8 @@
 import crypto from "node:crypto";
 import { Router, type Request, type Response } from "express";
-import { type SortOrder } from "../domain/persistence.js";
 import { env } from "../config/env.js";
-import { AiHarnessRunModel, ArticleModel, DailyPostModel, PipelineLogModel, PipelineRunModel } from "../infrastructure/mongodb/models.js";
 import { inspectPipelinePreflight } from "../infrastructure/pipeline/pipelinePreflightAdapter.js";
 import type { PipelinePreflightResult } from "../services/pipelinePreflight.js";
-import { buildPipelineTrace, resolveWallClockDurationMs } from "../services/pipelineTrace.js";
-import { redactHttpResponseEvidence } from "../infrastructure/http/responseRedaction.js";
-import { newsletterService } from "../services/newsletter/index.js";
 import { internalAuthBoundary } from "../services/internalAuthBoundary.js";
 import {
   PipelineOperationError,
@@ -21,21 +16,13 @@ import {
   type PipelineOperation,
   type PipelineOperator,
 } from "../services/pipelineOperations/types.js";
+import { pipelineRunsQueryService, type PipelineRunsQueryService } from "../services/pipelineRuns/index.js";
 import { createApiError, sendError } from "./http.js";
-
-function parseSortDir(value: unknown): SortOrder {
-  const raw = String(value ?? "").trim().toLowerCase();
-  return raw === "asc" ? "asc" : "desc";
-}
-
-function parseSortBy(value: unknown, allowed: Set<string>, fallback: string): string {
-  const raw = String(value ?? "").trim();
-  return raw && allowed.has(raw) ? raw : fallback;
-}
 
 export interface PipelineRouterDependencies {
   inspectPreflight?: () => Promise<PipelinePreflightResult>;
   pipelineOperations?: Pick<PipelineOperationsService, "preview" | "prepareMutation" | "accept" | "status">;
+  pipelineRunsQuery?: Pick<PipelineRunsQueryService, "listRunsPage" | "getRunById" | "getRunTrace" | "getRunOutput" | "listRunLogsPage">;
   authorizePipelineOperator?: (request: Request) => Promise<PipelineOperator>;
 }
 
@@ -130,6 +117,7 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
   const router = Router();
   const inspectPreflight = dependencies.inspectPreflight ?? inspectPipelinePreflight;
   const pipelineOperations = dependencies.pipelineOperations ?? pipelineOperationsService();
+  const resolveRunsQuery = () => dependencies.pipelineRunsQuery ?? pipelineRunsQueryService();
   const authorizeOperator = dependencies.authorizePipelineOperator ?? authorizePipelineOperator;
 
   const requireReadyPreflight = async (reply: Response): Promise<PipelinePreflightResult | null> => {
@@ -220,113 +208,30 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
   });
 
   router.get("/pipeline/runs/page", async (request, reply) => {
-    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 50), 200));
-    const offset = Math.max(0, Number(request.query.offset ?? 0));
-    const sortBy = parseSortBy(request.query.sortBy, new Set(["startedAt", "finishedAt", "status", "id"]), "startedAt");
-    const sortDir = parseSortDir(request.query.sortDir);
-
-    const sort: Record<string, 1 | -1> = {};
-    const direction = sortDir === "asc" ? 1 : -1;
-    if (sortBy === "finishedAt") {
-      sort.finishedAt = direction; sort.startedAt = -1;
-    } else if (sortBy === "status") {
-      sort.status = direction; sort.startedAt = -1;
-    } else if (sortBy === "id") {
-      sort.id = direction;
-    } else {
-      sort.startedAt = direction;
-    }
-
-    const [rows, total] = await Promise.all([
-      PipelineRunModel.find({}).sort(sort).skip(offset).limit(limit).lean(),
-      PipelineRunModel.countDocuments(),
-    ]);
-
-    const normalizedRows = rows.map((row: any) => ({
-      ...row,
-      id: String(row?.id ?? row?._id ?? ""),
-      durationMs: resolveWallClockDurationMs(row),
+    reply.json(await resolveRunsQuery().listRunsPage({
+      limit: request.query.limit,
+      offset: request.query.offset,
+      sortBy: request.query.sortBy,
+      sortDir: request.query.sortDir,
     }));
-
-    reply.json({
-      items: normalizedRows,
-      total,
-      limit,
-      offset,
-      sortBy,
-      sortDir,
-      hasMore: offset + normalizedRows.length < total,
-    });
   });
 
   router.get("/pipeline/runs/:runId", async (request, reply) => {
-    const run = await PipelineRunModel.findById(request.params.runId).lean();
+    const run = await resolveRunsQuery().getRunById(String(request.params.runId || ""));
     if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-    reply.json({
-      ...run,
-      id: String((run as any)?.id ?? (run as any)?._id ?? ""),
-      durationMs: resolveWallClockDurationMs(run as Record<string, any>),
-    });
+    return reply.json(run);
   });
 
   router.get("/pipeline/runs/:runId/trace", async (request, reply) => {
-    const runId = String(request.params.runId || "").slice(0, 120);
-    const [run, logs, aiRuns] = await Promise.all([
-      PipelineRunModel.findById(runId).lean() as Promise<Record<string, any> | null>,
-      PipelineLogModel.find({ runId }).sort({ ts: 1, _id: 1 }).limit(2_000).lean() as Promise<Array<Record<string, any>>>,
-      AiHarnessRunModel.find({ pipelineRunId: runId }).sort({ startedAt: 1, _id: 1 })
-        .select({ inputPreview: 0, outputPreview: 0, request: 0, response: 0 })
-        .limit(200).lean() as Promise<Array<Record<string, any>>>,
-    ]);
-    if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-    return reply.json(buildPipelineTrace({ run, logs, aiRuns }, { redact: redactHttpResponseEvidence }));
+    const trace = await resolveRunsQuery().getRunTrace(String(request.params.runId || ""));
+    if (!trace) return reply.status(404).json({ detail: "Pipeline run not found" });
+    return reply.json(trace);
   });
 
   router.get("/pipeline/runs/:runId/output", async (request, reply) => {
-    const run = await PipelineRunModel.findById(request.params.runId).lean() as Record<string, any> | null;
-    if (!run) return reply.status(404).json({ detail: "Pipeline run not found" });
-
-    const summary = run.summary && typeof run.summary === "object" ? run.summary as Record<string, any> : {};
-    const generatedPostId = String(summary.generatedPostId ?? summary.generated_post_id ?? "");
-
-    let post: any = null;
-    let selectedArticles: any[] = [];
-    let newsletter: { documentId: string; collectionId: string } | null = null;
-
-    if (generatedPostId) {
-      const dailyPost = await DailyPostModel.findById(generatedPostId).lean() as Record<string, any> | null;
-      if (dailyPost) {
-        const items = [...(Array.isArray(dailyPost.items) ? dailyPost.items : [])].sort((left, right) => left.position - right.position);
-        const articleRows = await ArticleModel.find({ _id: { $in: items.map((item) => String(item.articleId)) } }).lean() as Array<Record<string, any>>;
-        const byId = new Map(articleRows.map((article) => [String(article._id), article]));
-        selectedArticles = items
-          .map((item) => byId.get(String(item.articleId)))
-          .filter((article): article is Record<string, any> => Boolean(article))
-          .map((article) => ({
-            id: String(article._id), title: article.title, url: article.url, summary: article.summary || "",
-            topic: article.topic, language: article.language, publishedAt: article.publishedAt,
-          }));
-
-        post = {
-          ...dailyPost,
-          items,
-        };
-
-        const doc = await newsletterService().findDocumentByDailyPostId(String(dailyPost._id));
-        if (doc) {
-          const collections = doc.newsletter?.news_collections || [];
-          const firstCollectionId = collections[0]?.collection_id || `collection-${doc.post_date}`;
-          newsletter = { documentId: doc.id, collectionId: firstCollectionId };
-        }
-      }
-    }
-
-    reply.json({
-      run: { ...run, durationMs: resolveWallClockDurationMs(run), summary },
-      post,
-      selectedArticles,
-      newsletter,
-    });
+    const output = await resolveRunsQuery().getRunOutput(String(request.params.runId || ""));
+    if (!output) return reply.status(404).json({ detail: "Pipeline run not found" });
+    return reply.json(output);
   });
 
   router.post("/pipeline/runs/:runId/recover", async (request, reply) => {
@@ -337,26 +242,13 @@ export function createPipelineRouter(dependencies: PipelineRouterDependencies = 
   });
 
   router.get("/pipeline/runs/:runId/logs/page", async (request, reply) => {
-    const limit = Math.max(1, Math.min(Number(request.query.limit ?? 200), 2000));
-    const offset = Math.max(0, Number(request.query.offset ?? 0));
-    const filter: Record<string, unknown> = { runId: request.params.runId };
-    if (request.query.level) filter.level = String(request.query.level);
-    const sortDir = parseSortDir(request.query.sortDir ?? "asc");
-
-    const [rows, total] = await Promise.all([
-      PipelineLogModel.find(filter).sort({ ts: sortDir === "asc" ? 1 : -1 }).skip(offset).limit(limit).lean(),
-      PipelineLogModel.countDocuments(filter),
-    ]);
-
-    reply.json({
-      items: rows,
-      total,
-      limit,
-      offset,
-      sortBy: "ts",
-      sortDir,
-      hasMore: offset + rows.length < total,
-    });
+    reply.json(await resolveRunsQuery().listRunLogsPage({
+      runId: String(request.params.runId || ""),
+      level: request.query.level,
+      limit: request.query.limit,
+      offset: request.query.offset,
+      sortDir: request.query.sortDir,
+    }));
   });
 
   return router;

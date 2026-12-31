@@ -49,7 +49,6 @@ Prisma/SQLite-era implementation instructions.
 | PLAT-004 | P2 | Distribution | Reassess MongoDB sharding only after an activation gate is met | `analyzeShardKey`, query sampling, uniqueness, transaction, balancer, and failback ADR approved |
 | PLAT-005 | P1 | Secrets | Integrate managed secret provider with workload identity | Short-lived access and audited rotation work without mounted static credentials |
 | PLAT-006 | P0 | Scraper improvement | Implement the restricted consumer for `scraper.improvement.implementation.requested.v1` | Inbox/idempotency, immutable patch artifact, isolated worktree, bounded tests, audit evidence, crash recovery, and no deployment authority are proven |
-| DDD-EDA-029 | P1 | Application boundaries | Remove direct Mongoose/model access from legacy HTTP routes and close the guardrail bypass | Every route invokes an application command/query port; the machine-readable context map rejects direct `infrastructure/mongodb` and cross-context persistence imports |
 | PLAT-008 | P1 | Delivery | Promote one verified artifact digest through protected environments instead of rebuilding per stage | CI produces the signed image/SBOM/provenance once; release and deployment use the same digest with approvals, smoke evidence, and rollback |
 | PLAT-009 | P1 | Supply chain | Pin GitHub Actions and base/service images and enforce artifact vulnerability/signature policy | Action SHAs and image digests are reviewed/automated; policy rejects disallowed critical findings and unsigned production artifacts |
 | PLAT-010 | P1 | Eventing CI | Extend the Kafka topology smoke into an end-to-end business mutation, outbox dispatch, consume, duplicate, and crash-after-effect test | CI proves one authoritative effect under redelivery and retains replay/audit evidence |
@@ -59,7 +58,14 @@ Prisma/SQLite-era implementation instructions.
 ## Completed migration baseline
 
 - MongoDB 8/Mongoose 9 are the only active application persistence stack.
-- All 48 authoritative collections are classified by the distribution policy.
+- All 57 authoritative collections are classified by the distribution policy and
+  mapped to a sole owning context in the machine-readable `contextMap`.
+- DDD-EDA-029 removed all direct `mongoose` and `infrastructure/mongodb/*`
+  imports from HTTP routes (`api`, `health`, `localLlm`, `mediaPipeline`,
+  `passkeyAuth`, `pipeline`, `posts`, `sources`, `system`), routed every HTTP
+  adapter through bounded application command/query ports, closed the route
+  allowlist and ESM boundary-checklist bypasses, and enforced the 57-collection
+  machine-readable context map in CI.
 - REL-004 delivered payload-blind MongoDB command latency, pool, WiredTiger,
   replica-lag, transaction, disk, three-channel outbox, DLQ, and collector-health
   signals; tested Prometheus thresholds carry explicit owners and a single

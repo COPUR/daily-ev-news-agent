@@ -12,3 +12,13 @@ export interface DedupArticleGateway {
     duplicatesCount: number;
   }>;
 }
+
+export interface DedupClusterView {
+  clusterId: string;
+  primaryArticleId: string;
+  articleIds: string[];
+}
+
+export interface DedupClusterQueryPort {
+  findClusterById(clusterId: string): Promise<Record<string, any> | null>;
+}

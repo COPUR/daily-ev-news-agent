@@ -1,3 +1,15 @@
+import { createMongoShortsPublishingDeps } from "../../infrastructure/mongodb/shortsPublishingRepository.js";
+import { channelModeService } from "../channels/index.js";
+import { createDefaultShortsAdapters } from "./adapters.js";
+import { ShortsPublishingService } from "./service.js";
+
+export function createDefaultShortsPublishingService(): ShortsPublishingService {
+  return new ShortsPublishingService(
+    createDefaultShortsAdapters(),
+    createMongoShortsPublishingDeps({ channelModes: channelModeService() }),
+  );
+}
+
 export {
   SHORTS_PUBLISHING_ASYNCAPI_CONTRACT,
   SHORTS_PUBLISHING_OPENAPI_CONTRACT,

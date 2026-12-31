@@ -14,7 +14,7 @@ model providers remain derived or optional integrations.
 | Milestone | Outcome | State |
 | --- | --- | --- |
 | Native persistence cutover | MongoDB is sole authority; Prisma/SQLite/JSON stores decommissioned and reconciled | Completed |
-| Architecture consolidation | Bounded contexts, ports/adapters, native indexes, distribution policy, diagrams, and guardrails | Partial; target documented, legacy route/model and guardrail debt remains `DDD-EDA-029` |
+| Architecture consolidation | Bounded contexts, ports/adapters, native indexes, distribution policy, diagrams, and guardrails | Completed; all HTTP routes invoke application ports and the machine-readable context map rejects direct `infrastructure/mongodb` and cross-context persistence imports (`DDD-EDA-029` closed) |
 | Production reliability | Multi-member MongoDB, TLS/auth, backup/PITR, restore/failover, capacity and alert evidence | Next |
 | Editorial quality | Blocked-source fallback, signal calibration, harness evaluation, trace correlation | Planned |
 | Projection/event operations | Inbox coverage, Redis/search replay, broker/DLQ chaos drills | Planned |

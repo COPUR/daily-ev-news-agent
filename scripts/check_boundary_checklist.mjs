@@ -32,23 +32,23 @@ function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, "utf-8"));
 }
 
-function shouldScanFile(filePath, ignoreParts) {
-  const rel = toPosix(path.relative(ROOT, filePath));
+function shouldScanFile(filePath, rootDir, ignoreParts) {
+  const rel = toPosix(path.relative(rootDir, filePath));
   const parts = rel.split("/");
   if (parts.some((part) => ignoreParts.has(part))) return false;
   return SOURCE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
-function walkFiles(dir, ignoreParts, output = []) {
+function walkFiles(dir, rootDir, ignoreParts, output = []) {
   if (!fs.existsSync(dir)) return output;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       if (ignoreParts.has(entry.name)) continue;
-      walkFiles(fullPath, ignoreParts, output);
+      walkFiles(fullPath, rootDir, ignoreParts, output);
       continue;
     }
-    if (entry.isFile() && shouldScanFile(fullPath, ignoreParts)) {
+    if (entry.isFile() && shouldScanFile(fullPath, rootDir, ignoreParts)) {
       output.push(fullPath);
     }
   }
@@ -58,6 +58,7 @@ function walkFiles(dir, ignoreParts, output = []) {
 function extractImports(content) {
   const imports = [];
   for (const pattern of IMPORT_PATTERNS) {
+    pattern.lastIndex = 0;
     let match = pattern.exec(content);
     while (match) {
       imports.push(match[1]);
@@ -67,28 +68,35 @@ function extractImports(content) {
   return imports;
 }
 
-function resolveLocalImport(importerPath, specifierRaw) {
+function resolveLocalImport(importerPath, specifierRaw, rootDir) {
   const specifier = normalizeText(specifierRaw);
   if (!specifier) return null;
   if (specifier.startsWith("node:")) return null;
   if (specifier.startsWith("/")) {
-    return path.resolve(ROOT, `.${specifier}`);
+    return path.resolve(rootDir, `.${specifier}`);
   }
   if (!specifier.startsWith(".")) return null;
 
   const base = path.resolve(path.dirname(importerPath), specifier);
+  const tsStem = base.endsWith(".js")
+    ? base.slice(0, -3)
+    : base.endsWith(".mjs")
+      ? base.slice(0, -4)
+      : base.endsWith(".cjs")
+        ? base.slice(0, -4)
+        : base;
   const candidates = [
     base,
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}.js`,
-    `${base}.mjs`,
-    `${base}.cjs`,
-    path.join(base, "index.ts"),
-    path.join(base, "index.tsx"),
-    path.join(base, "index.js"),
-    path.join(base, "index.mjs"),
-    path.join(base, "index.cjs"),
+    `${tsStem}.ts`,
+    `${tsStem}.tsx`,
+    `${tsStem}.js`,
+    `${tsStem}.mjs`,
+    `${tsStem}.cjs`,
+    path.join(tsStem, "index.ts"),
+    path.join(tsStem, "index.tsx"),
+    path.join(tsStem, "index.js"),
+    path.join(tsStem, "index.mjs"),
+    path.join(tsStem, "index.cjs"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
@@ -117,18 +125,20 @@ function parseArgs(argv) {
   return options;
 }
 
-function runChecks() {
+export function evaluateBoundaryChecklist(options = {}) {
+  const rootDir = options.rootDir || ROOT;
+  const configPath = options.configPath || CONFIG_PATH;
   const errors = [];
-  if (!fs.existsSync(CONFIG_PATH)) {
+  if (!options.config && !fs.existsSync(configPath)) {
     return {
-      errors: [`Missing boundary checklist config: ${toPosix(path.relative(ROOT, CONFIG_PATH))}`],
+      errors: [`Missing boundary checklist config: ${toPosix(path.relative(rootDir, configPath))}`],
       summary: null,
     };
   }
 
-  const config = readJson(CONFIG_PATH);
+  const config = options.config || readJson(configPath);
   const scanRoots = (Array.isArray(config.scanRoots) ? config.scanRoots : [])
-    .map((value) => path.join(ROOT, String(value || "")))
+    .map((value) => path.join(rootDir, String(value || "")))
     .filter((value) => String(value || "").trim().length > 0);
   const ignoreParts = new Set(
     (Array.isArray(config.ignorePathParts) ? config.ignorePathParts : [])
@@ -166,7 +176,7 @@ function runChecks() {
 
   const fileSet = new Set();
   for (const scanRoot of scanRoots) {
-    for (const filePath of walkFiles(scanRoot, ignoreParts, [])) {
+    for (const filePath of walkFiles(scanRoot, rootDir, ignoreParts, [])) {
       fileSet.add(filePath);
     }
   }
@@ -178,16 +188,16 @@ function runChecks() {
   let crossDomainRepositoryViolationCount = 0;
 
   for (const filePath of files) {
-    const importerRel = toPosix(path.relative(ROOT, filePath));
+    const importerRel = toPosix(path.relative(rootDir, filePath));
     const content = fs.readFileSync(filePath, "utf-8");
     const imports = extractImports(content);
     importCount += imports.length;
 
     for (const specifier of imports) {
-      const localTarget = resolveLocalImport(filePath, specifier);
+      const localTarget = resolveLocalImport(filePath, specifier, rootDir);
       if (!localTarget) continue;
 
-      const targetRel = toPosix(path.relative(ROOT, localTarget));
+      const targetRel = toPosix(path.relative(rootDir, localTarget));
       const isRepositoryTarget = repositoryFileNameRegexes.some((regex) => regex.test(targetRel));
       if (!isRepositoryTarget) continue;
       repositoryImportCount += 1;
@@ -241,6 +251,10 @@ function runChecks() {
       repositoryFileNameRegexCount: repositoryFileNameRegexes.length,
     },
   };
+}
+
+function runChecks() {
+  return evaluateBoundaryChecklist();
 }
 
 function main() {
