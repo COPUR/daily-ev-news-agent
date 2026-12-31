@@ -67,3 +67,37 @@ export interface EditorialHarnessLedgerPort {
   failRun(input: FailAiHarnessRunInput): Promise<void>;
   recordEvaluation(input: RecordAiHarnessEvaluationInput): Promise<void>;
 }
+
+export type EditorialHarnessWorkArticle = {
+  articleId: string;
+  title: string;
+  summary: string | null;
+  fallbackText: string | null;
+  url: string;
+  topic: string;
+  language: string;
+};
+
+export type EditorialHarnessWorkItem = {
+  pipelineRunId: string;
+  articles: EditorialHarnessWorkArticle[];
+};
+
+export interface EditorialHarnessWorkQueuePort {
+  listPendingObservations(limit: number): Promise<EditorialHarnessWorkItem[]>;
+}
+
+export type EditorialHarnessLeaseResult<T> = {
+  acquired: boolean;
+  reason: "ok" | "lease_not_acquired";
+  result: T | null;
+};
+
+export interface EditorialHarnessLeasePort {
+  runWithLease<T>(input: {
+    leaseName: string;
+    ttlMs: number;
+    ownerId: string;
+    task: () => Promise<T>;
+  }): Promise<EditorialHarnessLeaseResult<T>>;
+}

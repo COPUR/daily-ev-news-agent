@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: editorial-harness-worker
+  labels:
+    app.kubernetes.io/name: editorial-harness-worker
+    app.kubernetes.io/component: ai-harness-worker
+    app.kubernetes.io/part-of: daily-ev-news-agent
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: editorial-harness-worker
+      app.kubernetes.io/component: ai-harness-worker

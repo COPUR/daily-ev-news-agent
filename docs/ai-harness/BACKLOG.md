@@ -14,7 +14,7 @@ Status values: `done`, `ready`, `blocked`, `later`.
 | HARN-008 | P1 | later | Approval integration | Validated draft is added to newsletter review; only authenticated approval can authorize publication. |
 | HARN-009 | P1 | later | Production trace export | Dashboard metrics and the accepted local observability backend expose harness count, outcome, latency, and correlated traces; selecting and operating the production collector/backend remains a deployment decision. |
 | HARN-010 | P1 | done | Kill switch and circuit breaker | `AI_HARNESS_SHADOW_MODE=disabled` halts new work. A provider/model circuit opens after bounded execution failures, retains ledger outcomes, and leaves deterministic publication fail-open. |
-| HARN-011 | P2 | ready | Dedicated Kubernetes worker | Deploy as a separately scalable worker against the MongoDB replica set after capacity and ownership are approved. |
+| HARN-011 | P2 | done | Dedicated Kubernetes worker | Deploy as a separately scalable worker against the MongoDB replica set after capacity and ownership are approved. |
 | HARN-012 | P2 | later | Secret-store integration | Worker receives scoped, short-lived secrets from a managed store rather than broad environment injection. |
 | HARN-013 | P3 | later | Shared inference plane | Internal vLLM/KServe/llm-d service is introduced only with measured GPU or multi-model demand. |
 

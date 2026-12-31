@@ -9,6 +9,10 @@ import { PublishingApplicationService } from "./service.js";
 
 let singleton: PublishingApplicationService | null = null;
 
+export function createEditorialShadowRunner(): EditorialShadowRunner {
+  return new EditorialShadowRunner(llmGateway(), new MongooseEditorialHarnessLedger());
+}
+
 export function publishingService() {
   if (!singleton) {
     const persistenceAdapter = new PublishingMongooseAdapter();
@@ -26,7 +30,7 @@ export function publishingService() {
           await newsletterService().upsertPipelineDraft(args);
         },
       },
-      new EditorialShadowRunner(llmGateway(), new MongooseEditorialHarnessLedger()),
+      createEditorialShadowRunner(),
     );
   }
   return singleton;

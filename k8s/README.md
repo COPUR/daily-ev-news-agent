@@ -104,6 +104,19 @@ K8S_OVERLAY=local-mongo-ha ./scripts/k8s-local-up.sh
 See [MongoDB HA Drills Runbook](../docs/runbooks/mongodb-ha-drills.md) for the
 full REL-001 failover, partition, restore, RPO/RTO, and lease drills.
 
+Use `K8S_OVERLAY=editorial-harness-worker` (layered on `local-mongo-ha`) to
+deploy the dedicated, separately scalable `editorial-harness-worker`
+`Deployment` with its own `ServiceAccount` (`automountServiceAccountToken:
+false`), `HorizontalPodAutoscaler`, `PodDisruptionBudget`, read-only root
+filesystem, runtime kill switch (`AI_HARNESS_WORKER_ENABLED`), capacity and
+ownership approval gates, and default-deny `NetworkPolicy` permitting egress
+only to DNS, the internal model service, the MongoDB replica set, and approved
+event brokers:
+
+```bash
+K8S_OVERLAY=editorial-harness-worker ./scripts/k8s-local-up.sh
+```
+
 Use the Sentinel profile to run three Redis data pods with three colocated
 Sentinel processes and native master discovery in the Node Redis client:
 

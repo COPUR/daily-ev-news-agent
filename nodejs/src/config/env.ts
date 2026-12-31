@@ -107,6 +107,15 @@ const schema = z.object({
   AI_HARNESS_SHADOW_MAX_ARTICLES: z.coerce.number().int().min(1).max(7).default(1),
   AI_HARNESS_CIRCUIT_FAILURE_THRESHOLD: z.coerce.number().int().min(1).max(10).default(3),
   AI_HARNESS_CIRCUIT_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(300),
+  AI_HARNESS_WORKER_ENABLED: z.string().default("false"),
+  AI_HARNESS_WORKER_CAPACITY_APPROVED: z.string().default("false"),
+  AI_HARNESS_WORKER_OWNER_APPROVED: z.string().default("false"),
+  AI_HARNESS_WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(5_000).max(3_600_000).default(30_000),
+  AI_HARNESS_WORKER_LOCK_NAME: z.string().min(3).max(180).regex(/^[a-zA-Z0-9:_\-/]+$/).default("editorial_harness_worker"),
+  AI_HARNESS_WORKER_LOCK_TTL_MS: z.coerce.number().int().min(30_000).max(3_600_000).default(120_000),
+  AI_HARNESS_WORKER_BATCH_SIZE: z.coerce.number().int().min(1).max(7).default(1),
+  AI_HARNESS_WORKER_HEALTH_HOST: z.string().default("127.0.0.1"), // 12f-allow: dev-only loopback bind default, override with AI_HARNESS_WORKER_HEALTH_HOST
+  AI_HARNESS_WORKER_HEALTH_PORT: z.coerce.number().int().min(1024).max(65535).default(8090),
   DAILY_POST_LANGUAGE: z.enum(["en", "tr"]).default("en"),
   EDITORIAL_PERSONA: z.string().max(500).default("Concise, factual EV newsroom editor"),
   DAILY_POST_MAX_CHARACTERS: z.coerce.number().int().min(280).max(1200).default(1200),
@@ -341,6 +350,9 @@ const newsSourceCatalogSyncOnStartup = parseBooleanFlag(parsed.NEWS_SOURCE_CATAL
 const newsSourceDisableDummySources = parseBooleanFlag(parsed.NEWS_SOURCE_DISABLE_DUMMY_SOURCES, false);
 const newsSourceWorkerEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_ENABLED, false);
 const newsSourceWorkerLockEnabled = parseBooleanFlag(parsed.NEWS_SOURCE_WORKER_LOCK_ENABLED, true);
+const aiHarnessWorkerEnabled = parseBooleanFlag(parsed.AI_HARNESS_WORKER_ENABLED, false);
+const aiHarnessWorkerCapacityApproved = parseBooleanFlag(parsed.AI_HARNESS_WORKER_CAPACITY_APPROVED, false);
+const aiHarnessWorkerOwnerApproved = parseBooleanFlag(parsed.AI_HARNESS_WORKER_OWNER_APPROVED, false);
 const scraperAdvisorEnabled = parseBooleanFlag(parsed.SCRAPER_ADVISOR_ENABLED, false);
 const ingestionFeedFallbackEnabled = parseBooleanFlag(parsed.INGESTION_FEED_FALLBACK_ENABLED, false);
 const scraperImprovementProposalsEnabled = parseBooleanFlag(parsed.SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED, false);
@@ -422,6 +434,9 @@ export const env = {
   NEWS_SOURCE_DISABLE_DUMMY_SOURCES: newsSourceDisableDummySources,
   NEWS_SOURCE_WORKER_ENABLED: newsSourceWorkerEnabled,
   NEWS_SOURCE_WORKER_LOCK_ENABLED: newsSourceWorkerLockEnabled,
+  AI_HARNESS_WORKER_ENABLED: aiHarnessWorkerEnabled,
+  AI_HARNESS_WORKER_CAPACITY_APPROVED: aiHarnessWorkerCapacityApproved,
+  AI_HARNESS_WORKER_OWNER_APPROVED: aiHarnessWorkerOwnerApproved,
   SCRAPER_ADVISOR_ENABLED: scraperAdvisorEnabled,
   INGESTION_FEED_FALLBACK_ENABLED: ingestionFeedFallbackEnabled,
   SCRAPER_IMPROVEMENT_PROPOSALS_ENABLED: scraperImprovementProposalsEnabled,

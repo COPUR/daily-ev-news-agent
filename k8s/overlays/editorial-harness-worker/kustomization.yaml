@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: daily-ev-news
+
+resources:
+  - ../local-mongo-ha
+  - service-account.yaml
+  - config-map.yaml
+  - deployment.yaml
+  - hpa.yaml
+  - pod-disruption-budget.yaml
+  - network-policy.yaml

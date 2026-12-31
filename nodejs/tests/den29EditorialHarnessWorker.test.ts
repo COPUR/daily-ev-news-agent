@@ -18,6 +18,7 @@ import {
   validateEditorialHarnessWorkerConfig,
   type EditorialHarnessWorkerConfig,
 } from "../src/services/editorialHarness/worker.js";
+import { startWorkerHealthServer } from "../src/infrastructure/editorialHarness/workerRuntime.js";
 
 const repositoryRoot = path.resolve(process.cwd(), "..");
 const overlayDir = path.join(repositoryRoot, "k8s", "overlays", "editorial-harness-worker");
@@ -146,6 +147,10 @@ describe("DEN-29 / HARN-011 EditorialHarnessWorker config validation", () => {
     expect(() => validateEditorialHarnessWorkerConfig(validConfig({ leaseName: "bad lease!" }))).toThrow(
       EditorialHarnessWorkerConfigError,
     );
+    expect(() => validateEditorialHarnessWorkerConfig(validConfig({ healthPort: 80 }))).toThrow(
+      EditorialHarnessWorkerConfigError,
+    );
+    expect(() => validateEditorialHarnessWorkerConfig(validConfig({ enabled: false, capacityApproved: false }))).not.toThrow();
   });
 
   it("defaults runtime worker configuration to disabled and unapproved (fail-closed)", () => {
@@ -256,6 +261,41 @@ describe("DEN-29 / HARN-011 EditorialHarnessWorker runtime behavior", () => {
     await worker.stop();
     expect(worker.getHealthSnapshot().ready).toBe(false);
     expect(worker.getHealthSnapshot().running).toBe(false);
+  });
+
+  it("serves /health, /ready (503 before start, 200 when ready), and 404 via startWorkerHealthServer", async () => {
+    let ready = false;
+    const handle = await startWorkerHealthServer({
+      host: "127.0.0.1",
+      port: 0,
+      getHealth: () => ({
+        workerId: "test-worker-1",
+        running: ready,
+        ready,
+        cyclesCompleted: 0,
+        lastCycleStatus: null,
+        lastCycleAt: null,
+      }),
+    });
+    try {
+      const base = `http://${handle.host}:${handle.port}`;
+      const healthRes = await fetch(`${base}/health`);
+      expect(healthRes.status).toBe(200);
+      expect((await healthRes.json()).ok).toBe(true);
+
+      const notReadyRes = await fetch(`${base}/ready`);
+      expect(notReadyRes.status).toBe(503);
+
+      ready = true;
+      const readyRes = await fetch(`${base}/ready`);
+      expect(readyRes.status).toBe(200);
+      expect((await readyRes.json()).ok).toBe(true);
+
+      const missingRes = await fetch(`${base}/unknown`);
+      expect(missingRes.status).toBe(404);
+    } finally {
+      await handle.close();
+    }
   });
 });
 
