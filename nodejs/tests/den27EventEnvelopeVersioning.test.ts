@@ -1,0 +1,579 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  assertExternalConsumerAdmission,
+  EVENT_CONTRACT_REGISTRY,
+  EVENT_ENVELOPE_VERSION_MODES,
+  EventEnvelopeContractError,
+  getEventContract,
+  listEventContracts,
+  resolveEnvelopeOverlapStatus,
+  translateLegacyEventEnvelope,
+} from "../src/services/eventing/contractRegistry.js";
+import {
+  createCanonicalEventEnvelope,
+  serializeEnvelopeForWire,
+} from "../src/services/eventing/envelope.js";
+import { CatalogEventBrokerPublisher } from "../src/services/catalog/brokerPublisher.js";
+import { InMemoryKafkaLikeEventBus } from "../src/services/cpoPricingEngine/eventBus.js";
+import { InMemoryDedupEventBus } from "../src/services/dedupEngine/eventBus.js";
+import { buildShortsCloudEvent } from "../src/services/shortsPublishing/domain.js";
+import { buildEngagementCloudEvent } from "../src/services/engagementAnalytics/domain.js";
+import { buildSelfOptimisationOutboxEvent } from "../src/services/selfOptimisation/domain.js";
+import {
+  InMemoryRestrictedImplementationInbox,
+  RestrictedImplementationConsumer,
+  RestrictedImplementationError,
+  SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY,
+  SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
+  type RestrictedWorktreePort,
+} from "../src/services/scraperImprovement/index.js";
+import { requestDedupRunFromContentApplication } from "../src/services/content/application.js";
+import { eventOutboxRepository, EventOutboxDispatcher, EventOutboxRepository } from "../src/services/eventing/outbox.js";
+import { EventOutboxModel } from "../src/infrastructure/mongodb/models.js";
+import { env } from "../src/config/env.js";
+import type { EventBrokerMessage, EventBrokerPublisher, EventBrokerRoutingDecision } from "../src/services/eventing/broker.js";
+
+type CompatibilityFixtureCorpus = {
+  fixtureSchemaVersion: number;
+  adr: string;
+  backlogId: string;
+  legacyTranslationCases: Array<{
+    id: string;
+    producer: string;
+    expectedLegacySemantics: "schema_version" | "aggregate_version";
+    legacyEnvelope: Record<string, unknown>;
+    expected: {
+      schemaVersion: number;
+      aggregateVersion: number | null;
+      overlapLegacyVersion: number;
+      translatedFromLegacy: boolean;
+    };
+  }>;
+  negativeRejectionCases: Array<{
+    id: string;
+    mode: "overlap" | "strict";
+    expectedErrorCode: string;
+    input: Record<string, unknown>;
+  }>;
+};
+
+function loadCompatibilityFixtures(): CompatibilityFixtureCorpus {
+  const fixturePath = path.resolve(
+    process.cwd(),
+    "tests/fixtures/eventing/envelopeCompatibilityFixtures.v1.json",
+  );
+  return JSON.parse(fs.readFileSync(fixturePath, "utf-8")) as CompatibilityFixtureCorpus;
+}
+
+describe("DEN-27 / PLAT-011: ADR-0001 amended event envelope versioning", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("documents the PLAT-011 ADR-0001 amendment with explicit schemaVersion, aggregateVersion, and overlap/deprecation rules", () => {
+    const adrPath = path.resolve(process.cwd(), "..", "docs/architecture/adr/ADR-0001-ph0-event-envelope-observability.md");
+    const adrText = fs.readFileSync(adrPath, "utf-8");
+
+    expect(adrText).toContain("PLAT-011");
+    expect(adrText).toContain("schemaVersion");
+    expect(adrText).toContain("aggregateVersion");
+    expect(adrText).toContain("EVENT_ENVELOPE_VERSION_MODE");
+    expect(adrText).toContain("overlap");
+    expect(adrText).toContain("strict");
+    expect(adrText).toContain("catalog.product.changed");
+    expect(adrText).toContain("news.raw.ingested");
+  });
+
+  it("registers every active producer topic and covers all of them in the compatibility fixture corpus", () => {
+    const fixtures = loadCompatibilityFixtures();
+    const registeredTopics = listEventContracts().map((contract) => contract.topic).sort();
+    const fixtureTopics = [...new Set(fixtures.legacyTranslationCases.map((item) => String(item.legacyEnvelope.topic)))].sort();
+
+    expect(EVENT_ENVELOPE_VERSION_MODES).toEqual(["overlap", "strict"]);
+    expect(registeredTopics).toEqual(fixtureTopics);
+    expect(getEventContract("catalog.product.changed")).toMatchObject({
+      topic: "catalog.product.changed",
+      legacyVersionSemantics: "aggregate_version",
+      currentSchemaVersion: 1,
+      aggregateVersionRequired: true,
+    });
+    expect(getEventContract("news.raw.ingested")).toMatchObject({
+      topic: "news.raw.ingested",
+      legacyVersionSemantics: "schema_version",
+      currentSchemaVersion: 1,
+      aggregateVersionRequired: false,
+    });
+    expect(getEventContract("nonexistent.topic")).toBeNull();
+    expect(Object.keys(EVENT_CONTRACT_REGISTRY).length).toBeGreaterThanOrEqual(18);
+  });
+
+  it("deterministically translates every legacy producer compatibility fixture without confusing contract and aggregate versions", () => {
+    const fixtures = loadCompatibilityFixtures();
+
+    for (const fixture of fixtures.legacyTranslationCases) {
+      const first = translateLegacyEventEnvelope(fixture.legacyEnvelope, { mode: "overlap" });
+      expect(first.translatedFromLegacy).toBe(fixture.expected.translatedFromLegacy);
+      expect(first.legacySemanticsApplied).toBe(fixture.expectedLegacySemantics);
+      expect(first.envelope.schemaVersion).toBe(fixture.expected.schemaVersion);
+      expect(first.envelope.aggregateVersion).toBe(fixture.expected.aggregateVersion);
+      expect(first.envelope.version).toBe(fixture.expected.overlapLegacyVersion);
+      expect(first.deprecationWarning).toBeTruthy();
+
+      // Idempotency: re-translating the canonical envelope produces exact equality with zero drift
+      const second = translateLegacyEventEnvelope(first.envelope, { mode: "overlap" });
+      expect(second.translatedFromLegacy).toBe(false);
+      expect(second.envelope).toEqual(first.envelope);
+
+      // Strict wire serialization removes deprecated version alias and passes strict validation
+      const strictWire = serializeEnvelopeForWire(first.envelope, { mode: "strict", source: fixture.producer });
+      expect("version" in strictWire.payload).toBe(false);
+      expect("version" in strictWire.headers).toBe(false);
+      expect(strictWire.payload.schemaVersion).toBe(fixture.expected.schemaVersion);
+      expect(strictWire.payload.aggregateVersion).toBe(fixture.expected.aggregateVersion);
+      expect(strictWire.headers.schemaVersion).toBe(String(fixture.expected.schemaVersion));
+      expect(strictWire.headers.envelopeVersionMode).toBe("strict");
+
+      const strictDecoded = translateLegacyEventEnvelope(
+        {
+          ...strictWire.payload,
+          offset: first.envelope.offset,
+        },
+        { mode: "strict" },
+      );
+      expect(strictDecoded.translatedFromLegacy).toBe(false);
+      expect(strictDecoded.envelope.schemaVersion).toBe(fixture.expected.schemaVersion);
+      expect(strictDecoded.envelope.aggregateVersion).toBe(fixture.expected.aggregateVersion);
+    }
+  });
+
+  it("fails closed on every negative compatibility fixture and invalid metadata/prototype-pollution inputs", () => {
+    const fixtures = loadCompatibilityFixtures();
+
+    for (const negativeCase of fixtures.negativeRejectionCases) {
+      let thrown: unknown;
+      try {
+        translateLegacyEventEnvelope(negativeCase.input, { mode: negativeCase.mode });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, negativeCase.id).toBeInstanceOf(EventEnvelopeContractError);
+      expect((thrown as EventEnvelopeContractError).code, negativeCase.id).toBe(negativeCase.expectedErrorCode);
+    }
+
+    // Non-object, missing required fields, bad timestamp, prototype pollution
+    expect(() => translateLegacyEventEnvelope(null)).toThrowError(EventEnvelopeContractError);
+    expect(() => translateLegacyEventEnvelope({ topic: "", eventId: "e1", payload: {} })).toThrowError(
+      /INVALID_ENVELOPE_METADATA|topic/i,
+    );
+    expect(() =>
+      translateLegacyEventEnvelope({
+        topic: "news.raw.ingested",
+        eventId: "",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        schemaVersion: 1,
+        aggregateVersion: null,
+        payload: {},
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+    expect(() =>
+      translateLegacyEventEnvelope({
+        topic: "news.raw.ingested",
+        eventId: "e-bad-date",
+        occurredAt: "not-a-date",
+        schemaVersion: 1,
+        aggregateVersion: null,
+        payload: {},
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    const polluted = JSON.parse(
+      '{"eventId":"e-pollute","topic":"news.raw.ingested","occurredAt":"2026-12-30T10:00:00.000Z","schemaVersion":1,"aggregateVersion":null,"payload":{"__proto__":{"polluted":true}}}',
+    );
+    expect(() => translateLegacyEventEnvelope(polluted)).toThrowError(EventEnvelopeContractError);
+  });
+
+  it("enforces external consumer admission preconditions and evaluates Twelve-Factor overlap/sunset status", () => {
+    const admitted = assertExternalConsumerAdmission({
+      consumerId: "daily-ev-news-serverless-go",
+      topics: ["catalog.product.changed", "news.raw.ingested", "dedup.run.completed"],
+      supportsExplicitVersions: true,
+      mode: "strict",
+    });
+    expect(admitted).toMatchObject({
+      admitted: true,
+      consumerId: "daily-ev-news-serverless-go",
+      mode: "strict",
+      requiredFields: ["schemaVersion", "aggregateVersion"],
+    });
+    expect(admitted.contracts).toHaveLength(3);
+
+    expect(() =>
+      assertExternalConsumerAdmission({
+        consumerId: "legacy-consumer",
+        topics: ["catalog.product.changed"],
+        supportsExplicitVersions: false,
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      assertExternalConsumerAdmission({
+        consumerId: "go-consumer",
+        topics: ["unknown.topic.v1"],
+        supportsExplicitVersions: true,
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      assertExternalConsumerAdmission({
+        consumerId: " ",
+        topics: ["catalog.product.changed"],
+        supportsExplicitVersions: true,
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      assertExternalConsumerAdmission({
+        consumerId: "go-consumer",
+        topics: [],
+        supportsExplicitVersions: true,
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    const overlapBeforeSunset = resolveEnvelopeOverlapStatus({
+      mode: "overlap",
+      sunsetAt: "2027-06-30T00:00:00.000Z",
+      now: new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(overlapBeforeSunset).toEqual({
+      mode: "overlap",
+      sunsetAt: "2027-06-30T00:00:00.000Z",
+      legacyAliasEmitted: true,
+      legacyAccepted: true,
+      sunsetExceeded: false,
+    });
+
+    const overlapAfterSunset = resolveEnvelopeOverlapStatus({
+      mode: "overlap",
+      sunsetAt: "2026-01-01T00:00:00.000Z",
+      now: new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(overlapAfterSunset.sunsetExceeded).toBe(true);
+
+    const strictStatus = resolveEnvelopeOverlapStatus({
+      mode: "strict",
+      sunsetAt: "2027-06-30T00:00:00.000Z",
+      now: new Date("2026-12-31T00:00:00.000Z"),
+    });
+    expect(strictStatus).toEqual({
+      mode: "strict",
+      sunsetAt: "2027-06-30T00:00:00.000Z",
+      legacyAliasEmitted: false,
+      legacyAccepted: false,
+      sunsetExceeded: false,
+    });
+  });
+
+  it("verifies all domain producers emit explicit schemaVersion and aggregateVersion without conflating them", async () => {
+    // 1. Catalog broker publisher: schemaVersion=1, aggregateVersion=event.aggregateVersion (4)
+    const publishedMessages: EventBrokerMessage[] = [];
+    const broker: EventBrokerPublisher = {
+      provider: "kafka",
+      connect: vi.fn(async () => undefined),
+      checkReadiness: vi.fn(async () => undefined),
+      publish: vi.fn(async (msg) => {
+        publishedMessages.push(msg);
+      }),
+      close: vi.fn(async () => undefined),
+    };
+    const decision: EventBrokerRoutingDecision = {
+      topic: "catalog.product.changed",
+      selectedProvider: "kafka",
+      recommendedProvider: "kafka",
+      reason: "policy:kafka",
+      warning: null,
+    };
+    const catalogPublisher = new CatalogEventBrokerPublisher(() => ({ publisher: broker, decision }));
+    await catalogPublisher.publish({
+      deliveryId: "dlv-1",
+      id: "cat-1",
+      aggregateId: "prod-1",
+      aggregateVersion: 4,
+      eventType: "catalog.product.changed",
+      payload: { productId: "prod-1", reason: "updated" },
+      attempts: 1,
+      occurredAt: "2026-12-30T12:00:00.000Z",
+    });
+    expect(publishedMessages).toHaveLength(1);
+    expect(publishedMessages[0].payload).toMatchObject({
+      schemaVersion: 1,
+      aggregateVersion: 4,
+    });
+    expect(publishedMessages[0].headers).toMatchObject({
+      schemaVersion: "1",
+      aggregateVersion: "4",
+    });
+
+    // 2. Content application -> dedup.run.requested
+    const enqueueSpy = vi.spyOn(eventOutboxRepository, "enqueue").mockResolvedValue(true);
+    await requestDedupRunFromContentApplication({
+      runId: "run-content-1",
+      days: 3,
+      trigger: "pipeline",
+      runner: {
+        runRecent: vi.fn(async () => ({ runId: "dedup-1", status: "success" as const, duplicatesCount: 0 })),
+      },
+      occurredAt: "2026-12-30T12:01:00.000Z",
+    });
+    expect(enqueueSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        topic: "dedup.run.requested",
+        schemaVersion: 1,
+        aggregateVersion: null,
+      }),
+      { source: "content.application" },
+    );
+
+    // 3. CPO event bus
+    const cpoBus = new InMemoryKafkaLikeEventBus();
+    const cpoEnvelope = await cpoBus.publish("pricing.scrape.requested", "tenant-1", { cpoKey: "zes" });
+    expect(cpoEnvelope.schemaVersion).toBe(1);
+    expect(cpoEnvelope.aggregateVersion).toBeNull();
+
+    // 4. Dedup event bus
+    const dedupBus = new InMemoryDedupEventBus();
+    const dedupEnvelope = await dedupBus.publish("dedup.run.completed", "run-1", { runId: "run-1" });
+    expect(dedupEnvelope.schemaVersion).toBe(1);
+    expect(dedupEnvelope.aggregateVersion).toBeNull();
+
+    // 5. Shorts publishing outbox event
+    const shortsEvent = buildShortsCloudEvent({
+      idempotencyKey: "short-idem-1",
+      short: {
+        shortId: "short-1",
+        articleId: "art-1",
+        sourceRunId: "run-1",
+        sourceUrl: "https://example.com/ev",
+        mediaPath: "/media/short-1.mp4",
+        aspectRatio: "9:16",
+        width: 1080,
+        height: 1920,
+        durationSeconds: 30,
+        hook: "EV battery breakthrough",
+        captions: ["EV battery breakthrough"],
+        hashtags: ["#EV"],
+      },
+      dryRun: true,
+      results: [{ platform: "youtube_shorts", mode: "dry-run", status: "dry_run_recorded", externalPostId: "dry-1" }],
+      offset: 1,
+      now: new Date("2026-12-30T12:02:00.000Z"),
+    });
+    expect(shortsEvent.schemaVersion).toBe(1);
+    expect(shortsEvent.aggregateVersion).toBeNull();
+
+    // 6. Engagement analytics outbox event
+    const engEvent = buildEngagementCloudEvent({
+      idempotencyKey: "eng-idem-1",
+      windowStart: "2026-12-29T00:00:00.000Z",
+      windowEnd: "2026-12-30T00:00:00.000Z",
+      dryRun: true,
+      ingestedCount: 5,
+      platforms: ["x"],
+      dashboard: {
+        totalReach: 1000,
+        totalEngagements: 100,
+        overallEngagementRate: 0.1,
+        platforms: [],
+        cohorts: [],
+        topContentIds: [],
+      },
+      offset: 1,
+      now: new Date("2026-12-30T12:03:00.000Z"),
+    });
+    expect(engEvent.schemaVersion).toBe(1);
+    expect(engEvent.aggregateVersion).toBeNull();
+
+    // 7. Self-optimisation outbox event
+    const optEvent = buildSelfOptimisationOutboxEvent({
+      topic: "experiment.assigned.v1",
+      idempotencyKey: "opt-idem-1",
+      experimentId: "exp-1",
+      payload: { experimentId: "exp-1", variant: "control" },
+      offset: 1,
+      now: new Date("2026-12-30T12:04:00.000Z"),
+    });
+    expect(optEvent.schemaVersion).toBe(1);
+    expect(optEvent.aggregateVersion).toBeNull();
+  });
+
+  it("persists explicit schemaVersion and aggregateVersion on EventOutboxModel and translates legacy DB rows on read/dispatch", async () => {
+    const createSpy = vi.spyOn(EventOutboxModel, "create").mockResolvedValue({} as never);
+    const repo = new EventOutboxRepository();
+
+    const catalogEnvelope = createCanonicalEventEnvelope({
+      topic: "catalog.product.changed",
+      key: "prod-9",
+      aggregateId: "prod-9",
+      correlationId: "corr-9",
+      schemaVersion: 1,
+      aggregateVersion: 9,
+      offset: 9,
+      occurredAt: "2026-12-30T13:00:00.000Z",
+      payload: { productId: "prod-9" },
+    });
+    expect(await repo.enqueue(catalogEnvelope, { source: "catalog.broker_publisher" })).toBe(true);
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        topic: "catalog.product.changed",
+        schemaVersion: 1,
+        aggregateVersion: 9,
+        version: 9,
+      }),
+    );
+
+    // Legacy DB row (no schemaVersion/aggregateVersion persisted) for catalog.product.changed
+    const legacyCatalogRow = {
+      eventId: "cat-legacy-row-5",
+      idempotencyKey: "catalog:cat-legacy-row-5",
+      topic: "catalog.product.changed",
+      key: "prod-5",
+      aggregateId: "prod-5",
+      correlationId: "corr-5",
+      version: 5,
+      offset: 5,
+      occurredAt: new Date("2026-12-30T13:05:00.000Z"),
+      publishedAt: new Date("2026-12-30T13:05:00.000Z"),
+      payload: { productId: "prod-5" },
+      source: "catalog.broker_publisher",
+      attempts: 0,
+      maxAttempts: 5,
+      status: "pending",
+      nextAttemptAt: new Date("2026-12-30T13:05:00.000Z"),
+      claimedBy: null,
+      claimedAt: null,
+      dispatchedAt: null,
+      lastError: null,
+      createdAt: new Date("2026-12-30T13:05:00.000Z"),
+      updatedAt: new Date("2026-12-30T13:05:00.000Z"),
+    };
+    vi.spyOn(EventOutboxModel, "findOne").mockReturnValue({
+      lean: vi.fn(async () => legacyCatalogRow),
+    } as never);
+
+    const hydrated = await repo.getByEventId("cat-legacy-row-5");
+    expect(hydrated).toMatchObject({
+      eventId: "cat-legacy-row-5",
+      schemaVersion: 1,
+      aggregateVersion: 5,
+      version: 5,
+    });
+
+    // Dispatcher respects EVENT_ENVELOPE_VERSION_MODE (strict omits deprecated version on wire)
+    const published: EventBrokerMessage[] = [];
+    const mockBroker: EventBrokerPublisher = {
+      provider: "kafka",
+      connect: vi.fn(async () => undefined),
+      checkReadiness: vi.fn(async () => undefined),
+      publish: vi.fn(async (msg) => {
+        published.push(msg);
+      }),
+      close: vi.fn(async () => undefined),
+    };
+    const mockRepo = {
+      claimBatch: vi.fn(async () => [hydrated!]),
+      markDispatched: vi.fn(async () => ({ ...hydrated!, status: "dispatched", dispatchedAt: "2026-12-30T13:06:00.000Z" })),
+      upsertConsumerOffset: vi.fn(async () => undefined),
+      recordDispatchRun: vi.fn(async () => undefined),
+    } as unknown as EventOutboxRepository;
+
+    const prevMode = env.EVENT_ENVELOPE_VERSION_MODE;
+    try {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = "strict";
+      const dispatcher = new EventOutboxDispatcher(mockRepo, mockBroker, { enabled: true });
+      const res = await dispatcher.dispatchOnce();
+      expect(res.dispatched).toBe(1);
+      expect(published).toHaveLength(1);
+      expect(published[0].payload).toMatchObject({
+        schemaVersion: 1,
+        aggregateVersion: 5,
+      });
+      expect("version" in (published[0].payload as Record<string, unknown>)).toBe(false);
+      expect(published[0].headers).toMatchObject({
+        schemaVersion: "1",
+        aggregateVersion: "5",
+        envelopeVersionMode: "strict",
+      });
+      expect("version" in (published[0].headers || {})).toBe(false);
+    } finally {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = prevMode;
+    }
+  });
+
+  it("validates explicit and conflicting versions inside RestrictedImplementationConsumer", async () => {
+    const worktree: RestrictedWorktreePort = {
+      async createIsolatedWorktree({ worktreeId, baseCommitSha }) {
+        return { worktreePath: `/tmp/isolated-den27/${worktreeId}`, baseCommitSha };
+      },
+      async generateImmutablePatch() {
+        return {
+          artifactId: "patch-den27",
+          diff: "diff --git a/nodejs/tests/fixtures/s.html b/nodejs/tests/fixtures/s.html\n+ok\n",
+          touchedPaths: ["nodejs/tests/fixtures/s.html"],
+          immutable: true,
+        };
+      },
+      async runBoundedTests({ maxDurationMs, maxTestFiles }) {
+        return { passed: true, executedFiles: 1, durationMs: 5, maxDurationMs, maxTestFiles };
+      },
+      async cleanupWorktree() {},
+    };
+
+    const consumer = new RestrictedImplementationConsumer(
+      new InMemoryRestrictedImplementationInbox(),
+      worktree,
+      () => new Date("2026-12-30T14:00:00.000Z"),
+      { enabled: true },
+    );
+
+    const basePayload = {
+      proposalId: "prop-den27",
+      implementationRequestId: "req-den27",
+      changeType: "selector_fixture" as const,
+      targetAreas: ["selector_fixture", "connector_tests"] as const,
+      approvedBy: "operator-1",
+      approvedAt: "2026-12-30T13:55:00.000Z",
+      policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
+    };
+
+    const validResult = await consumer.consume({
+      eventId: "scraper-imp-valid",
+      idempotencyKey: "scraper-improvement:prop-den27:implementation:v1",
+      topic: SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
+      key: "prop-den27",
+      aggregateId: "prop-den27",
+      correlationId: "scraper-improvement:prop-den27",
+      schemaVersion: 1,
+      aggregateVersion: null,
+      occurredAt: "2026-12-30T13:55:00.000Z",
+      payload: basePayload,
+    });
+    expect(validResult.status).toBe("succeeded");
+
+    await expect(
+      consumer.consume({
+        eventId: "scraper-imp-conflict",
+        idempotencyKey: "scraper-improvement:prop-den27-bad:implementation:v1",
+        topic: SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
+        key: "prop-den27",
+        aggregateId: "prop-den27",
+        correlationId: "scraper-improvement:prop-den27",
+        schemaVersion: 1,
+        aggregateVersion: null,
+        version: 2,
+        occurredAt: "2026-12-30T13:55:00.000Z",
+        payload: basePayload,
+      }),
+    ).rejects.toBeInstanceOf(RestrictedImplementationError);
+  });
+});
