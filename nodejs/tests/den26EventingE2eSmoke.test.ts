@@ -505,12 +505,14 @@ describe("DEN-26 (PLAT-010): MongoEventConsumerInboxAdapter and KafkaEventConsum
       }),
       find: vi.fn((filter: Record<string, any>) => ({
         sort: () => ({
-          limit: () => ({
-            lean: async () => audits.filter((row) =>
-              (!filter.consumerGroup || row.consumerGroup === filter.consumerGroup)
-              && (!filter.idempotencyKey || row.idempotencyKey === filter.idempotencyKey)
-              && (!filter.correlationId || row.correlationId === filter.correlationId),
-            ),
+          limit: (maxRows: number) => ({
+            lean: async () => audits
+              .filter((row) =>
+                (!filter.consumerGroup || row.consumerGroup === filter.consumerGroup)
+                && (!filter.idempotencyKey || row.idempotencyKey === filter.idempotencyKey)
+                && (!filter.correlationId || row.correlationId === filter.correlationId),
+              )
+              .slice(0, maxRows),
           }),
         }),
       })),
@@ -614,6 +616,97 @@ describe("DEN-26 (PLAT-010): MongoEventConsumerInboxAdapter and KafkaEventConsum
 
     const listed = await adapter.listAudit({ consumerGroup: "grp-mongo" });
     expect(listed.map((row) => row.decision)).toEqual(["stale_lease_recovered", "duplicate_ignored"]);
+
+    const filtered = await adapter.listAudit({
+      consumerGroup: "grp-mongo",
+      idempotencyKey: "idem-m1",
+      correlationId: "corr-m1",
+      limit: 1,
+    });
+    expect(filtered).toHaveLength(1);
+
+    // Non-duplicate-key DB error propagates cleanly
+    inboxModel.create.mockRejectedValueOnce(new Error("transient_write_failure"));
+    await expect(
+      adapter.claim({
+        consumerGroup: "grp-mongo",
+        consumerId: "worker-err",
+        eventId: "evt-err",
+        idempotencyKey: "idem-err",
+        topic: "pipeline.operation.requested.v1",
+        aggregateId: "cmd-err",
+        correlationId: "corr-err",
+        leaseTtlMs: 30_000,
+        nowIso: "2026-12-31T09:03:00.000Z",
+      }),
+    ).rejects.toThrow("transient_write_failure");
+
+    // Failed claim -> markFailed -> retry claim succeeds
+    const failClaim = await adapter.claim({
+      consumerGroup: "grp-mongo",
+      consumerId: "worker-fail",
+      eventId: "evt-m2",
+      idempotencyKey: "idem-m2",
+      topic: "pipeline.operation.requested.v1",
+      aggregateId: "cmd-m2",
+      correlationId: "corr-m2",
+      leaseTtlMs: 30_000,
+      nowIso: "2026-12-31T09:03:01.000Z",
+    });
+    expect(failClaim.status).toBe("claimed");
+    if (failClaim.status === "claimed") {
+      const failAudit = await adapter.markFailed({
+        consumerGroup: "grp-mongo",
+        consumerId: "worker-fail",
+        claimId: failClaim.claimId,
+        eventId: "evt-m2",
+        idempotencyKey: "idem-m2",
+        topic: "pipeline.operation.requested.v1",
+        aggregateId: "cmd-m2",
+        correlationId: "corr-m2",
+        partition: 0,
+        offset: "2",
+        errorCode: "effect_execution_failed",
+        errorMessage: "simulated db error",
+        failedAt: "2026-12-31T09:03:02.000Z",
+      });
+      expect(failAudit.auditId).toContain("consumer_audit_");
+
+      // Stale/wrong claimId rejected fail-closed during commitEffectAndComplete
+      await expect(
+        adapter.commitEffectAndComplete({
+          consumerGroup: "grp-mongo",
+          consumerId: "worker-fail",
+          claimId: "wrong-claim-id",
+          eventId: "evt-m2",
+          idempotencyKey: "idem-m2",
+          topic: "pipeline.operation.requested.v1",
+          aggregateId: "cmd-m2",
+          correlationId: "corr-m2",
+          partition: 0,
+          offset: "2",
+          recoveredFromStaleLease: false,
+          completedAt: "2026-12-31T09:03:03.000Z",
+          applyEffect: async () => ({ effectId: "should-not-commit", result: {} }),
+        }),
+      ).rejects.toMatchObject({ code: "inbox_conflict" });
+    }
+
+    const retriedAfterFail = await adapter.claim({
+      consumerGroup: "grp-mongo",
+      consumerId: "worker-retry",
+      eventId: "evt-m2",
+      idempotencyKey: "idem-m2",
+      topic: "pipeline.operation.requested.v1",
+      aggregateId: "cmd-m2",
+      correlationId: "corr-m2",
+      leaseTtlMs: 30_000,
+      nowIso: "2026-12-31T09:03:04.000Z",
+    });
+    expect(retriedAfterFail.status).toBe("claimed");
+    if (retriedAfterFail.status === "claimed") {
+      expect(retriedAfterFail.recoveredFromStaleLease).toBe(false);
+    }
   });
 
   it("provisions topics, consumes with manual offset commits, preserves uncommitted offsets on crash, and reads group offsets in KafkaEventConsumerAdapter", async () => {
@@ -712,6 +805,86 @@ describe("DEN-26 (PLAT-010): MongoEventConsumerInboxAdapter and KafkaEventConsum
     });
     expect(consumed.offset).toBe("0");
     expect(await adapter.fetchCommittedOffset({ topic: "pipeline.operation.requested.v1", groupId: "grp-1" })).toBe("1");
+
+    // Test match predicate skipping stale message, Buffer headers, non-JSON fallback, and nested fetchOffsets shape
+    sentMessages.push(
+      { topic: "pipeline.operation.requested.v1", value: "plain-non-json-message" },
+      { topic: "pipeline.operation.requested.v1", value: JSON.stringify(validEnvelope({ eventId: "evt-target-2" })) },
+    );
+    fakeConsumer.run.mockImplementationOnce(async ({ eachMessage }: { eachMessage: (ctx: any) => Promise<void> }) => {
+      await eachMessage({
+        topic: "pipeline.operation.requested.v1",
+        partition: 0,
+        message: {
+          offset: "1",
+          key: Buffer.from("k-stale"),
+          value: Buffer.from(sentMessages[1].value),
+          headers: { source: Buffer.from("stale"), empty: null },
+        },
+      });
+      await eachMessage({
+        topic: "pipeline.operation.requested.v1",
+        partition: 0,
+        message: {
+          offset: "2",
+          key: Buffer.from("k-target"),
+          value: Buffer.from(sentMessages[2].value),
+          headers: { source: Buffer.from("live"), version: "1" },
+        },
+      });
+    });
+    const matched = await adapter.consumeSingleMessage({
+      topic: "pipeline.operation.requested.v1",
+      groupId: "grp-1",
+      timeoutMs: 2_000,
+      match: (ctx) => typeof ctx.payload === "object" && ctx.payload !== null && (ctx.payload as any).eventId === "evt-target-2",
+      onMessage: async ({ offset, headers, commit }) => {
+        await commit();
+        return { offset, headers };
+      },
+    });
+    expect(matched.offset).toBe("2");
+    expect(matched.result.headers).toEqual({ source: "live", version: "1" });
+
+    fakeAdmin.fetchOffsets.mockResolvedValueOnce([{ topic: "pipeline.operation.requested.v1", partitions: [{ partition: 0, offset: "3" }] }]);
+    expect(await adapter.fetchCommittedOffset({ topic: "pipeline.operation.requested.v1", groupId: "grp-1" })).toBe("3");
+
+    fakeAdmin.fetchOffsets.mockResolvedValueOnce([]);
+    expect(await adapter.fetchCommittedOffset({ topic: "pipeline.operation.requested.v1", groupId: "grp-1" })).toBeNull();
+
+    // Validation and error paths
+    expect(() => new KafkaEventConsumerAdapter({ brokers: [] })).toThrow(/KAFKA_BROKERS_CSV/i);
+    await expect(adapter.ensureTopic("  ")).rejects.toThrow(/topic is required/i);
+    await expect(adapter.publishRaw({ topic: "", key: "k", payload: {} })).rejects.toThrow(/topic is required/i);
+    await expect(
+      adapter.consumeSingleMessage({ topic: "", groupId: "grp-1", onMessage: async () => "x" }),
+    ).rejects.toThrow(/topic and groupId are required/i);
+
+    const brokenLoaderAdapter = new KafkaEventConsumerAdapter({
+      brokers: ["kafka-test.internal:9092"],
+      moduleLoader: async () => ({}),
+    });
+    await expect(brokenLoaderAdapter.ensureTopic("t")).rejects.toThrow(/KafkaJS module is unavailable/i);
+
+    fakeConsumer.run.mockRejectedValueOnce(new Error("broker_disconnected"));
+    await expect(
+      adapter.consumeSingleMessage({
+        topic: "pipeline.operation.requested.v1",
+        groupId: "grp-1",
+        timeoutMs: 2_000,
+        onMessage: async () => "unused",
+      }),
+    ).rejects.toThrow("broker_disconnected");
+
+    fakeConsumer.run.mockImplementationOnce(async () => undefined);
+    await expect(
+      adapter.consumeSingleMessage({
+        topic: "pipeline.operation.requested.v1",
+        groupId: "grp-1",
+        timeoutMs: 1_000,
+        onMessage: async () => "unused",
+      }),
+    ).rejects.toThrow(/Timed out waiting for Kafka message/i);
   });
 });
 
