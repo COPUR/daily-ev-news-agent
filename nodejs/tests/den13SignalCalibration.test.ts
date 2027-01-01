@@ -6,11 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import { Topic } from "../src/domain/persistence.js";
 import { classifyTopic } from "../src/services/extraction.js";
 import { NEWS_SOURCE_CATALOG, validateNewsSourceCatalog } from "../src/services/newsSources/catalog.js";
-import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../src/services/taxonomy.js";
+import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig, signalConfigFromRawJson } from "../src/services/taxonomy.js";
 import {
   SIGNAL_CALIBRATION_BASELINE_OVERRIDES,
   SIGNAL_CALIBRATION_LIMITS,
   SignalCalibrationError,
+  canonicalizeSourceConfigWithSignalCalibration,
   evaluateSignalCalibrationFixtures,
   resolveSignalCalibrationPolicyFromEnv,
   validateAndCalibrateSourceSignalConfig,
@@ -292,6 +293,245 @@ describe("DEN-13 [LOG-REL-002] source-specific signal thresholds and term-pack c
         DEN_SIGNAL_CALIBRATION_MAX_SCORE: "-5",
       }),
     ).toThrow(SignalCalibrationError);
+
+    expect(() =>
+      resolveSignalCalibrationPolicyFromEnv({
+        DEN_SIGNAL_CALIBRATION_MAX_SCORE: "0.5",
+      }),
+    ).toThrow(SignalCalibrationError);
+
+    // Non-strict compatibility mode filters unknown packs while still failing closed on thresholds & conflicts
+    const compatConfig = validateAndCalibrateSourceSignalConfig(
+      {
+        termPacks: ["tesla_actually_smart_summon", "legacy_removed_pack"],
+        minSignalScore: 1.5,
+      },
+      { envSource: { DEN_SIGNAL_CALIBRATION_STRICT: "false" } },
+    );
+    expect(compatConfig.termPacks).toEqual(["tesla_actually_smart_summon"]);
+
+    const compatFallbackAll = validateAndCalibrateSourceSignalConfig(
+      {
+        termPacks: ["legacy_removed_pack"],
+        minSignalScore: 1.0,
+      },
+      { envSource: { DEN_SIGNAL_CALIBRATION_STRICT: "false" } },
+    );
+    expect(compatFallbackAll.termPacks.length).toBeGreaterThanOrEqual(15);
+
+    expect(() =>
+      validateAndCalibrateSourceSignalConfig(
+        {
+          includeKeywords: ["fsd"],
+          excludeKeywords: ["FSD"],
+        },
+        { envSource: { DEN_SIGNAL_CALIBRATION_STRICT: "false" } },
+      ),
+    ).toThrowError(expect.objectContaining({ code: "CONFLICTING_SIGNAL_KEYWORDS" }));
+  });
+
+  it("parses env.ts DEN_SIGNAL_CALIBRATION_* with blank fallback and boolean strict flag", async () => {
+    const prevMax = process.env.DEN_SIGNAL_CALIBRATION_MAX_SCORE;
+    const prevStrict = process.env.DEN_SIGNAL_CALIBRATION_STRICT;
+    const prevSkip = process.env.SKIP_DOTENV_LOAD;
+    try {
+      vi.resetModules();
+      process.env.SKIP_DOTENV_LOAD = "true";
+      process.env.DEN_SIGNAL_CALIBRATION_MAX_SCORE = "";
+      process.env.DEN_SIGNAL_CALIBRATION_STRICT = "false";
+      const { env: loadedEnv } = await import("../src/config/env.js");
+      expect(loadedEnv.DEN_SIGNAL_CALIBRATION_MAX_SCORE).toBe(25);
+      expect(loadedEnv.DEN_SIGNAL_CALIBRATION_STRICT).toBe(false);
+    } finally {
+      if (prevMax === undefined) delete process.env.DEN_SIGNAL_CALIBRATION_MAX_SCORE;
+      else process.env.DEN_SIGNAL_CALIBRATION_MAX_SCORE = prevMax;
+      if (prevStrict === undefined) delete process.env.DEN_SIGNAL_CALIBRATION_STRICT;
+      else process.env.DEN_SIGNAL_CALIBRATION_STRICT = prevStrict;
+      if (prevSkip === undefined) delete process.env.SKIP_DOTENV_LOAD;
+      else process.env.SKIP_DOTENV_LOAD = prevSkip;
+      vi.resetModules();
+    }
+  });
+
+  it("canonicalizes persisted source configs on POST/PUT /sources, rejects non-object test-scrape config, and deduplicates runtime keywords", async () => {
+    const canonical = canonicalizeSourceConfigWithSignalCalibration({
+      url: "https://example.test/feed",
+      includeKeywords: ["FSD", "fsd", "  Cybercab  "],
+      excludeKeywords: ["Giveaway", "giveaway"],
+      termPacks: ["Tesla/FSD:Actually Smart Summon", "tesla_actually_smart_summon"],
+      minSignalScore: "1.75",
+    });
+    expect(canonical).toEqual({
+      url: "https://example.test/feed",
+      includeKeywords: ["fsd", "cybercab"],
+      excludeKeywords: ["giveaway"],
+      termPacks: ["tesla_actually_smart_summon"],
+      minSignalScore: 1.75,
+    });
+    expect(canonicalizeSourceConfigWithSignalCalibration({ url: "https://example.test/feed" })).toEqual({
+      url: "https://example.test/feed",
+    });
+
+    // Runtime parseSourceSignalConfig & signalConfigFromRawJson deduplicate keywords to prevent double-counting
+    const parsedRuntime = parseSourceSignalConfig({
+      includeKeywords: ["FSD", "fsd", "autopilot"],
+      excludeKeywords: ["Giveaway", "giveaway"],
+      minSignalScore: 1,
+    });
+    expect(parsedRuntime.includeKeywords).toHaveLength(2);
+    expect(parsedRuntime.excludeKeywords).toHaveLength(1);
+    const fromJson = signalConfigFromRawJson(JSON.stringify({ includeKeywords: ["EV", "ev"], minSignalScore: 2 }));
+    expect(fromJson.includeKeywords).toHaveLength(1);
+    expect(fromJson.minSignalScore).toBe(2);
+
+    // Covers evaluateSignalCalibrationFixtures false-positive counting and baseline override without legacyKeywordsByPack
+    const fpReport = evaluateSignalCalibrationFixtures({
+      fixtures: {
+        version: 1,
+        cases: [
+          {
+            id: "fp-noise-case",
+            sourceName: "NotATeslaApp",
+            title: "Unrelated office memo",
+            summary: "General corporate housekeeping update.",
+            expectedAccepted: false,
+            expectedTopic: Topic.EV,
+          },
+        ],
+      },
+      catalog: NEWS_SOURCE_CATALOG,
+      useBaselineOverrides: true,
+      baselineOverrides: {
+        NotATeslaApp: {
+          config: { minSignalScore: 0 },
+        },
+      },
+      classifyTopicFn: classifyTopic,
+    });
+    expect(fpReport.falsePositives).toBe(1);
+    expect(fpReport.falsePositiveRate).toBe(1);
+    expect(fpReport.topicPrecision).toBe(0);
+
+    // Covers remaining catalog validation guardrails (sourceType, pollingMinutes, URL presence & credentials)
+    const baseRss = NEWS_SOURCE_CATALOG[0];
+    const baseScrape = NEWS_SOURCE_CATALOG.find((item) => item.sourceType === "scrape")!;
+    expect(() =>
+      validateNewsSourceCatalog([{ ...baseRss, name: "BadType", sourceType: "x" as any }]),
+    ).toThrow(/unsupported catalog source type/i);
+    expect(() =>
+      validateNewsSourceCatalog([{ ...baseRss, name: "TooFast", pollingMinutes: 5 }]),
+    ).toThrow(/invalid polling interval/i);
+    expect(() =>
+      validateNewsSourceCatalog([{ ...baseScrape, name: "NoUrls", config: {} }]),
+    ).toThrow(/missing url/i);
+    expect(() =>
+      validateNewsSourceCatalog([{ ...baseRss, name: "CredUrl", config: { url: "https://user:pass@example.test/rss" } }]),
+    ).toThrow(/credentials/i);
+    expect(() =>
+      validateNewsSourceCatalog([
+        { ...baseScrape, name: "CredFallback", config: { ...baseScrape.config, rssFallbackUrls: ["https://u:p@example.test/rss"] } },
+      ]),
+    ).toThrow(/credentials/i);
+
+    vi.resetModules();
+    const createSpy = vi.fn(async (doc: any) => ({ toObject: () => ({ _id: "64b000000000000000000099", ...doc }) }));
+    const updateSpy = vi.fn((_filter: any, update: any) => ({
+      lean: async () => ({
+        _id: "64b000000000000000000001",
+        name: "Existing Source",
+        sourceType: "rss",
+        enabled: true,
+        priority: 10,
+        pollingMinutes: 60,
+        tags: ["EV"],
+        config: update.$set.config,
+        auth: null,
+      }),
+    }));
+    vi.doMock("../src/services/platformAdmin/index.js", () => ({
+      platformAdminService: () => ({
+        authorizeSecretAdminAccess: vi.fn(async () => undefined),
+      }),
+    }));
+    vi.doMock("../src/infrastructure/mongodb/models.js", () => ({
+      SourceModel: {
+        exists: vi.fn(async () => null),
+        create: createSpy,
+        findById: vi.fn(() => ({
+          lean: async () => ({
+            _id: "64b000000000000000000001",
+            name: "Existing Source",
+            sourceType: "rss",
+            enabled: true,
+            priority: 10,
+            pollingMinutes: 60,
+            tags: ["EV"],
+            config: { url: "https://example.test/rss" },
+            auth: null,
+          }),
+        })),
+        findOneAndUpdate: updateSpy,
+      },
+      PipelineLogModel: { aggregate: vi.fn(async () => []) },
+    }));
+
+    const { createSourcesRouter } = await import("../src/routes/sources.js");
+    const app = express();
+    app.use(express.json());
+    app.use(createSourcesRouter());
+
+    const createdRes = await request(app)
+      .post("/sources")
+      .send({
+        name: "Canonicalized Source",
+        sourceType: "rss",
+        config: {
+          url: "https://example.test/rss",
+          includeKeywords: ["FSD", "fsd"],
+          termPacks: ["Tesla/FSD:Actually Smart Summon"],
+          minSignalScore: "1.5",
+        },
+      });
+    expect(createdRes.status).toBe(200);
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        config: {
+          url: "https://example.test/rss",
+          includeKeywords: ["fsd"],
+          termPacks: ["tesla_actually_smart_summon"],
+          minSignalScore: 1.5,
+        },
+      }),
+    );
+
+    const updatedRes = await request(app)
+      .put("/sources/64b000000000000000000001")
+      .send({
+        config: {
+          url: "https://example.test/rss",
+          excludeKeywords: ["Sponsored", "sponsored"],
+          minSignalScore: "2.0",
+        },
+      });
+    expect(updatedRes.status).toBe(200);
+    expect(updatedRes.body.config).toEqual({
+      url: "https://example.test/rss",
+      excludeKeywords: ["sponsored"],
+      minSignalScore: 2,
+    });
+
+    const badTestScrape = await request(app)
+      .post("/sources/test-scrape")
+      .send({
+        sourceType: "rss",
+        config: ["invalid-array-config"],
+      });
+    expect(badTestScrape.status).toBe(400);
+    expect(badTestScrape.body.code).toBe("INVALID_SIGNAL_CONFIG");
+
+    vi.doUnmock("../src/services/platformAdmin/index.js");
+    vi.doUnmock("../src/infrastructure/mongodb/models.js");
+    vi.resetModules();
   });
 
   it("is idempotent across repeated calibration and fixture evaluations and rejects invalid signal config on source API routes", async () => {

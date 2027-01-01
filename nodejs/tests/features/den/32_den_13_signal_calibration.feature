@@ -1,23 +1,26 @@
-@den @DEN-13 @LOG-REL-002 @UC-DEN-BACKLOG @DEN-FS-BACKLOG @DEN-F-13 @kaneo-backlog
-Feature: [LOG-REL-002] Calibrate source-specific signal thresholds and term packs
-  As the owner of the DEN backlog
-  I want Kaneo card DEN-13 delivered as specified
-  So that the queued card leaves the backlog with verified behaviour
+@den @DEN-13 @LOG-REL-002 @UC-DEN-BACKLOG @DEN-FS-BACKLOG @DEN-F-13 @p1 @e2e
+Feature: Source-specific signal threshold and term-pack calibration
+  As an editorial operator curating daily EV and physical-AI coverage
+  I want source-specific signal thresholds and term packs calibrated and validated fail-closed
+  So that false-negative drops decline without sacrificing topic classification precision
 
-  @happy
-  Scenario: DEN-13 is implemented as described
-    Given the repository COPUR/daily-ev-news-agent at main
-    When the change for "[LOG-REL-002] Calibrate source-specific signal thresholds and term packs" is applied
-    Then the acceptance checks for DEN-13 pass and a pull request to main is opened
+  @happy @regression
+  Scenario: Calibrated thresholds and term packs reduce false negatives while preserving topic precision
+    Given the versioned EV and physical-AI signal calibration fixture corpus and built-in source catalog
+    When the fixture corpus is evaluated against pre-calibration baselines and calibrated source configs
+    Then the calibrated false-negative rate is strictly lower than baseline with zero false negatives or false positives
+    And accepted fixtures maintain full topic classification precision across EV, Battery, BMS, SDV, AV, and Vehicle Software
+    And the taxonomy exposes calibrated EV battery, megawatt charging, and SDV zonal OTA term packs
 
-  @negative
-  Scenario: Invalid or incomplete input for DEN-13 fails closed
-    Given an input that violates the rules of "[LOG-REL-002] Calibrate source-specific signal thresholds and term packs"
-    When the change handles that input
-    Then it is rejected with an explicit error and no partial state is written
+  @negative @regression
+  Scenario: Invalid source signal configurations fail closed without mutating source state
+    Given source signal payloads containing unknown term packs, out-of-range thresholds, conflicting keywords, or non-object configs
+    When source signal calibration and source mutation routes validate those payloads
+    Then every invalid payload fails closed with an explicit calibration error code and HTTP 400
+    And no partial source configuration is persisted to the registry
 
-  @idempotency
-  Scenario: Re-running DEN-13 does not duplicate effects
-    Given the change for DEN-13 was already applied
-    When the same operation runs again
-    Then the result is unchanged and no duplicate record, file or pull request is created
+  @idempotency @regression
+  Scenario: Re-applying signal calibration and evaluation is deterministic and idempotent
+    Given the built-in source catalog has already been validated and evaluated against the fixture corpus
+    When source signal calibration and fixture evaluation execute a second time
+    Then canonical source configurations and evaluation metrics are identical with no duplicate entries or catalog mutation
