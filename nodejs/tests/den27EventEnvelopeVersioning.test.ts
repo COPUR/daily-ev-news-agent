@@ -20,7 +20,15 @@ import { InMemoryKafkaLikeEventBus } from "../src/services/cpoPricingEngine/even
 import { InMemoryDedupEventBus } from "../src/services/dedupEngine/eventBus.js";
 import { buildShortsCloudEvent } from "../src/services/shortsPublishing/domain.js";
 import { buildEngagementCloudEvent } from "../src/services/engagementAnalytics/domain.js";
-import { buildSelfOptimisationOutboxEvent } from "../src/services/selfOptimisation/domain.js";
+import {
+  buildSelfOptimisationOutboxEvent,
+  cloneSafePromptTemplates,
+  DEFAULT_TREND_WEIGHTS,
+  mergeTrendWeights,
+  SelfOptimisationError,
+  validateCreateExperimentCommand,
+  validateMetricSamples,
+} from "../src/services/selfOptimisation/domain.js";
 import {
   InMemoryRestrictedImplementationInbox,
   RestrictedImplementationConsumer,
@@ -575,5 +583,358 @@ describe("DEN-27 / PLAT-011: ADR-0001 amended event envelope versioning", () => 
         payload: basePayload,
       }),
     ).rejects.toBeInstanceOf(RestrictedImplementationError);
+  });
+
+  it("covers contractRegistry metadata, offset, and legacy translation edge cases", () => {
+    expect(() =>
+      translateLegacyEventEnvelope({
+        eventId: "e-no-payload",
+        topic: "news.raw.ingested",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        schemaVersion: 1,
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      translateLegacyEventEnvelope({
+        eventId: "e-bad-offset",
+        topic: "news.raw.ingested",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        schemaVersion: 1,
+        aggregateVersion: null,
+        offset: 0,
+        payload: {},
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      translateLegacyEventEnvelope({
+        eventId: "e-missing-ver",
+        topic: "news.raw.ingested",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        payload: {},
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    expect(() =>
+      translateLegacyEventEnvelope({
+        eventId: "e-cat-legacy-conflict",
+        topic: "catalog.product.changed",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        version: 4,
+        aggregateVersion: 5,
+        payload: { productId: "prod-1" },
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    const legacyCatalogMatchingAgg = translateLegacyEventEnvelope({
+      eventId: "e-cat-legacy-match",
+      topic: "catalog.product.changed",
+      occurredAt: "2026-12-30T10:00:00.000Z",
+      version: 4,
+      aggregateVersion: 4,
+      payload: { productId: "prod-1" },
+    });
+    expect(legacyCatalogMatchingAgg.envelope.schemaVersion).toBe(1);
+    expect(legacyCatalogMatchingAgg.envelope.aggregateVersion).toBe(4);
+
+    expect(() =>
+      translateLegacyEventEnvelope({
+        eventId: "e-ing-legacy-bad-schema",
+        topic: "news.raw.ingested",
+        occurredAt: "2026-12-30T10:00:00.000Z",
+        version: 9,
+        payload: {},
+      }),
+    ).toThrowError(EventEnvelopeContractError);
+
+    const legacyIngWithAgg = translateLegacyEventEnvelope({
+      eventId: "e-ing-legacy-agg",
+      topic: "news.raw.ingested",
+      occurredAt: "2026-12-30T10:00:00.000Z",
+      version: 1,
+      aggregateVersion: 2,
+      payload: {},
+    });
+    expect(legacyIngWithAgg.envelope.schemaVersion).toBe(1);
+    expect(legacyIngWithAgg.envelope.aggregateVersion).toBe(2);
+  });
+
+  it("persists explicit schemaVersion and aggregateVersion through MongoScraperImprovementRepository and reads advisories", async () => {
+    vi.resetModules();
+    const createdOutboxDocs: Array<Record<string, unknown>> = [];
+    const fakeSession = { id: "sess-den27" };
+    const proposalDoc = {
+      _id: "prop-repo-1",
+      runId: "run-repo-1",
+      sourceId: "507f1f77bcf86cd799439011",
+      sourceName: "EV Daily",
+      advisoryAction: "adjust_selector",
+      diagnosis: "Selector missed headline",
+      issueCodes: ["empty_title"],
+      requestedReason: "Fix headline extraction",
+      requestedBy: "operator-1",
+      status: "proposed",
+      changeType: "selector_fixture",
+      title: "Update headline selector",
+      rationale: "Match updated DOM",
+      targetAreas: ["selector_fixture"],
+      validationSteps: ["npm test"],
+      riskLevel: "low",
+      provider: "local",
+      model: "local-model",
+      durationMs: 120,
+      governance: {
+        policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
+        decision: "allow",
+        principlesApplied: ["least-privilege"],
+        skillsetsApplied: ["tdd"],
+        checks: [{ id: "sandbox", passed: true, detail: "ok" }],
+        humanApprovalRequired: true,
+        sandboxRequired: true,
+        toolAuthority: "none",
+      },
+      implementation: {
+        status: "not_requested",
+        requestId: null,
+        requestedAt: null,
+        startedAt: null,
+        finishedAt: null,
+        lastError: null,
+      },
+      createdAt: new Date("2026-12-30T10:00:00.000Z"),
+      decidedAt: null,
+      decidedBy: null,
+      decisionReason: null,
+    };
+
+    const queryChain = (result: unknown) => {
+      const chain: Record<string, unknown> = {
+        sort: vi.fn(() => chain),
+        skip: vi.fn(() => chain),
+        limit: vi.fn(() => chain),
+        select: vi.fn(() => chain),
+        lean: vi.fn(async () => result),
+      };
+      return chain;
+    };
+
+    const findById = vi.fn(() => queryChain(proposalDoc));
+    const find = vi.fn(() => queryChain([proposalDoc]));
+    const createProposal = vi.fn(async () => ({ toObject: () => proposalDoc }));
+    const findOneAndUpdate = vi.fn(() =>
+      queryChain({
+        ...proposalDoc,
+        status: "approved_for_sandbox",
+        decidedAt: new Date("2026-12-30T11:00:00.000Z"),
+        decidedBy: "owner-1",
+        decisionReason: "Approved",
+        implementation: {
+          status: "queued",
+          requestId: "req-repo-1",
+          requestedAt: new Date("2026-12-30T11:00:00.000Z"),
+          startedAt: null,
+          finishedAt: null,
+          lastError: null,
+        },
+      }),
+    );
+    const createOutbox = vi.fn(async (docs: Array<Record<string, unknown>>) => {
+      createdOutboxDocs.push(...docs);
+      return docs;
+    });
+    const pipelineRunExists = vi.fn(async () => ({ _id: "run-repo-1" }));
+    const sourceFindById = vi.fn(() => queryChain({ name: "EV Daily" }));
+    const pipelineLogFindOne = vi.fn(() =>
+      queryChain({
+        payload: {
+          scrapeAdvisory: {
+            advisory: true,
+            action: "adjust_selector",
+            diagnosis: "Selector drift",
+            issueCodes: ["selector_drift"],
+          },
+        },
+      }),
+    );
+
+    vi.doMock("../src/infrastructure/mongodb/connection.js", () => ({
+      withMongoTransaction: vi.fn(async (work: (session: unknown) => Promise<unknown>) => work(fakeSession)),
+    }));
+    vi.doMock("../src/infrastructure/mongodb/models.js", () => ({
+      ScraperImprovementProposalModel: {
+        create: createProposal,
+        findById,
+        find,
+        findOneAndUpdate,
+      },
+      EventOutboxModel: {
+        create: createOutbox,
+      },
+      PipelineRunModel: {
+        exists: pipelineRunExists,
+      },
+      SourceModel: {
+        findById: sourceFindById,
+      },
+      PipelineLogModel: {
+        findOne: pipelineLogFindOne,
+      },
+    }));
+
+    try {
+      const {
+        MongoScraperImprovementRepository,
+        MongoScraperImprovementEvidenceReader,
+      } = await import("../src/infrastructure/mongodb/scraperImprovementRepository.js");
+
+      const repo = new MongoScraperImprovementRepository();
+      const created = await repo.create({
+        id: "prop-repo-1",
+        runId: "run-repo-1",
+        sourceId: "507f1f77bcf86cd799439011",
+        sourceName: "EV Daily",
+        advisoryAction: "adjust_selector",
+        diagnosis: "Selector missed headline",
+        issueCodes: ["empty_title"],
+        requestedReason: "Fix headline extraction",
+        requestedBy: "operator-1",
+        status: "proposed",
+        changeType: "selector_fixture",
+        title: "Update headline selector",
+        rationale: "Match updated DOM",
+        targetAreas: ["selector_fixture"],
+        validationSteps: ["npm test"],
+        riskLevel: "low",
+        provider: "local",
+        model: "local-model",
+        durationMs: 120,
+        governance: {
+          policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
+          decision: "allow",
+          principlesApplied: ["least-privilege"],
+          skillsetsApplied: ["tdd"],
+          checks: [{ id: "sandbox", passed: true, detail: "ok" }],
+          humanApprovalRequired: true,
+          sandboxRequired: true,
+          toolAuthority: "none",
+        },
+        implementation: {
+          status: "not_requested",
+          requestId: null,
+          requestedAt: null,
+          startedAt: null,
+          finishedAt: null,
+          lastError: null,
+        },
+        createdAt: "2026-12-30T10:00:00.000Z",
+        decidedAt: null,
+        decidedBy: null,
+        decisionReason: null,
+      });
+      expect(created.id).toBe("prop-repo-1");
+
+      expect((await repo.findById("prop-repo-1"))?.id).toBe("prop-repo-1");
+      findById.mockReturnValueOnce(queryChain(null));
+      expect(await repo.findById("missing")).toBeNull();
+
+      expect(await repo.list({ limit: 10, offset: 0 })).toHaveLength(1);
+
+      const decided = await repo.decide({
+        id: "prop-repo-1",
+        status: "approved_for_sandbox",
+        decidedAt: "2026-12-30T11:00:00.000Z",
+        decidedBy: "owner-1",
+        decisionReason: "Approved",
+        implementationRequest: {
+          requestId: "req-repo-1",
+          proposalId: "prop-repo-1",
+          requestedAt: "2026-12-30T11:00:00.000Z",
+          requestedBy: "owner-1",
+          correlationId: "corr-repo-1",
+        },
+      });
+      expect(decided?.status).toBe("approved_for_sandbox");
+      expect(createdOutboxDocs).toHaveLength(1);
+      expect(createdOutboxDocs[0]).toMatchObject({
+        topic: SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
+        schemaVersion: 1,
+        aggregateVersion: null,
+        version: 1,
+        source: "scraper-improvement",
+      });
+
+      findOneAndUpdate.mockReturnValueOnce(queryChain(null));
+      expect(
+        await repo.decide({
+          id: "prop-repo-1",
+          status: "rejected",
+          decidedAt: "2026-12-30T11:05:00.000Z",
+          decidedBy: "owner-1",
+          decisionReason: "Already decided",
+          implementationRequest: null,
+        }),
+      ).toBeNull();
+
+      const reader = new MongoScraperImprovementEvidenceReader();
+      expect(await reader.findAdvisory("run-repo-1", "not-an-object-id")).toBeNull();
+      const advisory = await reader.findAdvisory("run-repo-1", "507f1f77bcf86cd799439011");
+      expect(advisory).toMatchObject({
+        runId: "run-repo-1",
+        sourceId: "507f1f77bcf86cd799439011",
+        sourceName: "EV Daily",
+        advisoryAction: "adjust_selector",
+        issueCodes: ["selector_drift"],
+      });
+      pipelineLogFindOne.mockReturnValueOnce(queryChain(null));
+      expect(await reader.findAdvisory("run-repo-1", "507f1f77bcf86cd799439011")).toBeNull();
+    } finally {
+      vi.doUnmock("../src/infrastructure/mongodb/connection.js");
+      vi.doUnmock("../src/infrastructure/mongodb/models.js");
+      vi.resetModules();
+    }
+  });
+
+  it("validates selfOptimisation domain contracts and experiment.concluded.v1 explicit versioning", () => {
+    const concluded = buildSelfOptimisationOutboxEvent({
+      topic: "experiment.concluded.v1",
+      idempotencyKey: "opt-conclude-1",
+      experimentId: "exp-1",
+      payload: { experimentId: "exp-den27", winner: "treatment" },
+      offset: 2,
+      now: new Date("2026-12-30T14:10:00.000Z"),
+    });
+    expect(concluded.schemaVersion).toBe(1);
+    expect(concluded.aggregateVersion).toBeNull();
+    expect(concluded.version).toBe(1);
+
+    expect(() =>
+      validateCreateExperimentCommand({
+        idempotencyKey: "idem-dup",
+        experimentId: "exp-dup",
+        dimension: "trend_weights",
+        hypothesis: "Duplicate variant IDs must fail",
+        controlVariant: { variantId: "same", label: "Control", config: {} },
+        treatmentVariant: { variantId: "same", label: "Treatment", config: {} },
+      }),
+    ).toThrowError(SelfOptimisationError);
+
+    expect(() =>
+      mergeTrendWeights(DEFAULT_TREND_WEIGHTS, {
+        novelty: 1,
+        engagementVelocity: 1,
+        sourceAuthority: 1,
+        turkiyeRelevance: 1,
+      }),
+    ).toThrowError(SelfOptimisationError);
+
+    expect(
+      cloneSafePromptTemplates({ existing: "keep" }, { templateId: "ev_summary", systemHint: "concise" }),
+    ).toEqual({ existing: "keep", ev_summary: "concise" });
+
+    expect(() => validateMetricSamples([] as never, "control")).toThrowError(SelfOptimisationError);
+    expect(() => validateMetricSamples({ control: { impressions: 0, engagements: 0 } }, "control")).toThrowError(
+      SelfOptimisationError,
+    );
   });
 });

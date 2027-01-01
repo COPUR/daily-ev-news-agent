@@ -219,6 +219,8 @@ export function buildShortsCloudEvent(args: {
     idempotencyKey: args.idempotencyKey,
     eventId,
     eventIdPrefix: "shrt_",
+    schemaVersion: 1,
+    aggregateVersion: null,
     offset: args.offset,
     occurredAt,
     payload: {

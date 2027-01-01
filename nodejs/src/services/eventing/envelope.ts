@@ -1,21 +1,11 @@
-export interface CanonicalEventEnvelope<
-  TPayload,
-  TTopic extends string = string,
-> {
-  eventId: string;
-  idempotencyKey: string;
-  topic: TTopic;
-  key: string;
-  aggregateId: string;
-  correlationId: string;
-  version: number;
-  payload: TPayload;
-  offset: number;
-  occurredAt: string;
-  // Backward compatibility aliases for existing consumers.
-  id: string;
-  publishedAt: string;
-}
+import {
+  computeOverlapLegacyVersion,
+  getEventContract,
+  type CanonicalEventEnvelope,
+  type EventEnvelopeVersionMode,
+} from "./contractRegistry.js";
+
+export type { CanonicalEventEnvelope } from "./contractRegistry.js";
 
 export interface CanonicalEventEnvelopeBuildInput<
   TPayload,
@@ -27,11 +17,19 @@ export interface CanonicalEventEnvelopeBuildInput<
   offset: number;
   aggregateId?: string | null;
   correlationId?: string | null;
+  schemaVersion?: number;
+  aggregateVersion?: number | null;
+  /** @deprecated Overlap-period input alias; use explicit schemaVersion and aggregateVersion. */
   version?: number;
   occurredAt?: string;
   eventId?: string | null;
   idempotencyKey?: string | null;
   eventIdPrefix?: string;
+}
+
+export interface SerializedWireEnvelope {
+  payload: Record<string, unknown>;
+  headers: Record<string, string>;
 }
 
 function normalizeText(raw: unknown): string {
@@ -43,6 +41,13 @@ function normalizeText(raw: unknown): string {
 function normalizeVersion(raw: unknown): number {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed)) return 1;
+  return Math.max(1, Math.floor(parsed));
+}
+
+function normalizeNullableVersion(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return null;
   return Math.max(1, Math.floor(parsed));
 }
 
@@ -69,7 +74,28 @@ export function createCanonicalEventEnvelope<
   const occurredAt = normalizeText(input.occurredAt) || new Date().toISOString();
   const eventId = normalizeText(input.eventId) || buildEventId(input.eventIdPrefix || "evt_", offset);
   const idempotencyKey = normalizeText(input.idempotencyKey) || eventId;
-  const version = normalizeVersion(input.version);
+
+  const contract = getEventContract(input.topic);
+  let schemaVersion: number;
+  let aggregateVersion: number | null;
+
+  if (contract?.legacyVersionSemantics === "aggregate_version") {
+    schemaVersion = input.schemaVersion !== undefined
+      ? normalizeVersion(input.schemaVersion)
+      : contract.currentSchemaVersion;
+    aggregateVersion = input.aggregateVersion !== undefined
+      ? normalizeNullableVersion(input.aggregateVersion)
+      : (input.version !== undefined ? normalizeVersion(input.version) : 1);
+  } else {
+    schemaVersion = input.schemaVersion !== undefined
+      ? normalizeVersion(input.schemaVersion)
+      : (input.version !== undefined ? normalizeVersion(input.version) : (contract?.currentSchemaVersion ?? 1));
+    aggregateVersion = input.aggregateVersion !== undefined
+      ? normalizeNullableVersion(input.aggregateVersion)
+      : null;
+  }
+
+  const version = computeOverlapLegacyVersion(contract, schemaVersion, aggregateVersion);
   return {
     eventId,
     idempotencyKey,
@@ -77,6 +103,8 @@ export function createCanonicalEventEnvelope<
     key,
     aggregateId,
     correlationId,
+    schemaVersion,
+    aggregateVersion,
     version,
     payload: input.payload,
     offset,
@@ -84,4 +112,49 @@ export function createCanonicalEventEnvelope<
     id: eventId,
     publishedAt: occurredAt,
   };
+}
+
+export function serializeEnvelopeForWire<
+  TPayload,
+  TTopic extends string = string,
+>(
+  envelope: CanonicalEventEnvelope<TPayload, TTopic>,
+  options?: {
+    mode?: EventEnvelopeVersionMode;
+    source?: string | null;
+    extraHeaders?: Record<string, string>;
+  },
+): SerializedWireEnvelope {
+  const mode: EventEnvelopeVersionMode = options?.mode === "strict" ? "strict" : "overlap";
+  const payload: Record<string, unknown> = {
+    eventId: envelope.eventId,
+    idempotencyKey: envelope.idempotencyKey,
+    topic: envelope.topic,
+    key: envelope.key,
+    aggregateId: envelope.aggregateId,
+    correlationId: envelope.correlationId,
+    schemaVersion: envelope.schemaVersion,
+    aggregateVersion: envelope.aggregateVersion,
+    occurredAt: envelope.occurredAt,
+    payload: envelope.payload,
+  };
+  const headers: Record<string, string> = {
+    eventId: envelope.eventId,
+    idempotencyKey: envelope.idempotencyKey,
+    aggregateId: envelope.aggregateId,
+    correlationId: envelope.correlationId,
+    schemaVersion: String(envelope.schemaVersion),
+    envelopeVersionMode: mode,
+    occurredAt: envelope.occurredAt,
+    ...(envelope.aggregateVersion !== null ? { aggregateVersion: String(envelope.aggregateVersion) } : {}),
+    ...(options?.source !== undefined ? { source: options.source || "" } : {}),
+    ...(options?.extraHeaders || {}),
+  };
+
+  if (mode === "overlap") {
+    payload.version = envelope.version;
+    headers.version = String(envelope.version);
+  }
+
+  return { payload, headers };
 }

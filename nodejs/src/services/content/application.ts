@@ -131,7 +131,8 @@ export async function requestDedupRunFromContentApplication(args: {
       offset: 1,
       aggregateId: runId,
       correlationId: runId,
-      version: CONTENT_EVENT_CONTRACT_VERSION,
+      schemaVersion: CONTENT_EVENT_CONTRACT_VERSION,
+      aggregateVersion: null,
       occurredAt,
       eventIdPrefix: `content_${sanitizeEventPrefixToken(runId)}_evt_`,
     });

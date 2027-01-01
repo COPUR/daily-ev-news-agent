@@ -12,6 +12,7 @@ import type {
   PipelineOperationRun,
   PipelineOperationSource,
 } from "../../services/pipelineOperations/types.js";
+import { createCanonicalEventEnvelope } from "../../services/eventing/envelope.js";
 import { withMongoTransaction } from "./connection.js";
 import {
   EventOutboxModel,
@@ -245,17 +246,17 @@ export class MongoPipelineOperationsRepository implements PipelineOperationsRepo
           requestHash: command.requestHash,
           occurredAt: acceptedAt,
         }, session);
-        await EventOutboxModel.create([{
+        const outboxEnvelope = createCanonicalEventEnvelope({
           eventId: command.eventId,
           idempotencyKey: command.commandId,
           topic: PIPELINE_OPERATION_TOPIC,
           key: command.commandId,
           aggregateId: command.commandId,
           correlationId: command.correlationId,
-          version: 1,
+          schemaVersion: 1,
+          aggregateVersion: null,
           offset: 1,
-          occurredAt: acceptedAt,
-          publishedAt: acceptedAt,
+          occurredAt: acceptedAt.toISOString(),
           payload: {
             contractVersion: 1,
             commandId: command.commandId,
@@ -266,6 +267,21 @@ export class MongoPipelineOperationsRepository implements PipelineOperationsRepo
             actorId: command.actorId,
             acceptedAt: command.acceptedAt,
           },
+        });
+        await EventOutboxModel.create([{
+          eventId: outboxEnvelope.eventId,
+          idempotencyKey: outboxEnvelope.idempotencyKey,
+          topic: outboxEnvelope.topic,
+          key: outboxEnvelope.key,
+          aggregateId: outboxEnvelope.aggregateId,
+          correlationId: outboxEnvelope.correlationId,
+          schemaVersion: outboxEnvelope.schemaVersion,
+          aggregateVersion: outboxEnvelope.aggregateVersion,
+          version: outboxEnvelope.version,
+          offset: outboxEnvelope.offset,
+          occurredAt: acceptedAt,
+          publishedAt: acceptedAt,
+          payload: outboxEnvelope.payload,
           source: "pipeline-operations",
           maxAttempts: env.EVENT_OUTBOX_MAX_ATTEMPTS,
           nextAttemptAt: acceptedAt,

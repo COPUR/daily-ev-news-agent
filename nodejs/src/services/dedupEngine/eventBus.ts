@@ -11,6 +11,13 @@ import { eventOutboxRepository } from "../eventing/outbox.js";
 export interface DedupEventEnvelope<TPayload extends Record<string, unknown> = Record<string, unknown>>
   extends CanonicalEventEnvelope<TPayload, DedupEventTopic> {}
 
+export type DedupEventEnvelopeInput<TPayload extends Record<string, unknown> = Record<string, unknown>> =
+  | DedupEventEnvelope<TPayload>
+  | (Omit<DedupEventEnvelope<TPayload>, "schemaVersion" | "aggregateVersion"> & {
+      schemaVersion?: number;
+      aggregateVersion?: number | null;
+    });
+
 type DedupEventHandler<TPayload extends Record<string, unknown> = Record<string, unknown>> =
   (event: DedupEventEnvelope<TPayload>) => Promise<void> | void;
 
@@ -100,13 +107,15 @@ export class InMemoryDedupEventBus {
       offset: this.offset,
       aggregateId: key,
       correlationId: key,
+      schemaVersion: 1,
+      aggregateVersion: null,
       eventIdPrefix: "dedup_evt_",
     });
     return this.publishEnvelope(event);
   }
 
   async publishEnvelope<TPayload extends Record<string, unknown> = Record<string, unknown>>(
-    eventRaw: DedupEventEnvelope<TPayload>,
+    eventRaw: DedupEventEnvelopeInput<TPayload>,
   ): Promise<DedupEventEnvelope<TPayload>> {
     const key = normalizeText(eventRaw.key) || "default";
     const event: DedupEventEnvelope<TPayload> = createCanonicalEventEnvelope<TPayload, DedupEventTopic>({
@@ -116,6 +125,8 @@ export class InMemoryDedupEventBus {
       offset: normalizePositiveInt(eventRaw.offset, 1, 1, Number.MAX_SAFE_INTEGER),
       aggregateId: normalizeText(eventRaw.aggregateId) || key,
       correlationId: normalizeText(eventRaw.correlationId) || normalizeText(eventRaw.aggregateId) || key,
+      schemaVersion: eventRaw.schemaVersion,
+      aggregateVersion: eventRaw.aggregateVersion,
       version: eventRaw.version,
       occurredAt: eventRaw.occurredAt,
       eventId: normalizeText(eventRaw.eventId || eventRaw.id),

@@ -11,7 +11,20 @@ import {
 } from "../../infrastructure/mongodb/models.js";
 import { formatError } from "../../utils/errors.js";
 import { logger } from "../../utils/logger.js";
-import type { CanonicalEventEnvelope } from "./envelope.js";
+import {
+  computeOverlapLegacyVersion,
+  getEventContract,
+  translateLegacyEventEnvelope,
+  type CanonicalEventEnvelope,
+} from "./contractRegistry.js";
+import { serializeEnvelopeForWire } from "./envelope.js";
+
+export type EventEnvelopeLike<TPayload = unknown, TTopic extends string = string> =
+  | CanonicalEventEnvelope<TPayload, TTopic>
+  | (Omit<CanonicalEventEnvelope<TPayload, TTopic>, "schemaVersion" | "aggregateVersion"> & {
+      schemaVersion?: number;
+      aggregateVersion?: number | null;
+    });
 import {
   assertEventingGuardrails,
   closeAllEventBrokerPublishers,
@@ -46,6 +59,8 @@ export type EventDeadLetterItem<TPayload = unknown> = {
   key: string;
   aggregateId: string;
   correlationId: string;
+  schemaVersion: number;
+  aggregateVersion: number | null;
   version: number;
   payload: TPayload;
   source: string | null;
@@ -144,7 +159,66 @@ function sanitizeError(raw: unknown) { return text(raw instanceof Error ? raw.me
 function clone<T>(value: T): T { return structuredClone(value); }
 function retryBackoffMs(attempt: number, baseMs: number, maxMs: number) { return Math.min(maxMs, Math.max(100, baseMs * 2 ** Math.max(0, Math.min(attempt - 1, 23)))); }
 
+function resolveRowVersions(row: {
+  topic?: unknown;
+  eventId?: unknown;
+  id?: unknown;
+  idempotencyKey?: unknown;
+  key?: unknown;
+  aggregateId?: unknown;
+  correlationId?: unknown;
+  schemaVersion?: unknown;
+  aggregateVersion?: unknown;
+  version?: unknown;
+  offset?: unknown;
+  occurredAt?: unknown;
+  publishedAt?: unknown;
+  payload?: unknown;
+}): { schemaVersion: number; aggregateVersion: number | null; version: number } {
+  const topic = text(row.topic);
+  const contract = getEventContract(topic);
+  if (contract && row.schemaVersion === undefined && row.version !== undefined) {
+    const translated = translateLegacyEventEnvelope(
+      {
+        eventId: text(row.eventId || row.id) || "legacy_outbox_row",
+        idempotencyKey: text(row.idempotencyKey || row.eventId || row.id) || "legacy_outbox_row",
+        topic,
+        key: text(row.key) || "default",
+        aggregateId: text(row.aggregateId || row.key) || "default",
+        correlationId: text(row.correlationId || row.aggregateId || row.key) || "default",
+        version: boundedInt(row.version, 1, 1, 1_000_000),
+        aggregateVersion: row.aggregateVersion ?? undefined,
+        offset: boundedInt(row.offset, 1, 1, Number.MAX_SAFE_INTEGER),
+        occurredAt: iso(row.occurredAt) || nowIso(),
+        publishedAt: iso(row.publishedAt) || iso(row.occurredAt) || nowIso(),
+        payload: row.payload ?? null,
+      },
+      { mode: "overlap" },
+    );
+    return {
+      schemaVersion: translated.envelope.schemaVersion,
+      aggregateVersion: translated.envelope.aggregateVersion,
+      version: translated.envelope.version,
+    };
+  }
+  const schemaVersion = row.schemaVersion !== undefined && row.schemaVersion !== null
+    ? boundedInt(row.schemaVersion, 1, 1, 1_000_000)
+    : (contract?.legacyVersionSemantics === "aggregate_version"
+      ? contract.currentSchemaVersion
+      : boundedInt(row.version, contract?.currentSchemaVersion ?? 1, 1, 1_000_000));
+  const aggregateVersion = row.aggregateVersion !== undefined && row.aggregateVersion !== null
+    ? boundedInt(row.aggregateVersion, 1, 1, Number.MAX_SAFE_INTEGER)
+    : (contract?.legacyVersionSemantics === "aggregate_version"
+      ? boundedInt(row.version, 1, 1, Number.MAX_SAFE_INTEGER)
+      : null);
+  const version = row.version !== undefined && row.version !== null
+    ? boundedInt(row.version, 1, 1, 1_000_000)
+    : computeOverlapLegacyVersion(contract, schemaVersion, aggregateVersion);
+  return { schemaVersion, aggregateVersion, version };
+}
+
 function eventFromDocument(row: any): EventOutboxItem<unknown> {
+  const versions = resolveRowVersions(row);
   return {
     eventId: String(row.eventId),
     id: String(row.eventId),
@@ -153,7 +227,9 @@ function eventFromDocument(row: any): EventOutboxItem<unknown> {
     key: String(row.key),
     aggregateId: String(row.aggregateId),
     correlationId: String(row.correlationId),
-    version: Number(row.version),
+    schemaVersion: versions.schemaVersion,
+    aggregateVersion: versions.aggregateVersion,
+    version: versions.version,
     payload: clone(row.payload),
     offset: Number(row.offset),
     occurredAt: iso(row.occurredAt),
@@ -177,9 +253,10 @@ function duplicateKey(error: unknown): boolean { return Number((error as { code?
 export class EventOutboxRepository {
   getStoragePath(): string { return "mongodb:event_outbox"; }
 
-  async enqueue(envelope: CanonicalEventEnvelope<unknown, string>, options?: EventOutboxEnqueueOptions): Promise<boolean> {
+  async enqueue(envelope: EventEnvelopeLike<unknown, string>, options?: EventOutboxEnqueueOptions): Promise<boolean> {
     const now = new Date();
     const eventId = text(envelope.eventId || envelope.id);
+    const versions = resolveRowVersions(envelope);
     try {
       await EventOutboxModel.create({
         eventId,
@@ -188,7 +265,9 @@ export class EventOutboxRepository {
         key: text(envelope.key) || "default",
         aggregateId: text(envelope.aggregateId) || text(envelope.key) || "default",
         correlationId: text(envelope.correlationId) || text(envelope.aggregateId) || eventId,
-        version: boundedInt(envelope.version, 1, 1, 1_000_000),
+        schemaVersion: versions.schemaVersion,
+        aggregateVersion: versions.aggregateVersion,
+        version: versions.version,
         offset: boundedInt(envelope.offset, 1, 1, Number.MAX_SAFE_INTEGER),
         occurredAt: new Date(envelope.occurredAt || now),
         publishedAt: new Date(envelope.publishedAt || envelope.occurredAt || now),
@@ -297,14 +376,18 @@ export class EventOutboxRepository {
       ...(text(options?.topic) ? [{ $match: { "event.topic": text(options?.topic) } }] : []),
       { $limit: limit },
     ]);
-    return rows.map((row: any) => ({
-      id: String(row.id), eventId: String(row.eventId), topic: String(row.event.topic), key: String(row.event.key),
-      aggregateId: String(row.event.aggregateId), correlationId: String(row.event.correlationId), version: Number(row.event.version),
-      payload: clone(row.event.payload), source: row.event.source ?? null, attempts: Number(row.event.attempts), maxAttempts: Number(row.event.maxAttempts),
-      lastError: row.event.lastError ?? null, firstDeadAt: iso(row.firstDeadAt), lastDeadAt: iso(row.lastDeadAt), deadCount: Number(row.deadCount),
-      replayCount: Number(row.replayCount), lastReplayAt: nullableIso(row.lastReplayAt), status: row.status,
-      createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
-    }));
+    return rows.map((row: any) => {
+      const versions = resolveRowVersions(row.event);
+      return {
+        id: String(row.id), eventId: String(row.eventId), topic: String(row.event.topic), key: String(row.event.key),
+        aggregateId: String(row.event.aggregateId), correlationId: String(row.event.correlationId),
+        schemaVersion: versions.schemaVersion, aggregateVersion: versions.aggregateVersion, version: versions.version,
+        payload: clone(row.event.payload), source: row.event.source ?? null, attempts: Number(row.event.attempts), maxAttempts: Number(row.event.maxAttempts),
+        lastError: row.event.lastError ?? null, firstDeadAt: iso(row.firstDeadAt), lastDeadAt: iso(row.lastDeadAt), deadCount: Number(row.deadCount),
+        replayCount: Number(row.replayCount), lastReplayAt: nullableIso(row.lastReplayAt), status: row.status,
+        createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt),
+      };
+    });
   }
 
   async listDeadLetterReplayAudit(options?: { eventId?: string; limit?: number }): Promise<EventDeadLetterReplayAuditItem[]> {
@@ -456,10 +539,24 @@ export class EventOutboxDispatcher {
           await broker.publisher.connect();
           this.connectedProviders.add(broker.provider);
         }
+        const normalizedVersions = resolveRowVersions(event);
+        const wire = serializeEnvelopeForWire(
+          {
+            ...event,
+            schemaVersion: normalizedVersions.schemaVersion,
+            aggregateVersion: normalizedVersions.aggregateVersion,
+            version: normalizedVersions.version,
+          },
+          {
+            mode: env.EVENT_ENVELOPE_VERSION_MODE,
+            source: event.source || "",
+          },
+        );
         await broker.publisher.publish({
-          topic: event.topic, key: event.key,
-          payload: { eventId: event.eventId, idempotencyKey: event.idempotencyKey, topic: event.topic, key: event.key, aggregateId: event.aggregateId, correlationId: event.correlationId, version: event.version, occurredAt: event.occurredAt, payload: event.payload },
-          headers: { eventId: event.eventId, idempotencyKey: event.idempotencyKey, aggregateId: event.aggregateId, correlationId: event.correlationId, version: String(event.version), occurredAt: event.occurredAt, source: event.source || "" },
+          topic: event.topic,
+          key: event.key,
+          payload: wire.payload,
+          headers: wire.headers,
         });
         const updated = await this.repository.markDispatched(event.eventId);
         await this.repository.upsertConsumerOffset({ consumerId: this.options.consumerId, topic: event.topic, eventId: event.eventId, dispatchedAt: updated?.dispatchedAt || nowIso() });

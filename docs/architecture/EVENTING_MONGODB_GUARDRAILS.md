@@ -13,20 +13,24 @@ Last reviewed: 2026-08-06
 5. RabbitMQ performance guardrail:
    - Prefer **vertical scaling** first for throughput.
    - Use horizontal clustering mainly for availability and topology needs, not as a default performance strategy.
-6. Canonical event envelope is mandatory for all outbox entries:
+6. Canonical event envelope is mandatory for all outbox entries (amended by ADR-0001 / `PLAT-011`):
    - `eventId`
    - `idempotencyKey`
    - `topic`
    - `key`
    - `aggregateId`
    - `correlationId`
-   - `version`
+   - `schemaVersion` (explicit contract/schema revision >= 1)
+   - `aggregateVersion` (explicit aggregate revision >= 1, or `null` for non-aggregate topics)
+   - `version` (deprecated overlap alias emitted only when `EVENT_ENVELOPE_VERSION_MODE=overlap`; omitted in `strict` mode)
    - `occurredAt`
    - `payload`
 
 ## Runtime controls
 
 - `EVENT_GUARDRAIL_MONGODB_ONLY=true`
+- `EVENT_ENVELOPE_VERSION_MODE=overlap|strict`
+- `EVENT_ENVELOPE_DEPRECATION_SUNSET_AT=2027-06-30T00:00:00.000Z`
 - `EVENT_BROKER_PROVIDER=kafka|rabbitmq`
 - `EVENT_BROKER_ROUTING_MODE=fixed|policy`
 - `EVENT_BROKER_GUARDRAIL_MODE=warn|strict`

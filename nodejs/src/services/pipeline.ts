@@ -56,7 +56,8 @@ async function enqueueIngestionLifecycleEvent(args: {
     offset: args.offset,
     aggregateId: args.aggregateId,
     correlationId: args.correlationId,
-    version: INGESTION_EVENT_CONTRACT_VERSION,
+    schemaVersion: INGESTION_EVENT_CONTRACT_VERSION,
+    aggregateVersion: null,
     eventIdPrefix: args.eventIdPrefix,
   });
 

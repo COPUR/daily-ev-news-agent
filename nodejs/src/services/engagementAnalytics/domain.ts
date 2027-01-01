@@ -257,6 +257,8 @@ export function buildEngagementCloudEvent(args: {
     correlationId: args.idempotencyKey,
     idempotencyKey: args.idempotencyKey,
     eventIdPrefix: "eng_",
+    schemaVersion: 1,
+    aggregateVersion: null,
     offset: args.offset,
     occurredAt,
     payload: {

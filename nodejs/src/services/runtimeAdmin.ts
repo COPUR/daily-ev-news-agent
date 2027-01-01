@@ -110,6 +110,8 @@ const CONFIG_SPECS: ConfigSpec[] = [
   { key: "EVENT_OUTBOX_RETRY_MAX_MS", type: "int", description: "Max retry delay cap for failed outbox dispatch" },
   { key: "EVENT_OUTBOX_CLAIM_TTL_MS", type: "int", description: "Claim TTL before processing outbox events are requeued" },
   { key: "EVENT_OUTBOX_DISPATCHER_ENABLED", type: "bool", description: "Enable MongoDB outbox dispatcher worker" },
+  { key: "EVENT_ENVELOPE_VERSION_MODE", type: "string", description: "ADR-0001 event envelope version mode (overlap or strict)", choices: ["overlap", "strict"] },
+  { key: "EVENT_ENVELOPE_DEPRECATION_SUNSET_AT", type: "string", description: "Scheduled ISO-8601 sunset timestamp for legacy ADR-0001 version overlap alias" },
   { key: "PIPELINE_OPERATIONS_DISPATCHER_ENABLED", type: "bool", description: "Enable the event-gated manual pipeline command dispatcher" },
   { key: "PIPELINE_OPERATIONS_CONSUMER_ID", type: "string", description: "Stable local pipeline operations dispatcher identity" },
   { key: "PIPELINE_OPERATIONS_POLL_INTERVAL_MS", type: "int", description: "Manual pipeline command dispatcher poll interval" },

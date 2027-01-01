@@ -53,7 +53,6 @@ Prisma/SQLite-era implementation instructions.
 | PLAT-008 | P1 | Delivery | Promote one verified artifact digest through protected environments instead of rebuilding per stage | CI produces the signed image/SBOM/provenance once; release and deployment use the same digest with approvals, smoke evidence, and rollback |
 | PLAT-009 | P1 | Supply chain | Pin GitHub Actions and base/service images and enforce artifact vulnerability/signature policy | Action SHAs and image digests are reviewed/automated; policy rejects disallowed critical findings and unsigned production artifacts |
 | PLAT-010 | P1 | Eventing CI | Extend the Kafka topology smoke into an end-to-end business mutation, outbox dispatch, consume, duplicate, and crash-after-effect test | CI proves one authoritative effect under redelivery and retains replay/audit evidence |
-| PLAT-011 | P1 | Event contracts | Amend ADR-0001 and replace the producer-specific Node envelope `version` with explicit `schemaVersion` and `aggregateVersion` before admitting new external consumers | Every producer/consumer has compatibility fixtures and an overlap/deprecation path; legacy events translate deterministically without confusing contract and aggregate versions |
 | ARCH-001 | P2 | Go/AWS feasibility | Execute Gate G0 and the read-only pilot from the [complete architecture package](docs/aws-serverless/README.md) for a separate Go-native Lambda `provided.al2023`/Arm repository | Workload baseline, capability disposition, Arm/x86 and Node/Lambda/Fargate comparison, low/base/peak cost model, DDD ownership, ephemeral AWS tests, restore/rollback evidence, and a decision ADR approve or reject repository creation without introducing a second authority |
 
 ## Completed migration baseline
@@ -65,6 +64,14 @@ Prisma/SQLite-era implementation instructions.
   signals; tested Prometheus thresholds carry explicit owners and a single
   incident runbook. See
   [REL-004 observability gates](docs/architecture/REL-004-OBSERVABILITY-GATES.md).
+- PLAT-011 amended [ADR-0001](docs/architecture/adr/ADR-0001-ph0-event-envelope-observability.md)
+  to separate explicit `schemaVersion` and `aggregateVersion` across the
+  canonical Node envelope, MongoDB `event_outbox`, all registered producers, and
+  broker wire serialization (`EVENT_ENVELOPE_VERSION_MODE=overlap|strict` with
+  `EVENT_ENVELOPE_DEPRECATION_SUNSET_AT`), backed by the topic contract registry
+  (`nodejs/src/services/eventing/contractRegistry.ts`), compatibility fixtures
+  (`nodejs/tests/fixtures/eventing/envelopeCompatibilityFixtures.v1.json`),
+  fail-closed legacy translation, and external consumer admission checks.
 - PLAT-007 delivered the governed local Pipeline Operations MCP with preview,
   trigger, status, immutable failed-source retry, transactional command/audit/
   outbox acceptance, crash recovery, and a separate four-tool authorization
