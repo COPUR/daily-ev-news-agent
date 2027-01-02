@@ -13,9 +13,14 @@ import {
 } from "../../../src/services/eventing/contractRegistry.js";
 import {
   createCanonicalEventEnvelope,
-  serializeEnvelopeForWire,
   type CanonicalEventEnvelope,
 } from "../../../src/services/eventing/envelope.js";
+import {
+  EventOutboxDispatcher,
+  type EventOutboxItem,
+  type EventOutboxRepository,
+} from "../../../src/services/eventing/outbox.js";
+import { env } from "../../../src/config/env.js";
 import { CatalogEventBrokerPublisher } from "../../../src/services/catalog/brokerPublisher.js";
 import type { EventBrokerMessage, EventBrokerPublisher, EventBrokerRoutingDecision } from "../../../src/services/eventing/broker.js";
 import type { DenAcceptanceWorld } from "../support/world.js";
@@ -162,12 +167,53 @@ When(
       expected: fixture.expected,
     }));
 
-    const strictWire = serializeEnvelopeForWire(state.ingestionEnvelope, {
-      mode: "strict",
+    const dispatchedMessages: EventBrokerMessage[] = [];
+    const strictBroker: EventBrokerPublisher = {
+      provider: "kafka",
+      async connect() {},
+      async checkReadiness() {},
+      async publish(message) {
+        dispatchedMessages.push(message);
+      },
+      async close() {},
+    };
+    const outboxItem: EventOutboxItem<Record<string, unknown>> = {
+      ...state.ingestionEnvelope,
       source: "pipeline.ingestion",
-    });
-    state.strictWirePayload = strictWire.payload;
-    state.strictWireHeaders = strictWire.headers;
+      attempts: 1,
+      maxAttempts: 5,
+      status: "processing",
+      nextAttemptAt: state.ingestionEnvelope.occurredAt,
+      claimedBy: "bdd-worker",
+      claimedAt: state.ingestionEnvelope.occurredAt,
+      dispatchedAt: null,
+      lastError: null,
+      createdAt: state.ingestionEnvelope.occurredAt,
+      updatedAt: state.ingestionEnvelope.occurredAt,
+    };
+    const fakeRepo = {
+      async claimBatch() {
+        return [outboxItem];
+      },
+      async markDispatched() {
+        return { ...outboxItem, status: "dispatched" as const, dispatchedAt: "2026-12-30T11:01:00.000Z" };
+      },
+      async upsertConsumerOffset() {},
+      async recordDispatchRun() {},
+    } as unknown as EventOutboxRepository;
+
+    const prevMode = env.EVENT_ENVELOPE_VERSION_MODE;
+    try {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = "strict";
+      const dispatcher = new EventOutboxDispatcher(fakeRepo, strictBroker, { enabled: true });
+      const dispatchResult = await dispatcher.dispatchOnce();
+      assert.equal(dispatchResult.dispatched, 1);
+      assert.equal(dispatchedMessages.length, 1);
+      state.strictWirePayload = dispatchedMessages[0].payload as Record<string, unknown>;
+      state.strictWireHeaders = dispatchedMessages[0].headers ?? null;
+    } finally {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = prevMode;
+    }
 
     state.admissionReceipt = assertExternalConsumerAdmission({
       consumerId: "daily-ev-news-serverless-go",

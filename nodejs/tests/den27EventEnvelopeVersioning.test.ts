@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,7 +38,18 @@ import {
   SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
   type RestrictedWorktreePort,
 } from "../src/services/scraperImprovement/index.js";
-import { requestDedupRunFromContentApplication } from "../src/services/content/application.js";
+import {
+  requestDedupRunFromContentApplication,
+  runContentEnrichmentApplication,
+  runContentNormalizationApplication,
+  transitionArticleStatus,
+} from "../src/services/content/application.js";
+import { ArticleStatus, Topic } from "../src/domain/persistence.js";
+import {
+  createMongoShortsPublishingDeps,
+  MongoShortsOutboxStore,
+  MongoShortsPublishIdempotencyStore,
+} from "../src/infrastructure/mongodb/shortsPublishingRepository.js";
 import { eventOutboxRepository, EventOutboxDispatcher, EventOutboxRepository } from "../src/services/eventing/outbox.js";
 import { EventOutboxModel } from "../src/infrastructure/mongodb/models.js";
 import { env } from "../src/config/env.js";
@@ -936,5 +948,388 @@ describe("DEN-27 / PLAT-011: ADR-0001 amended event envelope versioning", () => 
     expect(() => validateMetricSamples({ control: { impressions: 0, engagements: 0 } }, "control")).toThrowError(
       SelfOptimisationError,
     );
+  });
+
+  it("fails closed in RestrictedImplementationConsumer when EVENT_ENVELOPE_VERSION_MODE is strict and all version fields are omitted", async () => {
+    const worktree: RestrictedWorktreePort = {
+      async createIsolatedWorktree({ worktreeId, baseCommitSha }) {
+        return { worktreePath: `/tmp/isolated-den209/${worktreeId}`, baseCommitSha };
+      },
+      async generateImmutablePatch() {
+        return {
+          artifactId: "patch-den209",
+          diff: "diff --git a/nodejs/tests/fixtures/s.html b/nodejs/tests/fixtures/s.html\n+ok\n",
+          touchedPaths: ["nodejs/tests/fixtures/s.html"],
+          immutable: true,
+        };
+      },
+      async runBoundedTests({ maxDurationMs, maxTestFiles }) {
+        return { passed: true, executedFiles: 1, durationMs: 5, maxDurationMs, maxTestFiles };
+      },
+      async cleanupWorktree() {},
+    };
+
+    const consumer = new RestrictedImplementationConsumer(
+      new InMemoryRestrictedImplementationInbox(),
+      worktree,
+      () => new Date("2026-12-30T14:00:00.000Z"),
+      { enabled: true },
+    );
+
+    const prevMode = env.EVENT_ENVELOPE_VERSION_MODE;
+    try {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = "strict";
+      await expect(
+        consumer.consume({
+          eventId: "scraper-imp-unversioned-strict",
+          idempotencyKey: "scraper-improvement:prop-den209:implementation:v1",
+          topic: SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
+          key: "prop-den209",
+          aggregateId: "prop-den209",
+          correlationId: "scraper-improvement:prop-den209",
+          occurredAt: "2026-12-30T13:55:00.000Z",
+          payload: {
+            proposalId: "prop-den209",
+            implementationRequestId: "req-den209",
+            changeType: "selector_fixture",
+            targetAreas: ["selector_fixture", "connector_tests"],
+            approvedBy: "operator-1",
+            approvedAt: "2026-12-30T13:55:00.000Z",
+            policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
+          },
+        }),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        code: "invalid_implementation_event",
+        message: expect.stringMatching(/LEGACY_VERSION_DEPRECATED/),
+      });
+    } finally {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = prevMode;
+    }
+  });
+
+  it("enforces positive aggregateVersion invariant on createCanonicalEventEnvelope for catalog.product.changed even when null is passed", () => {
+    const withNullAgg = createCanonicalEventEnvelope({
+      topic: "catalog.product.changed",
+      key: "prod-null-agg",
+      offset: 3,
+      aggregateVersion: null,
+      payload: { productId: "prod-null-agg" },
+    });
+    expect(withNullAgg.schemaVersion).toBe(1);
+    expect(withNullAgg.aggregateVersion).toBe(1);
+    expect(withNullAgg.version).toBe(1);
+
+    const withNullAggAndLegacyVersion = createCanonicalEventEnvelope({
+      topic: "catalog.product.changed",
+      key: "prod-null-agg-v6",
+      offset: 6,
+      aggregateVersion: null,
+      version: 6,
+      payload: { productId: "prod-null-agg-v6" },
+    });
+    expect(withNullAggAndLegacyVersion.schemaVersion).toBe(1);
+    expect(withNullAggAndLegacyVersion.aggregateVersion).toBe(6);
+    expect(withNullAggAndLegacyVersion.version).toBe(6);
+  });
+
+  it("validates Twelve-Factor blank/padded EVENT_ENVELOPE_VERSION_MODE and ISO-8601 EVENT_ENVELOPE_DEPRECATION_SUNSET_AT in env and runtimeAdmin", async () => {
+    const saved = {
+      SKIP_DOTENV_LOAD: process.env.SKIP_DOTENV_LOAD,
+      EVENT_ENVELOPE_VERSION_MODE: process.env.EVENT_ENVELOPE_VERSION_MODE,
+      EVENT_ENVELOPE_DEPRECATION_SUNSET_AT: process.env.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT,
+      RUNTIME_CONFIG_FILE: process.env.RUNTIME_CONFIG_FILE,
+      RUNTIME_CONFIG_WRITABLE: process.env.RUNTIME_CONFIG_WRITABLE,
+    };
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "den209-env-"));
+    const runtimeFile = path.join(tempDir, "runtime.env");
+    fs.writeFileSync(runtimeFile, "", "utf-8");
+
+    try {
+      process.env.SKIP_DOTENV_LOAD = "true";
+      process.env.RUNTIME_CONFIG_FILE = runtimeFile;
+      process.env.RUNTIME_CONFIG_WRITABLE = "true";
+
+      vi.resetModules();
+      process.env.EVENT_ENVELOPE_VERSION_MODE = "   ";
+      process.env.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT = "   ";
+      const blankEnv = (await import("../src/config/env.js")).env;
+      expect(blankEnv.EVENT_ENVELOPE_VERSION_MODE).toBe("overlap");
+      expect(blankEnv.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT).toBe("2027-06-30T00:00:00.000Z");
+
+      vi.resetModules();
+      process.env.EVENT_ENVELOPE_VERSION_MODE = " STRICT ";
+      process.env.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT = "2027-09-15T12:30:00Z";
+      const strictEnv = (await import("../src/config/env.js")).env;
+      expect(strictEnv.EVENT_ENVELOPE_VERSION_MODE).toBe("strict");
+      expect(strictEnv.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT).toBe("2027-09-15T12:30:00.000Z");
+
+      vi.resetModules();
+      process.env.EVENT_ENVELOPE_VERSION_MODE = "overlap";
+      process.env.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT = "not-a-timestamp";
+      await expect(import("../src/config/env.js")).rejects.toThrow();
+
+      vi.resetModules();
+      process.env.EVENT_ENVELOPE_VERSION_MODE = "overlap";
+      process.env.EVENT_ENVELOPE_DEPRECATION_SUNSET_AT = "2027-06-30T00:00:00.000Z";
+      const { updateConfig } = await import("../src/services/runtimeAdmin.js");
+      expect(() => updateConfig("EVENT_ENVELOPE_DEPRECATION_SUNSET_AT", "not-a-timestamp")).toThrow(
+        /ISO-8601/i,
+      );
+      const updated = updateConfig("EVENT_ENVELOPE_DEPRECATION_SUNSET_AT", "2027-12-31T23:59:59Z");
+      expect(updated.value).toBe("2027-12-31T23:59:59.000Z");
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      vi.resetModules();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("pins patched glob (>= 15.0.14), minimatch (>= 11.0.33), and ws (>= 8.23.4) overrides in nodejs/package.json and lockfile", () => {
+    const parseSemver = (raw: string): [number, number, number] => {
+      const match = String(raw || "").match(/(\d+)\.(\d+)\.(\d+)/);
+      expect(match, `expected semver in "${raw}"`).toBeTruthy();
+      return [Number(match![1]), Number(match![2]), Number(match![3])];
+    };
+    const isAtLeast = (actual: string, minimum: [number, number, number]): boolean => {
+      const [a, b, c] = parseSemver(actual);
+      if (a !== minimum[0]) return a > minimum[0];
+      if (b !== minimum[1]) return b > minimum[1];
+      return c >= minimum[2];
+    };
+
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf-8")) as {
+      overrides?: Record<string, string>;
+    };
+    const lock = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package-lock.json"), "utf-8")) as {
+      packages?: Record<string, { version?: string }>;
+    };
+
+    expect(isAtLeast(pkg.overrides?.glob ?? "", [15, 0, 14])).toBe(true);
+    expect(isAtLeast(pkg.overrides?.minimatch ?? "", [11, 0, 33])).toBe(true);
+    expect(isAtLeast(pkg.overrides?.ws ?? "", [8, 23, 4])).toBe(true);
+
+    expect(isAtLeast(lock.packages?.["node_modules/glob"]?.version ?? "", [15, 0, 14])).toBe(true);
+    expect(isAtLeast(lock.packages?.["node_modules/minimatch"]?.version ?? "", [11, 0, 33])).toBe(true);
+    expect(isAtLeast(lock.packages?.["node_modules/ws"]?.version ?? "", [8, 23, 4])).toBe(true);
+  });
+
+  it("persists explicit schemaVersion and aggregateVersion in MongoShortsOutboxStore and exercises MongoShortsPublishIdempotencyStore defaults", async () => {
+    const savedReceipts: Array<Record<string, unknown>> = [];
+    const savedOutbox: Array<Record<string, unknown>> = [];
+    const receiptModel = {
+      findOne: vi.fn(({ idempotencyKey }: { idempotencyKey: string }) => {
+        const match = savedReceipts.find((row) => row.idempotencyKey === idempotencyKey) ?? null;
+        const query = {
+          session: vi.fn(() => query),
+          lean: vi.fn(async () => match as never),
+        };
+        return query;
+      }),
+      create: vi.fn(async (docs: Array<Record<string, unknown>>) => {
+        savedReceipts.push(...docs);
+        return docs;
+      }),
+    };
+    const outboxModel = {
+      create: vi.fn(async (docs: Array<Record<string, unknown>>) => {
+        savedOutbox.push(...docs);
+        return docs;
+      }),
+    };
+
+    const idempotency = new MongoShortsPublishIdempotencyStore(receiptModel);
+    const outbox = new MongoShortsOutboxStore(outboxModel);
+
+    expect(await idempotency.findByIdempotencyKey("missing-key")).toBeNull();
+    const outboxEvent = buildShortsCloudEvent({
+      idempotencyKey: "short-repo-1",
+      short: {
+        shortId: "short-repo-1",
+        articleId: "art-1",
+        sourceRunId: "run-1",
+        sourceUrl: "https://example.com/short-1",
+        mediaPath: "/media/short-1.mp4",
+        aspectRatio: "9:16",
+        width: 1080,
+        height: 1920,
+        durationSeconds: 28,
+        hook: "EV battery update",
+        captions: ["EV battery update"],
+        hashtags: ["#EV"],
+      },
+      dryRun: true,
+      results: [{ platform: "youtube_shorts", mode: "dry-run", status: "dry_run_recorded", externalPostId: "dry-repo-1" }],
+      offset: 1,
+      now: new Date("2026-12-30T15:00:00.000Z"),
+    });
+
+    await idempotency.save("short-repo-1", {
+      shortId: "short-repo-1",
+      dryRun: true,
+      deduplicated: false,
+      results: [{ platform: "youtube_shorts", mode: "dry-run", status: "dry_run_recorded", externalPostId: "dry-repo-1" }],
+      outboxEvent,
+    });
+    const loadedNoSession = await idempotency.findByIdempotencyKey("short-repo-1");
+    expect(loadedNoSession?.shortId).toBe("short-repo-1");
+    const loadedWithSession = await idempotency.findByIdempotencyKey("short-repo-1", { session: { id: "s1" } });
+    expect(loadedWithSession?.outboxEvent.schemaVersion).toBe(1);
+
+    await outbox.enqueue(outboxEvent);
+    await outbox.enqueue(outboxEvent, { session: { id: "s1" } });
+    expect(savedOutbox).toHaveLength(2);
+    expect(savedOutbox[0]).toMatchObject({
+      topic: "den.shorts.dispatched.v1",
+      schemaVersion: 1,
+      aggregateVersion: null,
+      version: 1,
+    });
+
+    const defaultDeps = createMongoShortsPublishingDeps({
+      channelModes: {
+        getMode: vi.fn(async () => "dry-run" as const),
+      },
+    });
+    expect(defaultDeps.idempotency).toBeInstanceOf(MongoShortsPublishIdempotencyStore);
+    expect(defaultDeps.outbox).toBeInstanceOf(MongoShortsOutboxStore);
+    expect(typeof defaultDeps.runInTransaction).toBe("function");
+  });
+
+  it("covers content/application dedup triggers, strict outbox error propagation, normalization topic mapping, enrichment, and status transition errors", async () => {
+    await expect(
+      requestDedupRunFromContentApplication({
+        runId: "   ",
+        days: 3,
+        trigger: "api",
+        runner: { runRecent: vi.fn() },
+      }),
+    ).rejects.toThrow(/runId is required/i);
+
+    const enqueueSpy = vi.spyOn(eventOutboxRepository, "enqueue").mockRejectedValueOnce(new Error("outbox_down"));
+    const prevStrict = env.EVENT_OUTBOX_STRICT;
+    try {
+      (env as { EVENT_OUTBOX_STRICT: boolean }).EVENT_OUTBOX_STRICT = false;
+      const nonStrictRes = await requestDedupRunFromContentApplication({
+        runId: "run-api-1",
+        days: Number.NaN,
+        trigger: "api",
+        runner: {
+          runRecent: vi.fn(async () => ({ runId: "dedup-api-1", status: "failed" as const, duplicatesCount: 2 })),
+        },
+      });
+      expect(nonStrictRes).toEqual({
+        duplicatesCount: 2,
+        requestedEventId: null,
+        dedupRunId: "dedup-api-1",
+        dedupStatus: "failed",
+      });
+
+      (env as { EVENT_OUTBOX_STRICT: boolean }).EVENT_OUTBOX_STRICT = true;
+      enqueueSpy.mockRejectedValueOnce(new Error("outbox_strict_fail"));
+      await expect(
+        requestDedupRunFromContentApplication({
+          runId: "run-manual-1",
+          days: 99,
+          trigger: "manual",
+          runner: { runRecent: vi.fn() },
+        }),
+      ).rejects.toThrow(/outbox_strict_fail/);
+    } finally {
+      (env as { EVENT_OUTBOX_STRICT: boolean }).EVENT_OUTBOX_STRICT = prevStrict;
+    }
+
+    const createdArticles: Array<{ topic: Topic; status: ArticleStatus }> = [];
+    const tagBySource: Record<string, string[]> = {
+      "507f1f77bcf86cd799439001": ["av"],
+      "507f1f77bcf86cd799439002": ["ota"],
+      "507f1f77bcf86cd799439003": ["bms"],
+      "507f1f77bcf86cd799439004": ["battery"],
+      "507f1f77bcf86cd799439005": ["sdv"],
+      "507f1f77bcf86cd799439006": ["ev"],
+      "507f1f77bcf86cd799439007": ["misc"],
+    };
+    const normRes = await runContentNormalizationApplication({
+      runId: "run-norm-topics",
+      canonicalDomain: (url) => new URL(url).hostname,
+      persistence: {
+        listRawItemsByRunId: vi.fn(async () =>
+          Object.keys(tagBySource).map((sourceId, idx) => ({
+            id: `507f1f77bcf86cd79943910${idx + 1}`,
+            sourceId,
+            title: `EV News Title ${idx + 1}`,
+            url: `https://example.com/news/${idx + 1}`,
+            normalizedUrl: `https://example.com/news/${idx + 1}`,
+            publishedAt: new Date("2026-12-30T10:00:00.000Z"),
+            author: null,
+            summary: "Summary",
+            rawPayload: idx === 6
+              ? { signal: { accepted: false, skipReason: "low_signal", signalScore: 0.1, minSignalScore: 0.5 } }
+              : null,
+          })),
+        ),
+        loadSource: vi.fn(async (sourceId: string) => ({ id: sourceId, tags: tagBySource[sourceId] ?? [] })),
+        createArticle: vi.fn(async (article) => {
+          createdArticles.push({ topic: article.topic, status: article.status });
+        }),
+      },
+    });
+    expect(normRes.created).toBe(7);
+    expect(normRes.accepted).toBe(6);
+    expect(normRes.rejected).toBe(1);
+    expect(createdArticles.map((a) => a.topic)).toEqual([
+      Topic.AV,
+      Topic.VEHICLE_SOFTWARE,
+      Topic.BMS,
+      Topic.BATTERY,
+      Topic.SDV,
+      Topic.EV,
+      Topic.OTHER,
+    ]);
+
+    const emptyEnrich = await runContentEnrichmentApplication({
+      runId: "run-empty",
+      limit: 5,
+      concurrency: 2,
+      persistence: {
+        listArticlesForEnrichment: vi.fn(async () => []),
+        countArticlesStillMissingEnrichment: vi.fn(async () => 0),
+      },
+      enricher: { enrichArticle: vi.fn() },
+    });
+    expect(emptyEnrich).toEqual({ attempted: 0, enriched: 0, missingAfter: 0 });
+
+    const enrichedIds: string[] = [];
+    const filledEnrich = await runContentEnrichmentApplication({
+      runId: "run-filled",
+      limit: 5,
+      concurrency: 2,
+      persistence: {
+        listArticlesForEnrichment: vi.fn(async () => [{ id: "a1" }, { id: "a2" }, { id: "a3" }]),
+        countArticlesStillMissingEnrichment: vi.fn(async () => 1),
+      },
+      enricher: {
+        enrichArticle: vi.fn(async (id: string) => {
+          enrichedIds.push(id);
+        }),
+      },
+    });
+    expect(filledEnrich).toEqual({ attempted: 3, enriched: 3, missingAfter: 1 });
+    expect(enrichedIds.sort()).toEqual(["a1", "a2", "a3"]);
+
+    await expect(
+      transitionArticleStatus({
+        articleId: "507f1f77bcf86cd799439999",
+        toStatus: ArticleStatus.selected,
+        reason: "test",
+        persistence: {
+          loadArticleStatus: vi.fn(async () => null),
+          persistArticleStatus: vi.fn(),
+        },
+      }),
+    ).rejects.toThrow(/Article not found/i);
   });
 });
