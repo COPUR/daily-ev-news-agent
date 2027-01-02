@@ -404,12 +404,22 @@ function countMatches(haystack: string, probe: string): number {
 }
 
 function parseStringArray(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.map((item) => String(item || "").trim()).filter(Boolean);
+  const rawItems = Array.isArray(value)
+    ? value.map((item) => String(item || "").trim()).filter(Boolean)
+    : (() => {
+        const raw = String(value || "").trim();
+        return raw ? raw.split(",").map((item) => item.trim()).filter(Boolean) : [];
+      })();
+  const seen = new Set<string>();
+  const deduped: string[] = [];
+  for (const item of rawItems) {
+    const key = normalizeToken(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(item);
+    }
   }
-  const raw = String(value || "").trim();
-  if (!raw) return [];
-  return raw.split(",").map((item) => item.trim()).filter(Boolean);
+  return deduped;
 }
 
 export function listTrendPacks() {

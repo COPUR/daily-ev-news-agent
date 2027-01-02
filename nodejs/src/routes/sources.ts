@@ -8,7 +8,11 @@ import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
 import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
-import { validateAndCalibrateSourceSignalConfig } from "../services/signalCalibration.js";
+import {
+  SignalCalibrationError,
+  canonicalizeSourceConfigWithSignalCalibration,
+  validateAndCalibrateSourceSignalConfig,
+} from "../services/signalCalibration.js";
 import { evaluate2026Signal, listTrendPacks } from "../services/taxonomy.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { computeSimhash, localEmbedding } from "../utils/text.js";
@@ -192,6 +196,16 @@ export function createSourcesRouter() {
 
       const sourceName = String(body.name ?? existing?.name ?? "Source Preview").trim() || "Source Preview";
       const baseConfig = existing?.config && typeof existing.config === "object" ? existing.config as Record<string, unknown> : {};
+      if (
+        body.config !== undefined
+        && body.config !== null
+        && (typeof body.config !== "object" || Array.isArray(body.config))
+      ) {
+        throw new SignalCalibrationError(
+          "INVALID_SIGNAL_CONFIG",
+          "Source signal configuration must be a non-null JSON object.",
+        );
+      }
       const patchConfig =
         body.config && typeof body.config === "object" && !Array.isArray(body.config)
           ? (body.config as Record<string, unknown>)
@@ -272,9 +286,10 @@ export function createSourcesRouter() {
       }
 
       const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
+      let canonicalConfig: Record<string, unknown> = {};
       if (payload.config !== undefined && payload.config !== null) {
         assertNoSecretsInJson(payload.config, "config");
-        validateAndCalibrateSourceSignalConfig(payload.config);
+        canonicalConfig = canonicalizeSourceConfigWithSignalCalibration(payload.config);
       }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
 
@@ -285,7 +300,7 @@ export function createSourcesRouter() {
           priority,
           pollingMinutes: Number(payload.pollingMinutes ?? 1440),
           tags: payload.tags ?? [],
-          config: payload.config ?? {},
+          config: canonicalConfig,
           auth: payload.auth ?? null,
       });
       reply.json(parseSource(created.toObject()));
@@ -304,9 +319,10 @@ export function createSourcesRouter() {
       }
 
       const payload = request.body as any;
+      let canonicalConfig: Record<string, unknown> | undefined;
       if (payload.config !== undefined && payload.config !== null) {
         assertNoSecretsInJson(payload.config, "config");
-        validateAndCalibrateSourceSignalConfig(payload.config);
+        canonicalConfig = canonicalizeSourceConfigWithSignalCalibration(payload.config);
       }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
       const priority =
@@ -322,7 +338,7 @@ export function createSourcesRouter() {
           priority,
           pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
           tags: payload.tags ?? source.tags,
-          config: payload.config ?? source.config,
+          config: canonicalConfig ?? source.config,
           auth: payload.auth !== undefined ? payload.auth : source.auth,
         } }, { returnDocument: "after" }).lean();
       if (!updated) return reply.status(404).json({ detail: "Source not found" });

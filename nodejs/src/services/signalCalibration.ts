@@ -268,10 +268,10 @@ export function resolveSignalCalibrationPolicyFromEnv(
   let maxSignalScore: number = SIGNAL_CALIBRATION_LIMITS.maxSignalScore;
   if (rawMax !== "") {
     const parsedMax = Number(rawMax);
-    if (!Number.isFinite(parsedMax) || parsedMax <= 0 || parsedMax > 100) {
+    if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 100) {
       throw new SignalCalibrationError(
         "INVALID_SIGNAL_THRESHOLD",
-        "DEN_SIGNAL_CALIBRATION_MAX_SCORE must be a finite number in (0, 100].",
+        "DEN_SIGNAL_CALIBRATION_MAX_SCORE must be a finite number in [1, 100].",
       );
     }
     maxSignalScore = parsedMax;
@@ -396,9 +396,9 @@ export function validateAndCalibrateSourceSignalConfig(
   }
 
   const rawPacks = parseRawTermPacks(record.termPacks);
+  const allPackIds = listTrendPacks().flatMap((group) => group.packs.map((pack) => pack.id));
   let termPacks: string[];
   if (rawPacks.length === 0) {
-    const allPackIds = listTrendPacks().flatMap((group) => group.packs.map((pack) => pack.id));
     termPacks = options?.allowEmptyTermPacksAsAll === false ? [] : allPackIds;
   } else {
     const resolved: string[] = [];
@@ -406,17 +406,23 @@ export function validateAndCalibrateSourceSignalConfig(
     for (const rawPack of rawPacks) {
       const packId = resolveKnownTermPackId(rawPack);
       if (!packId) {
-        throw new SignalCalibrationError(
-          "UNKNOWN_TERM_PACK",
-          `Unknown signal term pack "${rawPack}".`,
-        );
+        if (policy.strictValidation) {
+          throw new SignalCalibrationError(
+            "UNKNOWN_TERM_PACK",
+            `Unknown signal term pack "${rawPack}".`,
+          );
+        }
+        continue;
       }
       if (!seen.has(packId)) {
         seen.add(packId);
         resolved.push(packId);
       }
     }
-    termPacks = resolved;
+    termPacks =
+      resolved.length === 0 && !policy.strictValidation && options?.allowEmptyTermPacksAsAll !== false
+        ? allPackIds
+        : resolved;
   }
 
   let minSignalScore = 0;
@@ -447,6 +453,45 @@ export function validateAndCalibrateSourceSignalConfig(
     termPacks,
     minSignalScore,
   };
+}
+
+/**
+ * Validates a full source config object and returns a shallow clone whose supplied
+ * signal fields are replaced with canonical deduplicated values while leaving all
+ * non-signal connector fields intact and without injecting omitted signal keys.
+ */
+export function canonicalizeSourceConfigWithSignalCalibration(
+  rawConfig: unknown,
+  options?: {
+    envSource?: Record<string, string | undefined>;
+  },
+): Record<string, unknown> {
+  const calibrated = validateAndCalibrateSourceSignalConfig(rawConfig, {
+    allowEmptyTermPacksAsAll: false,
+    envSource: options?.envSource,
+  });
+  const record = rawConfig as Record<string, unknown>;
+  const canonical: Record<string, unknown> = { ...record };
+
+  if ("includeKeywords" in record && record.includeKeywords !== undefined && record.includeKeywords !== null) {
+    canonical.includeKeywords = calibrated.includeKeywords;
+  }
+  if ("excludeKeywords" in record && record.excludeKeywords !== undefined && record.excludeKeywords !== null) {
+    canonical.excludeKeywords = calibrated.excludeKeywords;
+  }
+  if ("termPacks" in record && record.termPacks !== undefined && record.termPacks !== null) {
+    canonical.termPacks = calibrated.termPacks;
+  }
+  if (
+    "minSignalScore" in record
+    && record.minSignalScore !== undefined
+    && record.minSignalScore !== null
+    && record.minSignalScore !== ""
+  ) {
+    canonical.minSignalScore = calibrated.minSignalScore;
+  }
+
+  return canonical;
 }
 
 function escapeRegex(value: string): string {
