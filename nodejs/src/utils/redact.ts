@@ -20,6 +20,11 @@ function looksLikeUrl(value: string) {
   return /^https?:\/\//i.test(value) || /^www\./i.test(value);
 }
 
+function isBuiltInTrendPackId(value: string): boolean {
+  if (!/^(?:nvidia|tesla|openai|ev|sdv|general)_[a-z0-9_]+$/.test(value)) return false;
+  return !value.includes("__") && !value.endsWith("_") && value.split("_").length >= 3;
+}
+
 function looksLikeSecretValue(value: string) {
   const v = value.trim();
   if (!v) return false;
@@ -30,7 +35,7 @@ function looksLikeSecretValue(value: string) {
   if (/^[0-9a-f]{32}$/i.test(v) || /^[0-9a-f]{40}$/i.test(v) || /^[0-9a-f]{64}$/i.test(v)) return false;
   // Built-in taxonomy trend-pack identifiers (lowercase snake_case under known taxonomy prefixes)
   // can exceed 32 chars (e.g. tesla_supervised_vs_unsupervised_l4) and must not be mistaken for base64 secrets.
-  if (/^(?:nvidia|tesla|openai|ev|sdv|general)_[a-z0-9]+(?:_[a-z0-9]+)+$/.test(v)) return false;
+  if (isBuiltInTrendPackId(v)) return false;
   if (SCRYPT_HASH_RE.test(v)) return true;
   if (RUNTIME_SECRET_ENVELOPE_RE.test(v)) return true;
   if (KNOWN_TOKEN_RE.test(v)) return true;
