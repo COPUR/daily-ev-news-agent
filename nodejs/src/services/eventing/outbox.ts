@@ -11,6 +11,7 @@ import {
 } from "../../infrastructure/mongodb/models.js";
 import { formatError } from "../../utils/errors.js";
 import { logger } from "../../utils/logger.js";
+import { withOutboxDispatchTrace } from "../../infrastructure/observability/otelCollectorSelection.js";
 import type { CanonicalEventEnvelope } from "./envelope.js";
 import {
   assertEventingGuardrails,
@@ -452,15 +453,47 @@ export class EventOutboxDispatcher {
       const broker = this.resolveBroker(event.topic);
       providers.add(broker.provider);
       try {
-        if (!this.connectedProviders.has(broker.provider)) {
-          await broker.publisher.connect();
-          this.connectedProviders.add(broker.provider);
-        }
-        await broker.publisher.publish({
-          topic: event.topic, key: event.key,
-          payload: { eventId: event.eventId, idempotencyKey: event.idempotencyKey, topic: event.topic, key: event.key, aggregateId: event.aggregateId, correlationId: event.correlationId, version: event.version, occurredAt: event.occurredAt, payload: event.payload },
-          headers: { eventId: event.eventId, idempotencyKey: event.idempotencyKey, aggregateId: event.aggregateId, correlationId: event.correlationId, version: String(event.version), occurredAt: event.occurredAt, source: event.source || "" },
-        });
+        await withOutboxDispatchTrace(
+          {
+            eventId: event.eventId,
+            topic: event.topic,
+            aggregateId: event.aggregateId,
+            correlationId: event.correlationId,
+            provider: broker.provider,
+            source: event.source,
+          },
+          async ({ traceHeaders }) => {
+            if (!this.connectedProviders.has(broker.provider)) {
+              await broker.publisher.connect();
+              this.connectedProviders.add(broker.provider);
+            }
+            await broker.publisher.publish({
+              topic: event.topic,
+              key: event.key,
+              payload: {
+                eventId: event.eventId,
+                idempotencyKey: event.idempotencyKey,
+                topic: event.topic,
+                key: event.key,
+                aggregateId: event.aggregateId,
+                correlationId: event.correlationId,
+                version: event.version,
+                occurredAt: event.occurredAt,
+                payload: event.payload,
+              },
+              headers: {
+                ...traceHeaders,
+                eventId: event.eventId,
+                idempotencyKey: event.idempotencyKey,
+                aggregateId: event.aggregateId,
+                correlationId: event.correlationId,
+                version: String(event.version),
+                occurredAt: event.occurredAt,
+                source: event.source || "",
+              },
+            });
+          },
+        );
         const updated = await this.repository.markDispatched(event.eventId);
         await this.repository.upsertConsumerOffset({ consumerId: this.options.consumerId, topic: event.topic, eventId: event.eventId, dispatchedAt: updated?.dispatchedAt || nowIso() });
         dispatched += 1;

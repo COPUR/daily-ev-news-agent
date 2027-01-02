@@ -39,6 +39,8 @@ function safeAiRun(row: JsonRecord) {
     provider: row.provider == null ? null : String(row.provider),
     model: row.model == null ? null : String(row.model),
     correlationId: row.correlationId == null ? null : String(row.correlationId),
+    traceId: row.traceId == null ? null : String(row.traceId),
+    spanId: row.spanId == null ? null : String(row.spanId),
     durationMs: row.durationMs == null ? null : Number(row.durationMs),
     startedAt: iso(row.startedAt),
     finishedAt: iso(row.finishedAt),

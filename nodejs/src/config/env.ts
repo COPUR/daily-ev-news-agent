@@ -11,6 +11,9 @@ if (process.env.SKIP_DOTENV_LOAD !== "true") {
   loadEnv({ path: runtimeConfigFilePath });
 }
 
+const blankEnvToUndefined = (value: unknown) =>
+  typeof value === "string" && value.trim() === "" ? undefined : value;
+
 const schema = z.object({
   APP_NAME: z.string().default("Daily EV News Agent (Node)"),
   APP_HOST: z.string().default("127.0.0.1"),
@@ -50,6 +53,38 @@ const schema = z.object({
   MONGODB_OBSERVABILITY_POLL_INTERVAL_MS: z.coerce.number().int().min(10000).max(300000).default(30000),
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.string().default("verbose"),
+  OTEL_COLLECTOR_PROFILE: z.preprocess(
+    blankEnvToUndefined,
+    z.enum(["disabled", "otel-collector-tempo"]).default("otel-collector-tempo"),
+  ),
+  OTEL_TRACE_BACKEND: z.preprocess(
+    blankEnvToUndefined,
+    z.enum(["none", "grafana-tempo"]).default("grafana-tempo"),
+  ),
+  OTEL_SERVICE_NAME: z.preprocess(blankEnvToUndefined, z.string().default("daily-ev-news-agent")),
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default(""),
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.string().default(""),
+  OTEL_EXPORTER_OTLP_PROTOCOL: z.preprocess(
+    blankEnvToUndefined,
+    z.enum(["http/protobuf", "http/json"]).default("http/protobuf"),
+  ),
+  OTEL_TRACES_SAMPLER: z.preprocess(
+    blankEnvToUndefined,
+    z
+      .enum([
+        "always_on",
+        "always_off",
+        "traceidratio",
+        "parentbased_always_on",
+        "parentbased_always_off",
+        "parentbased_traceidratio",
+      ])
+      .default("parentbased_traceidratio"),
+  ),
+  OTEL_TRACES_SAMPLER_ARG: z.preprocess(blankEnvToUndefined, z.coerce.number().min(0).max(1).default(0.25)),
+  OTEL_PROPAGATORS: z.string().default("tracecontext,baggage"),
+  OTEL_RESOURCE_ATTRIBUTES: z.string().default("service.namespace=daily-ev-news,deployment.environment.name=local"),
+  OTEL_SDK_DISABLED: z.string().default("false"),
   RUNTIME_CONFIG_FILE: z.string().optional(),
   RUNTIME_CONFIG_WRITABLE: z.string().default("true"),
   RUNTIME_SECRETS_MASTER_KEY: z.string().optional(),
@@ -323,6 +358,7 @@ const internalAuthPasskeyEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY
 const internalAuthPasskeyBootstrapEnabled = parseBooleanFlag(parsed.INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED, false);
 const serveDashboardStatic = parseBooleanFlag(parsed.SERVE_DASHBOARD_STATIC, true);
 const internalMetricsEnabled = parseBooleanFlag(parsed.INTERNAL_METRICS_ENABLED, false);
+const otelSdkDisabled = parseBooleanFlag(parsed.OTEL_SDK_DISABLED, false);
 const runtimeConfigWritable = parseBooleanFlag(parsed.RUNTIME_CONFIG_WRITABLE, true);
 const mongodbRequireReplicaSet = parseBooleanFlag(parsed.MONGODB_REQUIRE_REPLICA_SET, true);
 const mongodbRequireHa = parseBooleanFlag(parsed.MONGODB_REQUIRE_HA, false);
@@ -389,6 +425,7 @@ export const env = {
     .filter(Boolean),
   SERVE_DASHBOARD_STATIC: serveDashboardStatic,
   INTERNAL_METRICS_ENABLED: internalMetricsEnabled,
+  OTEL_SDK_DISABLED: otelSdkDisabled,
   MONGODB_REQUIRE_REPLICA_SET: mongodbRequireReplicaSet,
   MONGODB_REQUIRE_HA: mongodbRequireHa,
   MONGODB_AUTO_INDEX: mongodbAutoIndex,

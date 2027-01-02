@@ -500,6 +500,8 @@ const AiHarnessRunSchema = new Schema(
     pipelineRunId: { type: String, default: null },
     articleId: { type: Schema.Types.ObjectId, ref: "Article", default: null },
     correlationId: { type: String, required: true },
+    traceId: { type: String, default: null },
+    spanId: { type: String, default: null },
     status: { type: String, enum: Object.values(AiHarnessRunStatus), default: AiHarnessRunStatus.running },
     provider: { type: String, default: null },
     model: { type: String, default: null },

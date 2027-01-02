@@ -26,7 +26,7 @@ describe("OpenTelemetry HTTP filtering", () => {
 
   it("loads the heavyweight telemetry SDK only when telemetry is configured", () => {
     const source = fs.readFileSync(
-      path.resolve(process.cwd(), "src", "infrastructure", "observability", "instrumentation.ts"),
+      path.resolve(process.cwd(), "src", "infrastructure", "observability", "otelCollectorSelection.ts"),
       "utf8",
     );
 

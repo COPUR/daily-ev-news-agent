@@ -21,6 +21,7 @@ decommissioned.
 - [MongoDB-native ADR](architecture/ADR-0010-MONGODB-NATIVE-PERSISTENCE.md)
 - [Lease-guarded news source workers ADR](architecture/ADR-0011-NEWS-SOURCE-WORKERS.md)
 - [Observability backend ADR](architecture/ADR-0012-OBSERVABILITY-BACKEND.md)
+- [OpenTelemetry collector, Grafana Tempo backend & trace correlation ADR](architecture/ADR-0023-OTEL-COLLECTOR-BACKEND-CORRELATION.md)
 - [Observability architecture, SLOs, and security](architecture/OBSERVABILITY_ARCHITECTURE.md)
 - [REL-004 database and delivery observability gates](architecture/REL-004-OBSERVABILITY-GATES.md)
 - [Read-only Business Intelligence MCP ADR](architecture/ADR-0015-READ-ONLY-BUSINESS-INTELLIGENCE-MCP.md)

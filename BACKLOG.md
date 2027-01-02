@@ -30,7 +30,6 @@ Prisma/SQLite-era implementation instructions.
 | LOG-REL-002 | P1 | Signals | Calibrate source-specific signal thresholds and term packs | False-negative rate improves without reducing topic precision in fixtures |
 | LOG-REL-005 | P2 | Source health | Add zero-ingestion streak analytics with reason buckets | API/dashboard expose bounded counters and top causes |
 | HARN-008 | P1 | Editorial harness | Decide whether validated shadow recommendations enter review | Signed workflow decision and editorial acceptance test retain human authority |
-| HARN-009 | P1 | Tracing | Select OpenTelemetry collector/backend | Exported traces correlate with pipeline, outbox, and harness ledger IDs |
 
 ## CPO pricing
 
@@ -70,6 +69,13 @@ Prisma/SQLite-era implementation instructions.
   outbox acceptance, crash recovery, and a separate four-tool authorization
   boundary. See [ADR-0021](docs/architecture/ADR-0021-GOVERNED-PIPELINE-OPERATIONS-MCP.md)
   and the [delivery record](docs/PIPELINE_OPERATIONS_MCP_TODO.md).
+- HARN-009 selected the OpenTelemetry Collector Contrib + Grafana Tempo OTLP
+  trace boundary (`OTEL_COLLECTOR_PROFILE=otel-collector-tempo`,
+  `OTEL_TRACE_BACKEND=grafana-tempo`) with payload-blind span redaction and
+  correlated W3C trace export across `pipeline.run`, `outbox.dispatch`
+  (`traceparent` broker propagation), and `editorial_harness.recommend`
+  (`ai_harness_runs` ledger `traceId`/`spanId`). See
+  [ADR-0023](docs/architecture/ADR-0023-OTEL-COLLECTOR-BACKEND-CORRELATION.md).
 - CPO-004 covers all 16 enabled official profiles with deterministic AC/DC and
   fee-policy contracts: 14 versioned generic-profile fixtures plus dedicated
   ZES and SolarŞarj suites. The CPO TDD gate executes every `cpo*.test.ts` suite.
