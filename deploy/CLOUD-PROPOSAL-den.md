@@ -60,7 +60,7 @@ package "Cloud Free-Tier Demo (Unpaid Proposal)" {
    ```
 4. **Rollback:** `gcloud run services update-traffic ... --to-revisions=<previous>=100` (instant traffic shift, MongoDB M0 intact).
 
-## 6. What Needs the owner's Decision / Action
+## 6. What Needs the Owner's Decision / Action
 
 1. Confirm cloud host choice (Cloud Run vs Fly.io vs Render) and provision free-tier Atlas M0 cluster + project.
 2. Supply production secrets (`INTERNAL_AUTH_PASSWORD_HASH`, 32-byte `INTERNAL_AUTH_JWT_SECRET`, `RUNTIME_SECRETS_MASTER_KEY`) in provider Secret Manager.

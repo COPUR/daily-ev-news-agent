@@ -25,6 +25,7 @@ const TEXT_EXTENSIONS = new Set([
   ".sql",
   ".puml",
   ".uml",
+  ".feature",
 ]);
 
 const TEXT_BASENAMES = new Set([

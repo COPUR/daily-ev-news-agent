@@ -192,7 +192,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
     });
   });
 
-  describe("DEN-88: dedicated test operator identity never revokes Ali's passkey session", () => {
+  describe("DEN-88: dedicated test operator identity never revokes owner's passkey session", () => {
     it("authenticating and logging out as INTERNAL_AUTH_TEST_USERNAME does not revoke primary operator session", async () => {
       const activeTokens = new Map<string, any>();
       const tokenRepo = {

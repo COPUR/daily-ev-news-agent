@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Shift-left CVE gate, Node port for repos that ban Python (DEN, Ali 9 Dec 2026 09:37: do not loosen DEN's Python ban).
+// Shift-left CVE gate, Node port for repos that ban Python (DEN, the owner 9 Dec 2026 09:37: do not loosen DEN's Python ban).
 // Same contract as scripts/security/shiftleft.py in the other repos: same subcommands, JSON shapes, exit codes
 // (0 pass/skipped, 1 blocked, 2 error/incomplete, fail closed) and the same single configuration (shift-left-init.sh).
 // Node >= 20, no npm dependencies. Free tools only: osv-scanner, gitleaks, trivy, kind, kubectl, helm, foxguard, 0security.

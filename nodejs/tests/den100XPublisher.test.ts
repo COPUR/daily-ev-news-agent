@@ -207,7 +207,7 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
 }
 
 describe("DEN-100 X publisher domain, vault token refresh, chunked media upload, and budget breaker", () => {
-  it("defaults to dry-run even when live is passed without explicit Ali authorization and PUBLISHER_LIVE_ENABLED=true", async () => {
+  it("defaults to dry-run even when live is passed without explicit owner authorization and PUBLISHER_LIVE_ENABLED=true", async () => {
     const { vault } = createTestVault();
     await vault.importCredentialsFromMap({
       providerId: "x",
