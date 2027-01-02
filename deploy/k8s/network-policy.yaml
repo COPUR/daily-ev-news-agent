@@ -64,6 +64,19 @@ spec:
       ports:
         - protocol: TCP
           port: 5671
+    # OpenTelemetry trace export is restricted to the cluster Collector pods
+    # in observability-agents over OTLP/HTTP (TCP 4318).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability-agents
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+              app.kubernetes.io/instance: otel-collector
+      ports:
+        - protocol: TCP
+          port: 4318
     # News retrieval, OIDC discovery/JWKS, EPDK, and hosted model providers use
     # public TLS. Application-layer DNS pinning and URL policies remain the
     # hostname controls because Kubernetes NetworkPolicy is IP/port based.

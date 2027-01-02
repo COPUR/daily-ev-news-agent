@@ -17,7 +17,7 @@
 1. **Selected Collector & Trace Backend Boundary:**
    - **Collector:** OpenTelemetry Collector Contrib (`otel/opentelemetry-collector-contrib`, Helm chart `open-telemetry/opentelemetry-collector` in `k8s/observability/values/otel-collector.yaml`), selected via `OTEL_COLLECTOR_PROFILE=otel-collector-tempo` (or `disabled`).
    - **Trace Backend:** Grafana Tempo (`OTEL_TRACE_BACKEND=grafana-tempo`, or `none` when disabled), receiving redacted OTLP/HTTP traces exclusively from the Collector (`otlp_http/tempo`).
-   - **Application Export Boundary:** The Node.js runtime exports OTLP/HTTP traces only to the Collector (`OTEL_EXPORTER_OTLP_ENDPOINT`), never directly to Tempo or external proprietary SaaS vendors. When `OTEL_EXPORTER_OTLP_ENDPOINT` is empty, telemetry stays inert with zero heavyweight SDK startup overhead.
+   - **Application Export Boundary:** The Node.js runtime exports OTLP/HTTP traces (`http/protobuf` or `http/json`, traces-only with stray OTLP metrics/logs exporters disabled) exclusively to the Collector (`OTEL_EXPORTER_OTLP_ENDPOINT`), never directly to Tempo or external proprietary SaaS vendors. Kubernetes NetworkPolicies (`deploy/k8s/network-policy.yaml`, `k8s/base/network-policy.yaml`) restrict Collector egress to TCP `4318` on `observability-agents/otel-collector`. When `OTEL_EXPORTER_OTLP_ENDPOINT` is empty, telemetry stays inert with zero heavyweight SDK startup overhead.
 
 2. **Fail-Closed Selection & Transport Policy (`validateOtelCollectorBackendSelection`):**
    - Rejects unknown `OTEL_COLLECTOR_PROFILE`, `OTEL_TRACE_BACKEND`, `OTEL_EXPORTER_OTLP_PROTOCOL`, or `OTEL_TRACES_SAMPLER` values with explicit typed `OtelCollectorSelectionError` codes.

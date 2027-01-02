@@ -54,6 +54,17 @@ spec:
         - protocol: TCP
           port: 27017
     - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability-agents
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+              app.kubernetes.io/instance: otel-collector
+      ports:
+        - protocol: TCP
+          port: 4318
+    - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:

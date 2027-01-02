@@ -78,6 +78,7 @@ const ALLOWED_SAMPLERS = new Set<OtelTracesSampler>([
 ]);
 
 const SENSITIVE_QUERY_KEY_RE = /(token|secret|signature|credential|password|api[_-]?key|access[_-]?key|auth)/i;
+const DEPLOYMENT_PLACEHOLDER_RE = /(?:^|[^a-z0-9])replace[-_](?:me|with)(?:[^a-z0-9]|$)/i;
 const SERVICE_NAME_RE = /^[a-z0-9][a-z0-9._-]{1,126}[a-z0-9]$/i;
 const TELEMETRY_IGNORED_PATH_ROOTS = ["/health", "/metrics", "/api/health", "/api/metrics", "/ready", "/api/ready"];
 
@@ -222,10 +223,10 @@ export function validateOtelCollectorBackendSelection(
 
     const nodeEnv = String(envInput.NODE_ENV ?? "").trim().toLowerCase();
     if (nodeEnv === "production" && !sdkDisabled) {
-      if (isLoopbackHost(parsed.hostname) || parsed.protocol !== "https:") {
+      if (isLoopbackHost(parsed.hostname) || parsed.protocol !== "https:" || DEPLOYMENT_PLACEHOLDER_RE.test(rawEndpoint)) {
         throw new OtelCollectorSelectionError(
           "INSECURE_PRODUCTION_OTEL_ENDPOINT",
-          "Production OTEL_EXPORTER_OTLP_ENDPOINT requires a non-loopback https:// OpenTelemetry Collector endpoint.",
+          "Production OTEL_EXPORTER_OTLP_ENDPOINT requires a non-loopback non-placeholder https:// OpenTelemetry Collector endpoint.",
         );
       }
     }
@@ -265,10 +266,40 @@ export function validateOtelCollectorBackendSelection(
   };
 }
 
+const SYNCED_OTEL_ENV_KEYS = [
+  "OTEL_SDK_DISABLED",
+  "OTEL_TRACES_SAMPLER",
+  "OTEL_TRACES_SAMPLER_ARG",
+  "OTEL_TRACES_EXPORTER",
+  "OTEL_EXPORTER_OTLP_PROTOCOL",
+  "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
+  "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+] as const;
+
+type SyncedOtelEnvKey = (typeof SYNCED_OTEL_ENV_KEYS)[number];
+type SavedOtelEnvSnapshot = Record<SyncedOtelEnvKey, string | undefined>;
+
 let telemetrySdk: NodeSdkInstance | null = null;
 let activeSelection: ValidatedOtelCollectorSelection | null = null;
 let registrationCount = 0;
-let savedSamplerEnv: { sampler: string | undefined; samplerArg: string | undefined } | null = null;
+let savedOtelEnv: SavedOtelEnvSnapshot | null = null;
+
+function snapshotOtelEnv(): SavedOtelEnvSnapshot {
+  const snapshot = {} as SavedOtelEnvSnapshot;
+  for (const key of SYNCED_OTEL_ENV_KEYS) {
+    snapshot[key] = process.env[key];
+  }
+  return snapshot;
+}
+
+function restoreOtelEnv(snapshot: SavedOtelEnvSnapshot | null): void {
+  if (!snapshot) return;
+  for (const key of SYNCED_OTEL_ENV_KEYS) {
+    const previous = snapshot[key];
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+}
 
 function sanitizeSpanAttributeId(raw: unknown, maxLen = 180): string {
   return String(raw ?? "")
@@ -283,6 +314,9 @@ export async function startSelectedTelemetryRuntime(
   const selection = validateOtelCollectorBackendSelection(envInput);
 
   if (!selection.enabled || !selection.tracesEndpoint) {
+    if (telemetrySdk) {
+      await shutdownTelemetry();
+    }
     return {
       enabled: false,
       registrationCount,
@@ -314,45 +348,61 @@ export async function startSelectedTelemetryRuntime(
     import("@opentelemetry/sdk-node"),
   ]);
 
-  const exporter = new traceExporterModule.OTLPTraceExporter({
-    url: selection.tracesEndpoint,
-  });
+  const jsonTraceExporter =
+    selection.protocol === "http/json"
+      ? new traceExporterModule.OTLPTraceExporter({
+          url: selection.tracesEndpoint,
+        })
+      : undefined;
 
-  // Preserve and synchronize standard OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG env
-  // so NodeSDK builds its built-in validated sampler without pulling in undeclared packages,
-  // and snapshot prior values so shutdownTelemetry restores process.env cleanly.
-  if (savedSamplerEnv === null) {
-    savedSamplerEnv = {
-      sampler: process.env.OTEL_TRACES_SAMPLER,
-      samplerArg: process.env.OTEL_TRACES_SAMPLER_ARG,
-    };
+  // Synchronize validated OTel SDK env values so NodeSDK builds the matching protocol
+  // (http/protobuf via sdk-node's built-in protobuf exporter or explicit http/json exporter)
+  // and validated sampler, restoring prior process.env values on shutdown or startup error.
+  if (savedOtelEnv === null) {
+    savedOtelEnv = snapshotOtelEnv();
   }
+  process.env.OTEL_SDK_DISABLED = "false";
   process.env.OTEL_TRACES_SAMPLER = selection.sampler;
   process.env.OTEL_TRACES_SAMPLER_ARG = String(selection.samplerArg);
+  process.env.OTEL_TRACES_EXPORTER = "otlp";
+  process.env.OTEL_EXPORTER_OTLP_PROTOCOL = selection.protocol;
+  process.env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL = selection.protocol;
+  process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = selection.tracesEndpoint;
 
-  const instance = new sdkModule.NodeSDK({
-    serviceName: selection.serviceName,
-    traceExporter: exporter,
-    instrumentations: [
-      autoInstrumentation.getNodeAutoInstrumentations({
-        "@opentelemetry/instrumentation-fs": { enabled: false },
-        "@opentelemetry/instrumentation-dns": { enabled: false },
-        "@opentelemetry/instrumentation-net": { enabled: false },
-        // Prompts and model responses are governed content and must never enter traces.
-        "@opentelemetry/instrumentation-openai": { enabled: false },
-        "@opentelemetry/instrumentation-http": {
-          ignoreIncomingRequestHook(request) {
-            return isTelemetryIgnoredPath(request.url);
+  try {
+    const instance = new sdkModule.NodeSDK({
+      serviceName: selection.serviceName,
+      ...(jsonTraceExporter ? { traceExporter: jsonTraceExporter } : {}),
+      // Restrict SDK signal export strictly to traces; Prometheus scrapes metrics and
+      // stdout/DaemonSet ships logs, avoiding stray OTLP metrics/logs background exports.
+      metricReaders: [],
+      logRecordProcessors: [],
+      instrumentations: [
+        autoInstrumentation.getNodeAutoInstrumentations({
+          "@opentelemetry/instrumentation-fs": { enabled: false },
+          "@opentelemetry/instrumentation-dns": { enabled: false },
+          "@opentelemetry/instrumentation-net": { enabled: false },
+          // Prompts and model responses are governed content and must never enter traces.
+          "@opentelemetry/instrumentation-openai": { enabled: false },
+          "@opentelemetry/instrumentation-http": {
+            ignoreIncomingRequestHook(request) {
+              return isTelemetryIgnoredPath(request.url);
+            },
           },
-        },
-      }),
-    ],
-  });
+        }),
+      ],
+    });
 
-  instance.start();
-  telemetrySdk = instance;
-  activeSelection = selection;
-  registrationCount += 1;
+    instance.start();
+    telemetrySdk = instance;
+    activeSelection = selection;
+    registrationCount += 1;
+  } catch (error) {
+    const restoreEnv = savedOtelEnv;
+    savedOtelEnv = null;
+    restoreOtelEnv(restoreEnv);
+    throw error;
+  }
 
   return {
     enabled: true,
@@ -382,10 +432,10 @@ export function getTelemetryRuntimeStatus(): {
 
 export async function shutdownTelemetry(): Promise<void> {
   const sdk = telemetrySdk;
-  const restoreEnv = savedSamplerEnv;
+  const restoreEnv = savedOtelEnv;
   telemetrySdk = null;
   activeSelection = null;
-  savedSamplerEnv = null;
+  savedOtelEnv = null;
   try {
     if (sdk) {
       await sdk.shutdown();
@@ -396,12 +446,7 @@ export async function shutdownTelemetry(): Promise<void> {
       propagation.disable();
       context.disable();
     }
-    if (restoreEnv) {
-      if (restoreEnv.sampler === undefined) delete process.env.OTEL_TRACES_SAMPLER;
-      else process.env.OTEL_TRACES_SAMPLER = restoreEnv.sampler;
-      if (restoreEnv.samplerArg === undefined) delete process.env.OTEL_TRACES_SAMPLER_ARG;
-      else process.env.OTEL_TRACES_SAMPLER_ARG = restoreEnv.samplerArg;
-    }
+    restoreOtelEnv(restoreEnv);
   }
 }
 
