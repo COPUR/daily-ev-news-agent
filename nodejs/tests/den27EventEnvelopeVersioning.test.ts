@@ -51,7 +51,10 @@ import {
   MongoShortsPublishIdempotencyStore,
 } from "../src/infrastructure/mongodb/shortsPublishingRepository.js";
 import { eventOutboxRepository, EventOutboxDispatcher, EventOutboxRepository } from "../src/services/eventing/outbox.js";
-import { EventOutboxModel } from "../src/infrastructure/mongodb/models.js";
+import { DedupRunModel, EventOutboxModel } from "../src/infrastructure/mongodb/models.js";
+import { DedupEngineMongoRepository } from "../src/services/dedupEngine/repository.js";
+import { DedupEngineService } from "../src/services/dedupEngine/service.js";
+import type { DedupArticleGateway } from "../src/services/dedupEngine/ports.js";
 import { env } from "../src/config/env.js";
 import type { EventBrokerMessage, EventBrokerPublisher, EventBrokerRoutingDecision } from "../src/services/eventing/broker.js";
 
@@ -1331,5 +1334,365 @@ describe("DEN-27 / PLAT-011: ADR-0001 amended event envelope versioning", () => 
         },
       }),
     ).rejects.toThrow(/Article not found/i);
+  });
+
+  it("persists explicit schemaVersion and aggregateVersion on dedup_runs.events in DedupRunEventSchema, DedupEngineService, and DedupEngineMongoRepository", async () => {
+    const eventsPath = DedupRunModel.schema.path("events") as unknown as {
+      schema?: { path: (field: string) => unknown };
+    };
+    expect(eventsPath?.schema?.path("schemaVersion")).toBeTruthy();
+    expect(eventsPath?.schema?.path("aggregateVersion")).toBeTruthy();
+
+    let capturedUpdate: Record<string, unknown> | null = null;
+    const now = new Date("2026-12-30T16:00:00.000Z");
+    vi.spyOn(DedupRunModel, "findOneAndUpdate").mockImplementation(((_filter: unknown, update: Record<string, unknown>) => {
+      capturedUpdate = update;
+      return {
+        lean: vi.fn(async () => ({
+          runId: "dedup-den210-1",
+          status: "success",
+          trigger: "manual",
+          days: 3,
+          cutoffAt: now,
+          startedAt: now,
+          finishedAt: now,
+          candidateCount: 0,
+          clusterCount: 0,
+          duplicatesCount: 0,
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      };
+    }) as never);
+
+    const mongoRepo = new DedupEngineMongoRepository();
+    await mongoRepo.persistRun({
+      summary: {
+        runId: "dedup-den210-1",
+        status: "success",
+        trigger: "manual",
+        days: 3,
+        cutoffIso: now.toISOString(),
+        startedAt: now.toISOString(),
+        finishedAt: now.toISOString(),
+        candidateCount: 0,
+        clusterCount: 0,
+        duplicatesCount: 0,
+        error: null,
+      },
+      candidates: [],
+      clusters: [],
+      events: [
+        {
+          eventId: "dedup-evt-den210-1",
+          idempotencyKey: "dedup-evt-den210-1",
+          topic: "dedup.run.completed",
+          aggregateId: "dedup-den210-1",
+          correlationId: "dedup-den210-1",
+          schemaVersion: 1,
+          aggregateVersion: null,
+          version: 1,
+          payload: { runId: "dedup-den210-1" },
+          occurredAt: now.toISOString(),
+        },
+      ],
+    });
+    const persistedEvents = ((capturedUpdate as { $set?: { events?: Array<Record<string, unknown>> } } | null)?.$set?.events) ?? [];
+    expect(persistedEvents).toHaveLength(1);
+    expect(persistedEvents[0]).toMatchObject({
+      eventId: "dedup-evt-den210-1",
+      schemaVersion: 1,
+      aggregateVersion: null,
+      version: 1,
+    });
+
+    const recordedServiceEvents: Array<Record<string, unknown>> = [];
+    const gateway: DedupArticleGateway = {
+      listRawArticlesSince: vi.fn(async () => []),
+      persistClusters: vi.fn(async () => ({ duplicatesCount: 0 })),
+    };
+    const fakeRepo = {
+      getSchemaDescriptor: () => mongoRepo.getSchemaDescriptor(),
+      getStats: vi.fn(),
+      getLatestRun: vi.fn(),
+      persistRun: vi.fn(async (input: { summary: Record<string, unknown>; events: Array<Record<string, unknown>> }) => {
+        recordedServiceEvents.push(...input.events);
+        return { ...input.summary, createdAt: now.toISOString(), updatedAt: now.toISOString() };
+      }),
+    };
+    const service = new DedupEngineService(gateway, fakeRepo as never);
+    await service.runRecent(3, { trigger: "manual" });
+    expect(recordedServiceEvents.length).toBeGreaterThanOrEqual(1);
+    for (const ev of recordedServiceEvents) {
+      expect(ev.schemaVersion).toBe(1);
+      expect(ev.aggregateVersion).toBeNull();
+    }
+
+    const failedEvents: Array<Record<string, unknown>> = [];
+    const failingGateway: DedupArticleGateway = {
+      listRawArticlesSince: vi.fn(async () => {
+        throw new Error("dedup_db_down");
+      }),
+      persistClusters: vi.fn(),
+    };
+    const failRepo = {
+      ...fakeRepo,
+      persistRun: vi.fn(async (input: { summary: Record<string, unknown>; events: Array<Record<string, unknown>> }) => {
+        failedEvents.push(...input.events);
+        return { ...input.summary, createdAt: now.toISOString(), updatedAt: now.toISOString() };
+      }),
+    };
+    const failingService = new DedupEngineService(failingGateway, failRepo as never);
+    await expect(failingService.runRecent(2, { trigger: "api" })).rejects.toThrow(/dedup_db_down/);
+    expect(failedEvents.length).toBeGreaterThanOrEqual(1);
+    for (const ev of failedEvents) {
+      expect(ev.schemaVersion).toBe(1);
+      expect(ev.aggregateVersion).toBeNull();
+    }
+  });
+
+  it("registers all 4 scheduler topics in contractRegistry and emits explicit schemaVersion and aggregateVersion on scheduler events", async () => {
+    const schedulerTopics = [
+      "scheduler.command.dispatched",
+      "scheduler.job.completed",
+      "scheduler.job.skipped",
+      "scheduler.job.failed",
+    ] as const;
+
+    for (const topic of schedulerTopics) {
+      expect(getEventContract(topic)).toMatchObject({
+        topic,
+        producer: "scheduler",
+        legacyVersionSemantics: "schema_version",
+        currentSchemaVersion: 1,
+        aggregateVersionRequired: false,
+      });
+    }
+
+    vi.resetModules();
+    vi.doMock("../src/services/newsSources/worker.js", () => ({
+      runConfiguredNewsSourceWorkerCycle: vi.fn(async () => ({ skipped: false, reason: null })),
+    }));
+    try {
+      const scheduler = await import("../src/services/scheduler.js");
+      const seen: Array<{ topic: string; schemaVersion?: number; aggregateVersion?: number | null }> = [];
+      const stop1 = scheduler.onSchedulerEvent("scheduler.command.dispatched", (ev) => {
+        seen.push(ev as unknown as { topic: string; schemaVersion?: number; aggregateVersion?: number | null });
+      });
+      const stop2 = scheduler.onSchedulerEvent("scheduler.job.completed", (ev) => {
+        seen.push(ev as unknown as { topic: string; schemaVersion?: number; aggregateVersion?: number | null });
+      });
+      try {
+        await scheduler.dispatchSchedulerJobNow("news_sources_poll");
+      } finally {
+        stop1();
+        stop2();
+        scheduler.stopScheduler();
+      }
+      expect(seen).toHaveLength(2);
+      for (const ev of seen) {
+        expect(ev.schemaVersion).toBe(1);
+        expect(ev.aggregateVersion).toBeNull();
+      }
+    } finally {
+      vi.doUnmock("../src/services/newsSources/worker.js");
+      vi.resetModules();
+    }
+  });
+
+  it("fails closed in EventOutboxRepository.enqueue() on invalid registered envelopes and preserves large aggregateVersion (> 1_000_000)", async () => {
+    const createSpy = vi.spyOn(EventOutboxModel, "create").mockResolvedValue({} as never);
+    const repo = new EventOutboxRepository();
+
+    // 1. Conflicting version vs aggregateVersion on registered catalog topic
+    await expect(
+      repo.enqueue({
+        eventId: "cat-conflict-outbox-1",
+        id: "cat-conflict-outbox-1",
+        idempotencyKey: "cat-conflict-outbox-1",
+        topic: "catalog.product.changed",
+        key: "prod-1",
+        aggregateId: "prod-1",
+        correlationId: "corr-1",
+        schemaVersion: 1,
+        aggregateVersion: 4,
+        version: 99,
+        offset: 4,
+        occurredAt: "2026-12-30T16:10:00.000Z",
+        publishedAt: "2026-12-30T16:10:00.000Z",
+        payload: { productId: "prod-1" },
+      }),
+    ).rejects.toMatchObject({ code: "AMBIGUOUS_LEGACY_VERSION" });
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 2. Unsupported schemaVersion on registered ingestion topic
+    await expect(
+      repo.enqueue({
+        eventId: "ing-bad-schema-outbox-1",
+        id: "ing-bad-schema-outbox-1",
+        idempotencyKey: "ing-bad-schema-outbox-1",
+        topic: "news.raw.ingested",
+        key: "src-1",
+        aggregateId: "raw-1",
+        correlationId: "run-1",
+        schemaVersion: 99,
+        aggregateVersion: null,
+        version: 99,
+        offset: 1,
+        occurredAt: "2026-12-30T16:11:00.000Z",
+        publishedAt: "2026-12-30T16:11:00.000Z",
+        payload: { runId: "run-1" },
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_SCHEMA_VERSION" });
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 3. Missing required aggregateVersion on catalog.product.changed
+    await expect(
+      repo.enqueue({
+        eventId: "cat-null-agg-outbox-1",
+        id: "cat-null-agg-outbox-1",
+        idempotencyKey: "cat-null-agg-outbox-1",
+        topic: "catalog.product.changed",
+        key: "prod-1",
+        aggregateId: "prod-1",
+        correlationId: "corr-1",
+        schemaVersion: 1,
+        aggregateVersion: null,
+        version: 1,
+        offset: 1,
+        occurredAt: "2026-12-30T16:12:00.000Z",
+        publishedAt: "2026-12-30T16:12:00.000Z",
+        payload: { productId: "prod-1" },
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_AGGREGATE_VERSION" });
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 4. Legacy-only envelope rejected in strict mode, while explicit canonical envelope succeeds
+    const prevMode = env.EVENT_ENVELOPE_VERSION_MODE;
+    try {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = "strict";
+      await expect(
+        repo.enqueue({
+          eventId: "cat-legacy-strict-outbox-1",
+          id: "cat-legacy-strict-outbox-1",
+          idempotencyKey: "cat-legacy-strict-outbox-1",
+          topic: "catalog.product.changed",
+          key: "prod-1",
+          aggregateId: "prod-1",
+          correlationId: "corr-1",
+          version: 4,
+          offset: 4,
+          occurredAt: "2026-12-30T16:13:00.000Z",
+          publishedAt: "2026-12-30T16:13:00.000Z",
+          payload: { productId: "prod-1" },
+        }),
+      ).rejects.toMatchObject({ code: "LEGACY_VERSION_DEPRECATED" });
+      expect(createSpy).not.toHaveBeenCalled();
+
+      // Explicit canonical envelope with high aggregateVersion (> 1_000_000) succeeds in strict mode without truncation
+      const highAggEnvelope = createCanonicalEventEnvelope({
+        topic: "catalog.product.changed",
+        key: "prod-high-agg",
+        aggregateId: "prod-high-agg",
+        correlationId: "corr-high",
+        schemaVersion: 1,
+        aggregateVersion: 1_500_000,
+        offset: 1_500_000,
+        occurredAt: "2026-12-30T16:14:00.000Z",
+        payload: { productId: "prod-high-agg" },
+      });
+      expect(await repo.enqueue(highAggEnvelope, { source: "catalog.broker_publisher" })).toBe(true);
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          topic: "catalog.product.changed",
+          schemaVersion: 1,
+          aggregateVersion: 1_500_000,
+          version: 1_500_000,
+        }),
+      );
+    } finally {
+      (env as { EVENT_ENVELOPE_VERSION_MODE: "overlap" | "strict" }).EVENT_ENVELOPE_VERSION_MODE = prevMode;
+    }
+  });
+
+  it("fails closed in CatalogEventBrokerPublisher on invalid aggregateVersion and verifies overlap vs strict wire headers", async () => {
+    const publishedMessages: EventBrokerMessage[] = [];
+    const broker: EventBrokerPublisher = {
+      provider: "kafka",
+      connect: vi.fn(async () => undefined),
+      checkReadiness: vi.fn(async () => undefined),
+      publish: vi.fn(async (msg) => {
+        publishedMessages.push(msg);
+      }),
+      close: vi.fn(async () => undefined),
+    };
+    const decision: EventBrokerRoutingDecision = {
+      topic: "catalog.product.changed",
+      selectedProvider: "kafka",
+      recommendedProvider: "kafka",
+      reason: "policy:kafka",
+      warning: null,
+    };
+    const publisher = new CatalogEventBrokerPublisher(() => ({ publisher: broker, decision }));
+
+    for (const invalidVersion of [0, -3, 1.5, Number.NaN]) {
+      await expect(
+        publisher.publish({
+          deliveryId: "dlv-bad",
+          id: "cat-bad",
+          aggregateId: "prod-bad",
+          aggregateVersion: invalidVersion,
+          eventType: "catalog.product.changed",
+          payload: { productId: "prod-bad" },
+          attempts: 1,
+          occurredAt: "2026-12-30T16:20:00.000Z",
+        }),
+      ).rejects.toMatchObject({ code: "INVALID_AGGREGATE_VERSION" });
+    }
+    expect(publishedMessages).toHaveLength(0);
+
+    // Exercise serializeEnvelopeForWire in both overlap and strict modes with & without aggregateVersion/source/extraHeaders
+    const ingEnv = createCanonicalEventEnvelope({
+      topic: "news.raw.ingested",
+      key: "src-wire",
+      offset: 2,
+      schemaVersion: 1,
+      aggregateVersion: null,
+      occurredAt: "2026-12-30T16:21:00.000Z",
+      payload: { runId: "run-wire" },
+    });
+    const overlapWire = serializeEnvelopeForWire(ingEnv, {
+      mode: "overlap",
+      source: "pipeline.ingestion",
+      extraHeaders: { traceId: "tr-1" },
+    });
+    expect(overlapWire.payload.version).toBe(1);
+    expect(overlapWire.headers).toMatchObject({
+      schemaVersion: "1",
+      version: "1",
+      envelopeVersionMode: "overlap",
+      source: "pipeline.ingestion",
+      traceId: "tr-1",
+    });
+    expect("aggregateVersion" in overlapWire.headers).toBe(false);
+
+    const catEnv = createCanonicalEventEnvelope({
+      topic: "catalog.product.changed",
+      key: "prod-wire",
+      offset: 12,
+      schemaVersion: 1,
+      aggregateVersion: 12,
+      occurredAt: "2026-12-30T16:22:00.000Z",
+      payload: { productId: "prod-wire" },
+    });
+    const strictWire = serializeEnvelopeForWire(catEnv, { mode: "strict" });
+    expect("version" in strictWire.payload).toBe(false);
+    expect("version" in strictWire.headers).toBe(false);
+    expect(strictWire.headers).toMatchObject({
+      schemaVersion: "1",
+      aggregateVersion: "12",
+      envelopeVersionMode: "strict",
+    });
   });
 });

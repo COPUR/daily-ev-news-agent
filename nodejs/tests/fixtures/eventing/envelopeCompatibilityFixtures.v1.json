@@ -463,6 +463,98 @@
         "overlapLegacyVersion": 1,
         "translatedFromLegacy": true
       }
+    },
+    {
+      "id": "scheduler-command-dispatched-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_cmd_1",
+        "idempotencyKey": "sched_cmd_1",
+        "topic": "scheduler.command.dispatched",
+        "key": "daily_pipeline",
+        "aggregateId": "daily_pipeline",
+        "correlationId": "cmd-sched-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:20:00.000Z",
+        "payload": { "commandTopic": "scheduler.job.run.requested", "jobId": "daily_pipeline" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-completed-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_done_1",
+        "idempotencyKey": "sched_done_1",
+        "topic": "scheduler.job.completed",
+        "key": "daily_pipeline",
+        "aggregateId": "daily_pipeline",
+        "correlationId": "cmd-sched-1",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:21:00.000Z",
+        "payload": { "skipped": false, "durationMs": 420 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-skipped-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_skip_1",
+        "idempotencyKey": "sched_skip_1",
+        "topic": "scheduler.job.skipped",
+        "key": "cpo_sources_hourly",
+        "aggregateId": "cpo_sources_hourly",
+        "correlationId": "cmd-sched-2",
+        "version": 1,
+        "offset": 3,
+        "occurredAt": "2026-12-30T10:22:00.000Z",
+        "payload": { "skipped": true, "reason": "no_enabled_sources" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-failed-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_fail_1",
+        "idempotencyKey": "sched_fail_1",
+        "topic": "scheduler.job.failed",
+        "key": "news_sources_poll",
+        "aggregateId": "news_sources_poll",
+        "correlationId": "cmd-sched-3",
+        "version": 1,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:23:00.000Z",
+        "payload": { "error": "upstream_timeout" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
     }
   ],
   "negativeRejectionCases": [
