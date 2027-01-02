@@ -33,6 +33,8 @@ describe("CI Docker isolation and dynamic port contract", () => {
       expect(startMongo?.run).toContain(`--port "\${${portVar}}"`);
       expect(startMongo?.run).toContain(`mongosh --port "\${${portVar}}"`);
       expect(startMongo?.run).toContain("GITHUB_ENV");
+      expect(startMongo?.run).toContain("AlreadyInitialized");
+      expect(startMongo?.run).toContain("primary_ready");
 
       expect(stopMongo?.if).toBe("always()");
       expect(stopMongo?.run).toContain("docker rm -f");

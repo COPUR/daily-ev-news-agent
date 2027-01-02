@@ -726,4 +726,98 @@ describe("DEN-14 / HARN-009 OpenTelemetry collector & backend selection and trac
       else process.env.OTEL_TRACES_SAMPLER_ARG = prevSamplerArg;
     }
   });
+
+  it("honors http/protobuf wire protocol, disables stray metrics/logs exporters, shuts down active SDK on disable, rejects production placeholders, and enforces K8s OTLP egress", async () => {
+    // 1. Production placeholder OTLP endpoints fail closed
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        NODE_ENV: "production",
+        OTEL_EXPORTER_OTLP_ENDPOINT: "https://REPLACE_WITH_OTEL_COLLECTOR:4318",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INSECURE_PRODUCTION_OTEL_ENDPOINT" }));
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        NODE_ENV: "production",
+        OTEL_EXPORTER_OTLP_ENDPOINT: "https://replace_me.observability.example:4318",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INSECURE_PRODUCTION_OTEL_ENDPOINT" }));
+
+    // 2. http/protobuf exports application/x-protobuf to /v1/traces (even if process.env.OTEL_SDK_DISABLED=true)
+    //    and never dials /v1/metrics or /v1/logs; calling startSelectedTelemetryRuntime with disabled shuts down active SDK.
+    const savedSdkDisabled = process.env.OTEL_SDK_DISABLED;
+    const savedOtlpProtocol = process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+    const savedTracesProtocol = process.env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL;
+    const savedTracesEndpoint = process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+    const savedTracesExporter = process.env.OTEL_TRACES_EXPORTER;
+    process.env.OTEL_SDK_DISABLED = "true";
+    const collector = await createMockOtlpCollector();
+    try {
+      const receipt = await startSelectedTelemetryRuntime({
+        NODE_ENV: "test",
+        OTEL_SDK_DISABLED: "false",
+        OTEL_COLLECTOR_PROFILE: "otel-collector-tempo",
+        OTEL_TRACE_BACKEND: "grafana-tempo",
+        OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+        OTEL_TRACES_SAMPLER: "always_on",
+        OTEL_TRACES_SAMPLER_ARG: "1",
+      });
+      expect(receipt.enabled).toBe(true);
+      expect(isTelemetryEnabled()).toBe(true);
+
+      await withPipelineRunTrace({ runId: "pipe-proto-1", trigger: "manual", correlationId: "pipe-proto-1" }, async () => ({
+        status: "success",
+      }));
+
+      // Disabling runtime while active must shut down and flush the active SDK cleanly
+      const disabledReceipt = await startSelectedTelemetryRuntime({
+        NODE_ENV: "test",
+        OTEL_COLLECTOR_PROFILE: "disabled",
+      });
+      expect(disabledReceipt.enabled).toBe(false);
+      expect(isTelemetryEnabled()).toBe(false);
+      expect(getTelemetryRuntimeStatus().selection).toBeNull();
+      expect(process.env.OTEL_SDK_DISABLED).toBe("true");
+      expect(process.env.OTEL_EXPORTER_OTLP_PROTOCOL).toBe(savedOtlpProtocol);
+      expect(process.env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL).toBe(savedTracesProtocol);
+      expect(process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT).toBe(savedTracesEndpoint);
+      expect(process.env.OTEL_TRACES_EXPORTER).toBe(savedTracesExporter);
+
+      const traceRequests = collector.payloads.filter((p) => p.url.endsWith("/v1/traces"));
+      const straySignalRequests = collector.payloads.filter(
+        (p) => p.url.endsWith("/v1/metrics") || p.url.endsWith("/v1/logs"),
+      );
+      expect(traceRequests.length).toBeGreaterThanOrEqual(1);
+      expect(String(traceRequests[0]?.headers["content-type"] || "")).toContain("application/x-protobuf");
+      expect(Number(traceRequests[0]?.body?.nonJsonBytes || 0)).toBeGreaterThan(0);
+      expect(straySignalRequests).toEqual([]);
+    } finally {
+      await collector.close();
+      if (savedSdkDisabled === undefined) delete process.env.OTEL_SDK_DISABLED;
+      else process.env.OTEL_SDK_DISABLED = savedSdkDisabled;
+      if (savedOtlpProtocol === undefined) delete process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+      else process.env.OTEL_EXPORTER_OTLP_PROTOCOL = savedOtlpProtocol;
+      if (savedTracesProtocol === undefined) delete process.env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL;
+      else process.env.OTEL_EXPORTER_OTLP_TRACES_PROTOCOL = savedTracesProtocol;
+      if (savedTracesEndpoint === undefined) delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+      else process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = savedTracesEndpoint;
+      if (savedTracesExporter === undefined) delete process.env.OTEL_TRACES_EXPORTER;
+      else process.env.OTEL_TRACES_EXPORTER = savedTracesExporter;
+    }
+
+    // 3. Kubernetes NetworkPolicies explicitly allow least-privilege TCP 4318 egress to otel-collector in observability-agents
+    for (const relPath of ["deploy/k8s/network-policy.yaml", "k8s/base/network-policy.yaml"]) {
+      const yaml = fs.readFileSync(path.resolve(process.cwd(), "..", relPath), "utf8");
+      expect(yaml, `${relPath} missing observability-agents namespace selector`).toContain(
+        "kubernetes.io/metadata.name: observability-agents",
+      );
+      expect(yaml, `${relPath} missing opentelemetry-collector pod selector`).toContain(
+        "app.kubernetes.io/name: opentelemetry-collector",
+      );
+      expect(yaml, `${relPath} missing otel-collector instance selector`).toContain(
+        "app.kubernetes.io/instance: otel-collector",
+      );
+      expect(yaml, `${relPath} missing OTLP/HTTP port 4318 egress`).toContain("port: 4318");
+    }
+  });
 });
