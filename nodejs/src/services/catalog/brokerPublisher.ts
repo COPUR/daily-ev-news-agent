@@ -1,4 +1,5 @@
 import { env } from "../../config/env.js";
+import { EventEnvelopeContractError } from "../eventing/contractRegistry.js";
 import { createCanonicalEventEnvelope, serializeEnvelopeForWire } from "../eventing/envelope.js";
 import {
   getEventBrokerPublisherForTopic,
@@ -22,6 +23,13 @@ export class CatalogEventBrokerPublisher implements CatalogEventPublisherPort {
   constructor(private readonly resolveBroker: CatalogBrokerResolver = getEventBrokerPublisherForTopic) {}
 
   async publish(event: CatalogBrokerOutboxEvent): Promise<void> {
+    if (!Number.isInteger(event.aggregateVersion) || event.aggregateVersion < 1) {
+      throw new EventEnvelopeContractError(
+        "INVALID_AGGREGATE_VERSION",
+        `Catalog broker event "${event.id}" requires a positive integer aggregateVersion >= 1.`,
+        { eventId: event.id, topic: event.eventType, aggregateVersion: event.aggregateVersion },
+      );
+    }
     const { publisher, decision } = this.resolveBroker(event.eventType);
     await publisher.connect();
     const envelope = createCanonicalEventEnvelope({

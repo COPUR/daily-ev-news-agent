@@ -163,6 +163,10 @@ const REGISTERED_CONTRACTS: readonly EventContractDescriptor[] = Object.freeze([
   ),
   contractEntry("experiment.assigned.v1", "daily-ev-news-agent/self-optimisation", "OptimisationExperiment"),
   contractEntry("experiment.concluded.v1", "daily-ev-news-agent/self-optimisation", "OptimisationExperiment"),
+  contractEntry("scheduler.command.dispatched", "scheduler", "SchedulerJob"),
+  contractEntry("scheduler.job.completed", "scheduler", "SchedulerJob"),
+  contractEntry("scheduler.job.skipped", "scheduler", "SchedulerJob"),
+  contractEntry("scheduler.job.failed", "scheduler", "SchedulerJob"),
 ]);
 
 export const EVENT_CONTRACT_REGISTRY: Readonly<Record<string, EventContractDescriptor>> = Object.freeze(

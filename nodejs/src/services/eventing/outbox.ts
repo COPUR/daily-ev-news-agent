@@ -13,6 +13,7 @@ import { formatError } from "../../utils/errors.js";
 import { logger } from "../../utils/logger.js";
 import {
   computeOverlapLegacyVersion,
+  EventEnvelopeContractError,
   getEventContract,
   translateLegacyEventEnvelope,
   type CanonicalEventEnvelope,
@@ -186,7 +187,7 @@ function resolveRowVersions(row: {
         key: text(row.key) || "default",
         aggregateId: text(row.aggregateId || row.key) || "default",
         correlationId: text(row.correlationId || row.aggregateId || row.key) || "default",
-        version: boundedInt(row.version, 1, 1, 1_000_000),
+        version: boundedInt(row.version, 1, 1, Number.MAX_SAFE_INTEGER),
         aggregateVersion: row.aggregateVersion ?? undefined,
         offset: boundedInt(row.offset, 1, 1, Number.MAX_SAFE_INTEGER),
         occurredAt: iso(row.occurredAt) || nowIso(),
@@ -212,9 +213,49 @@ function resolveRowVersions(row: {
       ? boundedInt(row.version, 1, 1, Number.MAX_SAFE_INTEGER)
       : null);
   const version = row.version !== undefined && row.version !== null
-    ? boundedInt(row.version, 1, 1, 1_000_000)
+    ? boundedInt(row.version, 1, 1, Number.MAX_SAFE_INTEGER)
     : computeOverlapLegacyVersion(contract, schemaVersion, aggregateVersion);
   return { schemaVersion, aggregateVersion, version };
+}
+
+function validateEnvelopeVersionsForEnqueue(
+  envelope: EventEnvelopeLike<unknown, string>,
+  now: Date,
+): { schemaVersion: number; aggregateVersion: number | null; version: number } {
+  const topic = text(envelope.topic);
+  const contract = getEventContract(topic);
+  if (!contract) {
+    return resolveRowVersions(envelope);
+  }
+  const eventId = text(envelope.eventId || envelope.id) || "outbox_event";
+  if (envelope.schemaVersion === undefined && env.EVENT_ENVELOPE_VERSION_MODE === "strict") {
+    throw new EventEnvelopeContractError(
+      "LEGACY_VERSION_DEPRECATED",
+      `Legacy envelope without explicit schemaVersion is rejected on outbox enqueue in strict mode for topic "${topic}".`,
+      { topic, eventId },
+    );
+  }
+  const candidate: Record<string, unknown> = {
+    eventId,
+    idempotencyKey: text(envelope.idempotencyKey) || eventId,
+    topic,
+    key: text(envelope.key) || "default",
+    aggregateId: text(envelope.aggregateId) || text(envelope.key) || "default",
+    correlationId: text(envelope.correlationId) || text(envelope.aggregateId) || eventId,
+    offset: envelope.offset ?? 1,
+    occurredAt: iso(envelope.occurredAt) || now.toISOString(),
+    publishedAt: iso(envelope.publishedAt || envelope.occurredAt) || now.toISOString(),
+    payload: envelope.payload ?? null,
+  };
+  if (envelope.schemaVersion !== undefined) candidate.schemaVersion = envelope.schemaVersion;
+  if (envelope.aggregateVersion !== undefined) candidate.aggregateVersion = envelope.aggregateVersion;
+  if (envelope.version !== undefined) candidate.version = envelope.version;
+  const validated = translateLegacyEventEnvelope(candidate, { mode: "overlap" });
+  return {
+    schemaVersion: validated.envelope.schemaVersion,
+    aggregateVersion: validated.envelope.aggregateVersion,
+    version: validated.envelope.version,
+  };
 }
 
 function eventFromDocument(row: any): EventOutboxItem<unknown> {
@@ -256,7 +297,7 @@ export class EventOutboxRepository {
   async enqueue(envelope: EventEnvelopeLike<unknown, string>, options?: EventOutboxEnqueueOptions): Promise<boolean> {
     const now = new Date();
     const eventId = text(envelope.eventId || envelope.id);
-    const versions = resolveRowVersions(envelope);
+    const versions = validateEnvelopeVersionsForEnqueue(envelope, now);
     try {
       await EventOutboxModel.create({
         eventId,

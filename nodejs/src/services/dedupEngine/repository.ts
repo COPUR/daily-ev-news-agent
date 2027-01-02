@@ -72,7 +72,8 @@ export class DedupEngineMongoRepository {
     clusters: Cluster[];
     events: Array<{
       id?: string; eventId?: string; idempotencyKey?: string; topic: DedupEventTopic;
-      aggregateId?: string; correlationId?: string; version?: number; payload: Record<string, unknown>;
+      aggregateId?: string; correlationId?: string; schemaVersion?: number; aggregateVersion?: number | null;
+      version?: number; payload: Record<string, unknown>;
       occurredAt?: string; publishedAt?: string;
     }>;
   }): Promise<DedupRunCollectionItem> {
@@ -98,10 +99,16 @@ export class DedupEngineMongoRepository {
         })),
         events: input.events.map((event, index) => {
           const eventId = String(event.eventId || event.id || `${runId}_event_${index + 1}`);
+          const schemaVersion = Math.max(1, Number(event.schemaVersion ?? event.version ?? 1));
+          const aggregateVersion =
+            event.aggregateVersion === undefined || event.aggregateVersion === null
+              ? null
+              : Math.max(1, Number(event.aggregateVersion));
           return {
             eventId, idempotencyKey: String(event.idempotencyKey || eventId), topic: event.topic,
             aggregateId: String(event.aggregateId || runId), correlationId: String(event.correlationId || event.aggregateId || runId),
-            version: Math.max(1, Number(event.version || 1)), payload: event.payload || {},
+            schemaVersion, aggregateVersion, version: Math.max(1, Number(event.version ?? schemaVersion)),
+            payload: event.payload || {},
             occurredAt: asDate(String(event.occurredAt || event.publishedAt || now.toISOString())),
           };
         }),

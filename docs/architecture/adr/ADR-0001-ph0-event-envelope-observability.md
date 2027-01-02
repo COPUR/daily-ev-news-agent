@@ -46,6 +46,7 @@ Standardize structured logs with correlation fields and enforce contract usage i
      - `dedup.run.requested` (`content.application`) and `dedup.*` (`dedup_engine.event_bus`): `legacyVersionSemantics = "schema_version"`, `schemaVersion = 1`.
      - `pricing.*` (`cpo_pricing_engine.event_bus`): `legacyVersionSemantics = "schema_version"`, `schemaVersion = 1`.
      - `pipeline.operation.requested.v1` (`pipeline-operations`), `scraper.improvement.implementation.requested.v1` (`scraper-improvement`), `den.shorts.dispatched.v1` (`shorts-publishing`), `engagement.metrics.ingested.v1` (`engagement-analytics`), `experiment.assigned.v1`, and `experiment.concluded.v1` (`self-optimisation`): `legacyVersionSemantics = "schema_version"`, `schemaVersion = 1`.
+     - `scheduler.command.dispatched`, `scheduler.job.completed`, `scheduler.job.skipped`, and `scheduler.job.failed` (`scheduler`): `legacyVersionSemantics = "schema_version"`, `schemaVersion = 1`.
 3. **Deterministic legacy translation (fail closed):**
    - `translateLegacyEventEnvelope()` translates legacy ADR-0001 v1 envelopes solely by looking up the registered topic contract—never by guessing.
    - Legacy `catalog.product.changed` with `version: N` translates to `{ schemaVersion: 1, aggregateVersion: N }`.

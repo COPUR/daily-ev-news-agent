@@ -1471,32 +1471,67 @@ describe("DEN-27 / PLAT-011: ADR-0001 amended event envelope versioning", () => 
     }
 
     vi.resetModules();
+    const newsCycleMock = vi.fn(async () => ({ skipped: false, reason: null as string | null }));
     vi.doMock("../src/services/newsSources/worker.js", () => ({
-      runConfiguredNewsSourceWorkerCycle: vi.fn(async () => ({ skipped: false, reason: null })),
+      runConfiguredNewsSourceWorkerCycle: newsCycleMock,
+    }));
+    vi.doMock("../src/services/pipeline.js", () => ({
+      runPipeline: vi.fn(async () => undefined),
+    }));
+    vi.doMock("../src/services/cpoPricingEngine/pipelineSourcesRunner.js", () => ({
+      runCpoPipelineFromSourceConfigs: vi.fn(async () => ({ skipped: true, message: "no_enabled_sources" })),
     }));
     try {
       const scheduler = await import("../src/services/scheduler.js");
-      const seen: Array<{ topic: string; schemaVersion?: number; aggregateVersion?: number | null }> = [];
-      const stop1 = scheduler.onSchedulerEvent("scheduler.command.dispatched", (ev) => {
-        seen.push(ev as unknown as { topic: string; schemaVersion?: number; aggregateVersion?: number | null });
-      });
-      const stop2 = scheduler.onSchedulerEvent("scheduler.job.completed", (ev) => {
-        seen.push(ev as unknown as { topic: string; schemaVersion?: number; aggregateVersion?: number | null });
+      const seen: Array<{ topic: string; schemaVersion: number; aggregateVersion: number | null }> = [];
+      const record = (ev: { topic: string; schemaVersion: number; aggregateVersion: number | null }) => {
+        seen.push({ topic: ev.topic, schemaVersion: ev.schemaVersion, aggregateVersion: ev.aggregateVersion });
+      };
+      const stop1 = scheduler.onSchedulerEvent("scheduler.command.dispatched", record);
+      const stop2 = scheduler.onSchedulerEvent("scheduler.job.completed", record);
+      const stop3 = scheduler.onSchedulerEvent("scheduler.job.skipped", record);
+      const stop4 = scheduler.onSchedulerEvent("scheduler.job.failed", record);
+      const stopThrowing = scheduler.onSchedulerEvent("scheduler.job.completed", () => {
+        throw new Error("listener_error_isolated");
       });
       try {
+        // 1. Completed event (+ throwing listener isolation)
         await scheduler.dispatchSchedulerJobNow("news_sources_poll");
+        // 2. Skipped event (CPO skipped + disabled cron trigger)
+        const skippedRes = await scheduler.dispatchSchedulerJobNow("cpo_sources_hourly");
+        expect(skippedRes.skipped).toBe(true);
+        const disabledCronRes = await scheduler.dispatchSchedulerJobNow("news_sources_poll", { trigger: "cron" });
+        expect(disabledCronRes.skipped).toBe(true);
+        expect(disabledCronRes.reason).toBe("disabled");
+        // 3. Failed event
+        newsCycleMock.mockRejectedValueOnce(new Error("worker_boom"));
+        await expect(scheduler.dispatchSchedulerJobNow("news_sources_poll")).rejects.toThrow(/worker_boom/);
+        // 4. Status, journal listing, and unknown job / empty cron validation
+        const status = scheduler.schedulerStatus();
+        expect(status.timezone).toBe("UTC");
+        expect(scheduler.listSchedulerEvents().length).toBeGreaterThanOrEqual(4);
+        expect(scheduler.listSchedulerEvents("news_sources_poll").length).toBeGreaterThanOrEqual(2);
+        expect(() => scheduler.updateSchedulerJob("unknown_job" as never, { enabled: false })).toThrow(/Unknown scheduler job/i);
+        expect(() => scheduler.updateSchedulerJob("cpo_sources_hourly", { expression: "   " })).toThrow(/cannot be empty/i);
+        await expect(scheduler.dispatchSchedulerJobNow("unknown_job" as never)).rejects.toThrow(/Unknown scheduler job/i);
       } finally {
         stop1();
         stop2();
+        stop3();
+        stop4();
+        stopThrowing();
         scheduler.stopScheduler();
       }
-      expect(seen).toHaveLength(2);
+      const seenTopics = new Set(seen.map((ev) => ev.topic));
+      expect(seenTopics).toEqual(new Set(schedulerTopics));
       for (const ev of seen) {
         expect(ev.schemaVersion).toBe(1);
         expect(ev.aggregateVersion).toBeNull();
       }
     } finally {
       vi.doUnmock("../src/services/newsSources/worker.js");
+      vi.doUnmock("../src/services/pipeline.js");
+      vi.doUnmock("../src/services/cpoPricingEngine/pipelineSourcesRunner.js");
       vi.resetModules();
     }
   });
