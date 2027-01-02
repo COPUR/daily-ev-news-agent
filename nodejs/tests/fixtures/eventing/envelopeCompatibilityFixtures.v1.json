@@ -1,0 +1,707 @@
+{
+  "fixtureSchemaVersion": 1,
+  "adr": "ADR-0001",
+  "backlogId": "PLAT-011",
+  "description": "Compatibility fixtures for every registered Node event producer/consumer covering deterministic legacy version translation, overlap dual-field compatibility, strict-mode deprecation enforcement, fail-closed rejections, external consumer admission, and idempotent re-translation.",
+  "legacyTranslationCases": [
+    {
+      "id": "catalog-product-changed-legacy-agg-v7",
+      "producer": "catalog.broker_publisher",
+      "expectedLegacySemantics": "aggregate_version",
+      "legacyEnvelope": {
+        "eventId": "cat_evt_00000007",
+        "idempotencyKey": "catalog:cat_evt_00000007",
+        "topic": "catalog.product.changed",
+        "key": "prod-ev-100",
+        "aggregateId": "prod-ev-100",
+        "correlationId": "cat_evt_00000007",
+        "version": 7,
+        "offset": 7,
+        "occurredAt": "2026-12-30T10:00:00.000Z",
+        "payload": { "productId": "prod-ev-100", "reason": "import_updated" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": 7,
+        "overlapLegacyVersion": 7,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "ingestion-raw-ingested-legacy-schema-v1",
+      "producer": "pipeline.ingestion",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "ing_run1_evt_00000001",
+        "idempotencyKey": "ing_run1_evt_00000001",
+        "topic": "news.raw.ingested",
+        "key": "src-ev-1",
+        "aggregateId": "raw-item-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:01:00.000Z",
+        "payload": { "runId": "run-1", "rawItemId": "raw-item-1", "contractVersion": 1 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "ingestion-completed-legacy-schema-v1",
+      "producer": "pipeline.ingestion",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "ing_run1_evt_00000002",
+        "idempotencyKey": "ing_run1_evt_00000002",
+        "topic": "ingestion.completed",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:02:00.000Z",
+        "payload": { "runId": "run-1", "ingestedCount": 14, "contractVersion": 1 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "content-dedup-requested-legacy-schema-v1",
+      "producer": "content.application",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "content_run1_evt_00000001",
+        "idempotencyKey": "content_run1_evt_00000001",
+        "topic": "dedup.run.requested",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:03:00.000Z",
+        "payload": { "runId": "run-1", "days": 3, "trigger": "pipeline", "contractVersion": 1 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "dedup-candidates-loaded-legacy-schema-v1",
+      "producer": "dedup_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "dedup_evt_00000002",
+        "idempotencyKey": "dedup_evt_00000002",
+        "topic": "dedup.candidates.loaded",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:04:00.000Z",
+        "payload": { "runId": "run-1", "candidateCount": 18 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "dedup-clustering-completed-legacy-schema-v1",
+      "producer": "dedup_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "dedup_evt_00000003",
+        "idempotencyKey": "dedup_evt_00000003",
+        "topic": "dedup.clustering.completed",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 3,
+        "occurredAt": "2026-12-30T10:05:00.000Z",
+        "payload": { "runId": "run-1", "clusterCount": 6 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "dedup-persistence-completed-legacy-schema-v1",
+      "producer": "dedup_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "dedup_evt_00000004",
+        "idempotencyKey": "dedup_evt_00000004",
+        "topic": "dedup.persistence.completed",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:06:00.000Z",
+        "payload": { "runId": "run-1", "duplicatesCount": 4 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "dedup-run-completed-legacy-schema-v1",
+      "producer": "dedup_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "dedup_evt_00000005",
+        "idempotencyKey": "dedup_evt_00000005",
+        "topic": "dedup.run.completed",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 5,
+        "occurredAt": "2026-12-30T10:07:00.000Z",
+        "payload": { "runId": "run-1", "status": "success" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "dedup-run-failed-legacy-schema-v1",
+      "producer": "dedup_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "dedup_evt_00000006",
+        "idempotencyKey": "dedup_evt_00000006",
+        "topic": "dedup.run.failed",
+        "key": "run-1",
+        "aggregateId": "run-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 6,
+        "occurredAt": "2026-12-30T10:08:00.000Z",
+        "payload": { "runId": "run-1", "status": "failed", "error": "timeout" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "cpo-scrape-requested-legacy-schema-v1",
+      "producer": "cpo_pricing_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "cpo_evt_00000001",
+        "idempotencyKey": "cpo_evt_00000001",
+        "topic": "pricing.scrape.requested",
+        "key": "tenant-tr-01",
+        "aggregateId": "tenant-tr-01",
+        "correlationId": "tenant-tr-01",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:09:00.000Z",
+        "payload": { "tenantId": "tenant-tr-01", "cpoKey": "zes", "strictInvariants": true }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "cpo-scrape-completed-legacy-schema-v1",
+      "producer": "cpo_pricing_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "cpo_evt_00000002",
+        "idempotencyKey": "cpo_evt_00000002",
+        "topic": "pricing.scrape.completed",
+        "key": "tenant-tr-01",
+        "aggregateId": "tenant-tr-01",
+        "correlationId": "tenant-tr-01",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:10:00.000Z",
+        "payload": { "tenantId": "tenant-tr-01", "cpoKey": "zes", "status": "success" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "cpo-scrape-failed-legacy-schema-v1",
+      "producer": "cpo_pricing_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "cpo_evt_00000003",
+        "idempotencyKey": "cpo_evt_00000003",
+        "topic": "pricing.scrape.failed",
+        "key": "tenant-tr-01",
+        "aggregateId": "tenant-tr-01",
+        "correlationId": "tenant-tr-01",
+        "version": 1,
+        "offset": 3,
+        "occurredAt": "2026-12-30T10:11:00.000Z",
+        "payload": { "tenantId": "tenant-tr-01", "cpoKey": "zes", "error": "http_503" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "cpo-aggregation-completed-legacy-schema-v1",
+      "producer": "cpo_pricing_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "cpo_evt_00000004",
+        "idempotencyKey": "cpo_evt_00000004",
+        "topic": "pricing.aggregation.completed",
+        "key": "tenant-tr-01",
+        "aggregateId": "tenant-tr-01",
+        "correlationId": "tenant-tr-01",
+        "version": 1,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:12:00.000Z",
+        "payload": { "tenantId": "tenant-tr-01", "cpoKey": "zes", "status": "success" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "cpo-notification-created-legacy-schema-v1",
+      "producer": "cpo_pricing_engine.event_bus",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "cpo_evt_00000005",
+        "idempotencyKey": "cpo_evt_00000005",
+        "topic": "pricing.notification.created",
+        "key": "tenant-tr-01",
+        "aggregateId": "tenant-tr-01",
+        "correlationId": "tenant-tr-01",
+        "version": 1,
+        "offset": 5,
+        "occurredAt": "2026-12-30T10:13:00.000Z",
+        "payload": { "notificationId": "notif-1", "cpoKey": "zes" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "pipeline-operation-requested-legacy-schema-v1",
+      "producer": "pipeline-operations",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "pipe_cmd_evt_00000001",
+        "idempotencyKey": "cmd-ops-1",
+        "topic": "pipeline.operation.requested.v1",
+        "key": "cmd-ops-1",
+        "aggregateId": "cmd-ops-1",
+        "correlationId": "corr-ops-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:14:00.000Z",
+        "payload": { "contractVersion": 1, "commandId": "cmd-ops-1", "operation": "trigger_pipeline" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scraper-improvement-requested-legacy-schema-v1",
+      "producer": "scraper-improvement",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "scraper-implementation-req-1",
+        "idempotencyKey": "scraper-improvement:prop-1:implementation:v1",
+        "topic": "scraper.improvement.implementation.requested.v1",
+        "key": "prop-1",
+        "aggregateId": "prop-1",
+        "correlationId": "scraper-improvement:prop-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:15:00.000Z",
+        "payload": { "proposalId": "prop-1", "implementationRequestId": "req-1" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "shorts-dispatched-legacy-schema-v1",
+      "producer": "daily-ev-news-agent/shorts-publishing",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "shrt_abcdef1234567890abcdef12",
+        "idempotencyKey": "shorts-idem-1",
+        "topic": "den.shorts.dispatched.v1",
+        "key": "short-1",
+        "aggregateId": "short-1",
+        "correlationId": "run-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:16:00.000Z",
+        "payload": { "shortId": "short-1", "dryRun": true }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "engagement-metrics-ingested-legacy-schema-v1",
+      "producer": "daily-ev-news-agent/engagement-analytics",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "eng_00000001",
+        "idempotencyKey": "eng-idem-1",
+        "topic": "engagement.metrics.ingested.v1",
+        "key": "x,youtube",
+        "aggregateId": "x,youtube",
+        "correlationId": "eng-idem-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:17:00.000Z",
+        "payload": { "ingestedCount": 12, "dryRun": true }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "experiment-assigned-legacy-schema-v1",
+      "producer": "daily-ev-news-agent/self-optimisation",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "opt_1234567890abcdef12345678",
+        "idempotencyKey": "exp-assign-1",
+        "topic": "experiment.assigned.v1",
+        "key": "exp-1",
+        "aggregateId": "exp-1",
+        "correlationId": "exp-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:18:00.000Z",
+        "payload": { "experimentId": "exp-1", "variant": "treatment" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "experiment-concluded-legacy-schema-v1",
+      "producer": "daily-ev-news-agent/self-optimisation",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "opt_abcdef1234567890abcdef12",
+        "idempotencyKey": "exp-conclude-1",
+        "topic": "experiment.concluded.v1",
+        "key": "exp-1",
+        "aggregateId": "exp-1",
+        "correlationId": "exp-1",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:19:00.000Z",
+        "payload": { "experimentId": "exp-1", "winner": "treatment" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-command-dispatched-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_cmd_1",
+        "idempotencyKey": "sched_cmd_1",
+        "topic": "scheduler.command.dispatched",
+        "key": "daily_pipeline",
+        "aggregateId": "daily_pipeline",
+        "correlationId": "cmd-sched-1",
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:20:00.000Z",
+        "payload": { "commandTopic": "scheduler.job.run.requested", "jobId": "daily_pipeline" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-completed-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_done_1",
+        "idempotencyKey": "sched_done_1",
+        "topic": "scheduler.job.completed",
+        "key": "daily_pipeline",
+        "aggregateId": "daily_pipeline",
+        "correlationId": "cmd-sched-1",
+        "version": 1,
+        "offset": 2,
+        "occurredAt": "2026-12-30T10:21:00.000Z",
+        "payload": { "skipped": false, "durationMs": 420 }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-skipped-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_skip_1",
+        "idempotencyKey": "sched_skip_1",
+        "topic": "scheduler.job.skipped",
+        "key": "cpo_sources_hourly",
+        "aggregateId": "cpo_sources_hourly",
+        "correlationId": "cmd-sched-2",
+        "version": 1,
+        "offset": 3,
+        "occurredAt": "2026-12-30T10:22:00.000Z",
+        "payload": { "skipped": true, "reason": "no_enabled_sources" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    },
+    {
+      "id": "scheduler-job-failed-legacy-schema-v1",
+      "producer": "scheduler",
+      "expectedLegacySemantics": "schema_version",
+      "legacyEnvelope": {
+        "eventId": "sched_fail_1",
+        "idempotencyKey": "sched_fail_1",
+        "topic": "scheduler.job.failed",
+        "key": "news_sources_poll",
+        "aggregateId": "news_sources_poll",
+        "correlationId": "cmd-sched-3",
+        "version": 1,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:23:00.000Z",
+        "payload": { "error": "upstream_timeout" }
+      },
+      "expected": {
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "overlapLegacyVersion": 1,
+        "translatedFromLegacy": true
+      }
+    }
+  ],
+  "negativeRejectionCases": [
+    {
+      "id": "catalog-conflicting-legacy-and-aggregate-version",
+      "mode": "overlap",
+      "expectedErrorCode": "AMBIGUOUS_LEGACY_VERSION",
+      "input": {
+        "eventId": "cat_conflict_1",
+        "idempotencyKey": "catalog:cat_conflict_1",
+        "topic": "catalog.product.changed",
+        "key": "prod-ev-100",
+        "aggregateId": "prod-ev-100",
+        "correlationId": "cat_conflict_1",
+        "schemaVersion": 1,
+        "aggregateVersion": 4,
+        "version": 9,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:20:00.000Z",
+        "payload": { "productId": "prod-ev-100" }
+      }
+    },
+    {
+      "id": "ingestion-conflicting-legacy-and-schema-version",
+      "mode": "overlap",
+      "expectedErrorCode": "AMBIGUOUS_LEGACY_VERSION",
+      "input": {
+        "eventId": "ing_conflict_1",
+        "idempotencyKey": "ing_conflict_1",
+        "topic": "news.raw.ingested",
+        "key": "src-1",
+        "aggregateId": "raw-1",
+        "correlationId": "run-1",
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "version": 2,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:21:00.000Z",
+        "payload": { "runId": "run-1" }
+      }
+    },
+    {
+      "id": "catalog-missing-required-aggregate-version",
+      "mode": "overlap",
+      "expectedErrorCode": "INVALID_AGGREGATE_VERSION",
+      "input": {
+        "eventId": "cat_missing_agg_1",
+        "idempotencyKey": "catalog:cat_missing_agg_1",
+        "topic": "catalog.product.changed",
+        "key": "prod-ev-100",
+        "aggregateId": "prod-ev-100",
+        "correlationId": "cat_missing_agg_1",
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:22:00.000Z",
+        "payload": { "productId": "prod-ev-100" }
+      }
+    },
+    {
+      "id": "unsupported-schema-version-99",
+      "mode": "overlap",
+      "expectedErrorCode": "INVALID_SCHEMA_VERSION",
+      "input": {
+        "eventId": "ing_bad_schema_99",
+        "idempotencyKey": "ing_bad_schema_99",
+        "topic": "news.raw.ingested",
+        "key": "src-1",
+        "aggregateId": "raw-1",
+        "correlationId": "run-1",
+        "schemaVersion": 99,
+        "aggregateVersion": null,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:23:00.000Z",
+        "payload": { "runId": "run-1" }
+      }
+    },
+    {
+      "id": "unregistered-topic-legacy-envelope-cannot-guess-semantics",
+      "mode": "overlap",
+      "expectedErrorCode": "UNKNOWN_EVENT_TOPIC",
+      "input": {
+        "eventId": "unk_evt_1",
+        "idempotencyKey": "unk_evt_1",
+        "topic": "unregistered.external.event.v1",
+        "key": "k-1",
+        "aggregateId": "agg-1",
+        "correlationId": "corr-1",
+        "version": 3,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:24:00.000Z",
+        "payload": { "hello": "world" }
+      }
+    },
+    {
+      "id": "legacy-only-envelope-rejected-in-strict-mode",
+      "mode": "strict",
+      "expectedErrorCode": "LEGACY_VERSION_DEPRECATED",
+      "input": {
+        "eventId": "cat_legacy_strict_1",
+        "idempotencyKey": "catalog:cat_legacy_strict_1",
+        "topic": "catalog.product.changed",
+        "key": "prod-ev-100",
+        "aggregateId": "prod-ev-100",
+        "correlationId": "cat_legacy_strict_1",
+        "version": 4,
+        "offset": 4,
+        "occurredAt": "2026-12-30T10:25:00.000Z",
+        "payload": { "productId": "prod-ev-100" }
+      }
+    },
+    {
+      "id": "deprecated-version-alias-rejected-in-strict-mode",
+      "mode": "strict",
+      "expectedErrorCode": "LEGACY_VERSION_DEPRECATED",
+      "input": {
+        "eventId": "ing_overlap_strict_1",
+        "idempotencyKey": "ing_overlap_strict_1",
+        "topic": "news.raw.ingested",
+        "key": "src-1",
+        "aggregateId": "raw-1",
+        "correlationId": "run-1",
+        "schemaVersion": 1,
+        "aggregateVersion": null,
+        "version": 1,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:26:00.000Z",
+        "payload": { "runId": "run-1" }
+      }
+    },
+    {
+      "id": "negative-aggregate-version-rejected",
+      "mode": "overlap",
+      "expectedErrorCode": "INVALID_AGGREGATE_VERSION",
+      "input": {
+        "eventId": "cat_neg_agg_1",
+        "idempotencyKey": "catalog:cat_neg_agg_1",
+        "topic": "catalog.product.changed",
+        "key": "prod-ev-100",
+        "aggregateId": "prod-ev-100",
+        "correlationId": "cat_neg_agg_1",
+        "schemaVersion": 1,
+        "aggregateVersion": 0,
+        "offset": 1,
+        "occurredAt": "2026-12-30T10:27:00.000Z",
+        "payload": { "productId": "prod-ev-100" }
+      }
+    }
+  ]
+}

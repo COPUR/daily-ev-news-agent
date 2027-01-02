@@ -63,6 +63,8 @@ export type SchedulerEventEnvelope = {
   commandId: string;
   jobId: SchedulerJobId;
   trigger: SchedulerRunTrigger;
+  schemaVersion: number;
+  aggregateVersion: number | null;
   at: string;
   payload: Record<string, unknown>;
 };
@@ -105,6 +107,8 @@ async function publishSchedulerEvent(
     commandId: input.commandId,
     jobId: input.jobId,
     trigger: input.trigger,
+    schemaVersion: 1,
+    aggregateVersion: null,
     at: new Date().toISOString(),
     payload: input.payload,
   };

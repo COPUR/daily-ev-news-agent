@@ -46,6 +46,8 @@ export interface ShortsEventOutboxModelPort {
       key: string;
       aggregateId: string;
       correlationId: string;
+      schemaVersion: number;
+      aggregateVersion: number | null;
       version: number;
       offset: number;
       occurredAt: Date;
@@ -118,6 +120,8 @@ export class MongoShortsOutboxStore implements ShortsOutboxPort {
           key: event.key,
           aggregateId: event.aggregateId,
           correlationId: event.correlationId,
+          schemaVersion: event.schemaVersion,
+          aggregateVersion: event.aggregateVersion,
           version: event.version,
           offset: event.offset,
           occurredAt: new Date(event.occurredAt),

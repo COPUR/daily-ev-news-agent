@@ -12,8 +12,18 @@ export interface EngineEventEnvelope<TPayload> extends CanonicalEventEnvelope<TP
 export interface EnginePublishOptions {
   aggregateId?: string;
   correlationId?: string;
+  schemaVersion?: number;
+  aggregateVersion?: number | null;
+  /** @deprecated Overlap-period alias; prefer schemaVersion and aggregateVersion. */
   version?: number;
 }
+
+export type EngineEventEnvelopeInput<TPayload> =
+  | EngineEventEnvelope<TPayload>
+  | (Omit<EngineEventEnvelope<TPayload>, "schemaVersion" | "aggregateVersion"> & {
+      schemaVersion?: number;
+      aggregateVersion?: number | null;
+    });
 
 export interface EngineSubscriptionIdempotencyOptions {
   enabled?: boolean;
@@ -133,7 +143,8 @@ export class InMemoryKafkaLikeEventBus {
       offset,
       aggregateId: options?.aggregateId ?? key,
       correlationId: options?.correlationId ?? key,
-      version: options?.version,
+      schemaVersion: options?.schemaVersion ?? options?.version ?? 1,
+      aggregateVersion: options?.aggregateVersion ?? null,
       eventIdPrefix: "cpo_evt_",
     });
 
@@ -142,7 +153,7 @@ export class InMemoryKafkaLikeEventBus {
     return envelope;
   }
 
-  async publishEnvelope<TPayload>(envelopeRaw: EngineEventEnvelope<TPayload>): Promise<EngineEventEnvelope<TPayload>> {
+  async publishEnvelope<TPayload>(envelopeRaw: EngineEventEnvelopeInput<TPayload>): Promise<EngineEventEnvelope<TPayload>> {
     const topic = normalizeText(envelopeRaw.topic);
     if (!topic) {
       throw new Error("topic is required.");
@@ -155,6 +166,8 @@ export class InMemoryKafkaLikeEventBus {
       offset: normalizePositiveInt(envelopeRaw.offset, 1, 1, Number.MAX_SAFE_INTEGER),
       aggregateId: normalizeText(envelopeRaw.aggregateId) || key,
       correlationId: normalizeText(envelopeRaw.correlationId) || normalizeText(envelopeRaw.aggregateId) || key,
+      schemaVersion: envelopeRaw.schemaVersion,
+      aggregateVersion: envelopeRaw.aggregateVersion,
       version: envelopeRaw.version,
       occurredAt: envelopeRaw.occurredAt,
       eventId: normalizeText(envelopeRaw.eventId || envelopeRaw.id),

@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { env } from "../../config/env.js";
+import {
+  EventEnvelopeContractError,
+  translateLegacyEventEnvelope,
+} from "../eventing/contractRegistry.js";
 import type { ScraperImprovementProposal } from "./application.js";
 import {
   SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC,
@@ -57,6 +61,10 @@ export interface RestrictedImplementationRequestedEvent {
   key: string;
   aggregateId: string;
   correlationId: string;
+  schemaVersion?: number;
+  aggregateVersion?: number | null;
+  /** @deprecated Overlap-period legacy alias; validated against explicit schemaVersion/aggregateVersion. */
+  version?: number;
   occurredAt: string;
   payload: ScraperImprovementImplementationRequestedPayload;
 }
@@ -319,6 +327,21 @@ export class RestrictedImplementationConsumer {
       }
       if (!event || event.topic !== SCRAPER_IMPROVEMENT_IMPLEMENTATION_REQUESTED_TOPIC) {
         throw new RestrictedImplementationError(400, "invalid_implementation_event", "Unexpected topic");
+      }
+      if (
+        env.EVENT_ENVELOPE_VERSION_MODE === "strict"
+        || event.schemaVersion !== undefined
+        || event.aggregateVersion !== undefined
+        || event.version !== undefined
+      ) {
+        try {
+          translateLegacyEventEnvelope(event, { mode: env.EVENT_ENVELOPE_VERSION_MODE });
+        } catch (error) {
+          const message = error instanceof EventEnvelopeContractError
+            ? `${error.code}: ${error.message}`
+            : "Invalid event envelope version metadata";
+          throw new RestrictedImplementationError(400, "invalid_implementation_event", message);
+        }
       }
       const idempotencyKey = assertSafeText(event.idempotencyKey, "idempotencyKey", 200);
       const proposalId = assertSafeText(event.payload?.proposalId, "proposalId", 128);

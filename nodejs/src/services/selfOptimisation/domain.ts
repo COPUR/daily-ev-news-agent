@@ -282,6 +282,8 @@ export function buildSelfOptimisationOutboxEvent(args: {
     idempotencyKey: args.idempotencyKey,
     eventId,
     eventIdPrefix: "opt_",
+    schemaVersion: 1,
+    aggregateVersion: null,
     offset: args.offset,
     occurredAt,
     payload: args.payload,

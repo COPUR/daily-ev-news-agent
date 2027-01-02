@@ -8,7 +8,7 @@ This folder contains accepted architecture decisions for DDD/EDA extraction phas
 
 | ADR | Phase | Status | Title |
 |---|---|---|---|
-| [ADR-0001](ADR-0001-ph0-event-envelope-observability.md) | PH-0 | Accepted | Canonical Event Envelope and Baseline Observability |
+| [ADR-0001](ADR-0001-ph0-event-envelope-observability.md) | PH-0 | Accepted (Amended: PLAT-011) | Canonical Event Envelope (`schemaVersion`/`aggregateVersion`) and Baseline Observability |
 | [ADR-0002](ADR-0002-ph1-api-router-decomposition.md) | PH-1 | Accepted | API Router Decomposition and Thin Controllers |
 | [ADR-0003](ADR-0003-ph2-ingestion-application-boundary.md) | PH-2 | Accepted | Ingestion Application Boundary and Connector Ports |
 | [ADR-0004](ADR-0004-ph3-content-service-boundary.md) | PH-3 | Accepted | Content Service Boundary and Transition Invariants |

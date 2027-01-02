@@ -185,7 +185,9 @@ const DedupRunEventSchema = new Schema(
     topic: { type: String, required: true },
     aggregateId: { type: String, required: true },
     correlationId: { type: String, required: true },
-    version: { type: Number, required: true },
+    schemaVersion: { type: Number, required: true, default: 1, min: 1 },
+    aggregateVersion: { type: Number, default: null, min: 1 },
+    version: { type: Number, required: true, default: 1, min: 1 },
     payload: { type: Schema.Types.Mixed, default: {} },
     occurredAt: { type: Date, required: true },
   },
@@ -887,7 +889,9 @@ const EventOutboxSchema = new Schema(
     key: { type: String, required: true },
     aggregateId: { type: String, required: true },
     correlationId: { type: String, required: true },
-    version: { type: Number, required: true, min: 1 },
+    schemaVersion: { type: Number, required: true, default: 1, min: 1 },
+    aggregateVersion: { type: Number, default: null, min: 1 },
+    version: { type: Number, required: true, default: 1, min: 1 },
     offset: { type: Number, required: true, min: 1 },
     occurredAt: { type: Date, required: true },
     publishedAt: { type: Date, required: true },
@@ -909,6 +913,7 @@ EventOutboxSchema.index({ status: 1, nextAttemptAt: 1, createdAt: 1, eventId: 1 
 EventOutboxSchema.index({ status: 1, createdAt: 1 });
 EventOutboxSchema.index({ claimedAt: 1 }, { partialFilterExpression: { status: "processing" } });
 EventOutboxSchema.index({ aggregateId: 1, version: 1 });
+EventOutboxSchema.index({ aggregateId: 1, aggregateVersion: 1 });
 
 const ShortsPublishReceiptSchema = new Schema(
   {

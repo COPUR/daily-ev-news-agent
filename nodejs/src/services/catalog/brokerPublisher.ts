@@ -1,4 +1,6 @@
-import { createCanonicalEventEnvelope } from "../eventing/envelope.js";
+import { env } from "../../config/env.js";
+import { EventEnvelopeContractError } from "../eventing/contractRegistry.js";
+import { createCanonicalEventEnvelope, serializeEnvelopeForWire } from "../eventing/envelope.js";
 import {
   getEventBrokerPublisherForTopic,
   type EventBrokerPublisher,
@@ -6,6 +8,8 @@ import {
 } from "../eventing/broker.js";
 import type { CatalogEventPublisherPort } from "./ports.js";
 import type { CatalogBrokerOutboxEvent } from "./types.js";
+
+const CATALOG_EVENT_SCHEMA_VERSION = 1;
 
 export type CatalogBrokerResolver = (topic: string) => {
   publisher: EventBrokerPublisher;
@@ -19,6 +23,13 @@ export class CatalogEventBrokerPublisher implements CatalogEventPublisherPort {
   constructor(private readonly resolveBroker: CatalogBrokerResolver = getEventBrokerPublisherForTopic) {}
 
   async publish(event: CatalogBrokerOutboxEvent): Promise<void> {
+    if (!Number.isInteger(event.aggregateVersion) || event.aggregateVersion < 1) {
+      throw new EventEnvelopeContractError(
+        "INVALID_AGGREGATE_VERSION",
+        `Catalog broker event "${event.id}" requires a positive integer aggregateVersion >= 1.`,
+        { eventId: event.id, topic: event.eventType, aggregateVersion: event.aggregateVersion },
+      );
+    }
     const { publisher, decision } = this.resolveBroker(event.eventType);
     await publisher.connect();
     const envelope = createCanonicalEventEnvelope({
@@ -28,24 +39,23 @@ export class CatalogEventBrokerPublisher implements CatalogEventPublisherPort {
       key: event.aggregateId,
       aggregateId: event.aggregateId,
       correlationId: event.id,
-      version: event.aggregateVersion,
+      schemaVersion: CATALOG_EVENT_SCHEMA_VERSION,
+      aggregateVersion: event.aggregateVersion,
       offset: event.aggregateVersion,
       occurredAt: event.occurredAt,
       payload: event.payload,
     });
+    const wire = serializeEnvelopeForWire(envelope, {
+      mode: env.EVENT_ENVELOPE_VERSION_MODE,
+      extraHeaders: {
+        routingProvider: decision.selectedProvider,
+      },
+    });
     await publisher.publish({
       topic: envelope.topic,
       key: envelope.key,
-      payload: envelope,
-      headers: {
-        eventId: envelope.eventId,
-        idempotencyKey: envelope.idempotencyKey,
-        aggregateId: envelope.aggregateId,
-        aggregateVersion: String(envelope.version),
-        correlationId: envelope.correlationId,
-        occurredAt: envelope.occurredAt,
-        routingProvider: decision.selectedProvider,
-      },
+      payload: wire.payload,
+      headers: wire.headers,
     });
   }
 

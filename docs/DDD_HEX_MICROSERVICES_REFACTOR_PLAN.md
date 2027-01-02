@@ -99,14 +99,21 @@ enforced target, not a statement that every route already conforms.
 
 ## Event-driven integration
 
-The legacy Node envelope carries `eventId`, `idempotencyKey`, `topic`, `key`,
-`aggregateId`, `correlationId`, `version`, `offset`, `occurredAt`, and a validated
-payload. Its `version` meaning is producer-specific today: ingestion producers use
-it as a contract/schema version, while catalog producers use it as an aggregate
-version. Consumers must interpret it through the producer/topic contract rather
-than assume one universal meaning. `PLAT-011` requires an ADR-0001 amendment,
-explicit `schemaVersion` and `aggregateVersion` fields, compatibility fixtures,
-and an overlap/deprecation path before admitting new external consumers.
+The canonical Node envelope (amended by [ADR-0001](architecture/adr/ADR-0001-ph0-event-envelope-observability.md)
+and `PLAT-011`) carries `eventId`, `idempotencyKey`, `topic`, `key`,
+`aggregateId`, `correlationId`, explicit `schemaVersion`, explicit
+`aggregateVersion` (`integer >= 1 | null`), `offset`, `occurredAt`, and a
+validated payload. During the `EVENT_ENVELOPE_VERSION_MODE=overlap` deprecation
+window, producers retain the deprecated `version` alias matching each topic's
+legacy semantics while `nodejs/src/services/eventing/contractRegistry.ts`
+translates legacy v1 envelopes deterministically without confusing schema and
+aggregate versions (`catalog.product.changed` maps legacy `version` to
+`aggregateVersion` with `schemaVersion: 1`; ingestion, content, dedup, CPO,
+operations, scraper-improvement, shorts, engagement, and self-optimisation
+topics map legacy `version` to `schemaVersion` with `aggregateVersion: null`).
+Switching to `EVENT_ENVELOPE_VERSION_MODE=strict` omits legacy `version` on the
+wire and rejects legacy-only envelopes fail closed; new external consumers must
+pass `assertExternalConsumerAdmission()` with explicit version support.
 
 A domain event is an internal fact; the owning application
 service translates selected facts into public integration events. When an event
