@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
@@ -91,5 +92,74 @@ describe("Repository anonymity, hygiene guardrails, and DEN-100 step parity", ()
     };
     expect(pkg.overrides?.ws).toMatch(/^\^?8\.23\.[4-9]|^\^?8\.(?:2[4-9]|[3-9]\d)|^\^?9\./);
     expect(pkg.overrides?.glob).toMatch(/^\^?15\.0\.(?:2[1-9]|[3-9]\d)|^\^?15\.[1-9]/);
+  });
+
+  it("exports scanContent in scripts/check_repo_hygiene.mjs to catch personal-identity, home-path, and email leaks without false positives", async () => {
+    const hygieneUrl = pathToFileURL(path.join(repoRoot, "scripts", "check_repo_hygiene.mjs")).href;
+    const mod = (await import(hygieneUrl)) as {
+      scanContent?: (relPath: string, content: string) => Array<{ rule: string; file: string; line: number }>;
+    };
+    expect(typeof mod.scanContent).toBe("function");
+
+    const givenName = String.fromCharCode(65, 108, 105);
+    const surname = String.fromCharCode(199, 111, 112, 117, 114);
+    expect(mod.scanContent!("docs/test-doc.md", `Approved by ${givenName} ${surname}\n`).map((f) => f.rule)).toContain(
+      "anonymity.personal_identity_literal",
+    );
+    expect(
+      mod.scanContent!("nodejs/tests/features/den/sample.feature", `Given ${givenName} authorizes publish\n`).map((f) => f.rule),
+    ).toContain("anonymity.personal_identity_literal");
+    const syntheticHomePath = ["", "Users", "devuser", "work"].join("/");
+    const syntheticExternalEmail = ["user", "corp-mail.invalid"].join("@");
+    expect(
+      mod.scanContent!("nodejs/tests/features/den/sample.feature", `Given path ${syntheticHomePath}\n`).map((f) => f.rule),
+    ).toContain("anonymity.absolute_user_home_path");
+    expect(
+      mod.scanContent!("nodejs/tests/features/den/sample.feature", `Given mail ${syntheticExternalEmail}\n`).map((f) => f.rule),
+    ).toContain("anonymity.external_email_literal");
+
+    // Benign organization slugs, runner labels, and Turkish word infixes must not trigger false positives
+    expect(
+      mod.scanContent!(
+        "docs/sample.md",
+        "COPUR/daily-ev-news-agent runs on copur-free; Maliyet analizi kalite ve faaliyet raporu.\n",
+      ),
+    ).toEqual([]);
+  });
+
+  it("replaces personal-name test actor fixtures across non-guardrail unit tests and acceptance steps", () => {
+    const cleanedTestFiles = [
+      "nodejs/tests/acceptance/steps/den_118_transactional_shorts_outbox.steps.ts",
+      "nodejs/tests/acceptance/steps/den_22_restricted_implementation_consumer.steps.ts",
+      "nodejs/tests/acceptance/steps/den_59_ai_video_shorts_publishers.steps.ts",
+      "nodejs/tests/acceptance/steps/den_61_self_optimisation_loop.steps.ts",
+      "nodejs/tests/acceptance/steps/den_70_cherry_pick_x_thread.steps.ts",
+      "nodejs/tests/acceptance/steps/den_72_autonomous_comment_replies.steps.ts",
+      "nodejs/tests/acceptance/steps/den_80_seven_stage_dry_run_journey.steps.ts",
+      "nodejs/tests/den100XPublisher.test.ts",
+      "nodejs/tests/den118TransactionalShortsOutbox.test.ts",
+      "nodejs/tests/den119ShortsRenditionBridge.test.ts",
+      "nodejs/tests/den22RestrictedImplementationConsumer.test.ts",
+      "nodejs/tests/den59AiVideoShortsPublishers.test.ts",
+      "nodejs/tests/den61SelfOptimisationLoop.test.ts",
+      "nodejs/tests/den70CherryPickXThread.test.ts",
+      "nodejs/tests/den72AutonomousCommentReplies.test.ts",
+      "nodejs/tests/den80SevenStageDryRunJourney.test.ts",
+      "nodejs/tests/localAuthAndTwelveFactor.test.ts",
+      "nodejs/tests/routesComprehensiveCoverage.test.ts",
+      "nodejs/tests/simpleWebAuthnAdapter.test.ts",
+      "nodejs/tests/sourcesAuthBola.test.ts",
+      "nodejs/tests/xDryRunPublisher.test.ts",
+    ];
+    const leaks: string[] = [];
+    for (const relPath of cleanedTestFiles) {
+      const lines = fs.readFileSync(path.join(repoRoot, relPath), "utf8").split(/\r?\n/);
+      lines.forEach((line, index) => {
+        if (PERSONAL_GIVEN_NAME_RE.test(line) || PERSONAL_SURNAME_RE.test(line)) {
+          leaks.push(`${relPath}:${index + 1}`);
+        }
+      });
+    }
+    expect(leaks).toEqual([]);
   });
 });

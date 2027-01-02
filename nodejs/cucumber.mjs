@@ -29,6 +29,7 @@ export default {
     "tests/acceptance/steps/den_71_subdomain_weights_learning_loop.steps.ts",
     "tests/acceptance/steps/den_72_autonomous_comment_replies.steps.ts",
     "tests/acceptance/steps/den_164_ci_runner_visibility.steps.ts",
+    "tests/acceptance/steps/den_206_anonymity_hygiene_guard.steps.ts",
   ],
   format: [
     "progress",
