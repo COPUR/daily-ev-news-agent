@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NODE_DIR = path.join(ROOT, "nodejs");
 const PACKAGE_JSON_PATH = path.join(NODE_DIR, "package.json");
+const PACKAGE_LOCK_PATH = path.join(NODE_DIR, "package-lock.json");
 const GUARDRAIL_PATH = path.join(NODE_DIR, "config", "dependency-guardrails.json");
 const DEFAULT_INVENTORY_PATH = path.join(NODE_DIR, "config", "dependency-inventory.json");
 
@@ -100,6 +101,61 @@ function collectUsedPackages() {
 
 function sorted(values) {
   return [...new Set(values)].sort((a, b) => a.localeCompare(b));
+}
+
+function parseSemverTuple(raw) {
+  const cleaned = normalizeText(raw).replace(/^[\^~>=<\s]+/, "");
+  const match = cleaned.match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isAtLeastSemver(actual, minimum) {
+  const a = parseSemverTuple(actual);
+  const m = parseSemverTuple(minimum);
+  if (!a || !m) return false;
+  if (a[0] !== m[0]) return a[0] > m[0];
+  if (a[1] !== m[1]) return a[1] > m[1];
+  return a[2] >= m[2];
+}
+
+export function evaluateLockfileMinimumVersions(overrides, lockPackages, minimumVersions) {
+  const errors = [];
+  const checked = {};
+  const overrideMap = overrides && typeof overrides === "object" ? overrides : {};
+  const packageMap = lockPackages && typeof lockPackages === "object" ? lockPackages : {};
+  const floorMap = minimumVersions && typeof minimumVersions === "object" ? minimumVersions : {};
+
+  for (const [pkg, minimum] of Object.entries(floorMap)) {
+    const declaredOverride = typeof overrideMap[pkg] === "string" ? normalizeText(overrideMap[pkg]) : null;
+    if (!declaredOverride) {
+      errors.push(`Minimum override floor missing from package.json overrides: ${pkg} >= ${minimum}`);
+    } else if (!isAtLeastSemver(declaredOverride, minimum)) {
+      errors.push(`package.json override ${pkg}@${declaredOverride} is below minimum patched version ${minimum}`);
+    }
+
+    const resolvedVersions = [];
+    for (const [key, entry] of Object.entries(packageMap)) {
+      if (key !== `node_modules/${pkg}` && !key.endsWith(`/node_modules/${pkg}`)) continue;
+      const version = normalizeText(entry?.version);
+      if (!version) continue;
+      resolvedVersions.push(version);
+      if (!isAtLeastSemver(version, minimum)) {
+        errors.push(`Lockfile entry ${key}@${version} is below minimum patched version ${minimum}`);
+      }
+    }
+
+    if (resolvedVersions.length === 0) {
+      errors.push(`Lockfile entry missing for minimum-version guarded package ${pkg} (>= ${minimum})`);
+    }
+    checked[pkg] = {
+      override: declaredOverride,
+      minimum,
+      resolvedVersions: sorted(resolvedVersions),
+    };
+  }
+
+  return { errors, checked };
 }
 
 function normalizeInventoryEntries(rawEntries) {
@@ -229,6 +285,23 @@ function runChecks() {
     }
   }
 
+  const minimumOverrideVersions = guardrails.minimumOverrideVersions || {};
+  let minimumOverrideAudit = {};
+  if (Object.keys(minimumOverrideVersions).length > 0) {
+    if (!fs.existsSync(PACKAGE_LOCK_PATH)) {
+      errors.push(`Missing lockfile for minimum override verification: ${path.relative(ROOT, PACKAGE_LOCK_PATH)}`);
+    } else {
+      const lockfile = readJson(PACKAGE_LOCK_PATH);
+      const overrideEvaluation = evaluateLockfileMinimumVersions(
+        pkg.overrides || {},
+        lockfile.packages || {},
+        minimumOverrideVersions,
+      );
+      errors.push(...overrideEvaluation.errors);
+      minimumOverrideAudit = overrideEvaluation.checked;
+    }
+  }
+
   const summary = {
     scannedDirectories: SOURCE_SCAN_DIRS.map((dir) => path.relative(ROOT, dir)),
     inventoryPath: path.relative(ROOT, inventoryPath || DEFAULT_INVENTORY_PATH),
@@ -261,6 +334,7 @@ function runChecks() {
     unusedRuntimeDependencies: sorted(
       dependencies.filter((name) => !runtimeUnusedAllowlist.has(name) && !usedPackages.has(name)),
     ),
+    minimumOverrideAudit,
   };
 
   return { errors, summary };
