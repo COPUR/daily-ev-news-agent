@@ -9,7 +9,7 @@ import type { DenAcceptanceWorld } from "../support/world.js";
 import { NEWS_SOURCE_CATALOG } from "../../../src/services/newsSources/catalog.js";
 import { classifyTopic } from "../../../src/services/extraction.js";
 import * as taxonomy from "../../../src/services/taxonomy.js";
-import { sendError } from "../../../src/routes/http.js";
+import { createSourcesRouter } from "../../../src/routes/sources.js";
 import {
   SIGNAL_CALIBRATION_BASELINE_OVERRIDES,
   canonicalizeSourceConfigWithSignalCalibration,
@@ -21,6 +21,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE_PATH = path.resolve(__dirname, "..", "..", "fixtures", "signals", "calibrationFixtures.v1.json");
+const EXISTING_SOURCE_ID = "64b000000000000000000001";
 
 type Den13WorldState = {
   fixtures: SignalCalibrationFixtureSet | null;
@@ -29,7 +30,8 @@ type Den13WorldState = {
   invalidInputs: Array<{ label: string; config: unknown }>;
   mutableSourceRegistry: Map<string, Record<string, unknown>>;
   rejectionErrors: Array<{ label: string; code: string; message: string }>;
-  httpRejectionStatuses: Array<{ label: string; status: number; code: string | null }>;
+  httpRejectionStatuses: Array<{ label: string; route: string; status: number; code: string | null }>;
+  dbWriteCount: number;
   idempotentCatalogSnapshotBefore: string;
   idempotentFirstRun: { report: SignalCalibrationEvaluationReport; calibratedConfigs: Record<string, unknown> } | null;
   idempotentSecondRun: { report: SignalCalibrationEvaluationReport; calibratedConfigs: Record<string, unknown> } | null;
@@ -49,6 +51,7 @@ function getState(world: DenAcceptanceWorld): Den13WorldState {
     mutableSourceRegistry: new Map(),
     rejectionErrors: [],
     httpRejectionStatuses: [],
+    dbWriteCount: 0,
     idempotentCatalogSnapshotBefore: "",
     idempotentFirstRun: null,
     idempotentSecondRun: null,
@@ -177,23 +180,51 @@ Given(
     ];
     state.rejectionErrors = [];
     state.httpRejectionStatuses = [];
+    state.dbWriteCount = 0;
   },
 );
 
 When("source signal calibration and source mutation routes validate those payloads", async function () {
   const state = getState(this as DenAcceptanceWorld);
 
+  // Mount the real createSourcesRouter with an in-memory SourceModel port adapter
+  const inMemorySourceModel = {
+    exists: async () => null,
+    create: async (doc: Record<string, unknown>) => {
+      state.dbWriteCount += 1;
+      state.mutableSourceRegistry.set(String(doc.name), doc.config as Record<string, unknown>);
+      return { toObject: () => ({ _id: EXISTING_SOURCE_ID, ...doc }) };
+    },
+    findById: () => ({
+      lean: async () => ({
+        _id: EXISTING_SOURCE_ID,
+        name: "NotATeslaApp",
+        sourceType: "rss",
+        enabled: true,
+        priority: 100,
+        pollingMinutes: 180,
+        tags: ["Tesla", "FSD"],
+        config: state.mutableSourceRegistry.get("NotATeslaApp") ?? {},
+        auth: null,
+      }),
+    }),
+    findOneAndUpdate: (_filter: unknown, update: { $set: { config: Record<string, unknown> } }) => ({
+      lean: async () => {
+        state.dbWriteCount += 1;
+        state.mutableSourceRegistry.set("NotATeslaApp", update.$set.config);
+        return { _id: EXISTING_SOURCE_ID, name: "NotATeslaApp", sourceType: "rss", config: update.$set.config };
+      },
+    }),
+  };
+
   const app = express();
   app.use(express.json());
-  app.post("/sources", (req, res) => {
-    try {
-      const canonical = canonicalizeSourceConfigWithSignalCalibration(req.body?.config);
-      state.mutableSourceRegistry.set("NotATeslaApp", canonical);
-      res.status(200).json({ config: canonical });
-    } catch (error) {
-      sendError(res, error);
-    }
-  });
+  app.use(
+    createSourcesRouter({
+      sourceModel: inMemorySourceModel as any,
+      authorizeSourceMutation: async () => undefined,
+    }),
+  );
 
   for (const item of state.invalidInputs) {
     try {
@@ -208,13 +239,34 @@ When("source signal calibration and source mutation routes validate those payloa
       });
     }
 
-    const response = await request(app)
+    const createRes = await request(app)
       .post("/sources")
-      .send({ name: "NotATeslaApp", sourceType: "rss", config: item.config });
+      .send({ name: `Invalid-${item.label}`, sourceType: "rss", config: item.config });
     state.httpRejectionStatuses.push({
       label: item.label,
-      status: response.status,
-      code: response.body?.code ?? null,
+      route: "POST /sources",
+      status: createRes.status,
+      code: createRes.body?.code ?? null,
+    });
+
+    const updateRes = await request(app)
+      .put(`/sources/${EXISTING_SOURCE_ID}`)
+      .send({ config: item.config });
+    state.httpRejectionStatuses.push({
+      label: item.label,
+      route: "PUT /sources/:sourceId",
+      status: updateRes.status,
+      code: updateRes.body?.code ?? null,
+    });
+
+    const previewRes = await request(app)
+      .post("/sources/test-scrape")
+      .send({ sourceType: "rss", config: item.config });
+    state.httpRejectionStatuses.push({
+      label: item.label,
+      route: "POST /sources/test-scrape",
+      status: previewRes.status,
+      code: previewRes.body?.code ?? null,
     });
   }
 });
@@ -228,16 +280,17 @@ Then("every invalid payload fails closed with an explicit calibration error code
   assert.ok(codes.includes("CONFLICTING_SIGNAL_KEYWORDS"));
   assert.ok(codes.includes("INVALID_SIGNAL_CONFIG"));
 
-  assert.equal(state.httpRejectionStatuses.length, state.invalidInputs.length);
+  assert.equal(state.httpRejectionStatuses.length, state.invalidInputs.length * 3);
   for (const httpResult of state.httpRejectionStatuses) {
-    assert.equal(httpResult.status, 400, `Expected HTTP 400 for ${httpResult.label}`);
-    assert.ok(httpResult.code, `Expected explicit error code in HTTP 400 body for ${httpResult.label}`);
+    assert.equal(httpResult.status, 400, `Expected HTTP 400 on ${httpResult.route} for ${httpResult.label}`);
+    assert.ok(httpResult.code, `Expected explicit error code in HTTP 400 body on ${httpResult.route} for ${httpResult.label}`);
   }
 });
 
 Then("no partial source configuration is persisted to the registry", function () {
   const state = getState(this as DenAcceptanceWorld);
   const original = NEWS_SOURCE_CATALOG.find((s) => s.name === "NotATeslaApp")?.config;
+  assert.equal(state.dbWriteCount, 0);
   assert.deepEqual(state.mutableSourceRegistry.get("NotATeslaApp"), original);
 });
 

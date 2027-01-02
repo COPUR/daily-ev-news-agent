@@ -624,4 +624,68 @@ describe("DEN-13 [LOG-REL-002] source-specific signal thresholds and term-pack c
     vi.doUnmock("../src/infrastructure/mongodb/models.js");
     vi.resetModules();
   });
+
+  it("clamps unbounded runtime signal thresholds, delegates baseline scoring through taxonomy.ts, improves AV noun recall, and keeps k8s config parity", () => {
+    // Runtime parseSourceSignalConfig clamps excessive legacy DB minSignalScore to ceiling
+    const clampedDefault = parseSourceSignalConfig({ minSignalScore: 999, includeKeywords: "ev, EV" });
+    expect(clampedDefault.minSignalScore).toBe(SIGNAL_CALIBRATION_LIMITS.maxSignalScore);
+    expect(clampedDefault.includeKeywords).toEqual(["ev"]);
+
+    const clampedCustom = parseSourceSignalConfig({ minSignalScore: 18 }, { maxSignalScore: 10 });
+    expect(clampedCustom.minSignalScore).toBe(10);
+
+    // evaluate2026Signal supports single-source-of-truth packKeywordOverrides, tie-breaking, and payload types
+    const overridden = evaluate2026Signal(
+      {
+        title: "Custom benchmark headline",
+        summary: "Matches custom alpha and beta packs equally",
+        payload: { note: "extra-token-check" },
+      },
+      parseSourceSignalConfig({
+        termPacks: ["nvidia_rubin", "nvidia_alpamayo"],
+        minSignalScore: 1,
+      }),
+      {
+        packKeywordOverrides: {
+          nvidia_rubin: ["custom alpha", "!!!"],
+          nvidia_alpamayo: ["custom alpha"],
+        },
+      },
+    );
+    expect(overridden.accepted).toBe(true);
+    expect(overridden.packHits).toHaveLength(2);
+    // Alphabetical tie-breaker on equal matchCount chooses nvidia_alpamayo before nvidia_rubin
+    expect(overridden.trendPack).toBe("nvidia_alpamayo");
+
+    const stringPayloadEval = evaluate2026Signal(
+      {
+        title: "",
+        summary: null,
+        fullText: null,
+        payload: "NVIDIA Rubin architecture shipping",
+      },
+      parseSourceSignalConfig({ termPacks: ["nvidia_rubin"], minSignalScore: 1 }),
+    );
+    expect(stringPayloadEval.accepted).toBe(true);
+    expect(stringPayloadEval.trendPack).toBe("nvidia_rubin");
+
+    // Automotive autonomy nouns recall without false-positive AI-agent classification
+    expect(classifyTopic("Waabi deploys autonomous trucks on commercial highway corridors", null, null)).toBe(Topic.AV);
+    expect(classifyTopic("City launches autonomous shuttle loop near EV transit hub", null, null)).toBe(Topic.AV);
+    expect(classifyTopic("Autonomous coding agent finishes repository triage", null, null)).toBe(Topic.OTHER);
+
+    // Twelve-Factor deployment config parity across .env.example and Kubernetes ConfigMaps
+    const repoRoot = path.resolve(process.cwd(), "..");
+    for (const rel of [
+      ".env.example",
+      "nodejs/.env.example",
+      "deploy/k8s/config.env",
+      "deploy/k8s/configmap.yaml",
+      "k8s/base/config-map.yaml",
+    ]) {
+      const content = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+      expect(content, `${rel} must define DEN_SIGNAL_CALIBRATION_MAX_SCORE`).toContain("DEN_SIGNAL_CALIBRATION_MAX_SCORE");
+      expect(content, `${rel} must define DEN_SIGNAL_CALIBRATION_STRICT`).toContain("DEN_SIGNAL_CALIBRATION_STRICT");
+    }
+  });
 });
