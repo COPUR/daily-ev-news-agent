@@ -53,4 +53,23 @@ describe("findSensitivePaths", () => {
     expect(paths).toContain("$.nested.passwordHash");
     expect(paths).toContain("$.list[1]");
   });
+
+  it("keeps built-in 32+ char taxonomy trend pack identifiers unredacted while still catching base64 secrets", () => {
+    const config = {
+      termPacks: [
+        "tesla_supervised_vs_unsupervised_l4",
+        "nvidia_teacher_to_edge_distillation",
+        "openai_stateful_memory_compaction",
+        "general_cyber_physical_nervous_system",
+      ],
+    };
+    expect(findSensitivePaths(config)).toEqual([]);
+    expect(redactSensitive(config)).toEqual(config);
+
+    const leaked = {
+      termPacks: ["AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/=="],
+    };
+    expect(findSensitivePaths(leaked)).toEqual(["$.termPacks[0]"]);
+    expect(redactSensitive(leaked)).toEqual({ termPacks: ["[REDACTED]"] });
+  });
 });

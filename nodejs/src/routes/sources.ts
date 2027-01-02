@@ -8,7 +8,12 @@ import { fetchScrape } from "../services/connectors/scrape.js";
 import { fetchX } from "../services/connectors/x.js";
 import { fetchGrok } from "../services/connectors/grok.js";
 import { clusterCandidates } from "../services/dedup.js";
-import { evaluate2026Signal, listTrendPacks, parseSourceSignalConfig } from "../services/taxonomy.js";
+import {
+  SignalCalibrationError,
+  canonicalizeSourceConfigWithSignalCalibration,
+  validateAndCalibrateSourceSignalConfig,
+} from "../services/signalCalibration.js";
+import { evaluate2026Signal, listTrendPacks } from "../services/taxonomy.js";
 import { findSensitivePaths, redactSensitive } from "../utils/redact.js";
 import { computeSimhash, localEmbedding } from "../utils/text.js";
 import { normalizeUrl } from "../utils/url.js";
@@ -55,10 +60,18 @@ function assertNoSecretsInJson(value: unknown, label: string) {
   }
 }
 
-export function createSourcesRouter() {
+export interface SourcesRouterDeps {
+  sourceModel?: Pick<typeof SourceModel, "find" | "countDocuments" | "findById" | "exists" | "create" | "findOneAndUpdate" | "deleteOne">;
+  authorizeSourceMutation?: (request: any) => Promise<void>;
+}
+
+export function createSourcesRouter(deps?: SourcesRouterDeps) {
   const router = Router();
-  const authorizeSourceMutation = (request: Parameters<typeof router.use>[0] extends never ? never : any) =>
-    platformAdminService().authorizeSecretAdminAccess(request);
+  const sourceModel = deps?.sourceModel ?? SourceModel;
+  const authorizeSourceMutation =
+    deps?.authorizeSourceMutation
+    ?? ((request: Parameters<typeof router.use>[0] extends never ? never : any) =>
+      platformAdminService().authorizeSecretAdminAccess(request));
 
   router.post("/x/api-request", async (request, reply) => {
     try {
@@ -179,7 +192,7 @@ export function createSourcesRouter() {
       const body = (request.body || {}) as Record<string, unknown>;
       const sourceId = String(body.sourceId ?? "");
       const existing = mongoose.isValidObjectId(sourceId)
-        ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null
+        ? await sourceModel.findById(sourceId).lean() as Record<string, any> | null
         : null;
 
       const allowedSourceTypes = new Set(Object.values(SourceType));
@@ -191,12 +204,23 @@ export function createSourcesRouter() {
 
       const sourceName = String(body.name ?? existing?.name ?? "Source Preview").trim() || "Source Preview";
       const baseConfig = existing?.config && typeof existing.config === "object" ? existing.config as Record<string, unknown> : {};
+      if (
+        body.config !== undefined
+        && body.config !== null
+        && (typeof body.config !== "object" || Array.isArray(body.config))
+      ) {
+        throw new SignalCalibrationError(
+          "INVALID_SIGNAL_CONFIG",
+          "Source signal configuration must be a non-null JSON object.",
+        );
+      }
       const patchConfig =
         body.config && typeof body.config === "object" && !Array.isArray(body.config)
           ? (body.config as Record<string, unknown>)
           : {};
       const config = { ...baseConfig, ...patchConfig };
       if (config) assertNoSecretsInJson(config, "config");
+      const signalConfig = validateAndCalibrateSourceSignalConfig(config);
 
       const previewLimit = Math.max(1, Math.min(Number(body.limit ?? 25), 100));
 
@@ -213,7 +237,6 @@ export function createSourcesRouter() {
         connectorResult = { records: [], warnings: [], errors: [`Unsupported sourceType: ${sourceType}`] };
       }
 
-      const signalConfig = parseSourceSignalConfig(config);
       const enrichedItems = connectorResult.records.map((record) => {
         const signal = evaluate2026Signal(
           {
@@ -265,23 +288,27 @@ export function createSourcesRouter() {
     try {
       await authorizeSourceMutation(request);
       const payload = request.body as any;
-      const existing = await SourceModel.exists({ name: payload.name });
+      const existing = await sourceModel.exists({ name: payload.name });
       if (existing) {
         return reply.status(409).json({ detail: "Source name already exists" });
       }
 
       const priority = Number.isFinite(Number(payload.priority)) ? Number(payload.priority) : 100;
-      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      let canonicalConfig: Record<string, unknown> = {};
+      if (payload.config !== undefined && payload.config !== null) {
+        assertNoSecretsInJson(payload.config, "config");
+        canonicalConfig = canonicalizeSourceConfigWithSignalCalibration(payload.config);
+      }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
 
-      const created = await SourceModel.create({
+      const created = await sourceModel.create({
           sourceType: payload.sourceType as SourceType,
           name: payload.name,
           enabled: Boolean(payload.enabled ?? true),
           priority,
           pollingMinutes: Number(payload.pollingMinutes ?? 1440),
           tags: payload.tags ?? [],
-          config: payload.config ?? {},
+          config: canonicalConfig,
           auth: payload.auth ?? null,
       });
       reply.json(parseSource(created.toObject()));
@@ -294,13 +321,17 @@ export function createSourcesRouter() {
     try {
       await authorizeSourceMutation(request);
       const sourceId = String(request.params.sourceId);
-      const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
+      const source = mongoose.isValidObjectId(sourceId) ? await sourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
       if (!source) {
         return reply.status(404).json({ detail: "Source not found" });
       }
 
       const payload = request.body as any;
-      if (payload.config) assertNoSecretsInJson(payload.config, "config");
+      let canonicalConfig: Record<string, unknown> | undefined;
+      if (payload.config !== undefined && payload.config !== null) {
+        assertNoSecretsInJson(payload.config, "config");
+        canonicalConfig = canonicalizeSourceConfigWithSignalCalibration(payload.config);
+      }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
       const priority =
         payload.priority !== undefined
@@ -308,14 +339,14 @@ export function createSourcesRouter() {
             ? Number(payload.priority)
             : source.priority
           : source.priority;
-      const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: {
+      const updated = await sourceModel.findOneAndUpdate({ _id: sourceId }, { $set: {
           sourceType: payload.sourceType ?? source.sourceType,
           name: payload.name ?? source.name,
           enabled: payload.enabled ?? source.enabled,
           priority,
           pollingMinutes: payload.pollingMinutes ?? source.pollingMinutes,
           tags: payload.tags ?? source.tags,
-          config: payload.config ?? source.config,
+          config: canonicalConfig ?? source.config,
           auth: payload.auth !== undefined ? payload.auth : source.auth,
         } }, { returnDocument: "after" }).lean();
       if (!updated) return reply.status(404).json({ detail: "Source not found" });

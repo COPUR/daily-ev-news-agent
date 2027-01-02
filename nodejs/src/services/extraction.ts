@@ -5,13 +5,46 @@ import { textRetrievalTool } from "./retrievalTools.js";
 const NUMBER_PATTERN = /\b(\d+(?:\.\d+)?)\s*(kwh|gwh|mwh|km|miles|usd|\$|eur|cny|tl|units|vehicles|percent|%)\b/gi;
 
 const TOPIC_RULES: Array<{ topic: Topic; keywords: string[] }> = [
-  { topic: Topic.AV, keywords: ["autonomous", "self-driving", "robotaxi", "driverless", "otonom", "fsd"] },
-  { topic: Topic.VEHICLE_SOFTWARE, keywords: ["vehicle software", "automotive software", "ota", "middleware"] },
-  { topic: Topic.BMS, keywords: ["bms", "battery management", "batarya yönetim"] },
+  {
+    topic: Topic.AV,
+    keywords: [
+      "autonomous vehicle",
+      "autonomous vehicles",
+      "autonomous driving",
+      "autonomous parking",
+      "autonomous miles",
+      "autonomous trips",
+      "autonomous fleet",
+      "autonomous car",
+      "autonomous cars",
+      "autonomous truck",
+      "autonomous trucks",
+      "autonomous shuttle",
+      "autonomous bus",
+      "self-driving",
+      "robotaxi",
+      "driverless",
+      "otonom araç",
+      "otonom sürüş",
+      "fsd",
+      "autopilot",
+      "cybercab",
+    ],
+  },
+  { topic: Topic.SDV, keywords: ["software-defined vehicle", "sdv", "zonal architecture", "zonal", "over-the-air", "yazılım tanımlı araç"] },
+  { topic: Topic.VEHICLE_SOFTWARE, keywords: ["vehicle software", "automotive software", "drive thor", "drive os", "ota", "middleware"] },
+  { topic: Topic.BMS, keywords: ["bms", "battery management", "thermal runaway", "cell-level bms", "batarya yönetim"] },
   { topic: Topic.BATTERY, keywords: ["battery", "batarya", "cell", "cathode", "anode", "lfp", "nmc", "bess", "energy storage", "battery storage"] },
-  { topic: Topic.SDV, keywords: ["software-defined vehicle", "sdv", "yazılım tanımlı araç"] },
-  { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "şarj"] },
+  { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "megawatt charging", "şarj"] },
 ];
+
+const COMPILED_TOPIC_RULES = TOPIC_RULES.map((rule) => ({
+  topic: rule.topic,
+  patterns: rule.keywords.map((keyword) => {
+    const escaped = keyword.toLocaleLowerCase("en-US").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+  }),
+}));
 
 const COMPANY_HINTS = [
   "Tesla",
@@ -66,13 +99,11 @@ export function classifyTopic(title: string, summary?: string | null, fullText?:
   let bestTopic: Topic = Topic.OTHER;
   let bestScore = 0;
 
-  for (const rule of TOPIC_RULES) {
+  for (const rule of COMPILED_TOPIC_RULES) {
     let score = 0;
     for (const section of sections) {
       const normalized = section.text.toLocaleLowerCase("en-US");
-      for (const keyword of rule.keywords) {
-        const escaped = keyword.toLocaleLowerCase("en-US").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+      for (const pattern of rule.patterns) {
         if (pattern.test(normalized)) score += section.weight;
       }
     }
