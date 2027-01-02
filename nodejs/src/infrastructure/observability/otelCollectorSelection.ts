@@ -122,7 +122,7 @@ function normalizeTracesUrl(parsed: URL, explicitTracesEndpoint: boolean): { bas
 export function validateOtelCollectorBackendSelection(
   envInput: Record<string, string | undefined> = process.env,
 ): ValidatedOtelCollectorSelection {
-  const rawProfile = String(envInput.OTEL_COLLECTOR_PROFILE ?? "otel-collector-tempo").trim().toLowerCase();
+  const rawProfile = (String(envInput.OTEL_COLLECTOR_PROFILE ?? "").trim() || "otel-collector-tempo").toLowerCase();
   if (!ALLOWED_PROFILES.has(rawProfile as OtelCollectorProfile)) {
     throw new OtelCollectorSelectionError(
       "INVALID_OTEL_COLLECTOR_PROFILE",
@@ -132,7 +132,7 @@ export function validateOtelCollectorBackendSelection(
   const collectorProfile = rawProfile as OtelCollectorProfile;
 
   const defaultBackend = collectorProfile === "disabled" ? "none" : "grafana-tempo";
-  const rawBackend = String(envInput.OTEL_TRACE_BACKEND ?? defaultBackend).trim().toLowerCase();
+  const rawBackend = (String(envInput.OTEL_TRACE_BACKEND ?? "").trim() || defaultBackend).toLowerCase();
   if (!ALLOWED_BACKENDS.has(rawBackend as OtelTraceBackend)) {
     throw new OtelCollectorSelectionError(
       "INVALID_OTEL_TRACE_BACKEND",
@@ -148,7 +148,7 @@ export function validateOtelCollectorBackendSelection(
     );
   }
 
-  const serviceName = String(envInput.OTEL_SERVICE_NAME ?? "daily-ev-news-agent").trim();
+  const serviceName = String(envInput.OTEL_SERVICE_NAME ?? "").trim() || "daily-ev-news-agent";
   if (!SERVICE_NAME_RE.test(serviceName)) {
     throw new OtelCollectorSelectionError(
       "INVALID_OTEL_SERVICE_NAME",
@@ -156,7 +156,7 @@ export function validateOtelCollectorBackendSelection(
     );
   }
 
-  const rawProtocol = String(envInput.OTEL_EXPORTER_OTLP_PROTOCOL ?? "http/protobuf").trim().toLowerCase();
+  const rawProtocol = (String(envInput.OTEL_EXPORTER_OTLP_PROTOCOL ?? "").trim() || "http/protobuf").toLowerCase();
   if (!ALLOWED_PROTOCOLS.has(rawProtocol as OtelExporterProtocol)) {
     throw new OtelCollectorSelectionError(
       "INVALID_OTEL_EXPORTER_PROTOCOL",
@@ -165,7 +165,7 @@ export function validateOtelCollectorBackendSelection(
   }
   const protocol = rawProtocol as OtelExporterProtocol;
 
-  const rawSampler = String(envInput.OTEL_TRACES_SAMPLER ?? "parentbased_traceidratio").trim().toLowerCase();
+  const rawSampler = (String(envInput.OTEL_TRACES_SAMPLER ?? "").trim() || "parentbased_traceidratio").toLowerCase();
   if (!ALLOWED_SAMPLERS.has(rawSampler as OtelTracesSampler)) {
     throw new OtelCollectorSelectionError(
       "INVALID_OTEL_SAMPLER",
@@ -174,7 +174,7 @@ export function validateOtelCollectorBackendSelection(
   }
   const sampler = rawSampler as OtelTracesSampler;
 
-  const rawSamplerArg = String(envInput.OTEL_TRACES_SAMPLER_ARG ?? "0.25").trim();
+  const rawSamplerArg = String(envInput.OTEL_TRACES_SAMPLER_ARG ?? "").trim() || "0.25";
   const samplerArg = Number(rawSamplerArg);
   if (!Number.isFinite(samplerArg) || samplerArg < 0 || samplerArg > 1) {
     throw new OtelCollectorSelectionError(
@@ -268,6 +268,7 @@ export function validateOtelCollectorBackendSelection(
 let telemetrySdk: NodeSdkInstance | null = null;
 let activeSelection: ValidatedOtelCollectorSelection | null = null;
 let registrationCount = 0;
+let savedSamplerEnv: { sampler: string | undefined; samplerArg: string | undefined } | null = null;
 
 function sanitizeSpanAttributeId(raw: unknown, maxLen = 180): string {
   return String(raw ?? "")
@@ -318,7 +319,14 @@ export async function startSelectedTelemetryRuntime(
   });
 
   // Preserve and synchronize standard OTEL_TRACES_SAMPLER / OTEL_TRACES_SAMPLER_ARG env
-  // so NodeSDK builds its built-in validated sampler without pulling in undeclared packages.
+  // so NodeSDK builds its built-in validated sampler without pulling in undeclared packages,
+  // and snapshot prior values so shutdownTelemetry restores process.env cleanly.
+  if (savedSamplerEnv === null) {
+    savedSamplerEnv = {
+      sampler: process.env.OTEL_TRACES_SAMPLER,
+      samplerArg: process.env.OTEL_TRACES_SAMPLER_ARG,
+    };
+  }
   process.env.OTEL_TRACES_SAMPLER = selection.sampler;
   process.env.OTEL_TRACES_SAMPLER_ARG = String(selection.samplerArg);
 
@@ -374,10 +382,26 @@ export function getTelemetryRuntimeStatus(): {
 
 export async function shutdownTelemetry(): Promise<void> {
   const sdk = telemetrySdk;
+  const restoreEnv = savedSamplerEnv;
   telemetrySdk = null;
   activeSelection = null;
-  if (sdk) {
-    await sdk.shutdown();
+  savedSamplerEnv = null;
+  try {
+    if (sdk) {
+      await sdk.shutdown();
+    }
+  } finally {
+    if (sdk) {
+      trace.disable();
+      propagation.disable();
+      context.disable();
+    }
+    if (restoreEnv) {
+      if (restoreEnv.sampler === undefined) delete process.env.OTEL_TRACES_SAMPLER;
+      else process.env.OTEL_TRACES_SAMPLER = restoreEnv.sampler;
+      if (restoreEnv.samplerArg === undefined) delete process.env.OTEL_TRACES_SAMPLER_ARG;
+      else process.env.OTEL_TRACES_SAMPLER_ARG = restoreEnv.samplerArg;
+    }
   }
 }
 

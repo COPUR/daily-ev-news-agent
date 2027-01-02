@@ -25,7 +25,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
-const SECRET_PROMPT_MARKER = "DEN14_CONFIDENTIAL_PROMPT_EVIDENCE_DO_NOT_EXPORT";
+const REDACTED_PROMPT_SENTINEL = "DEN14_CONFIDENTIAL_PROMPT_EVIDENCE_DO_NOT_EXPORT";
 
 type OtlpCollectorCapture = {
   baseUrl: string;
@@ -257,7 +257,7 @@ When(
           pipelineRunId,
           correlationId: pipelineRunId,
           title: "EV charging grid telemetry update",
-          summary: `The supplied source reports an EV charging grid telemetry update. (${SECRET_PROMPT_MARKER})`,
+          summary: `The supplied source reports an EV charging grid telemetry update. (${REDACTED_PROMPT_SENTINEL})`,
           url: "https://example.com/ev-charging-telemetry",
           topic: "CHARGING",
           language: "en",
@@ -348,7 +348,7 @@ Then(
     );
     assert.equal(state.ledgerStartInputs[0]?.traceId, pipelineSpan.traceId);
     assert.equal(state.pipelineTraceReadModel?.aiRuns[0]?.traceId, pipelineSpan.traceId);
-    assert.ok(!state.exportedRawJson.includes(SECRET_PROMPT_MARKER), "Exported OTLP spans must not leak prompt text");
+    assert.ok(!state.exportedRawJson.includes(REDACTED_PROMPT_SENTINEL), "Exported OTLP spans must not leak prompt text");
   },
 );
 
