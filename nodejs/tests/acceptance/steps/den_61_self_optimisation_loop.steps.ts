@@ -80,7 +80,7 @@ When("an A\\/B title experiment is created, assigned idempotently, concluded wit
       ctrl: { impressions: 500, engagements: 20 },
       treat: { impressions: 500, engagements: 75 },
     },
-    actor: "ali",
+    actor: "owner",
   });
   const v2 = await state.service.getActiveTuning();
   state.v2EngagementWeight = v2.trendWeights.engagementVelocity;
@@ -88,7 +88,7 @@ When("an A\\/B title experiment is created, assigned idempotently, concluded wit
   const rb = await state.service.rollbackTuning({
     idempotencyKey: "k-bdd-rb",
     targetVersion: 1,
-    actor: "ali",
+    actor: "owner",
     reason: "bdd rollback verification",
   });
   state.rolledBackVersion = rb.version;

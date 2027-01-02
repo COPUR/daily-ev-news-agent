@@ -115,7 +115,7 @@ describe("DEN-72 autonomous comment replies with moderation policy, rate limits 
         enabledChannels: { x: false, youtube: false, instagram: false, tiktok: false },
         humanApproval: {
           approved: true,
-          approvedBy: "ali",
+          approvedBy: "owner",
           confirmationPhrase: commentReplyApprovalConfirmationPhrase("den72-channel-disabled"),
         },
       }),
@@ -131,7 +131,7 @@ describe("DEN-72 autonomous comment replies with moderation policy, rate limits 
       enabledChannels: { x: true, youtube: false, instagram: false, tiktok: false },
       humanApproval: {
         approved: true,
-        approvedBy: "ali",
+        approvedBy: "owner",
         confirmationPhrase: commentReplyApprovalConfirmationPhrase("den72-live-1"),
       },
     });
@@ -147,7 +147,7 @@ describe("DEN-72 autonomous comment replies with moderation policy, rate limits 
       enabledChannels: { x: true, youtube: false, instagram: false, tiktok: false },
       humanApproval: {
         approved: true,
-        approvedBy: "ali",
+        approvedBy: "owner",
         confirmationPhrase: commentReplyApprovalConfirmationPhrase("den72-live-2"),
       },
     });
@@ -163,7 +163,7 @@ describe("DEN-72 autonomous comment replies with moderation policy, rate limits 
       enabledChannels: { x: true, youtube: false, instagram: false, tiktok: false },
       humanApproval: {
         approved: true,
-        approvedBy: "ali",
+        approvedBy: "owner",
         confirmationPhrase: commentReplyApprovalConfirmationPhrase("den72-live-2"),
       },
     });

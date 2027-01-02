@@ -77,7 +77,7 @@ When("it consumes a valid event once, replays the same event, recovers a stale c
       implementationRequestId: "req-bdd",
       changeType: "selector_fixture" as const,
       targetAreas: ["selector_fixture", "connector_tests"] as const,
-      approvedBy: "ali",
+      approvedBy: "owner",
       approvedAt: "2026-12-16T17:00:00Z",
       policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
     },

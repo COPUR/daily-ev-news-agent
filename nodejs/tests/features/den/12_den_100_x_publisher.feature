@@ -13,7 +13,7 @@ Feature: X publisher via social credentials vault
 
   Scenario: Live authorized publish executes X v2 upload, 401 single-flight vault refresh retry, reply, poll, and own-post metrics
     Given a connected X account inside the social credentials vault whose current token triggers one 401 expiry
-    And Ali explicitly authorized live publishing with the mock X v2 transport
+    And the owner explicitly authorized live publishing with the mock X v2 transport
     When the publisher executes the video package and reads own-post public_metrics
     Then the vault performs a single-flight lock refresh with atomic token-version swap and retries once cleanly
     And X receives initialize, chunked append, finalize, status, URL-free main post with media, single-URL reply, 24h poll without media or URL, and own-post public_metrics read

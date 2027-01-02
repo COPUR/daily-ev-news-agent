@@ -1,8 +1,8 @@
 # ADR-0030: Native macOS MongoDB for DEN
 
-- Status: Accepted (approved by Ali Çopur, 2026-12-09)
+- Status: Accepted (approved by the owner, 2026-12-09)
 - Date: 2026-12-07
-- Deciders: Ali Copur (owner); Engineering Lead agent
+- Deciders: Project Owner; Engineering Lead agent
 - Supersedes (for the local Mac deliverable only): the containerized `mongodb` service in `deploy/local-deliverable/compose.yml`. ADR-0010 (MongoDB-native persistence, replica-set/transaction requirement) is unchanged.
 
 ## Context and problem statement

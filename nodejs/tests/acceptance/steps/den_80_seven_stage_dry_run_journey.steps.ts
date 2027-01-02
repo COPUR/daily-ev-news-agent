@@ -47,7 +47,7 @@ When("the 7-stage dry-run E2E journey runs end-to-end without and then with expl
   state.approvedDryRunResult = await runSevenStageDryRunJourney({
     runId: "den80-bdd-dryrun",
     humanApprovalGranted: true,
-    approvedBy: "ali-operator",
+    approvedBy: "owner-operator",
     onLiveOutboundAttempt,
   });
 });

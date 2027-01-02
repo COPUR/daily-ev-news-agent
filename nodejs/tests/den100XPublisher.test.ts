@@ -207,7 +207,7 @@ function createTestVault(opts?: { expireImmediately?: boolean }) {
 }
 
 describe("DEN-100 X publisher domain, vault token refresh, chunked media upload, and budget breaker", () => {
-  it("defaults to dry-run even when live is passed without explicit Ali authorization and PUBLISHER_LIVE_ENABLED=true", async () => {
+  it("defaults to dry-run even when live is passed without explicit owner authorization and PUBLISHER_LIVE_ENABLED=true", async () => {
     const { vault } = createTestVault();
     await vault.importCredentialsFromMap({
       providerId: "x",
@@ -627,25 +627,25 @@ describe("DEN-100 X publisher domain, vault token refresh, chunked media upload,
     ).toThrow(XPublisherGuardrailError);
 
     // Inspect recorded chunked FormData sizes from the 6 MiB upload test above? Covered per test below.
-    // Turkish anonymity word-boundary matching: must NOT block "maliyet/kalite/analiz/faaliyet" for term "ali"
+    // Turkish anonymity word-boundary matching: must NOT block benign infixes ("heyecan/canlandirma") for a short forbidden term
     expect(() =>
       validatePublishPackageContent(
         {
-          mainText: "Maliyet analizi kalite ve faaliyet raporu aciklandi #EV",
+          mainText: "Heyecan ve canlandirma raporu aciklandi #EV",
           replyText: "Kaynak: https://example.com/ok",
           sourceUrl: "https://example.com/ok",
         },
-        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["ali"] },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["can"] },
       ),
     ).not.toThrow();
     expect(() =>
       validatePublishPackageContent(
         {
-          mainText: "Ali'nin aciklamasi yayinlandi",
+          mainText: "Can'in aciklamasi yayinlandi",
           replyText: "Kaynak: https://example.com/ok",
           sourceUrl: "https://example.com/ok",
         },
-        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["ali"] },
+        { maxMainChars: 1200, maxHashtags: 2, maxEmoji: 1, forbiddenTerms: ["can"] },
       ),
     ).toThrow(XPublisherGuardrailError);
 

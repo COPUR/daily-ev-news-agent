@@ -505,7 +505,7 @@ Given(
 );
 
 Given(
-  "Ali explicitly authorized live publishing with the mock X v2 transport",
+  "the owner explicitly authorized live publishing with the mock X v2 transport",
   function () {
     const state = getState(this as DenAcceptanceWorld);
     state.mode = "live";

@@ -25,6 +25,7 @@ const TEXT_EXTENSIONS = new Set([
   ".sql",
   ".puml",
   ".uml",
+  ".feature",
 ]);
 
 const TEXT_BASENAMES = new Set([
@@ -103,6 +104,21 @@ const SECRET_PATTERNS = [
   },
 ];
 
+const PERSONAL_IDENTITY_PATTERNS = [
+  {
+    rule: "anonymity.personal_identity_literal",
+    regex: new RegExp("\\b\\u0041li\\b", "gi"),
+  },
+  {
+    rule: "anonymity.personal_identity_literal",
+    regex: new RegExp("\\u00c7opur|\\b\\u0041li\\s+\\u0043opur\\b", "gi"),
+  },
+];
+
+const PERSONAL_IDENTITY_GUARD_ALLOWLIST = new Set([
+  "deploy/local-deliverable/smoke_den_mvp.py",
+]);
+
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@([A-Z0-9.-]+\.[A-Z]{2,})\b/gi;
 
 function normalizePath(value) {
@@ -150,12 +166,11 @@ function pushFinding(findings, args) {
   });
 }
 
-function scanFile(relPath, findings) {
-  if (IGNORED_BASENAMES.has(path.basename(relPath))) return;
-  if (!isTextFile(relPath)) return;
-  const fullPath = path.join(ROOT, relPath);
-  if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) return;
-  const content = fs.readFileSync(fullPath, "utf-8");
+export function scanContent(relPathRaw, content) {
+  const relPath = normalizePath(relPathRaw);
+  const findings = [];
+  if (IGNORED_BASENAMES.has(path.basename(relPath))) return findings;
+  if (!isTextFile(relPath)) return findings;
 
   const isHygieneScriptSelf = relPath === "scripts/check_repo_hygiene.mjs";
   if (!isHygieneScriptSelf) {
@@ -169,6 +184,26 @@ function scanFile(relPath, findings) {
         rule: pattern.rule,
         sample: match[0],
       });
+    }
+  }
+
+  const isFeatureFile = relPath.toLowerCase().endsWith(".feature");
+  const shouldCheckPersonalIdentity =
+    !isHygieneScriptSelf
+    && !PERSONAL_IDENTITY_GUARD_ALLOWLIST.has(relPath)
+    && (!isTestFile(relPath) || isFeatureFile);
+  if (shouldCheckPersonalIdentity) {
+    for (const pattern of PERSONAL_IDENTITY_PATTERNS) {
+      pattern.regex.lastIndex = 0;
+      const match = pattern.regex.exec(content);
+      if (!match) continue;
+      pushFinding(findings, {
+        file: relPath,
+        line: lineOf(content, match.index),
+        rule: pattern.rule,
+        sample: "[redacted]",
+      });
+      break;
     }
   }
 
@@ -191,7 +226,7 @@ function scanFile(relPath, findings) {
   }
 
   if (isTestFile(relPath)) {
-    return;
+    return findings;
   }
 
   for (const pattern of SECRET_PATTERNS) {
@@ -205,6 +240,17 @@ function scanFile(relPath, findings) {
       sample: match[0],
     });
   }
+
+  return findings;
+}
+
+function scanFile(relPath, findings) {
+  if (IGNORED_BASENAMES.has(path.basename(relPath))) return;
+  if (!isTextFile(relPath)) return;
+  const fullPath = path.join(ROOT, relPath);
+  if (!fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) return;
+  const content = fs.readFileSync(fullPath, "utf-8");
+  findings.push(...scanContent(relPath, content));
 }
 
 function main() {
@@ -228,9 +274,15 @@ function main() {
   process.exit(1);
 }
 
-try {
-  main();
-} catch (error) {
-  process.stderr.write(`repo-hygiene: error: ${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
+const isDirectExecution =
+  Boolean(process.argv[1])
+  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectExecution) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(`repo-hygiene: error: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
 }

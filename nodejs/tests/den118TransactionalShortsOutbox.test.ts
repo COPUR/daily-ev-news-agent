@@ -151,7 +151,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
       short: validShortInput(),
       approval: {
         status: "approved",
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-15T01:58:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-001"),
       },
@@ -171,7 +171,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
       short: validShortInput(),
       approval: {
         status: "approved",
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-15T01:58:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-001"),
       },
@@ -188,7 +188,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
       short: validShortInput(),
       approval: {
         status: "approved",
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-15T01:58:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-001"),
       },
@@ -255,7 +255,7 @@ describe("DEN-118 transactional MongoDB outbox & idempotency persistence for Sho
         short: validShortInput(),
         approval: {
           status: "approved",
-          approvedBy: "ali",
+          approvedBy: "owner",
           approvedAt: "2026-12-15T01:58:00Z",
           confirmationPhrase: shortsApprovalConfirmationPhrase("short-den118-001"),
         },

@@ -96,8 +96,8 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         credentialId: "cred-cloned",
         publicKey: new Uint8Array([1, 2, 3]),
         counter: 16,
-        username: "ali",
-        userHandle: "handle-ali",
+        username: "owner",
+        userHandle: "handle-owner",
         rpId: "localhost",
         displayName: "Cloned key",
         deviceType: "singleDevice",
@@ -110,7 +110,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
       const challenges = new Map<string, any>();
       const repository: passkeyPorts.PasskeyRepositoryPort = {
         countCredentials: vi.fn(async () => credentials.length),
-        findUserHandle: vi.fn(async () => "handle-ali"),
+        findUserHandle: vi.fn(async () => "handle-owner"),
         listCredentialsByRpId: vi.fn(async () => credentials),
         findCredential: vi.fn(async (id) => credentials.find((c) => c.credentialId === id) ?? null),
         createCredential: vi.fn(async () => undefined),
@@ -135,7 +135,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
       };
 
       const service = new PasskeyAuthApplicationService(repository, webAuthn, {
-        username: "ali",
+        username: "owner",
         rpName: "Daily EV News Agent",
         allowedOrigins: ["http://localhost:18000"],
         bootstrapEnabled: true,
@@ -192,7 +192,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
     });
   });
 
-  describe("DEN-88: dedicated test operator identity never revokes Ali's passkey session", () => {
+  describe("DEN-88: dedicated test operator identity never revokes owner's passkey session", () => {
     it("authenticating and logging out as INTERNAL_AUTH_TEST_USERNAME does not revoke primary operator session", async () => {
       const activeTokens = new Map<string, any>();
       const tokenRepo = {
@@ -259,8 +259,8 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         testPass: (env as any).INTERNAL_AUTH_TEST_PASSWORD,
       };
 
-      (env as any).INTERNAL_AUTH_USERNAME = "ali";
-      (env as any).INTERNAL_AUTH_PASSWORD = "ali-owner-password";
+      (env as any).INTERNAL_AUTH_USERNAME = "owner";
+      (env as any).INTERNAL_AUTH_PASSWORD = "owner-test-password";
       (env as any).INTERNAL_AUTH_JWT_SECRET = "test-jwt-secret-for-unit-checks-only";
       (env as any).INTERNAL_AUTH_MIN_RESPONSE_MS = 0;
       (env as any).INTERNAL_AUTH_TEST_USERNAME = "den-test-operator";
@@ -270,20 +270,20 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         const auth = new InternalAuthApplicationService(tokenRepo as any, attemptRepo as any);
         const fakeReq = { ip: "127.0.0.1", headers: {}, socket: { remoteAddress: "127.0.0.1" } } as any;
 
-        const aliSession = await auth.authenticatePasskeySubject("ali", fakeReq);
+        const ownerSession = await auth.authenticatePasskeySubject("owner", fakeReq);
         const testSession = await auth.authenticate("den-test-operator", "test-operator-password", fakeReq);
 
-        // Ali's passkey session must STILL be active!
-        const aliAuthorized = await auth.authorizeBearerToken(aliSession.token);
-        expect(aliAuthorized.username).toBe("ali");
+        // the owner's passkey session must STILL be active!
+        const ownerAuthorized = await auth.authorizeBearerToken(ownerSession.token);
+        expect(ownerAuthorized.username).toBe("owner");
 
-        // Logging out the test session must NOT revoke Ali's passkey session!
+        // Logging out the test session must NOT revoke the owner's passkey session!
         await auth.logout({
           ...fakeReq,
           headers: { authorization: `Bearer ${testSession.token}` },
         } as any);
-        const aliStillAuthorized = await auth.authorizeBearerToken(aliSession.token);
-        expect(aliStillAuthorized.username).toBe("ali");
+        const ownerStillAuthorized = await auth.authorizeBearerToken(ownerSession.token);
+        expect(ownerStillAuthorized.username).toBe("owner");
       } finally {
         (env as any).INTERNAL_AUTH_USERNAME = prevEnv.user;
         (env as any).INTERNAL_AUTH_PASSWORD = prevEnv.pass;
@@ -316,7 +316,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         INTERNAL_AUTH_PASSKEY_ENABLED: true,
         INTERNAL_AUTH_PASSKEY_BOOTSTRAP_ENABLED: false,
         INTERNAL_AUTH_REQUIRE_PRIVATE_NETWORK: true,
-        INTERNAL_AUTH_USERNAME: "ali",
+        INTERNAL_AUTH_USERNAME: "owner",
         INTERNAL_AUTH_PASSWORD_HASH: "scrypt$c2FsdA==$aGFzaA==",
         INTERNAL_AUTH_JWT_SECRET: "a".repeat(32),
         MONGODB_URI: "mongodb+srv://user:pass@m1.example.test,m2.example.test,m3.example.test/db?tls=true",
@@ -332,8 +332,8 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         credentialId: "virt-cred-1",
         publicKey: new Uint8Array([1, 2, 3]),
         counter: 1,
-        username: "ali",
-        userHandle: "handle-ali",
+        username: "owner",
+        userHandle: "handle-owner",
         rpId: "localhost",
         displayName: "Playwright Virtual Test Passkey",
         deviceType: "multiDevice",
@@ -349,7 +349,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         deleteCredential?: (credentialId: string, username: string) => Promise<boolean>;
       } = {
         countCredentials: vi.fn(async () => credentials.length),
-        findUserHandle: vi.fn(async () => "handle-ali"),
+        findUserHandle: vi.fn(async () => "handle-owner"),
         listCredentialsByRpId: vi.fn(async (rpId) => credentials.filter((c) => c.rpId === rpId)),
         listCredentialsByUsername: vi.fn(async (username) => credentials.filter((c) => c.username === username)),
         findCredential: vi.fn(async (id) => credentials.find((c) => c.credentialId === id) ?? null),
@@ -381,7 +381,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
       };
 
       const service = new PasskeyAuthApplicationService(repository as any, webAuthn, {
-        username: "ali",
+        username: "owner",
         rpName: "Daily EV News Agent",
         allowedOrigins: ["http://localhost:8000", "http://localhost:18000"],
         bootstrapEnabled: true,
@@ -409,7 +409,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         privateNetwork: true,
         code: created.code,
       });
-      expect(redeemed.username).toBe("ali");
+      expect(redeemed.username).toBe("owner");
 
       await expect(service.redeemEnrollmentCode({
         origin: "http://localhost:8000",
@@ -439,7 +439,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         assertStatusRequestAllowed: () => undefined,
         assertCeremonyRequestAllowed: () => undefined,
         authorizeRequest: vi.fn(async (req) => ({
-          username: String(req.headers["x-test-user"] || "ali"),
+          username: String(req.headers["x-test-user"] || "owner"),
           jti: "jti-1",
           issuedAt: new Date().toISOString(),
           expiresAt: new Date().toISOString(),
@@ -458,7 +458,7 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
         .set("Origin", "http://localhost:18000")
         .send({ code: code2.code })
         .expect(200);
-      expect(redeemRes.body).toMatchObject({ verified: true, username: "ali", token: "jwt-for-ali" });
+      expect(redeemRes.body).toMatchObject({ verified: true, username: "owner", token: "jwt-for-owner" });
 
       await request(app)
         .get("/auth/passkeys")
@@ -468,13 +468,13 @@ describe("DEN-87 H5 / DEN-90 / DEN-88 / DEN-89 MVP Bugfixes (TDD)", () => {
 
       await request(app)
         .get("/auth/passkeys")
-        .set("Authorization", "Bearer jwt-for-ali")
+        .set("Authorization", "Bearer jwt-for-owner")
         .expect(200)
         .expect(({ body }) => expect(body.configuredCount).toBe(0));
 
       await request(app)
         .delete("/auth/passkeys/missing-id")
-        .set("Authorization", "Bearer jwt-for-ali")
+        .set("Authorization", "Bearer jwt-for-owner")
         .expect(404);
     });
 

@@ -153,7 +153,7 @@ describe("DEN-70 engagement-scored cherry-pick, newsletter & X thread composer",
         channelEnabled: false,
         humanApproval: {
           approved: true,
-          approvedBy: "ali",
+          approvedBy: "owner",
           confirmationPhrase: cherryPickApprovalConfirmationPhrase("den70-channel-off"),
         },
       }),
@@ -172,7 +172,7 @@ describe("DEN-70 engagement-scored cherry-pick, newsletter & X thread composer",
       channelEnabled: true,
       humanApproval: {
         approved: true,
-        approvedBy: "ali",
+        approvedBy: "owner",
         confirmationPhrase: cherryPickApprovalConfirmationPhrase("den70-live"),
       },
     };

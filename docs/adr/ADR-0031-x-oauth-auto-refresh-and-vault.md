@@ -1,6 +1,6 @@
 ---
 status: accepted
-approved-by: Ali Çopur (2026-12-09), in place of the four-architect BDAT Phase-0 review
+approved-by: the owner (2026-12-09), in place of the four-architect BDAT Phase-0 review
 date: 2026-12-07
 deciders: owner, technology + data architects, DEN chief
 ---

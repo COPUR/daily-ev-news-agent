@@ -208,7 +208,7 @@ When("dispatch runs with explicit DEN-62 approval and an enabled channel within 
     autonomyLevel: "approval_required" as const,
     humanApproval: {
       approved: true,
-      approvedBy: "ali-operator",
+      approvedBy: "owner-operator",
       confirmationPhrase: commentReplyApprovalConfirmationPhrase("den72-bdd-live"),
     },
   };

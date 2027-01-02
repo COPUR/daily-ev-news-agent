@@ -218,7 +218,7 @@ When("dispatch is retried with explicit DEN-62 operator approval and an enabled 
     channelEnabled: true,
     humanApproval: {
       approved: true,
-      approvedBy: "ali-operator",
+      approvedBy: "owner-operator",
       confirmationPhrase: cherryPickApprovalConfirmationPhrase("den70-bdd-live"),
     },
   };

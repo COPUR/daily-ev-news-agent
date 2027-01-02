@@ -25,7 +25,7 @@ function validEvent(overrides: Record<string, unknown> = {}) {
       implementationRequestId: "req-1",
       changeType: "selector_fixture" as const,
       targetAreas: ["selector_fixture", "connector_tests"] as const,
-      approvedBy: "ali",
+      approvedBy: "owner",
       approvedAt: "2026-12-16T17:00:00.000Z",
       policyVersion: SCRAPER_IMPROVEMENT_GOVERNANCE_POLICY.version,
     },

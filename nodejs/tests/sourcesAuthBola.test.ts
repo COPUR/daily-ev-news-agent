@@ -8,7 +8,7 @@ describe("sources route BOLA / authorization boundary", () => {
     process.env.SKIP_DOTENV_LOAD = "true";
     process.env.SYSTEM_SECRETS_REQUIRE_INTERNAL_AUTH = "true";
     process.env.INTERNAL_AUTH_JWT_SECRET = "test-sources-auth-secret-32-chars-minimum";
-    process.env.INTERNAL_AUTH_USERNAME = "ali";
+    process.env.INTERNAL_AUTH_USERNAME = "owner";
     process.env.INTERNAL_AUTH_PASSWORD = "test-operator-password-123";
   });
 
