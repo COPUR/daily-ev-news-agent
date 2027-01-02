@@ -10,19 +10,22 @@ import type { LlmGatewayPort, LlmGatewayTaskRequest, LlmGatewayTaskResponse } fr
 import { EDITORIAL_RECOMMENDATION_TASK_ID } from "../../../src/services/editorialHarness/contracts.js";
 import { EditorialRecommendationService } from "../../../src/services/editorialHarness/service.js";
 import type { EditorialHarnessLedgerPort, StartAiHarnessRunInput } from "../../../src/services/editorialHarness/ports.js";
+import type { EventBrokerPublisher } from "../../../src/services/eventing/broker.js";
+import { EventOutboxDispatcher, type EventOutboxRepository } from "../../../src/services/eventing/outbox.js";
 import { buildPipelineTrace } from "../../../src/services/pipelineTrace.js";
 import { withPipelineRunTrace } from "../../../src/infrastructure/observability/pipelineRunTracing.js";
 import {
+  getTelemetryRuntimeStatus,
   resetTelemetryRuntimeForTest,
   shutdownTelemetry,
   startSelectedTelemetryRuntime,
   validateOtelCollectorBackendSelection,
-  withOutboxDispatchTrace,
   type ValidatedOtelCollectorSelection,
 } from "../../../src/infrastructure/observability/otelCollectorSelection.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+const SECRET_PROMPT_MARKER = "DEN14_CONFIDENTIAL_PROMPT_EVIDENCE_DO_NOT_EXPORT";
 
 type OtlpCollectorCapture = {
   baseUrl: string;
@@ -97,6 +100,7 @@ function extractExportedSpans(requests: Array<{ path: string; body: Record<strin
 type Den14WorldState = {
   collectorValuesYaml: string;
   selection: ValidatedOtelCollectorSelection | null;
+  exportedRawJson: string;
   exportedSpans: ReturnType<typeof extractExportedSpans>;
   ledgerStartInputs: StartAiHarnessRunInput[];
   dispatchedOutboxHeaders: Record<string, string>;
@@ -116,6 +120,7 @@ function getState(world: DenAcceptanceWorld): Den14WorldState {
   const created: Den14WorldState = {
     collectorValuesYaml: "",
     selection: null,
+    exportedRawJson: "",
     exportedSpans: [],
     ledgerStartInputs: [],
     dispatchedOutboxHeaders: {},
@@ -130,15 +135,20 @@ function getState(world: DenAcceptanceWorld): Den14WorldState {
   return created;
 }
 
-Given(/^the repository COPUR\/daily-ev-news-agent at main$/, function () {
-  const state = getState(this as DenAcceptanceWorld);
-  const collectorValuesPath = path.join(REPO_ROOT, "k8s", "observability", "values", "otel-collector.yaml");
-  assert.ok(fs.existsSync(collectorValuesPath), "Expected k8s/observability/values/otel-collector.yaml to exist");
-  state.collectorValuesYaml = fs.readFileSync(collectorValuesPath, "utf8");
-});
+Given(
+  "the OpenTelemetry collector values manifest and an OTLP\\/HTTP trace receiver configured for otel-collector-tempo and grafana-tempo",
+  function () {
+    const state = getState(this as DenAcceptanceWorld);
+    const collectorValuesPath = path.join(REPO_ROOT, "k8s", "observability", "values", "otel-collector.yaml");
+    assert.ok(fs.existsSync(collectorValuesPath), "Expected k8s/observability/values/otel-collector.yaml to exist");
+    state.collectorValuesYaml = fs.readFileSync(collectorValuesPath, "utf8");
+    assert.ok(state.collectorValuesYaml.includes("otlp_http/tempo"));
+    assert.ok(state.collectorValuesYaml.includes("attributes/redact_spans"));
+  },
+);
 
 When(
-  /^the change for "\[HARN-009\] Select OpenTelemetry collector\/backend" is applied$/,
+  "a traced pipeline run dispatches a transactional outbox event and executes an editorial harness recommendation",
   async function () {
     const state = getState(this as DenAcceptanceWorld);
     await resetTelemetryRuntimeForTest();
@@ -200,20 +210,46 @@ When(
         }),
       };
 
-      await withPipelineRunTrace({ runId: pipelineRunId, trigger: "manual" }, async () => {
-        await withOutboxDispatchTrace(
+      // Exercise the real EventOutboxDispatcher.dispatchOnce() path inside the active pipeline trace
+      const outboxRepo = {
+        claimBatch: async () => [
           {
             eventId: outboxEventId,
+            idempotencyKey: `idem-${outboxEventId}`,
             topic: "ingestion.completed",
+            key: pipelineRunId,
             aggregateId: pipelineRunId,
             correlationId: pipelineRunId,
-            provider: "kafka",
+            version: 1,
+            occurredAt: "2026-12-30T21:00:00.000Z",
             source: "pipeline.ingestion",
+            payload: { runId: pipelineRunId },
+            attempts: 1,
           },
-          async ({ traceHeaders }) => {
-            state.dispatchedOutboxHeaders = traceHeaders;
-          },
-        );
+        ],
+        markDispatched: async () => ({ dispatchedAt: "2026-12-30T21:00:01.000Z" }),
+        upsertConsumerOffset: async () => undefined,
+        recordDispatchRun: async () => undefined,
+      } as unknown as EventOutboxRepository;
+
+      const broker: EventBrokerPublisher = {
+        provider: "kafka",
+        connect: async () => undefined,
+        checkReadiness: async () => undefined,
+        publish: async (message) => {
+          state.dispatchedOutboxHeaders = { ...(message.headers ?? {}) };
+        },
+        close: async () => undefined,
+      };
+
+      const dispatcher = new EventOutboxDispatcher(outboxRepo, broker, {
+        enabled: true,
+        consumerId: "den14-bdd-dispatcher",
+      });
+
+      await withPipelineRunTrace({ runId: pipelineRunId, trigger: "manual", correlationId: pipelineRunId }, async () => {
+        const dispatchOutcome = await dispatcher.dispatchOnce();
+        assert.equal(dispatchOutcome.dispatched, 1, "Expected EventOutboxDispatcher to dispatch 1 event");
 
         const harnessService = new EditorialRecommendationService(gateway, { provider: "local" }, ledger);
         await harnessService.recommend({
@@ -221,7 +257,7 @@ When(
           pipelineRunId,
           correlationId: pipelineRunId,
           title: "EV charging grid telemetry update",
-          summary: "The supplied source reports an EV charging grid telemetry update.",
+          summary: `The supplied source reports an EV charging grid telemetry update. (${SECRET_PROMPT_MARKER})`,
           url: "https://example.com/ev-charging-telemetry",
           topic: "CHARGING",
           language: "en",
@@ -231,6 +267,7 @@ When(
       });
 
       await shutdownTelemetry();
+      state.exportedRawJson = JSON.stringify(collector.requests);
       state.exportedSpans = extractExportedSpans(collector.requests);
 
       const recordedHarnessInput = state.ledgerStartInputs[0];
@@ -270,41 +307,53 @@ When(
   },
 );
 
-Then("the acceptance checks for DEN-14 pass and a pull request to main is opened", function () {
-  const state = getState(this as DenAcceptanceWorld);
-  assert.ok(state.selection, "Expected validated collector/backend selection");
-  assert.equal(state.selection.collectorProfile, "otel-collector-tempo");
-  assert.equal(state.selection.traceBackend, "grafana-tempo");
+Then(
+  "exported spans for pipeline, outbox dispatch, and harness recommendation share one W3C traceId with correlated domain IDs",
+  function () {
+    const state = getState(this as DenAcceptanceWorld);
+    assert.ok(state.selection, "Expected validated collector/backend selection");
+    assert.equal(state.selection.collectorProfile, "otel-collector-tempo");
+    assert.equal(state.selection.traceBackend, "grafana-tempo");
 
-  const pipelineSpan = state.exportedSpans.find((s) => s.name === "pipeline.run");
-  const outboxSpan = state.exportedSpans.find((s) => s.name === "outbox.dispatch");
-  const harnessSpan = state.exportedSpans.find((s) => s.name === "editorial_harness.recommend");
+    const pipelineSpan = state.exportedSpans.find((s) => s.name === "pipeline.run");
+    const outboxSpan = state.exportedSpans.find((s) => s.name === "outbox.dispatch");
+    const harnessSpan = state.exportedSpans.find((s) => s.name === "editorial_harness.recommend");
 
-  assert.ok(pipelineSpan, "Expected exported pipeline.run span");
-  assert.ok(outboxSpan, "Expected exported outbox.dispatch span");
-  assert.ok(harnessSpan, "Expected exported editorial_harness.recommend span");
+    assert.ok(pipelineSpan, "Expected exported pipeline.run span");
+    assert.ok(outboxSpan, "Expected exported outbox.dispatch span");
+    assert.ok(harnessSpan, "Expected exported editorial_harness.recommend span");
 
-  // All three exported spans share one correlated W3C traceId and carry pipeline, outbox, and harness ledger IDs
-  assert.equal(outboxSpan.traceId, pipelineSpan.traceId);
-  assert.equal(harnessSpan.traceId, pipelineSpan.traceId);
-  assert.equal(pipelineSpan.attributes["pipeline.run_id"], "run-den14-correlated-001");
-  assert.equal(outboxSpan.attributes["outbox.event_id"], "ingest_runden14_evt_00000001");
-  assert.equal(outboxSpan.attributes["outbox.correlation_id"], "run-den14-correlated-001");
-  assert.equal(harnessSpan.attributes["harness.ledger_id"], "harness-ledger-den14-001");
-  assert.equal(harnessSpan.attributes["pipeline.run_id"], "run-den14-correlated-001");
+    assert.equal(outboxSpan.traceId, pipelineSpan.traceId);
+    assert.equal(harnessSpan.traceId, pipelineSpan.traceId);
+    assert.equal(outboxSpan.parentSpanId, pipelineSpan.spanId);
+    assert.equal(harnessSpan.parentSpanId, pipelineSpan.spanId);
+    assert.equal(pipelineSpan.attributes["pipeline.run_id"], "run-den14-correlated-001");
+    assert.equal(outboxSpan.attributes["outbox.event_id"], "ingest_runden14_evt_00000001");
+    assert.equal(outboxSpan.attributes["outbox.correlation_id"], "run-den14-correlated-001");
+    assert.equal(harnessSpan.attributes["harness.ledger_id"], "harness-ledger-den14-001");
+    assert.equal(harnessSpan.attributes["pipeline.run_id"], "run-den14-correlated-001");
+  },
+);
 
-  // W3C traceparent header injected on outbox dispatch and traceId/spanId persisted in harness ledger & trace view
-  assert.match(String(state.dispatchedOutboxHeaders.traceparent || ""), new RegExp(`^00-${pipelineSpan.traceId}-[0-9a-f]{16}-01$`));
-  assert.equal(state.ledgerStartInputs[0]?.traceId, pipelineSpan.traceId);
-  assert.equal(state.pipelineTraceReadModel?.aiRuns[0]?.traceId, pipelineSpan.traceId);
+Then(
+  "broker headers carry W3C traceparent while harness ledger records and trace read models expose traceId without leaking prompts",
+  function () {
+    const state = getState(this as DenAcceptanceWorld);
+    const pipelineSpan = state.exportedSpans.find((s) => s.name === "pipeline.run");
+    assert.ok(pipelineSpan);
 
-  // Collector manifest preserves payload-blind redaction while keeping correlation attributes
-  assert.ok(state.collectorValuesYaml.includes("otlp_http/tempo"));
-  assert.ok(state.collectorValuesYaml.includes("attributes/redact_spans"));
-});
+    assert.match(
+      String(state.dispatchedOutboxHeaders.traceparent || ""),
+      new RegExp(`^00-${pipelineSpan.traceId}-[0-9a-f]{16}-01$`),
+    );
+    assert.equal(state.ledgerStartInputs[0]?.traceId, pipelineSpan.traceId);
+    assert.equal(state.pipelineTraceReadModel?.aiRuns[0]?.traceId, pipelineSpan.traceId);
+    assert.ok(!state.exportedRawJson.includes(SECRET_PROMPT_MARKER), "Exported OTLP spans must not leak prompt text");
+  },
+);
 
 Given(
-  /^an input that violates the rules of "\[HARN-009\] Select OpenTelemetry collector\/backend"$/,
+  "OpenTelemetry runtime configurations with unsupported profiles, unapproved backends, embedded credentials, out-of-range samplers, or insecure production HTTP endpoints",
   async function () {
     const state = getState(this as DenAcceptanceWorld);
     await resetTelemetryRuntimeForTest();
@@ -362,7 +411,7 @@ Given(
   },
 );
 
-When("the change handles that input", async function () {
+When("telemetry selection and runtime startup validate each invalid configuration", async function () {
   const state = getState(this as DenAcceptanceWorld);
   for (const candidate of state.invalidEnvs) {
     try {
@@ -379,10 +428,9 @@ When("the change handles that input", async function () {
   }
 });
 
-Then("it is rejected with an explicit error and no partial state is written", function () {
+Then("every invalid configuration is rejected with an explicit OtelCollectorSelectionError code", function () {
   const state = getState(this as DenAcceptanceWorld);
   assert.equal(state.rejectionErrors.length, state.invalidEnvs.length);
-  assert.equal(state.activeStateMutatedOnFailure, false);
   const codes = state.rejectionErrors.map((e) => e.code);
   assert.ok(codes.includes("INVALID_OTEL_COLLECTOR_PROFILE"));
   assert.ok(codes.includes("INVALID_OTEL_TRACE_BACKEND"));
@@ -391,7 +439,16 @@ Then("it is rejected with an explicit error and no partial state is written", fu
   assert.ok(codes.includes("INSECURE_PRODUCTION_OTEL_ENDPOINT"));
 });
 
-Given("the change for DEN-14 was already applied", async function () {
+Then("no partial telemetry SDK registration or state mutation occurs", function () {
+  const state = getState(this as DenAcceptanceWorld);
+  assert.equal(state.activeStateMutatedOnFailure, false);
+  const status = getTelemetryRuntimeStatus();
+  assert.equal(status.enabled, false);
+  assert.equal(status.registrationCount, 0);
+  assert.equal(status.selection, null);
+});
+
+Given("the selected OpenTelemetry runtime has already been started with a valid collector configuration", async function () {
   const state = getState(this as DenAcceptanceWorld);
   await resetTelemetryRuntimeForTest();
   const envInput: Record<string, string> = {
@@ -412,7 +469,7 @@ Given("the change for DEN-14 was already applied", async function () {
   };
 });
 
-When("the same operation runs again", async function () {
+When("telemetry startup is invoked again with the exact same configuration", async function () {
   const state = getState(this as DenAcceptanceWorld);
   const envInput: Record<string, string> = {
     NODE_ENV: "test",
@@ -433,13 +490,16 @@ When("the same operation runs again", async function () {
   await resetTelemetryRuntimeForTest();
 });
 
-Then("the result is unchanged and no duplicate record, file or pull request is created", function () {
-  const state = getState(this as DenAcceptanceWorld);
-  assert.ok(state.firstStartReceipt);
-  assert.ok(state.secondStartReceipt);
-  assert.equal(state.firstStartReceipt.started, true);
-  assert.equal(state.secondStartReceipt.started, true);
-  assert.equal(state.firstStartReceipt.registrationCount, 1);
-  assert.equal(state.secondStartReceipt.registrationCount, 1);
-  assert.equal(state.secondStartReceipt.fingerprint, state.firstStartReceipt.fingerprint);
-});
+Then(
+  "the runtime preserves a single SDK registration with an identical selection fingerprint and no duplicate provider",
+  function () {
+    const state = getState(this as DenAcceptanceWorld);
+    assert.ok(state.firstStartReceipt);
+    assert.ok(state.secondStartReceipt);
+    assert.equal(state.firstStartReceipt.started, true);
+    assert.equal(state.secondStartReceipt.started, true);
+    assert.equal(state.firstStartReceipt.registrationCount, 1);
+    assert.equal(state.secondStartReceipt.registrationCount, 1);
+    assert.equal(state.secondStartReceipt.fingerprint, state.firstStartReceipt.fingerprint);
+  },
+);

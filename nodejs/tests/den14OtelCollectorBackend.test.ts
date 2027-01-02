@@ -14,6 +14,7 @@ import {
   OtelCollectorSelectionError,
   getTelemetryRuntimeStatus,
   injectActiveTraceHeaders,
+  isTelemetryEnabled,
   resetTelemetryRuntimeForTest,
   shutdownTelemetry,
   startSelectedTelemetryRuntime,
@@ -21,6 +22,8 @@ import {
   withEditorialHarnessTrace,
   withOutboxDispatchTrace,
 } from "../src/infrastructure/observability/otelCollectorSelection.js";
+import type { EventBrokerPublisher } from "../src/services/eventing/broker.js";
+import { EventOutboxDispatcher, type EventOutboxRepository } from "../src/services/eventing/outbox.js";
 
 async function createMockOtlpCollector() {
   const payloads: Array<{ url: string; headers: http.IncomingHttpHeaders; body: Record<string, any> }> = [];
@@ -527,5 +530,200 @@ describe("DEN-14 / HARN-009 OpenTelemetry collector & backend selection and trac
     expect(collectorYaml).not.toContain("key: harness.ledger_id\n          action: delete");
     expect(tempoYaml).toContain("storage:");
     expect(OtelCollectorSelectionError).toBeDefined();
+  });
+
+  it("handles blank OTEL env fallbacks cleanly, restores sampler process.env on shutdown, and correlates real EventOutboxDispatcher dispatches", async () => {
+    // Blank strings fall back safely to documented defaults (never silently 0% sampling or crash)
+    const blankFallback = validateOtelCollectorBackendSelection({
+      NODE_ENV: "development",
+      OTEL_COLLECTOR_PROFILE: "  ",
+      OTEL_TRACE_BACKEND: "",
+      OTEL_SERVICE_NAME: "",
+      OTEL_EXPORTER_OTLP_PROTOCOL: "",
+      OTEL_TRACES_SAMPLER: "",
+      OTEL_TRACES_SAMPLER_ARG: "",
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://otel-collector.observability-agents.svc.cluster.local:4318/v1/traces",
+    });
+    expect(blankFallback).toMatchObject({
+      enabled: true,
+      collectorProfile: "otel-collector-tempo",
+      traceBackend: "grafana-tempo",
+      serviceName: "daily-ev-news-agent",
+      protocol: "http/protobuf",
+      sampler: "parentbased_traceidratio",
+      samplerArg: 0.25,
+      baseEndpoint: "http://otel-collector.observability-agents.svc.cluster.local:4318",
+      tracesEndpoint: "http://otel-collector.observability-agents.svc.cluster.local:4318/v1/traces",
+    });
+
+    // Rejects mismatched profile/backend, invalid serviceName, malformed URL, and IPv6 loopback in production
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        OTEL_COLLECTOR_PROFILE: "otel-collector-tempo",
+        OTEL_TRACE_BACKEND: "none",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_OTEL_TRACE_BACKEND" }));
+
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        OTEL_SERVICE_NAME: "x",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_OTEL_SERVICE_NAME" }));
+
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        OTEL_EXPORTER_OTLP_ENDPOINT: "not a url",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INVALID_OTEL_EXPORTER_ENDPOINT" }));
+
+    expect(() =>
+      validateOtelCollectorBackendSelection({
+        NODE_ENV: "production",
+        OTEL_EXPORTER_OTLP_ENDPOINT: "https://[::1]:4318",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "INSECURE_PRODUCTION_OTEL_ENDPOINT" }));
+
+    // env.ts handles blank OTEL env values safely and exports boolean OTEL_SDK_DISABLED
+    const savedEnv = {
+      SKIP_DOTENV_LOAD: process.env.SKIP_DOTENV_LOAD,
+      OTEL_COLLECTOR_PROFILE: process.env.OTEL_COLLECTOR_PROFILE,
+      OTEL_TRACE_BACKEND: process.env.OTEL_TRACE_BACKEND,
+      OTEL_EXPORTER_OTLP_PROTOCOL: process.env.OTEL_EXPORTER_OTLP_PROTOCOL,
+      OTEL_TRACES_SAMPLER: process.env.OTEL_TRACES_SAMPLER,
+      OTEL_TRACES_SAMPLER_ARG: process.env.OTEL_TRACES_SAMPLER_ARG,
+      OTEL_SDK_DISABLED: process.env.OTEL_SDK_DISABLED,
+    };
+    try {
+      vi.resetModules();
+      process.env.SKIP_DOTENV_LOAD = "true";
+      process.env.OTEL_COLLECTOR_PROFILE = "";
+      process.env.OTEL_TRACE_BACKEND = "";
+      process.env.OTEL_EXPORTER_OTLP_PROTOCOL = "";
+      process.env.OTEL_TRACES_SAMPLER = "";
+      process.env.OTEL_TRACES_SAMPLER_ARG = "";
+      process.env.OTEL_SDK_DISABLED = "true";
+      const { env: loadedEnv } = await import("../src/config/env.js");
+      expect(loadedEnv.OTEL_COLLECTOR_PROFILE).toBe("otel-collector-tempo");
+      expect(loadedEnv.OTEL_TRACE_BACKEND).toBe("grafana-tempo");
+      expect(loadedEnv.OTEL_EXPORTER_OTLP_PROTOCOL).toBe("http/protobuf");
+      expect(loadedEnv.OTEL_TRACES_SAMPLER).toBe("parentbased_traceidratio");
+      expect(loadedEnv.OTEL_TRACES_SAMPLER_ARG).toBe(0.25);
+      expect(loadedEnv.OTEL_SDK_DISABLED).toBe(true);
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      vi.resetModules();
+    }
+
+    // Restores process.env sampler keys after shutdownTelemetry and preserves active SDK on invalid reconfigure
+    const prevSampler = process.env.OTEL_TRACES_SAMPLER;
+    const prevSamplerArg = process.env.OTEL_TRACES_SAMPLER_ARG;
+    process.env.OTEL_TRACES_SAMPLER = "parentbased_always_off";
+    process.env.OTEL_TRACES_SAMPLER_ARG = "0.1";
+    const collector = await createMockOtlpCollector();
+    try {
+      const r1 = await startSelectedTelemetryRuntime({
+        NODE_ENV: "test",
+        OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+        OTEL_TRACES_SAMPLER: "always_on",
+        OTEL_TRACES_SAMPLER_ARG: "1",
+      });
+      expect(isTelemetryEnabled()).toBe(true);
+      expect(r1.registrationCount).toBe(1);
+
+      // Failed reconfigure must not tear down active SDK
+      await expect(
+        startSelectedTelemetryRuntime({ OTEL_COLLECTOR_PROFILE: "bad-profile" }),
+      ).rejects.toThrow(OtelCollectorSelectionError);
+      expect(isTelemetryEnabled()).toBe(true);
+
+      // Reconfigure with a changed valid fingerprint cleanly replaces SDK
+      const r2 = await startSelectedTelemetryRuntime({
+        NODE_ENV: "test",
+        OTEL_SERVICE_NAME: "daily-ev-news-agent-reconfigured",
+        OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+        OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+        OTEL_TRACES_SAMPLER: "always_on",
+        OTEL_TRACES_SAMPLER_ARG: "1",
+      });
+      expect(r2.registrationCount).toBe(2);
+
+      // Real EventOutboxDispatcher.dispatchOnce propagates W3C traceparent & exports correlated span
+      let publishedHeaders: Record<string, string> = {};
+      const outboxRepo = {
+        claimBatch: vi.fn(async () => [
+          {
+            eventId: "outbox-real-evt-900",
+            idempotencyKey: "idem-900",
+            topic: "ingestion.completed",
+            key: "pipe-900",
+            aggregateId: "pipe-900",
+            correlationId: "pipe-900",
+            version: 1,
+            occurredAt: "2026-12-30T21:15:00.000Z",
+            source: "pipeline.ingestion",
+            payload: { ok: true },
+            attempts: 1,
+          },
+        ]),
+        markDispatched: vi.fn(async () => ({ dispatchedAt: "2026-12-30T21:15:01.000Z" })),
+        upsertConsumerOffset: vi.fn(async () => undefined),
+        recordDispatchRun: vi.fn(async () => undefined),
+      } as unknown as EventOutboxRepository;
+      const broker: EventBrokerPublisher = {
+        provider: "kafka",
+        connect: vi.fn(async () => undefined),
+        checkReadiness: vi.fn(async () => undefined),
+        publish: vi.fn(async (msg) => {
+          publishedHeaders = { ...(msg.headers ?? {}) };
+        }),
+        close: vi.fn(async () => undefined),
+      };
+      const dispatcher = new EventOutboxDispatcher(outboxRepo, broker, {
+        enabled: true,
+        consumerId: "den14-unit-dispatcher",
+      });
+
+      await withPipelineRunTrace({ runId: "pipe-900", trigger: "manual", correlationId: "pipe-900" }, async () => {
+        const res = await dispatcher.dispatchOnce();
+        expect(res.dispatched).toBe(1);
+        await expect(
+          withEditorialHarnessTrace(
+            {
+              taskId: EDITORIAL_RECOMMENDATION_TASK_ID,
+              taskVersion: 1,
+              correlationId: "pipe-900",
+              provider: "local",
+            },
+            async () => {
+              throw new Error("unhandled_harness_crash");
+            },
+          ),
+        ).rejects.toThrow("unhandled_harness_crash");
+        return { status: "success" };
+      });
+
+      await shutdownTelemetry();
+      expect(process.env.OTEL_TRACES_SAMPLER).toBe("parentbased_always_off");
+      expect(process.env.OTEL_TRACES_SAMPLER_ARG).toBe("0.1");
+
+      const spans = collectJsonSpans(collector.payloads);
+      const pSpan = spans.find((s) => s.name === "pipeline.run" && s.attributes["pipeline.run_id"] === "pipe-900");
+      const oSpan = spans.find((s) => s.name === "outbox.dispatch" && s.attributes["outbox.event_id"] === "outbox-real-evt-900");
+      const hSpan = spans.find((s) => s.name === "editorial_harness.recommend" && s.attributes["harness.correlation_id"] === "pipe-900");
+      expect(pSpan).toBeDefined();
+      expect(oSpan?.traceId).toBe(pSpan?.traceId);
+      expect(hSpan?.attributes["harness.status"]).toBe("failed");
+      expect(publishedHeaders.traceparent).toMatch(new RegExp(`^00-${pSpan?.traceId}-[0-9a-f]{16}-01$`));
+    } finally {
+      await collector.close();
+      if (prevSampler === undefined) delete process.env.OTEL_TRACES_SAMPLER;
+      else process.env.OTEL_TRACES_SAMPLER = prevSampler;
+      if (prevSamplerArg === undefined) delete process.env.OTEL_TRACES_SAMPLER_ARG;
+      else process.env.OTEL_TRACES_SAMPLER_ARG = prevSamplerArg;
+    }
   });
 });
