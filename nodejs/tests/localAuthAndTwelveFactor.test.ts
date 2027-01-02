@@ -19,7 +19,7 @@ describe("local auth unification and twelve-factor config derivation", () => {
     process.env.HOST_PORT = "18000";
     process.env.APP_PORT = "8000";
     process.env.INTERNAL_AUTH_JWT_SECRET = "test-local-issuer-secret-32-bytes-minimum";
-    process.env.INTERNAL_AUTH_USERNAME = "ali";
+    process.env.INTERNAL_AUTH_USERNAME = "owner";
     process.env.INTERNAL_AUTH_PASSWORD = "test-operator-password-123";
   });
 
@@ -74,7 +74,7 @@ describe("local auth unification and twelve-factor config derivation", () => {
     };
     const svc = new PipelineOperationsService(repo as any, () => new Date("2026-12-05T12:00:00Z"));
     const preview = await svc.preview(
-      { actorId: "ali", clientId: "dashboard", scopes: ["pipeline:execute"], tokenId: "jti-1", expiresAt: "2026-12-05T15:00:00Z" },
+      { actorId: "owner", clientId: "dashboard", scopes: ["pipeline:execute"], tokenId: "jti-1", expiresAt: "2026-12-05T15:00:00Z" },
       { operation: "trigger", idempotencyKey: "cap-env-test-1", reason: "Config cap check" },
     );
     expect(preview.sourceCount).toBe(25);
@@ -107,13 +107,13 @@ describe("local auth unification and twelve-factor config derivation", () => {
       expect(Array.isArray(jwksRes.body.keys)).toBe(true);
       expect(jwksRes.body.keys.length).toBeGreaterThan(0);
 
-      const jwt = await issuer.issueToken({ subject: "ali", scopes: ["news:write", "sources:manage"] });
+      const jwt = await issuer.issueToken({ subject: "owner", scopes: ["news:write", "sources:manage"] });
       const jwks = createRemoteJWKSet(new URL(`${baseUrl}/jwks.json`));
       const verified = await jwtVerify(jwt, jwks, {
         issuer: "http://localhost:8000",
         audience: "daily-ev-api",
       });
-      expect(verified.payload.sub).toBe("ali");
+      expect(verified.payload.sub).toBe("owner");
     } finally {
       server.close();
     }

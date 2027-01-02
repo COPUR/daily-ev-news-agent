@@ -132,7 +132,7 @@ describe("DEN-119 Shorts run bridge alignment and POST /media-pipeline/shorts/pu
     app.use(
       createMediaPipelineRouter({
         shortsService,
-        authorizeOperator: async () => ({ actorId: "ali", role: "owner" }),
+        authorizeOperator: async () => ({ actorId: "owner", role: "owner" }),
       } as never),
     );
 
@@ -166,7 +166,7 @@ describe("DEN-119 Shorts run bridge alignment and POST /media-pipeline/shorts/pu
         requestedMode: "dry-run",
         approval: {
           status: "approved",
-          approvedBy: "ali",
+          approvedBy: "owner",
           approvedAt: "2026-12-15T02:22:00Z",
           confirmationPhrase: shortsApprovalConfirmationPhrase(short.shortId),
         },

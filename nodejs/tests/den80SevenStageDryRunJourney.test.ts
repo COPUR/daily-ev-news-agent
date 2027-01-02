@@ -18,7 +18,7 @@ describe("DEN-80 Seven-stage family journey dry-run E2E with fakes", () => {
         runId: "den80-unsafe-live",
         dryRun: false,
         humanApprovalGranted: true,
-        approvedBy: "ali-operator",
+        approvedBy: "owner-operator",
       }),
     ).rejects.toThrow(/dry_run_required|live_publish_disabled/i);
   });
@@ -51,7 +51,7 @@ describe("DEN-80 Seven-stage family journey dry-run E2E with fakes", () => {
     const result = await runSevenStageDryRunJourney({
       runId: "den80-unit-dryrun",
       humanApprovalGranted: true,
-      approvedBy: "ali-operator",
+      approvedBy: "owner-operator",
       onLiveOutboundAttempt: () => {
         liveOutboundCalls += 1;
       },

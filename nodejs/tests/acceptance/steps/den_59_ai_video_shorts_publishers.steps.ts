@@ -161,7 +161,7 @@ When("Shorts dispatch runs twice with the same idempotencyKey", async function (
     short: state.shortInput as never,
     approval: {
       status: "approved" as const,
-      approvedBy: "ali",
+      approvedBy: "owner",
       approvedAt: "2026-12-13T01:05:00Z",
       confirmationPhrase: shortsApprovalConfirmationPhrase("short-bdd-59-ok"),
     },

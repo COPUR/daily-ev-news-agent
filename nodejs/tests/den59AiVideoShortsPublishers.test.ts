@@ -22,7 +22,7 @@ function createInMemoryChannelRepo(initialModes: Partial<Record<ChannelPlatform,
       platform,
       mode,
       version: 1,
-      updatedBy: "ali",
+      updatedBy: "owner",
       updatedAt: "2026-12-13T01:00:00Z",
     });
   }
@@ -163,7 +163,7 @@ describe("DEN-59 AI video shorts packaging & 4-platform publisher ports", () => 
       short: validShortInput(),
       approval: {
         status: "approved",
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-13T01:02:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase("short-den59-001"),
       },
@@ -189,7 +189,7 @@ describe("DEN-59 AI video shorts packaging & 4-platform publisher ports", () => 
         requestedMode: "live",
         approval: {
           status: "approved",
-          approvedBy: "ali",
+          approvedBy: "owner",
           approvedAt: "2026-12-13T01:02:00Z",
           confirmationPhrase: shortsApprovalConfirmationPhrase("short-den59-001"),
         },
@@ -223,7 +223,7 @@ describe("DEN-59 AI video shorts packaging & 4-platform publisher ports", () => 
       short: validShortInput(),
       approval: {
         status: "approved" as const,
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-13T01:03:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase("short-den59-001"),
       },
@@ -316,7 +316,7 @@ describe("DEN-59 AI video shorts packaging & 4-platform publisher ports", () => 
       requestedMode: "live",
       approval: {
         status: "approved",
-        approvedBy: "ali",
+        approvedBy: "owner",
         approvedAt: "2026-12-13T01:05:00Z",
         confirmationPhrase: shortsApprovalConfirmationPhrase(pkgInput.shortId),
       },

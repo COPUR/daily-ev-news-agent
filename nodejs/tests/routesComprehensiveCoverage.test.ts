@@ -817,7 +817,7 @@ describe("routes comprehensive coverage", () => {
       const { PipelineOperationError } = await import("../src/services/pipelineOperations/index.js");
 
       const operator = {
-        actorId: "ali",
+        actorId: "owner",
         clientId: "client-1",
         scopes: ["pipeline:execute"],
         tokenId: "tok-1",

@@ -139,7 +139,7 @@ describe("X dry-run publisher adapter & dashboard DRY RUN badge", () => {
       collectionId: "col-1",
       articleId: "64a000000000000000000001",
       language: "tr",
-      actor: "ali",
+      actor: "owner",
       postedNewsId: prepared.preview.item.id,
       confirmation,
     });
@@ -158,7 +158,7 @@ describe("X dry-run publisher adapter & dashboard DRY RUN badge", () => {
       collectionId: "col-1",
       articleId: "64a000000000000000000001",
       language: "tr",
-      actor: "ali",
+      actor: "owner",
       postedNewsId: prepared.preview.item.id,
       confirmation,
     });

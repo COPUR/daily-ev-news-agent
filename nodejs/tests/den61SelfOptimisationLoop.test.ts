@@ -110,7 +110,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
         v_1400: { impressions: 1000, engagements: 50 },
         v_0830: { impressions: 1000, engagements: 140 },
       },
-      actor: "ali",
+      actor: "owner",
     });
 
     expect(concluded.status).toBe("concluded");
@@ -126,7 +126,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
     const rolledBack = await service.rollbackTuning({
       idempotencyKey: "k-rb-2",
       targetVersion: 1,
-      actor: "ali",
+      actor: "owner",
       reason: "revert after quality check",
     });
     expect(rolledBack.version).toBe(3);
@@ -138,7 +138,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
       service.rollbackTuning({
         idempotencyKey: "k-rb-bad",
         targetVersion: 999,
-        actor: "ali",
+        actor: "owner",
         reason: "invalid",
       }),
     ).rejects.toBeInstanceOf(SelfOptimisationError);
@@ -289,7 +289,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
         c: { impressions: 200, engagements: 10 },
         t: { impressions: 200, engagements: 30 },
       },
-      actor: "ali",
+      actor: "owner",
     });
     expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.concludeExperiment.maxReads);
     expect(repoWrites).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.concludeExperiment.maxWrites);
@@ -299,7 +299,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
     await enabledService.rollbackTuning({
       idempotencyKey: "k-io-rb-1",
       targetVersion: 1,
-      actor: "ali",
+      actor: "owner",
       reason: "io budget check",
     });
     expect(repoReads).toBeLessThanOrEqual(SELF_OPTIMISATION_IO_BUDGETS.rollbackTuning.maxReads);
@@ -359,7 +359,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
         experimentId: "exp_bad_metrics",
         winnerVariantId: "t",
         metricsByVariant: { t: { impressions: 0, engagements: 0 } },
-        actor: "ali",
+        actor: "owner",
       }),
     ).rejects.toMatchObject({ code: "invalid_variant" });
 
@@ -369,7 +369,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
         experimentId: "exp_bad_metrics",
         winnerVariantId: "t",
         metricsByVariant: { t: { impressions: 10, engagements: 15 } },
-        actor: "ali",
+        actor: "owner",
       }),
     ).rejects.toMatchObject({ code: "invalid_variant" });
 
@@ -377,7 +377,7 @@ describe("DEN-61 Self-optimisation loop (A/B experiments, trend/prompt feedback,
       service.rollbackTuning({
         idempotencyKey: "k-bad-rb-0",
         targetVersion: 0,
-        actor: "ali",
+        actor: "owner",
         reason: "non-positive version",
       }),
     ).rejects.toMatchObject({ code: "invalid_experiment" });
