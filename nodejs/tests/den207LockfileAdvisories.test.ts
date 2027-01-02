@@ -78,7 +78,8 @@ describe("DEN-207 transitive lockfile security advisory overrides", () => {
           source: { path: "nodejs/package-lock.json" },
           packages: [
             {
-              package: { name: "ws", version: "8.23.1" },
+              package: { ecosystem: "npm", name: "ws", version: "8.23.1" },
+              groups: [{ ids: ["GHSA-rx28-c24h-x234"], max_severity: "7.5" }],
               vulnerabilities: [
                 {
                   id: "GHSA-rx28-c24h-x234",
