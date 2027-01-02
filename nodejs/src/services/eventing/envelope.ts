@@ -83,8 +83,8 @@ export function createCanonicalEventEnvelope<
     schemaVersion = input.schemaVersion !== undefined
       ? normalizeVersion(input.schemaVersion)
       : contract.currentSchemaVersion;
-    aggregateVersion = input.aggregateVersion !== undefined
-      ? normalizeNullableVersion(input.aggregateVersion)
+    aggregateVersion = input.aggregateVersion !== undefined && input.aggregateVersion !== null
+      ? normalizeVersion(input.aggregateVersion)
       : (input.version !== undefined ? normalizeVersion(input.version) : 1);
   } else {
     schemaVersion = input.schemaVersion !== undefined

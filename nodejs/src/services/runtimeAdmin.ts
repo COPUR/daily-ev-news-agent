@@ -426,6 +426,12 @@ export function updateConfig(key: string, value: string) {
     normalized = String(Number(parsedIntensity.toFixed(2)));
   } else if (key === "DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE" && normalized !== "true") {
     throw new Error("DEN_VIDEO_EDITORIAL__CONFIG__TONE__FACTS_OVERRIDE_TONE must remain true");
+  } else if (key === "EVENT_ENVELOPE_DEPRECATION_SUNSET_AT") {
+    const parsedSunsetMs = Date.parse(normalized);
+    if (Number.isNaN(parsedSunsetMs)) {
+      throw new Error("EVENT_ENVELOPE_DEPRECATION_SUNSET_AT must be a valid ISO-8601 timestamp");
+    }
+    normalized = new Date(parsedSunsetMs).toISOString();
   }
   const map = loadEnvFileMap();
   map.set(key, normalized);

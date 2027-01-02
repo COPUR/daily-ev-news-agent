@@ -259,8 +259,28 @@ const schema = z.object({
   EVENT_OUTBOX_RETRY_MAX_MS: z.coerce.number().default(60000),
   EVENT_OUTBOX_CLAIM_TTL_MS: z.coerce.number().default(60000),
   EVENT_OUTBOX_DISPATCHER_ENABLED: z.string().default("true"),
-  EVENT_ENVELOPE_VERSION_MODE: z.enum(["overlap", "strict"]).default("overlap"),
-  EVENT_ENVELOPE_DEPRECATION_SUNSET_AT: z.string().default("2027-06-30T00:00:00.000Z"),
+  EVENT_ENVELOPE_VERSION_MODE: z.preprocess(
+    (value) => {
+      if (value === undefined || value === null) return undefined;
+      const trimmed = String(value).trim().toLowerCase();
+      return trimmed === "" ? undefined : trimmed;
+    },
+    z.enum(["overlap", "strict"]).default("overlap"),
+  ),
+  EVENT_ENVELOPE_DEPRECATION_SUNSET_AT: z.preprocess(
+    (value) => {
+      if (value === undefined || value === null) return undefined;
+      const trimmed = String(value).trim();
+      return trimmed === "" ? undefined : trimmed;
+    },
+    z
+      .string()
+      .default("2027-06-30T00:00:00.000Z")
+      .refine((value) => !Number.isNaN(Date.parse(value)), {
+        message: "EVENT_ENVELOPE_DEPRECATION_SUNSET_AT must be a valid ISO-8601 timestamp",
+      })
+      .transform((value) => new Date(Date.parse(value)).toISOString()),
+  ),
   PIPELINE_OPERATIONS_DISPATCHER_ENABLED: z.string().default("true"),
   PIPELINE_OPERATIONS_CONSUMER_ID: z.string().min(3).max(180).regex(/^[a-zA-Z0-9:._\-/]+$/).optional(),
   PIPELINE_OPERATIONS_POLL_INTERVAL_MS: z.coerce.number().int().min(100).max(60000).default(2000),

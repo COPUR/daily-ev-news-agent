@@ -329,7 +329,8 @@ export class RestrictedImplementationConsumer {
         throw new RestrictedImplementationError(400, "invalid_implementation_event", "Unexpected topic");
       }
       if (
-        event.schemaVersion !== undefined
+        env.EVENT_ENVELOPE_VERSION_MODE === "strict"
+        || event.schemaVersion !== undefined
         || event.aggregateVersion !== undefined
         || event.version !== undefined
       ) {
