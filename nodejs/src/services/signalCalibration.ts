@@ -1,3 +1,4 @@
+import { env } from "../config/env.js";
 import type { Topic } from "../domain/persistence.js";
 import type { NewsSourceDefinition } from "./newsSources/catalog.js";
 import {
@@ -262,10 +263,14 @@ export const SIGNAL_CALIBRATION_BASELINE_OVERRIDES: Readonly<Record<string, Base
 });
 
 export function resolveSignalCalibrationPolicyFromEnv(
-  envSource: Record<string, string | undefined> = process.env,
+  envSource?: Record<string, string | undefined>,
 ): SignalCalibrationPolicy {
-  const rawMax = String(envSource.DEN_SIGNAL_CALIBRATION_MAX_SCORE ?? "").trim();
-  let maxSignalScore: number = SIGNAL_CALIBRATION_LIMITS.maxSignalScore;
+  const source = envSource ?? process.env;
+  const usingRuntimeDefaults = envSource === undefined;
+  const rawMax = String(source.DEN_SIGNAL_CALIBRATION_MAX_SCORE ?? "").trim();
+  let maxSignalScore: number = usingRuntimeDefaults
+    ? env.DEN_SIGNAL_CALIBRATION_MAX_SCORE
+    : SIGNAL_CALIBRATION_LIMITS.maxSignalScore;
   if (rawMax !== "") {
     const parsedMax = Number(rawMax);
     if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 100) {
@@ -277,9 +282,9 @@ export function resolveSignalCalibrationPolicyFromEnv(
     maxSignalScore = parsedMax;
   }
 
-  const rawStrict = String(envSource.DEN_SIGNAL_CALIBRATION_STRICT ?? "").trim().toLowerCase();
+  const rawStrict = String(source.DEN_SIGNAL_CALIBRATION_STRICT ?? "").trim().toLowerCase();
   const strictValidation = rawStrict === ""
-    ? true
+    ? (usingRuntimeDefaults ? env.DEN_SIGNAL_CALIBRATION_STRICT : true)
     : !["0", "false", "no", "off"].includes(rawStrict);
 
   return {
@@ -494,115 +499,23 @@ export function canonicalizeSourceConfigWithSignalCalibration(
   return canonical;
 }
 
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function countLegacyMatches(haystack: string, probe: string): number {
-  const tokens = probe.trim().toLowerCase().match(/[a-z0-9]+/g) ?? [];
-  if (!tokens.length) return 0;
-  const pattern = tokens.map((token) => escapeRegex(token)).join("[\\s\\-_/]*");
-  const matches = haystack.match(new RegExp(`\\b${pattern}\\b`, "gi"));
-  return matches ? matches.length : 0;
-}
-
 function evaluateLegacyBaselineCase(
   item: SignalCalibrationFixtureCase,
   override: BaselineSourceOverride,
 ) {
   const cfg = parseSourceSignalConfig(override.config);
-  if (!override.legacyKeywordsByPack) {
-    return evaluate2026Signal(
-      {
-        title: item.title,
-        summary: item.summary,
-        fullText: item.fullText,
-        url: item.url,
-      },
-      cfg,
-    );
-  }
-
-  const corpus = [item.title ?? "", item.summary ?? "", item.fullText ?? "", item.url ?? ""]
-    .join(" ")
-    .toLowerCase();
-
-  let includeMatches = 0;
-  for (const term of cfg.includeKeywords) {
-    includeMatches += countLegacyMatches(corpus, term);
-  }
-  const excludeHits: string[] = [];
-  let excludeMatches = 0;
-  for (const term of cfg.excludeKeywords) {
-    const c = countLegacyMatches(corpus, term);
-    if (c > 0) {
-      excludeHits.push(term);
-      excludeMatches += c;
-    }
-  }
-
-  const allCurrentPacks = new Map(
-    listTrendPacks().flatMap((g) => g.packs.map((p) => [p.id, p.keywords] as const)),
+  return evaluate2026Signal(
+    {
+      title: item.title,
+      summary: item.summary,
+      fullText: item.fullText,
+      url: item.url,
+    },
+    cfg,
+    override.legacyKeywordsByPack
+      ? { packKeywordOverrides: override.legacyKeywordsByPack }
+      : undefined,
   );
-
-  let packMatchCount = 0;
-  let matchedPackCount = 0;
-  let topPackId: string | null = null;
-  let topPackHits = 0;
-
-  for (const packId of cfg.termPacks) {
-    const keywords = override.legacyKeywordsByPack[packId] ?? allCurrentPacks.get(packId) ?? [];
-    let countForPack = 0;
-    for (const kw of keywords) {
-      countForPack += countLegacyMatches(corpus, kw);
-    }
-    if (countForPack > 0) {
-      matchedPackCount += 1;
-      packMatchCount += countForPack;
-      if (countForPack > topPackHits) {
-        topPackHits = countForPack;
-        topPackId = packId;
-      }
-    }
-  }
-
-  const legacyJargonWeights: Array<[string, number]> = [
-    ["world model", 1.2],
-    ["embodied ai", 1.2],
-    ["physical ai", 1.4],
-    ["vision language action", 1.8],
-    ["end-to-end neural", 1.3],
-    ["teacher student distillation", 1.0],
-    ["policy rollout", 0.8],
-    ["agentic workflow", 1.2],
-    ["long horizon", 1.3],
-    ["stateful memory", 1.1],
-    ["it ot convergence", 1.1],
-    ["cyber physical", 1.3],
-  ];
-  const jargonRaw = legacyJargonWeights.reduce(
-    (acc, [term, weight]) => (countLegacyMatches(corpus, term) > 0 ? acc + weight : acc),
-    0,
-  );
-  const jargonScore = Number(Math.min(10, jargonRaw + matchedPackCount * 0.35).toFixed(4));
-  const score = Number(
-    (packMatchCount * 2.2 + includeMatches * 1.35 + jargonScore * 0.6 - excludeMatches * 6).toFixed(4),
-  );
-
-  let skipReason: string | null = null;
-  if (excludeHits.length > 0) {
-    skipReason = `exclude_keyword:${excludeHits[0]}`;
-  } else if (score < cfg.minSignalScore) {
-    skipReason = `signal_score_below_min:${score}<${cfg.minSignalScore}`;
-  }
-
-  return {
-    signalScore: score,
-    minSignalScore: cfg.minSignalScore,
-    trendPack: topPackId,
-    accepted: !skipReason,
-    skipReason,
-  };
 }
 
 /**

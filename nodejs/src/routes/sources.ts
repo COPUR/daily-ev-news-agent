@@ -60,10 +60,18 @@ function assertNoSecretsInJson(value: unknown, label: string) {
   }
 }
 
-export function createSourcesRouter() {
+export interface SourcesRouterDeps {
+  sourceModel?: Pick<typeof SourceModel, "find" | "countDocuments" | "findById" | "exists" | "create" | "findOneAndUpdate" | "deleteOne">;
+  authorizeSourceMutation?: (request: any) => Promise<void>;
+}
+
+export function createSourcesRouter(deps?: SourcesRouterDeps) {
   const router = Router();
-  const authorizeSourceMutation = (request: Parameters<typeof router.use>[0] extends never ? never : any) =>
-    platformAdminService().authorizeSecretAdminAccess(request);
+  const sourceModel = deps?.sourceModel ?? SourceModel;
+  const authorizeSourceMutation =
+    deps?.authorizeSourceMutation
+    ?? ((request: Parameters<typeof router.use>[0] extends never ? never : any) =>
+      platformAdminService().authorizeSecretAdminAccess(request));
 
   router.post("/x/api-request", async (request, reply) => {
     try {
@@ -184,7 +192,7 @@ export function createSourcesRouter() {
       const body = (request.body || {}) as Record<string, unknown>;
       const sourceId = String(body.sourceId ?? "");
       const existing = mongoose.isValidObjectId(sourceId)
-        ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null
+        ? await sourceModel.findById(sourceId).lean() as Record<string, any> | null
         : null;
 
       const allowedSourceTypes = new Set(Object.values(SourceType));
@@ -280,7 +288,7 @@ export function createSourcesRouter() {
     try {
       await authorizeSourceMutation(request);
       const payload = request.body as any;
-      const existing = await SourceModel.exists({ name: payload.name });
+      const existing = await sourceModel.exists({ name: payload.name });
       if (existing) {
         return reply.status(409).json({ detail: "Source name already exists" });
       }
@@ -293,7 +301,7 @@ export function createSourcesRouter() {
       }
       if (payload.auth) assertNoSecretsInJson(payload.auth, "auth");
 
-      const created = await SourceModel.create({
+      const created = await sourceModel.create({
           sourceType: payload.sourceType as SourceType,
           name: payload.name,
           enabled: Boolean(payload.enabled ?? true),
@@ -313,7 +321,7 @@ export function createSourcesRouter() {
     try {
       await authorizeSourceMutation(request);
       const sourceId = String(request.params.sourceId);
-      const source = mongoose.isValidObjectId(sourceId) ? await SourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
+      const source = mongoose.isValidObjectId(sourceId) ? await sourceModel.findById(sourceId).lean() as Record<string, any> | null : null;
       if (!source) {
         return reply.status(404).json({ detail: "Source not found" });
       }
@@ -331,7 +339,7 @@ export function createSourcesRouter() {
             ? Number(payload.priority)
             : source.priority
           : source.priority;
-      const updated = await SourceModel.findOneAndUpdate({ _id: sourceId }, { $set: {
+      const updated = await sourceModel.findOneAndUpdate({ _id: sourceId }, { $set: {
           sourceType: payload.sourceType ?? source.sourceType,
           name: payload.name ?? source.name,
           enabled: payload.enabled ?? source.enabled,

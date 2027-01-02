@@ -48,6 +48,7 @@ export interface SignalEvaluation {
 }
 
 const DEFAULT_MIN_SIGNAL_SCORE = 0;
+const DEFAULT_MAX_SIGNAL_SCORE = 25;
 
 const TREND_PACKS: TrendPackDefinition[] = [
   {
@@ -457,13 +458,22 @@ function resolveTermPackIds(rawTermPacks: string[]): string[] {
   return [...seen];
 }
 
-export function parseSourceSignalConfig(sourceConfig: Record<string, unknown>): SourceSignalConfig {
+export function parseSourceSignalConfig(
+  sourceConfig: Record<string, unknown>,
+  options?: { maxSignalScore?: number },
+): SourceSignalConfig {
   const includeKeywords = parseStringArray(sourceConfig.includeKeywords);
   const excludeKeywords = parseStringArray(sourceConfig.excludeKeywords);
   const termPacksRaw = parseStringArray(sourceConfig.termPacks);
   const termPacks = resolveTermPackIds(termPacksRaw);
+  const maxSignalScore =
+    options?.maxSignalScore !== undefined && Number.isFinite(options.maxSignalScore) && options.maxSignalScore >= 1
+      ? options.maxSignalScore
+      : DEFAULT_MAX_SIGNAL_SCORE;
   const minSignalScoreRaw = Number(sourceConfig.minSignalScore ?? DEFAULT_MIN_SIGNAL_SCORE);
-  const minSignalScore = Number.isFinite(minSignalScoreRaw) ? Math.max(0, minSignalScoreRaw) : DEFAULT_MIN_SIGNAL_SCORE;
+  const minSignalScore = Number.isFinite(minSignalScoreRaw)
+    ? Math.min(maxSignalScore, Math.max(0, minSignalScoreRaw))
+    : DEFAULT_MIN_SIGNAL_SCORE;
 
   return {
     includeKeywords,
@@ -518,6 +528,9 @@ export function evaluate2026Signal(
     payload?: unknown;
   },
   sourceConfig: SourceSignalConfig,
+  options?: {
+    packKeywordOverrides?: Readonly<Record<string, readonly string[]>>;
+  },
 ): SignalEvaluation {
   const corpus = buildCorpus(input);
   const selectedPacks = sourceConfig.termPacks
@@ -530,9 +543,10 @@ export function evaluate2026Signal(
 
   const packHits: PackHit[] = [];
   for (const pack of selectedPacks) {
+    const keywords = options?.packKeywordOverrides?.[pack.id] ?? pack.keywords;
     const matchedTerms: string[] = [];
     let matchCount = 0;
-    for (const term of pack.keywords) {
+    for (const term of keywords) {
       const count = countMatches(corpus, term);
       if (count > 0) {
         matchedTerms.push(term);

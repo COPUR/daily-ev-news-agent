@@ -60,6 +60,11 @@ Prisma/SQLite-era implementation instructions.
 
 - MongoDB 8/Mongoose 9 are the only active application persistence stack.
 - All 48 authoritative collections are classified by the distribution policy.
+- LOG-REL-002 calibrated source-specific signal thresholds, expanded EV/Battery,
+  Megawatt Charging, and SDV Zonal/OTA term packs, enforced fail-closed signal
+  validation and canonicalization across catalog and `/sources` routes, and
+  verified zero false negatives/positives with 100% topic precision in
+  `nodejs/tests/fixtures/signals/calibrationFixtures.v1.json`.
 - REL-004 delivered payload-blind MongoDB command latency, pool, WiredTiger,
   replica-lag, transaction, disk, three-channel outbox, DLQ, and collector-health
   signals; tested Prometheus thresholds carry explicit owners and a single

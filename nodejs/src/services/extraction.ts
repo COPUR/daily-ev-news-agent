@@ -15,6 +15,12 @@ const TOPIC_RULES: Array<{ topic: Topic; keywords: string[] }> = [
       "autonomous miles",
       "autonomous trips",
       "autonomous fleet",
+      "autonomous car",
+      "autonomous cars",
+      "autonomous truck",
+      "autonomous trucks",
+      "autonomous shuttle",
+      "autonomous bus",
       "self-driving",
       "robotaxi",
       "driverless",
@@ -31,6 +37,14 @@ const TOPIC_RULES: Array<{ topic: Topic; keywords: string[] }> = [
   { topic: Topic.BATTERY, keywords: ["battery", "batarya", "cell", "cathode", "anode", "lfp", "nmc", "bess", "energy storage", "battery storage"] },
   { topic: Topic.EV, keywords: ["electric vehicle", "ev", "charging", "megawatt charging", "şarj"] },
 ];
+
+const COMPILED_TOPIC_RULES = TOPIC_RULES.map((rule) => ({
+  topic: rule.topic,
+  patterns: rule.keywords.map((keyword) => {
+    const escaped = keyword.toLocaleLowerCase("en-US").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+  }),
+}));
 
 const COMPANY_HINTS = [
   "Tesla",
@@ -85,13 +99,11 @@ export function classifyTopic(title: string, summary?: string | null, fullText?:
   let bestTopic: Topic = Topic.OTHER;
   let bestScore = 0;
 
-  for (const rule of TOPIC_RULES) {
+  for (const rule of COMPILED_TOPIC_RULES) {
     let score = 0;
     for (const section of sections) {
       const normalized = section.text.toLocaleLowerCase("en-US");
-      for (const keyword of rule.keywords) {
-        const escaped = keyword.toLocaleLowerCase("en-US").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const pattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u");
+      for (const pattern of rule.patterns) {
         if (pattern.test(normalized)) score += section.weight;
       }
     }
